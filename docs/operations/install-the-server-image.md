@@ -45,8 +45,9 @@ scanner.
 
 ## 3. Verify the release files
 
-The GitHub release holds the integration files, the SBOM, the image's digest (`firefly-baton-server-<version>.image.txt`),
-`SHA256SUMS`, and its signature `SHA256SUMS.sigstore.json`:
+The GitHub release holds the client wheels and sdists, the CLI's requirements file and install scripts, the
+integration files, the SBOM, the image's digest (`firefly-baton-server-<version>.image.txt`), `SHA256SUMS`, and its
+signature `SHA256SUMS.sigstore.json`:
 
 ```bash
 gh release download "v$VERSION" --repo fireflysoftwaresolutions/firefly-baton --dir "baton-$VERSION"
@@ -57,6 +58,15 @@ shasum -a 256 --check SHA256SUMS
 ```
 
 On Linux, `sha256sum --check --strict SHA256SUMS` does the same as `shasum`. Every file must read `OK`.
+
+Each file that `SHA256SUMS` lists also has a build provenance attestation, which says that baton's release workflow
+built it from the tag's commit. Check them all:
+
+```bash
+awk '{print $2}' SHA256SUMS | while read -r file; do
+  gh attestation verify "$file" --repo fireflysoftwaresolutions/firefly-baton
+done
+```
 
 ## 4. Start the server
 
