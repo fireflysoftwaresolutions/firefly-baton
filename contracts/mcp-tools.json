@@ -5088,7 +5088,7 @@
      "items": {
       "$ref": "#/$defs/Session"
      },
-     "description": "At most 3 other live sessions, the newest first (D649): a session is the largest entry of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says how many more there are; reportWho and baton_who list them all"
+     "description": "At most 3 other live sessions, the newest first, a direct session only by the rule of getPresence (D649, D726): a session is the largest entry of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says how many more there are; reportWho and baton_who list them all"
     },
     "claims_by_others": {
      "type": "array",

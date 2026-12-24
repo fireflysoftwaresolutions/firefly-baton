@@ -68,7 +68,7 @@ assumes no default.
 | `console_url` | string, `format: uri` | The deployment's public URL without a trailing slash, the address the text fallback's last line gives; the only address the board opens, through the host's open-link request |
 | `limits` | `LiveBoardHoldLimits` | From the project's effective policy (`getProjectPolicy`), or the organization's defaults (`getPolicyDefaults`) when `project` is null: `lease_minutes` (a session's lease; a chat's git-path claims), `connector_claim_lease_minutes` (a chat's claims that are not git paths, ADR 0040) and `max_hold_minutes` (how long parked claims wait, R35.13) |
 | `generated_at`, `cursor`, `changed`, `refresh_seconds` | as before | `cursor` is the journal head the snapshot includes at least; `changed` is false when it equals `since` |
-| `sessions`, `claims` | `Session[]`, `Claim[]` | The project's live sessions and its granted and waiting claims |
+| `sessions`, `claims` | `Session[]`, `Claim[]` | The project's live sessions, a direct session only by the rule of `getPresence` (D726), and its granted and waiting claims |
 | `run_steps` | map of session id to `RunStepRef` | The step a row names (R16.24, D547), by the rule of `WhoReport.sessions[].run_step`: a running step of a run of this project that the session runs and that is given to its agent, one of its lanes or its person, the lowest-numbered when it runs more than one, and only when the reader may see the run. A session with no such step has no key. `run.goal` is `AuthoredText`; the board shows its text and an agent reads its frame. Optional until the server fills it |
 | `my_conflicts` | `Conflict[]` | The granted claims of others that a waiting claim of the reader's member conflicts with, once each, across all of the reader's sessions in the project |
 | `my_waits` | `LiveBoardWait[]` | One per waiting claim of the reader's member in the project: `claim` (in `claims`) and `blocked_by`, the ids of the `my_conflicts` claims it conflicts with (the same `conflicts_with` test, so the board never matches patterns itself) |
@@ -150,6 +150,12 @@ reader may not read are left out, that `first_time` ignores other members' recor
 `contact` only for an active member, as the organization's setting says.
 
 ## Changelog
+
+### 2026-12-24: when a direct session is someone working
+
+- **Changed:** `sessions` lists a direct session (the person herself) only by `getPresence`'s rule: while it holds a
+  claim, runs a step, or has written in the organization's idle window; a console that only reads, or a lock alone,
+  does not list it (D726).
 
 ### 2026-12-23: the run step on a row
 

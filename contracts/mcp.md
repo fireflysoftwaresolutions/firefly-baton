@@ -274,6 +274,12 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: when a direct session is someone working
+
+- **Changed:** `$defs` `Briefing.live_sessions` lists a direct session only by `getPresence`'s rule, as `baton_who`
+  and the live board do: while it holds a claim, runs a step, or has written in the organization's idle window
+  (`idle_after_minutes`); a console that only reads, or a work item lock alone, lists no direct session (D726).
+
 ### 2026-12-24: lesson anchors on resources return
 
 - **Added:** `$defs` `LessonAnchors.resources`, as openapi.yaml: a lesson anchored on a document, a dataset or a named

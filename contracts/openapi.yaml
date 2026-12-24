@@ -7927,9 +7927,12 @@ paths:
       tags: [sessions]
       summary: 'Live presence per device: sessions and the claims and locks they hold (R27.2)'
       description: 'A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017
-        decision 4) is listed only while it holds a claim or a lock (Session.claims_held above 0), and a device left
-        with no session and no lock is left out (D726): a console sign-in that holds nothing is not presence. A listed
-        direct session is the person''s own, never an agent: Live counts no agent for it.'
+        decision 4) is listed only while it holds a claim (Session.claims_held above 0), runs a step, or has
+        written in the last idle_after_minutes of its organization (a journal entry names it whose subject is not the
+        session itself: a take, a comment, a status), as of the read''s moment (D726): a console sign-in that only
+        reads, or a work item lock alone, does not list it (the member''s locks show on the device entry,
+        Presence.devices[].locks). A device left with no listed session and no lock is left out. A listed direct
+        session is the person''s own, never an agent: Live and baton who count no agent for it.'
       parameters:
       - name: project
         in: query
@@ -11632,9 +11635,12 @@ paths:
       summary: Every live session with member, agent, device, project, place (a source and a part), step and claims
         (R31.1)
       description: 'A direct session (host_kind direct: the person herself in the console or in a terminal, ADR 0017
-        decision 4) is listed only while it holds a claim (Session.claims_held above 0) or runs a step (run_step not
-        null), as of the read''s moment (D726): a console sign-in that holds nothing is not someone working. A listed
-        direct session is the person''s own, never an agent: Live and baton who count no agent for it.'
+        decision 4) is listed only while it holds a claim (Session.claims_held above 0), runs a step
+        (run_step not null), or has written in the last idle_after_minutes of its organization (a journal entry names
+        it whose subject is not the session itself: a take, a comment, a status), as of the read''s moment (D726): a
+        console sign-in that only reads, or a work item lock alone, does not list it (the member''s locks show on the
+        device entry, Presence.devices[].locks). A listed direct session is the person''s own, never an agent: Live and baton who
+        count no agent for it.'
       parameters:
       - name: project
         in: query
@@ -15148,7 +15154,8 @@ components:
           type: array
           maxItems: 3
           items: {$ref: '#/components/schemas/Session'}
-          description: 'At most 3 other live sessions, the newest first (D649): a session is the largest entry
+          description: 'At most 3 other live sessions, the newest first, a direct session only by the rule of
+            getPresence (D649, D726): a session is the largest entry
             of the briefing, which stays within 16 KiB (NFR-6), and the text collapses this list first. counts says
             how many more there are; reportWho and baton_who list them all'
         claims_by_others:
