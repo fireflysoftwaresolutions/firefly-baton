@@ -12,8 +12,10 @@ import asyncio
 import datetime as dt
 import inspect
 import logging
+from pathlib import Path
 
 import pytest
+import yaml
 from pyfly.observability.metrics import MetricsRegistry
 from pyfly.scheduling import scheduled
 from pyfly.scheduling.task_scheduler import TaskScheduler
@@ -282,3 +284,19 @@ def test_the_interval_is_the_longest_gap_the_schedule_leaves_between_two_runs(
         return None
 
     assert interval_seconds(job, after=dt.datetime(2026, 10, 1, tzinfo=dt.UTC)) == seconds
+
+
+RESOURCES = Path(__file__).resolve().parents[3] / "src" / "baton_server" / "resources"
+
+
+@pytest.mark.parametrize("profile", sorted(path.name for path in RESOURCES.glob("pyfly*.yaml")))
+def test_no_profile_raises_a_server_logger_above_error_so_job_errors_reach_the_count(profile: str) -> None:
+    """A job's failure counts through the ERROR records that reach the root logger's handler; a profile that set the
+    root, or a logger above a job's, to CRITICAL would drop them, and a failing job would count as a success."""
+    document = yaml.safe_load((RESOURCES / profile).read_text(encoding="utf-8")) or {}
+    levels = ((document.get("pyfly") or {}).get("logging") or {}).get("level") or {}
+    covering = {name: level for name, level in levels.items() if name == "root" or name.startswith("baton_server")}
+    raised = {
+        name: level for name, level in covering.items() if logging.getLevelName(str(level).upper()) > logging.ERROR
+    }
+    assert raised == {}

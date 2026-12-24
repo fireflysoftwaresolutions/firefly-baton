@@ -68,6 +68,17 @@ updates:
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
+  # The Prometheus image whose promtool tests the alert rules (deploy/observability/prometheus/Dockerfile).
+  - package-ecosystem: docker
+    directory: /deploy/observability/prometheus
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: deps
+
   - package-ecosystem: docker-compose
     directory: /deploy/compose
     schedule:

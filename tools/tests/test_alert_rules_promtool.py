@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -19,13 +20,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "deploy/observability/prometheus"
 FILES = ("baton-alerts.yaml", "baton-alerts.test.yaml")
-PROMETHEUS_IMAGE = (
-    "quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438"
-)
+PINNED = RULES / "Dockerfile"
+"""Names the Prometheus image by digest, where Dependabot's docker updates find it."""
+PROMETHEUS_IMAGE = PINNED.read_text(encoding="utf-8").split("\nFROM ", 1)[1].split()[0]
 SECONDS = 300
 EXTRACT = 'mkdir -p /tmp/rules && tar -xf - -C /tmp/rules && cd /tmp/rules && exec promtool "$@"'
 """The container's command: the two files from standard input, then promtool with the test's arguments."""
@@ -91,3 +93,10 @@ def test_the_rule_tests_pass_among_them_a_stale_scheduled_job_firing(promtool: P
     result = promtool(["test", "rules", "baton-alerts.test.yaml"])
     assert result.returncode == 0, result.stdout + result.stderr
     assert "BatonScheduledJobStale" in (RULES / "baton-alerts.test.yaml").read_text(encoding="utf-8")
+
+
+def test_the_promtool_image_is_pinned_by_digest_where_dependabot_updates_it() -> None:
+    dependabot = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    tracked = {update["directory"] for update in dependabot["updates"] if update["package-ecosystem"] == "docker"}
+    assert "/" + str(RULES.relative_to(ROOT)) in tracked
+    assert re.fullmatch(r"quay\.io/prometheus/prometheus:v[0-9.]+@sha256:[0-9a-f]{64}", PROMETHEUS_IMAGE)
