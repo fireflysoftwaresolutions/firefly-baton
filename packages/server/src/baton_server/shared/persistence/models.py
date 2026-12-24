@@ -1,6 +1,7 @@
 """Entity models of the tables more than one context writes, or that belong to no context: live events, session
 notices, idempotency keys (data-model.md, "Live events, notices, idempotency keys"), mentions (written by every
-context whose text can mention someone), search documents (every searchable record) and the devkit imports.
+context whose text can mention someone), search documents (every searchable record), the devkit imports and the
+history retention marks (data-model.md, "Retention, partitions and erasure").
 
 One pyfly ``Base`` model per table, column for column; the migrations own the DDL (``ddl-auto: none``).
 """
@@ -143,3 +144,18 @@ class ImportRecordModel(Base):
     import_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     content_sha256: Mapped[bytes] = mapped_column(LargeBinary)
     applied_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class HistoryRetentionMarkModel(Base):
+    """How far an organization's history retention got (ADR 0036): one row per organization that retention reached,
+    written only by ``baton_history_apply_retention``; the runtime and read-only roles read it under the tenant
+    policy."""
+
+    __tablename__ = "history_retention_marks"
+    __table_args__ = (PrimaryKeyConstraint("org_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    cutoff_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    partition_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    partition_from: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    positions_from: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
