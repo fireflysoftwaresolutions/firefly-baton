@@ -577,3 +577,29 @@ async def test_a_terminal_session_that_wrote_is_presence_and_someone_working_whi
     assert who_sessions(mcp) == who_sessions(who)
     assert encode("ses", console) not in presence_sessions(presence)
     assert encode("ses", console) not in who_sessions(who)
+
+
+async def test_the_board_and_the_briefing_list_a_direct_session_only_as_presence_does(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """baton_board's sessions and the briefing's live_sessions follow getPresence's rule: a terminal session in the
+    project that holds nothing, runs nothing and wrote nothing is in neither; one that holds a claim is in both."""
+    lea = await add_member(baton, organization, "Lea Park")
+    token = await issue(organization, member=lea)
+    idle = encode("ses", await started(application, token, organization, "direct"))
+    terminal = encode("ses", await started(application, token, organization, "direct"))
+    claude = encode("ses", await started(application, token, organization, "claude-code"))
+    claim = path_claim(organization, "chapters/05-pricing.md", session=terminal)
+    async with http(token, **{"Idempotency-Key": uuid.uuid4().hex}) as client:
+        claimed = await client.post(f"{application.url}/v1/claims", json=claim)
+    assert claimed.status_code in (200, 201), claimed.text
+    async with http(token) as client:
+        briefing = checked(await client.get(f"{application.url}/v1/sessions/{claude}/briefing"), "getBriefing", 200)
+    async with connected(application.url, token, MODERN) as client:
+        board = await client.call_tool("baton_board", {"project": f"{organization.slug}/repo"})
+    assert not board.is_error, text_of(board)
+
+    listed = [session["id"] for session in (board.structured_content or {})["sessions"]]
+    others = [session["id"] for session in briefing["live_sessions"]]
+    assert (idle in listed, idle in others) == (False, False)
+    assert (terminal in listed, terminal in others) == (True, True)

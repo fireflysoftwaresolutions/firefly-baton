@@ -36,6 +36,7 @@ from baton_server.execution.application.commands import (
     GetRun,
     GetSession,
     HeartbeatSession,
+    IdleDirectSessions,
     ListActivities,
     ListDecisions,
     ListRunMessages,
@@ -79,10 +80,12 @@ from baton_server.execution.application.views import (
     heartbeat_body,
     lane_body,
     notice_body,
+    present,
 )
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.journal.application.api import AsOf
+from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
@@ -181,6 +184,28 @@ class ListSessionsHandler(QueryHandler[ListSessions, Body]):
         at = query.moment.committed_at if query.moment is not None else await self._clock.now()
         bodies = await self._views.sessions(query.principal.org_id, list(found.items), at, moment=query.moment)
         return page(bodies, found.next_cursor)
+
+
+@query_handler
+@service
+class IdleDirectSessionsHandler(QueryHandler[IdleDirectSessions, frozenset[uuid.UUID]]):
+    def __init__(
+        self, sessions: SessionService, views: Representations, clock: DatabaseClock, rows: SessionRepository
+    ) -> None:
+        super().__init__()
+        self._sessions, self._views, self._clock, self._rows = sessions, views, clock, rows
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: IdleDirectSessions) -> frozenset[uuid.UUID]:
+        org_id = query.principal.org_id
+        found = await self._rows.many(org_id, query.session_ids) if query.session_ids else {}
+        direct = [session for session in found.values() if session.host_kind == DIRECT_HOST]
+        if not direct:
+            return frozenset()
+        now = await self._clock.now()
+        bodies = await self._views.sessions(org_id, direct, now)
+        wrote = await self._sessions.direct_writers(org_id, direct, now)
+        return frozenset(s.id for s, body in zip(direct, bodies, strict=True) if not present(s, body, wrote))
 
 
 @query_handler

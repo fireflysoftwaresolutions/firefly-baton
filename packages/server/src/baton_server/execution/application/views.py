@@ -337,7 +337,7 @@ class Representations:
         for device_id, indexes in devices.items():
             member_ids = {sessions[i].member_id for i in indexes}
             member_id = next(iter(member_ids)) if len(member_ids) == 1 else None
-            listed = [bodies[i] for i in indexes if _present(sessions[i], bodies[i], wrote)]
+            listed = [bodies[i] for i in indexes if present(sessions[i], bodies[i], wrote)]
             held = [dict(lock) for lock in locks.get(member_id, ())] if member_id is not None else []
             if not listed and not held:
                 continue
@@ -617,7 +617,7 @@ def status_body(block: StatusBlock, names: Names) -> dict[str, Any]:
     }
 
 
-def _present(session: Session, body: Mapping[str, Any], wrote: Collection[uuid.UUID] = ()) -> bool:
+def present(session: Session, body: Mapping[str, Any], wrote: Collection[uuid.UUID] = ()) -> bool:
     """Whether getPresence lists the session: a direct session, the person herself, only while it holds a claim,
     runs a run, or wrote in the last idle_after (``wrote``); a work item lock alone does not list it (D726)."""
     return (

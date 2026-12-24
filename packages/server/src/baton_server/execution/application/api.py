@@ -56,7 +56,7 @@ from baton_server.execution.application.sessions import (
     sees,
     sees_run,
 )
-from baton_server.execution.application.views import Representations, run_step_ref, session_ref
+from baton_server.execution.application.views import Representations, present, run_step_ref, session_ref
 from baton_server.execution.domain.sessions import (
     EndReason,
     Lane,
@@ -174,6 +174,10 @@ def _notice_summary(fact: HolderNotice, text: str) -> str:
     if fact.kind == "granted_from_queue" and fact.resource:
         return f"{text}; granted: {sanitize_inline(fact.resource)}"
     return text
+
+
+LIVE_READ = 50
+"""Other live sessions the briefing reads before it leaves out the idle direct ones and keeps its first few."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1020,10 +1024,14 @@ class ExecutionApi:
             project_id,
             besides_session=exclude_session_id,
             member_id=None if every else principal.member_id,
-            limit=limit,
+            limit=max(limit, LIVE_READ),
         )
-        bodies = await self._views.sessions(principal.org_id, found, await self._clock.now())
-        return bodies, total
+        now = await self._clock.now()
+        bodies = await self._views.sessions(principal.org_id, found, now)
+        # A direct session is listed only by getPresence's rule (D726): the idle ones neither show nor count.
+        wrote = await self.sessions.direct_writers(principal.org_id, found, now)
+        working = [body for session, body in zip(found, bodies, strict=True) if present(session, body, wrote)]
+        return working[:limit], total - (len(found) - len(working))
 
     async def recent_decisions(
         self, principal: Principal, project_id: uuid.UUID, since: dt.datetime, limit: int

@@ -142,6 +142,15 @@ class ListSessionLog(Query[Body]):
 
 
 @dataclass(frozen=True)
+class IdleDirectSessions(Query[frozenset[uuid.UUID]]):
+    """Of ``session_ids``, the direct sessions (the person herself) that getPresence's rule leaves out: no claim, no
+    run, and nothing written in the last idle_after (D726)."""
+
+    principal: Principal
+    session_ids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True)
 class GetPresence(Query[Body]):
     principal: Principal
     project_id: uuid.UUID | None = None

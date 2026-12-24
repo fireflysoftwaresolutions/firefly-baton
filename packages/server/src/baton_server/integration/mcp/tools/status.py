@@ -37,6 +37,7 @@ from pyfly.container import component
 from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.canonical import format_time
+from baton_protocol.ids import decode
 from baton_server.configuration import BatonProperties
 from baton_server.coordination.adapters.web.controller import check_spec
 from baton_server.coordination.adapters.web.models import CheckRequestBody
@@ -54,7 +55,12 @@ from baton_server.coordination.application.commands import (
 from baton_server.coordination.application.views import ClaimView, ConflictView
 from baton_server.coordination.domain.claims import ClaimState
 from baton_server.execution.application.api import ExecutionApi
-from baton_server.execution.application.commands import GetSession, ListSessions, ResolveSession
+from baton_server.execution.application.commands import (
+    GetSession,
+    IdleDirectSessions,
+    ListSessions,
+    ResolveSession,
+)
 from baton_server.execution.application.sessions import SessionQuery
 from baton_server.handoffs.application.commands import ListHandoffs
 from baton_server.handoffs.application.services import HandoffFilter
@@ -82,6 +88,7 @@ from baton_server.integration.mcp.tools.sessions import HOOKLESS
 from baton_server.integration.mcp.tools.support import model, present
 from baton_server.knowledge.application.commands import ReportWho
 from baton_server.portfolio.application.commands import GetPolicyDefaults, GetProject, GetProjectPolicy
+from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.pagination import MAX_LIMIT, Page, PageRequest
 from baton_server.shared.kernel.text import ELLIPSIS
 from baton_server.shared.web.representation import body_id, body_ids, typeid
@@ -541,6 +548,7 @@ class StatusTools(ToolSet):
         sessions = await self._kit.ask(
             ListSessions(call.principal, SessionQuery(project_id=project, live=True), PageRequest.of(MAX_LIMIT, None))
         )
+        sessions = await self._without_idle_direct(call, sessions)
         page = await self._claims_page(
             call, ClaimQuery(project_id=project, states=LIVE, page=PageRequest.of(BOARD_CLAIMS, None))
         )
@@ -588,6 +596,17 @@ class StatusTools(ToolSet):
         listed_claims = Listing(len(body["claims"]), read_claims, page.next_cursor is not None)
         text = board_text(body, call.spec.text_budget, listed_sessions, listed_claims)
         return ToolAnswer(body, text, position_meta())
+
+    async def _without_idle_direct(self, call: ToolCall, page: Mapping[str, Any]) -> dict[str, Any]:
+        """The live sessions the board lists: a direct session (the person herself) only by getPresence's rule, a
+        claim, a run or a write in the last idle_after (D726); an idle one is left out."""
+        items = _items(page)
+        direct = tuple(decode(str(item["id"]), "ses") for item in items if item.get("host_kind") == DIRECT_HOST)
+        idle = await self._kit.ask(IdleDirectSessions(call.principal, direct)) if direct else frozenset()
+        kept = [
+            item for item in items if item.get("host_kind") != DIRECT_HOST or decode(str(item["id"]), "ses") not in idle
+        ]
+        return {**page, "items": kept}
 
     async def _run_steps(self, call: ToolCall, sessions: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """The step each listed session runs (``BoardSnapshot.run_steps``) by its id, under ``reportWho``'s rule
