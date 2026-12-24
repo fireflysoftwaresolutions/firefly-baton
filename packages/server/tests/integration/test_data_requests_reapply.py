@@ -7,7 +7,8 @@ database too), Hal has an open export, Gus is erased and Pat is a placeholder. A
 Bob asks for his erasure, Cy asks for hers and an admin approves it, Dee asks for her data and for an erasure that is
 then completed, Hal's export completes and he asks again, a request for Gus, one for Pat and one for Ivy, who joined
 after the backup. ``deploy/postgres/data-requests.sql`` lists the open ones from the restored moment on, after the
-live database's newest entry, and the command creates them again in the restored backup:
+live database's newest entry, and the command, given the restored database's newest entry as ``--since`` as the
+runbook reads it before any write, creates them again in the restored backup:
 
 - Bob's, Cy's and Dee's open requests are ``re-created`` as ``system``, each with its first asked time, so its
   deadline stays, and Ana is told of each; Cy's comes back requested, never approved;
@@ -117,20 +118,21 @@ async def after_the_backup(source: Any, org: Any, people: dict[str, uuid.UUID], 
             requests[name] = await asked(connection, org, "export", people[name])
 
 
-async def request_list(live: Any, restored: Any) -> str:
-    """``psql -At -v since=… -f deploy/postgres/data-requests.sql`` on the live database, ``since`` the newest journal
-    entry of the restored one, as the runbook has the operator run it."""
+async def request_list(live: Any, restored: Any) -> tuple[str, str]:
+    """``since``, the newest journal entry of the restored database as ``psql -At`` prints it, then the list
+    ``psql -At -v since=… -f deploy/postgres/data-requests.sql`` writes from the live one, as the runbook has the
+    operator run them."""
     async with restored.connect() as connection:
-        since = await connection.fetchval("SELECT max(recorded_at) FROM baton.journal_entries")
+        since = await connection.fetchval("SELECT max(recorded_at)::text FROM baton.journal_entries")
     query = DATA_REQUESTS_SQL.read_text(encoding="utf-8").replace(":'since'", "$1::text")
     async with live.connect() as connection:
-        rows = await connection.fetch(query, since.isoformat())
-    return "".join(f"{row[0]}\n" for row in rows)
+        rows = await connection.fetch(query, since)
+    return since, "".join(f"{row[0]}\n" for row in rows)
 
 
-def data_requests(database: Any, listing: Path) -> subprocess.CompletedProcess[str]:
+def data_requests(database: Any, listing: Path, since: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-m", "baton_server.main", "data-requests", "reapply", str(listing)],
+        [sys.executable, "-m", "baton_server.main", "data-requests", "reapply", "--since", since, str(listing)],
         env=server_environment(database),
         capture_output=True,
         text=True,
@@ -151,18 +153,18 @@ def restored(
     try:
         source.run(after_the_backup(source, org, people, requests))
         folder = tmp_path_factory.mktemp("restore")
-        text = source.run(request_list(source, backup))
+        since, text = source.run(request_list(source, backup))
         listing = folder / "data-requests.jsonl"
         listing.write_text(text, encoding="utf-8")
         lines = [json.loads(line) for line in text.splitlines()]
-        first = data_requests(backup, listing)
-        second = data_requests(backup, listing)
+        first = data_requests(backup, listing, since)
+        second = data_requests(backup, listing, since)
         (head,) = [line for line in lines if line["kind"] == "head"]
         later = dt.datetime.fromisoformat(head["recorded_at"]) + dt.timedelta(minutes=1)
         forged = {**lines[1], "id": str(uuid.uuid4()), "recorded_at": later.isoformat()}
         tampered = folder / "tampered.jsonl"
         tampered.write_text(f"{text}{json.dumps(forged)}\n", encoding="utf-8")
-        yield Restored(backup, org, people, requests, lines, first, second, data_requests(backup, tampered))
+        yield Restored(backup, org, people, requests, lines, first, second, data_requests(backup, tampered, since))
     finally:
         asyncio.run(drop(source.cluster, backup_name))
 

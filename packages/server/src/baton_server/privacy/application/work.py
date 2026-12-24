@@ -50,7 +50,7 @@ from pyfly.logging import get_logger
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
-from baton_server.journal.application.api import EntryQuery, Journal
+from baton_server.journal.application.api import Journal
 from baton_server.privacy.application.ports import (
     DataRequestRepository,
     ErasureSweep,
@@ -65,7 +65,6 @@ from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.pagination import PageRequest
 
 EXPORT_FORMAT = "baton-member-export"
 READY = "Your copy of your data is ready: download it from Your data within 24 hours."
@@ -83,7 +82,7 @@ RECREATED_NOTICE = (
 APPROVED_BEFORE = " It was approved before the restore: approve it again for it to run."
 WINDOW_SLACK = dt.timedelta(hours=1)
 """An entry's time is its transaction's start: one the replaced database committed after the restored moment can carry
-a time up to this much earlier than the restored chain's last entry."""
+a time up to this much earlier than ``since``, the restored database's newest entry before the restore's own writes."""
 
 _log = get_logger(__name__)
 
@@ -139,8 +138,8 @@ class Recreated(StrEnum):
     ABSENT = "absent"
     """The restored database holds neither the organization nor the member as a person."""
     OUT_OF_WINDOW = "out of window"
-    """Asked after the head of the replaced database or the database's now, or over an hour before the restored
-    chain's last entry: the line cannot be one the restore lost."""
+    """Asked after the head of the replaced database or the database's now, or over an hour before ``since``, the
+    restored database's newest entry before the restore's own writes: the line cannot be one the restore lost."""
     FAILED = "failed"
 
 
@@ -395,12 +394,14 @@ class DataRequestWork:
         *,
         approved: bool,
         head_at: dt.datetime,
+        since: dt.datetime,
     ) -> Recreated:
         """Create again a request the restore lost, as the system (ADR 0037 decision 11, D814): asked in the
         replaced database at ``asked`` and still open there (``approved`` when an admin had approved it), whose newest
-        entry was recorded at ``head_at``. Nothing changes for an organization the restored database does not hold, a
+        entry was recorded at ``head_at``, after a restore whose database's newest entry was recorded at ``since``
+        before anything was written to it. Nothing changes for an organization the restored database does not hold, a
         request it holds (``PRESENT``), an asked time outside the window (after ``head_at`` or the database's now, or
-        more than ``WINDOW_SLACK`` before the restored organization's last entry), a member that is not a person
+        more than ``WINDOW_SLACK`` before ``since``), a member that is not a person
         there, an erased member, or a member with another open request of that kind. Otherwise the request comes back
         with its id, kind, member and first asked time, so its deadline stays (``DataRequest.recreate_after_restore``),
         journaled with the citation of ``asked``, and every active admin is told; it is never approved, under a legal
@@ -409,7 +410,7 @@ class DataRequestWork:
             return Recreated.ABSENT
         if await self._requests.get(org_id, request_id) is not None:
             return Recreated.PRESENT
-        if not await self._in_window(org_id, asked.recorded_at, head_at):
+        if not await self._in_window(asked.recorded_at, head_at, since):
             return Recreated.OUT_OF_WINDOW
         found = await self._people.lock_member(org_id, member_id)
         if found is None or not await self._people.is_person(org_id, member_id):
@@ -441,11 +442,12 @@ class DataRequestWork:
         )
         return Recreated.RECREATED
 
-    async def _in_window(self, org_id: uuid.UUID, asked_at: dt.datetime, head_at: dt.datetime) -> bool:
+    async def _in_window(self, asked_at: dt.datetime, head_at: dt.datetime, since: dt.datetime) -> bool:
+        """``since`` is read before any write of the restore: the journal's newest entry would move to now with the
+        revocations and erasures applied again first, and with each request this command creates."""
         if asked_at > head_at or asked_at > await self._clock.now():
             return False
-        newest = (await self._journal.entries(org_id, EntryQuery(), PageRequest(limit=1))).items
-        return not newest or asked_at >= newest[0].recorded_at - WINDOW_SLACK
+        return asked_at >= since - WINDOW_SLACK
 
     async def _tell_admins(self, org_id: uuid.UUID, member_id: uuid.UUID, summary: str) -> None:
         admins = [admin for admin in await self._people.active_admin_ids(org_id) if admin != member_id]

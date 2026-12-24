@@ -155,12 +155,13 @@ Use this runbook when the database host or its data is lost, or the data must go
    7. Create again the data requests asked after the restored moment that were still open, so each member's export
       or erasure comes back with its first deadline, before writes open. On the server host, list them from the same
       database as in step 5.1, with the same `since` and `umask 077`, or pipe the list into
-      `baton-server data-requests reapply -`:
+      `baton-server data-requests reapply --since "$since" -`. Give the command the `since` you read in step 5.1,
+      before any write: the restored database's newest entry has moved to now since then.
 
       ```bash
       (umask 077; psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -v ON_ERROR_STOP=1 -v since="$since" -f deploy/postgres/data-requests.sql > data-requests.jsonl)
-      baton-server data-requests reapply data-requests.jsonl
+      baton-server data-requests reapply --since "$since" data-requests.jsonl
       ```
 
       The list's first line is that database's newest journal entry, then one line per open request, ids only, but it
@@ -173,9 +174,9 @@ Use this runbook when the database host or its data is lost, or the data must go
       admin had approved before the restore comes back requested, its notice says so, and an admin approves it again
       in the console. An export runs at once, and only its member downloads it.
    8. Exit code `1` lists the ones that wait, and writes stay closed while any does: `out of window`, an asked time
-      after the list's head or the database's now, or over an hour before the restored organization's last entry,
-      which a list written as above never holds, so write it again from the right database with this restore's
-      `since`; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice is safe: every
+      after the list's head or the database's now, or over an hour before `since`, which a list written as in step
+      6.7 never holds, so write it again from the right database with this restore's `since`, and give the command that
+      same `since`; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice is safe: every
       request it created answers `present`. Once it exits with code `0`, delete the list: `rm data-requests.jsonl`.
       When no database holds the later journal (step 5.5), nothing lists the requests: tell each organization's
       admins that a member who asked for an export or an erasure after the restored moment asks again.
@@ -199,9 +200,10 @@ Use this runbook when the database host or its data is lost, or the data must go
 3. `baton-server erasures reapply erasures.jsonl` exits with code `0`: every erasure recorded after the restored
    moment is applied again, or waits for a legal hold with its request approved (`held`), and the list is deleted
    from the server host.
-4. `baton-server data-requests reapply data-requests.jsonl` exits with code `0`: every open data request asked after
-   the restored moment is back with its first deadline, or needed nothing, and the list is deleted from the server
-   host; or, when no database held the later journal, each organization's admins were told their members ask again.
+4. `baton-server data-requests reapply --since "$since" data-requests.jsonl` exits with code `0`: every open data
+   request asked after the restored moment is back with its first deadline, or needed nothing, and the list is
+   deleted from the server host; or, when no database held the later journal, each organization's admins were told
+   their members ask again.
 5. You recorded the recovery point (the last commit restored) and the time the restore took.
 6. Practice it before each release with the restore drill, `uv run python tools/restore_drill.py`, which measures
    both against the targets and runs the state verification on the restored database.

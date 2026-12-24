@@ -24,9 +24,10 @@ newest journal entry, then each open request's creation::
     {"kind": "data_request", "org": "…", "id": "…", "seq": 1042, "recorded_at": "…", "request_kind": "erasure",
      "member": "…", "approved": true}
 
-and ``baton-server data-requests reapply <file>`` (``privacy/adapters/data_requests_command.py``) hands them to
-``DataRequestReapplication``, which creates each again in a unit of its own as the system
-(``DataRequestWork.recreate_after_restore``). Any malformed line refuses the whole list.
+and ``baton-server data-requests reapply --since <since> <file>`` (``privacy/adapters/data_requests_command.py``)
+hands them to ``DataRequestReapplication``, which creates each again in a unit of its own as the system
+(``DataRequestWork.recreate_after_restore``), ``since`` being the restored database's newest entry the runbook read
+before any write. Any malformed line refuses the whole list.
 """
 
 from __future__ import annotations
@@ -243,15 +244,16 @@ class DataRequestReapplication:
     def __init__(self, work: DataRequestWork) -> None:
         self._work = work
 
-    async def reapply(self, listing: DataRequestList) -> list[RecreatedRequest]:
-        """Each listed request created again, in the order given, each in a unit of its own as the system; one that
-        fails is logged, by its kind, organization and id and its error's class and SQLSTATE only (D816), and the next
-        goes on."""
+    async def reapply(self, listing: DataRequestList, *, since: dt.datetime) -> list[RecreatedRequest]:
+        """Each listed request created again, in the order given, each in a unit of its own as the system, within the
+        window that ``since`` (the restored database's newest entry before any write) and the list's head bound; one
+        that fails is logged, by its kind, organization and id and its error's class and SQLSTATE only (D816), and the
+        next goes on."""
         done: list[RecreatedRequest] = []
         for request in listing.requests:
             with bind_transaction_settings(TransactionSettings.system(request.org_id, RECREATE_REQUEST_ID)):
                 try:
-                    outcome = await self._one(request, listing.head)
+                    outcome = await self._one(request, listing.head, since)
                 except Exception as error:
                     _log.error(
                         "data request re-creation failed",
@@ -267,7 +269,7 @@ class DataRequestReapplication:
 
     @retry_transient
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def _one(self, request: ListedDataRequest, head: ListedHead) -> Recreated:
+    async def _one(self, request: ListedDataRequest, head: ListedHead, since: dt.datetime) -> Recreated:
         asked = AskedEntry(request.seq, request.recorded_at)
         return await self._work.recreate_after_restore(
             request.org_id,
@@ -277,4 +279,5 @@ class DataRequestReapplication:
             asked,
             approved=request.approved,
             head_at=head.recorded_at,
+            since=since,
         )

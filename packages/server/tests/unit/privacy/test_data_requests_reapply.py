@@ -94,10 +94,12 @@ async def recreate(
     asked: dt.datetime = ASKED,
     approved: bool = False,
     head_at: dt.datetime = HEAD,
+    since: dt.datetime = START,
 ) -> Recreated:
+    """``since`` is ``START``: the restored database's newest entry before any write."""
     entry = AskedEntry(1042, asked)
     return await work(world).recreate_after_restore(
-        org_id, request_id, kind, member(name), entry, approved=approved, head_at=head_at
+        org_id, request_id, kind, member(name), entry, approved=approved, head_at=head_at, since=since
     )
 
 
@@ -265,7 +267,7 @@ async def test_an_organization_or_member_the_restored_database_does_not_hold_as_
         (START + dt.timedelta(minutes=5), START + dt.timedelta(hours=1)),
         (START - dt.timedelta(hours=1, seconds=1), HEAD),
     ],
-    ids=["after-the-head", "after-now", "over-an-hour-before-the-restored-chain-ends"],
+    ids=["after-the-head", "after-now", "over-an-hour-before-since"],
 )
 async def test_an_asked_time_outside_the_window_changes_nothing(
     world: World, asked: dt.datetime, head_at: dt.datetime
@@ -278,6 +280,30 @@ async def test_an_asked_time_outside_the_window_changes_nothing(
     assert world.notices.of_requests == []
 
 
+@pytest.mark.parametrize("written_first", [False, True], ids=["first-write", "after-an-earlier-steps-write"])
+async def test_requests_asked_after_the_restored_moment_come_back_when_the_run_is_hours_later(
+    world: World, written_first: bool
+) -> None:
+    """The restored chain ends at ``START``; the operator runs the command three hours later. Each line's own
+    ``data_request.created``, and a write of the steps before it (revocations, erasures), is journaled at that later
+    time: neither moves the window."""
+    await an_entry_at_start(world)
+    world.clock.advance(hours=3)
+    if written_first:
+        await DataRequestService(world.requests, world.people, world.notices, world.journal, world.clock).ask(
+            person("ada"), RequestKind.EXPORT, None, None
+        )
+    head_at = START + dt.timedelta(hours=2)
+
+    first = await recreate(world, asked=START + dt.timedelta(minutes=10), head_at=head_at)
+    second = await recreate(
+        world, request_id=SECOND, kind=RequestKind.EXPORT, asked=START + dt.timedelta(minutes=20), head_at=head_at
+    )
+
+    assert (first, second) == (Recreated.RECREATED, Recreated.RECREATED)
+    assert {REQUEST, SECOND} <= set(world.requests.rows)
+
+
 # -- the command ------------------------------------------------------------------------------------------------------
 
 
@@ -285,13 +311,14 @@ class CannedReapplication:
     def __init__(self, outcomes: Sequence[Recreated]) -> None:
         self.outcomes = outcomes
         self.given: DataRequestList | None = None
+        self.since: dt.datetime | None = None
 
-    async def reapply(self, listing: DataRequestList) -> list[RecreatedRequest]:
-        self.given = listing
+    async def reapply(self, listing: DataRequestList, *, since: dt.datetime) -> list[RecreatedRequest]:
+        self.given, self.since = listing, since
         return [RecreatedRequest(item, outcome) for item, outcome in zip(listing.requests, self.outcomes, strict=True)]
 
 
-def run(stdin: str, reapplication: CannedReapplication) -> tuple[int, list[str], str]:
+def run(stdin: str, reapplication: CannedReapplication, since: dt.datetime = START) -> tuple[int, list[str], str]:
     class Beans:
         def get_bean(self, bean_type: type[Any]) -> Any:
             assert bean_type is DataRequestReapplication
@@ -303,7 +330,7 @@ def run(stdin: str, reapplication: CannedReapplication) -> tuple[int, list[str],
 
     out, err = io.StringIO(), io.StringIO()
     code = data_requests_command.command(
-        argparse.Namespace(file="-"), start=start, out=out, err=err, stdin=io.StringIO(stdin)
+        argparse.Namespace(file="-", since=since), start=start, out=out, err=err, stdin=io.StringIO(stdin)
     )
     return code, out.getvalue().splitlines(), err.getvalue()
 
@@ -349,6 +376,30 @@ def test_a_refused_list_exits_2_and_starts_nothing() -> None:
     assert err.startswith("baton-server data-requests reapply: -: line 2 is not a data request")
 
 
+def parser() -> argparse.ArgumentParser:
+    found = argparse.ArgumentParser(prog="baton-server data-requests")
+    data_requests_command.add_arguments(found)
+    return found
+
+
+def test_since_is_read_as_psql_prints_it_and_bounds_every_line() -> None:
+    arguments = parser().parse_args(["reapply", "-", "--since", "2026-12-22 10:14:00.5+01"])
+    reapplication = CannedReapplication([Recreated.RECREATED])
+
+    code, _, _ = run(f"{head()}\n{lost()}", reapplication, since=arguments.since)
+
+    assert code == 0
+    assert reapplication.since == dt.datetime(2026, 12, 22, 9, 14, 0, 500000, tzinfo=dt.UTC)
+
+
+@pytest.mark.parametrize("since", [None, "2026-12-22 09:14:00", "yesterday"], ids=["missing", "no-zone", "not-a-time"])
+def test_a_since_missing_without_a_zone_or_not_a_time_is_refused_before_anything_runs(since: str | None) -> None:
+    with pytest.raises(SystemExit) as refused:
+        parser().parse_args(["reapply", "-", *([] if since is None else ["--since", since])])
+
+    assert refused.value.code == 2
+
+
 class SerializationFailureError(Exception):
     sqlstate = "40001"
 
@@ -364,7 +415,7 @@ async def test_a_failed_line_is_logged_by_its_kind_organization_request_error_cl
     monkeypatch.setattr(reapplication, "_one", failing)
 
     with structlog.testing.capture_logs() as logs:
-        (done,) = await reapplication.reapply(listing)
+        (done,) = await reapplication.reapply(listing, since=START)
 
     assert done.outcome is Recreated.FAILED
     (logged,) = [log for log in logs if log["event"] == "data request re-creation failed"]

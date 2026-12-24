@@ -4,6 +4,7 @@
 
 import argparse
 import contextlib
+import datetime as dt
 import io
 import json
 import uuid
@@ -39,7 +40,7 @@ def erasures(err: io.StringIO) -> int:
 
 
 def data_requests(err: io.StringIO) -> int:
-    arguments = argparse.Namespace(file="-")
+    arguments = argparse.Namespace(file="-", since=dt.datetime(2026, 12, 22, 9, tzinfo=dt.UTC))
     stdin = io.StringIO(f"{HEAD}\n")
     return data_requests_command.command(arguments, start=failing, out=io.StringIO(), err=err, stdin=stdin)
 
