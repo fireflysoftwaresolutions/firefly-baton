@@ -9,6 +9,9 @@
 -- Each line holds ids, the entry's place in its organization's chain and when it was recorded, and the successor the
 -- member's last deactivation before it named (null when the journal holds none), never a name or an email:
 -- {"org": "…", "member": "…", "seq": 1042, "recorded_at": "2026-12-22T09:00:00.000000Z", "successor": "…"}
+--
+-- It reads each organization's erasures on journal_entries_type_ix and each successor on journal_entries_subject_ix,
+-- so it never scans the journal, whatever its size.
 
 SELECT json_build_object(
          'org', e.org_id,
@@ -22,6 +25,8 @@ SELECT json_build_object(
                         ORDER BY d.recorded_at DESC, d.seq DESC
                         LIMIT 1)
        )::text
-  FROM baton.journal_entries e
- WHERE e.type = 'member.erased' AND e.subject_type = 'member'
+  FROM baton.organizations o
+ CROSS JOIN LATERAL (SELECT x.org_id, x.subject_id, x.seq, x.recorded_at
+                       FROM baton.journal_entries x
+                      WHERE x.org_id = o.id AND x.type = 'member.erased' AND x.subject_type = 'member') e
  ORDER BY e.org_id, e.seq;
