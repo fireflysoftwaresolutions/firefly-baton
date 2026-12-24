@@ -180,14 +180,26 @@ class SqlSchemaDocuments(Repository[SchemaDocumentModel, tuple[uuid.UUID, str]],
         documents = await self.many(org_id, [ref])
         return documents.get(ref)
 
-    async def many(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
-        """The documents of these references that exist, in one query on the primary key."""
+    async def many(
+        self, org_id: uuid.UUID, refs: Collection[SchemaRef], *, moment: Moment | None = None
+    ) -> Mapping[SchemaRef, SchemaDocument]:
+        """The documents of these references that exist, in one query on the primary key; as of ``moment``, as they
+        stood then, from the rows and their history."""
         wanted = sorted({str(ref) for ref in refs})
         if not wanted:
             return {}
-        rows = await self._rows(
-            select(SchemaDocumentModel).where(SchemaDocumentModel.org_id == org_id, SchemaDocumentModel.ref.in_(wanted))
-        )
+        if moment is not None:
+            rows = await self._past(
+                AsOfReader(self._require_session()).union(
+                    SchemaDocumentModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.ref.in_(wanted))
+                )
+            )
+        else:
+            rows = await self._rows(
+                select(SchemaDocumentModel).where(
+                    SchemaDocumentModel.org_id == org_id, SchemaDocumentModel.ref.in_(wanted)
+                )
+            )
         return {document.ref: document for document in await self._documents(org_id, rows)}
 
     async def latest(

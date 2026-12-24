@@ -643,16 +643,23 @@ class PlaybookRuns:
 
     # -- what a run's body shows --------------------------------------------------------------------------------------
 
-    async def details(self, principal: Principal, runs: Sequence[ProgressRun]) -> dict[uuid.UUID, RunDetail]:
-        """Each run's item by human id and its playbook steps' details, with the ledger read only for the steps
-        that are current: running, blocked or unverified, and pending ones whose dependencies are closed."""
+    async def details(
+        self, principal: Principal, runs: Sequence[ProgressRun], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, RunDetail]:
+        """Each run's item by human id, its playbook steps' details, with the ledger read only for the steps that
+        are current (running, blocked or unverified, and pending ones whose dependencies are closed), and the version
+        that fixes its pinned version once withdrawn: as of ``moment``, withdrawn by then (R49.2), in one registry
+        read for every version the runs pin."""
         items = await self._items.human_ids(principal.org_id, {run.item_id for run in runs if run.item_id})
         step_ids = [step.id for run in runs for step in run.steps if step.definition_key is not None]
         latest = await self.latest_checkpoints(principal.org_id, step_ids)
+        pinned = {run.playbook_ref for run in runs if run.playbook_ref is not None}
+        fixes = await self._registry.withdrawn_by(principal.org_id, pinned, moment=moment) if pinned else {}
         found: dict[uuid.UUID, RunDetail] = {}
         for run in runs:
             steps = await self.step_details(principal, run, run.steps, latest=latest)
-            found[run.id] = RunDetail(items.get(run.item_id) if run.item_id else None, steps)
+            fix = fixes.get(run.playbook_ref) if run.playbook_ref is not None else None
+            found[run.id] = RunDetail(items.get(run.item_id) if run.item_id else None, steps, fix)
         return found
 
     async def step_details(

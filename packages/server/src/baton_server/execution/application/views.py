@@ -184,10 +184,12 @@ class StepDetail:
 
 @dataclass(frozen=True, slots=True)
 class RunDetail:
-    """A playbook run's body beside the row: its item by human id and its steps' details."""
+    """A playbook run's body beside the row: its item by human id, its steps' details, and the version that fixes its
+    pinned version once that is withdrawn."""
 
     item: str | None = None
     steps: Mapping[uuid.UUID, StepDetail] = field(default_factory=dict[uuid.UUID, StepDetail])
+    playbook_withdrawn_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -959,6 +961,7 @@ def run_body(
         "end_reason": names.text(run.end_reason) if run.end_reason is not None else None,
         "version": run.version,
         "playbook": run.playbook_ref,
+        "playbook_withdrawn_by": detail.playbook_withdrawn_by if detail is not None else None,
         "playbook_digest": run.playbook_digest,
         "item": detail.item if detail is not None else None,
         "inputs": _input_body(run, names),

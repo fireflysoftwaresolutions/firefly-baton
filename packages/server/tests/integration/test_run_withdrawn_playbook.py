@@ -1,0 +1,93 @@
+"""A run pinned to a playbook version that is later withdrawn, on PostgreSQL 17 through the running server (R49.2,
+AC-281, D114): the run keeps its version and names the version that fixes it, in getRun and listRuns alike; read as
+of a moment before the withdrawal, it names none, from ``schema_documents`` and its history.
+
+The example is an organization's vendor review playbook: version 1 is withdrawn for a version 2 that also reviews the
+vendor's security.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_server.identity.application.device_login import ADMIN_SCOPES
+from baton_server.identity.domain.tokens import TokenKind
+from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.integration.test_execution_as_of import session_in_project
+from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
+    Running,
+    application,
+    issue,
+    organization,
+    port,
+)
+from packages.server.tests.mcp.support import http
+from packages.server.tests.mcp.test_who_does_what import join_team
+from packages.server.tests.unit.registry.test_registry_services import vendor_review
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+REASON = "The vendor review needs a security step."
+PINNED, FIX = "org:playbook/vendor-review@1", "org:playbook/vendor-review@2"
+
+
+async def posted(rest: Any, url: str, body: dict[str, Any]) -> dict[str, Any]:
+    answer = await rest.post(url, json=body, headers={"Idempotency-Key": uuid.uuid4().hex})
+    assert answer.status_code in (200, 201), (url, answer.status_code, answer.text[:300])
+    return dict(answer.json())
+
+
+async def test_a_run_names_the_fix_of_its_withdrawn_version_only_from_the_withdrawal_on(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    await join_team(baton, organization)
+    admin = await issue(organization, kind=TokenKind.ADMIN, scopes=ADMIN_SCOPES)
+    token = await issue(organization)
+    url, project = application.url, encode("prj", organization.project_id)
+    versions = f"{url}/v1/schemas/playbook/vendor-review/versions"
+    async with http(admin) as rest:
+        first = await posted(rest, versions, {"document": vendor_review(), "reason": REASON})
+    async with http(token) as rest:
+        session = await session_in_project(application, token, organization)
+        run = await posted(
+            rest, f"{url}/v1/playbooks/org/vendor-review:start", {"project": project, "session": session, "version": 1}
+        )
+        moment = (await rest.get(f"{url}/v1/runs/{run['id']}")).headers["Baton-Journal-Position"]
+    async with http(admin) as rest:
+        second = await posted(
+            rest,
+            versions,
+            {
+                "document": vendor_review(description="Review a vendor and its security before signing."),
+                "reason": REASON,
+                "based_on": first["ref"],
+            },
+        )
+        await posted(rest, f"{versions}/1:withdraw", {"fixed_by": second["ref"], "reason": REASON})
+    async with http(token) as rest:
+        reads = {
+            "run": (f"{url}/v1/runs/{run['id']}", {}),
+            "runs": (f"{url}/v1/runs", {"project": project}),
+        }
+        now = {name: await rest.get(path, params=params) for name, (path, params) in reads.items()}
+        then = {
+            name: await rest.get(path, params={**params, "as_of": moment}) for name, (path, params) in reads.items()
+        }
+    assert [answer.status_code for answer in [*now.values(), *then.values()]] == [200] * 4, then
+
+    def listed(answer: Any) -> Any:
+        return {found["id"]: found.get("playbook_withdrawn_by", "absent") for found in answer.json()["items"]}
+
+    assert (run["playbook"], run.get("playbook_withdrawn_by", "absent")) == (PINNED, None)
+    assert (now["run"].json()["playbook"], now["run"].json().get("playbook_withdrawn_by")) == (PINNED, FIX)
+    assert listed(now["runs"]) == {run["id"]: FIX}
+    assert then["run"].json().get("playbook_withdrawn_by", "absent") is None
+    assert listed(then["runs"]) == {run["id"]: None}

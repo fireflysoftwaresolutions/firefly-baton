@@ -547,6 +547,19 @@ def test_the_runs_of_an_item_list_alone_and_an_unknown_or_hidden_item_lists_none
     assert unknown == hidden == {"items": [], "next_cursor": None}
 
 
+def test_a_run_on_a_withdrawn_version_names_the_version_that_fixes_it(world: Slice, client: PyFlyTestClient) -> None:
+    """The run keeps its pinned version and says which version fixes it once that version is withdrawn, in getRun
+    and listRuns alike (R49.2, AC-281); before the withdrawal it names none."""
+    pinned, fix = "baton:playbook/market-research@1", "baton:playbook/market-research@2"
+    run = answer(start(client, session_of(client)), "startPlaybookRun", 201)
+    world.playbooks.withdraw(pinned, fixed_by=fix)
+    read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
+    listed = answer(client.get("/v1/runs", headers=bearer("ana")), "listRuns", 200)
+    assert run.get("playbook_withdrawn_by", "absent") is None
+    assert (read["playbook"], read.get("playbook_withdrawn_by")) == (pinned, fix)
+    assert [found.get("playbook_withdrawn_by") for found in listed["items"]] == [fix]
+
+
 def decode_step(found: dict[str, Any]) -> uuid.UUID:
     return decode(found["id"], "stp")
 

@@ -120,8 +120,9 @@ class RunViews:
         return await self._views.steps(principal.org_id, run, steps, await self._clock.now(), details)
 
     async def bodies(self, principal: Principal, runs: list[ProgressRun], *, moment: AsOf | None = None) -> list[Body]:
-        """Run bodies; as of ``moment``, at its commit time with the decisions waiting then. The calibration of a
-        kind of work and a playbook step's details are read as they are now."""
+        """Run bodies; as of ``moment``, at its commit time with the decisions waiting then and the pinned version's
+        withdrawal as it stood then. The calibration of a kind of work and a playbook step's details are read as they
+        are now."""
         org_id = principal.org_id
         waiting = {
             run.id: await self._decisions.waiting_of_run(org_id, run.id, moment=moment) for run in runs if run.live
@@ -138,7 +139,7 @@ class RunViews:
                 )
                 calibrations[key] = found.median_ratio
             ratios[run.id] = calibrations[key]
-        details = await self._playbooks.details(principal, runs) if self._playbooks is not None else None
+        details = await self._playbooks.details(principal, runs, moment=moment) if self._playbooks is not None else None
         now = moment.committed_at if moment is not None else await self._clock.now()
         return await self._views.runs(org_id, runs, now, waiting=waiting, ratio=ratios, details=details)
 
@@ -585,7 +586,9 @@ class ListRunsHandler(QueryHandler[ListRuns, Body]):
             item_id=item_id,
             moment=query.moment,
         )
-        return page(await self._views.bodies(query.principal, list(found.items)), found.next_cursor)
+        return page(
+            await self._views.bodies(query.principal, list(found.items), moment=query.moment), found.next_cursor
+        )
 
 
 @command_handler

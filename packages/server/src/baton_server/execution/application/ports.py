@@ -732,6 +732,12 @@ class PlaybookRegistry(Protocol):
         withdrawn or not: the items that follow it keep it."""
         ...
 
+    async def withdrawn_by(
+        self, org_id: uuid.UUID, refs: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, str]:
+        """Of these pinned versions, each one withdrawn (as of ``moment``, by then) with the version that fixes it."""
+        ...
+
 
 class ItemDirectory(Protocol):
     """Work items as the contract names them, by human id (``T-…``), and the plans runs belong to, from the work

@@ -612,6 +612,11 @@ class RegistryPlaybooks(PlaybookRegistry):
     async def pinned(self, org_id: uuid.UUID, ref: str) -> Procedure:
         return procedure_of(await self._registry.get().pinned_playbook(org_id, ref))
 
+    async def withdrawn_by(
+        self, org_id: uuid.UUID, refs: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, str]:
+        return await self._registry.get().withdrawn_by(org_id, refs, moment=moment) if refs else {}
+
     async def item_template(self, org_id: uuid.UUID, template_ref: str) -> TemplateRequirements:
         template = await self._registry.get().template_of(org_id, template_ref)
         return TemplateRequirements(

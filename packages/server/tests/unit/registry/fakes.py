@@ -50,7 +50,10 @@ class MemorySchemaDocuments:
         found = self.rows.get((org_id, str(ref)))
         return copy.deepcopy(found) if found is not None else None
 
-    async def many(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
+    async def many(
+        self, org_id: uuid.UUID, refs: Collection[SchemaRef], *, moment: AsOf | None = None
+    ) -> Mapping[SchemaRef, SchemaDocument]:
+        _present(moment)
         return {ref: copy.deepcopy(self.rows[(org_id, str(ref))]) for ref in refs if (org_id, str(ref)) in self.rows}
 
     async def latest(

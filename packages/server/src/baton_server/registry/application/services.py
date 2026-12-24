@@ -702,5 +702,8 @@ class RegistryService:
     async def organizations(self) -> Sequence[uuid.UUID]:
         return await self._d.documents.organizations()
 
-    async def documents(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
-        return await self._d.documents.many(org_id, refs)
+    async def documents(
+        self, org_id: uuid.UUID, refs: Collection[SchemaRef], *, moment: AsOf | None = None
+    ) -> Mapping[SchemaRef, SchemaDocument]:
+        """The versions of these references that exist; as of ``moment``, as they stood then."""
+        return await self._d.documents.many(org_id, refs, moment=moment)

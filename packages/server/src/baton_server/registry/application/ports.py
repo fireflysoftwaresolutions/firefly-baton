@@ -62,7 +62,9 @@ class SchemaDocumentRepository(Protocol):
     published later is missing and a later withdrawal is not written yet."""
 
     async def get(self, org_id: uuid.UUID, ref: SchemaRef, *, moment: AsOf | None = None) -> SchemaDocument | None: ...
-    async def many(self, org_id: uuid.UUID, refs: Collection[SchemaRef]) -> Mapping[SchemaRef, SchemaDocument]:
+    async def many(
+        self, org_id: uuid.UUID, refs: Collection[SchemaRef], *, moment: AsOf | None = None
+    ) -> Mapping[SchemaRef, SchemaDocument]:
         """The documents of these references that exist, in one query."""
         ...
 

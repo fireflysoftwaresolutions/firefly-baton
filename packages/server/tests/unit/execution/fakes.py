@@ -1132,7 +1132,8 @@ ITEM_TYPES = PLAYBOOKS.parent / "schemas" / "item-types"
 
 
 class Playbooks:
-    """The built-in playbooks of contracts/playbooks, by reference; ``withdrawn`` refs refuse a new start."""
+    """The built-in playbooks of contracts/playbooks, by reference; ``withdrawn`` maps a withdrawn version to the
+    version that fixes it."""
 
     def __init__(self) -> None:
         self.documents: dict[str, dict[str, Any]] = {}
@@ -1140,6 +1141,16 @@ class Playbooks:
             document = json.loads(path.read_text())
             self.documents[document["ref"]] = document
         self.reads: list[str] = []
+        self.withdrawn: dict[str, str] = {}
+
+    def withdraw(self, ref: str, *, fixed_by: str) -> None:
+        self.withdrawn[ref] = fixed_by
+
+    async def withdrawn_by(
+        self, org_id: uuid.UUID, refs: Collection[str], *, moment: AsOf | None = None
+    ) -> Mapping[str, str]:
+        assert moment is None, "the in-memory playbooks keep no past; read it on PostgreSQL"
+        return {ref: self.withdrawn[ref] for ref in refs if ref in self.withdrawn}
 
     async def to_start(self, org_id: uuid.UUID, *, namespace: str, name: str, version: int | None) -> Procedure:
         ref = f"{namespace}:playbook/{name}@{version or 1}"

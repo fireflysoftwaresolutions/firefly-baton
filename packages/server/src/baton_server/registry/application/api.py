@@ -10,12 +10,13 @@ write (records written under it stay valid, D82), and an invalid value ``validat
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from pyfly.container import service
 
+from baton_server.journal.application.api import AsOf
 from baton_server.registry.application.services import RegistryService
 from baton_server.registry.domain.documents import SchemaDocument
 from baton_server.registry.domain.refs import Namespace, SchemaFamily, SchemaKind, SchemaRef
@@ -216,6 +217,18 @@ class RegistryApi:
         return PinnedPlaybook(
             str(document.ref), document.digest.hex(), document.document, str(item_type) if item_type else None
         )
+
+    async def withdrawn_by(
+        self, org_id: uuid.UUID, refs: Collection[str], *, moment: AsOf | None = None
+    ) -> dict[str, str]:
+        """Of these pinned versions, each one withdrawn, with the version that fixes it (``SchemaVersion.withdrawn_by``,
+        D82); as of ``moment``, only those withdrawn by then. One read for all of them."""
+        documents = await self.service.documents(org_id, {SchemaRef.parse(ref) for ref in refs}, moment=moment)
+        return {
+            str(ref): str(document.withdrawn_by)
+            for ref, document in documents.items()
+            if document.withdrawn_by is not None
+        }
 
     # -- organizations -------------------------------------------------------------------------------------------
 
