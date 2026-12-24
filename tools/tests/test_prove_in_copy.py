@@ -112,6 +112,7 @@ CODES_FILE = "packages/demo/src/demo/codes.py"
 CURRENCY_FILE = "contracts/currency.txt"
 TESTS_FILE = "packages/demo/tests/test_prices.py"
 RATE_TEST_FILE = "packages/demo/tests/test_rate.py"
+SETUP_TEST_FILE = "packages/demo/tests/test_prices_currency.py"
 CODES_TEST_FILE = "packages/demo/tests/test_codes.py"
 TOTAL = f"{TESTS_FILE}::test_total_adds_the_items"
 CURRENCY = f"{TESTS_FILE}::test_the_currency_comes_from_the_contracts"
@@ -229,16 +230,32 @@ def test_a_change_that_does_not_compile_is_refused_before_anything_runs(
     )
 
 
-def test_an_error_is_never_taken_for_a_failure(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A test whose fixture cannot set up without the change never reached an assertion: no kill."""
-    sets_up_first = f"{TESTS_FILE.removesuffix('.py')}_currency.py"
-    (tree / sets_up_first).write_text(SETUP_TEST, encoding="utf-8")
+@pytest.mark.parametrize(
+    ("test", "change", "label"),
+    [
+        (SETUP_TEST_FILE, ("--without", CURRENCY_FILE), f"without {CURRENCY_FILE}"),
+        (
+            CODES_TEST_FILE,
+            ("--mutant", f"{CODES_FILE}:2:(WINTER,)=>(WINTER.code,)"),
+            f"mutant {CODES_FILE}:2 (WINTER,) => (WINTER.code,)",
+        ),
+    ],
+    ids=["a fixture that cannot set up", "a module that fails on an attribute when it is imported"],
+)
+def test_an_error_is_never_taken_for_a_failure(
+    tree: Path, capsys: pytest.CaptureFixture[str], test: str, change: tuple[str, str], label: str
+) -> None:
+    """A test whose fixture cannot set up, or whose module fails at collection on anything but an import or a name,
+    never reached an assertion: no kill, and no "not proven" either, which an import or a name alone gives."""
+    (tree / SETUP_TEST_FILE).write_text(SETUP_TEST, encoding="utf-8")
+    (tree / CODES_FILE).write_text(CODES, encoding="utf-8")
+    (tree / CODES_TEST_FILE).write_text(CODES_TEST, encoding="utf-8")
 
-    code = _prove(tree, "--test", sets_up_first, "--without", CURRENCY_FILE)
+    code = _prove(tree, "--test", test, *change)
 
     lines = capsys.readouterr().out.splitlines()
     assert code == 1
-    assert f"without {CURRENCY_FILE}: survived, no selected test failed (1 error, which is no failure)" in lines
+    assert f"{label}: survived, no selected test failed (1 error, which is no failure)" in lines
 
 
 @pytest.mark.parametrize(
