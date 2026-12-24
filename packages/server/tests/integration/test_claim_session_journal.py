@@ -3,7 +3,7 @@ claim service on coordination's and the journal's repositories (claims.md P1, th
 
 What the unit tests cannot show: the journal row carries the session the claim is for, so ``listJournalEntries``
 filtered by that session (``journal_entries.session_id``) finds the grant, although the token that asked is bound
-to no session.
+to no session, and it names the agent that session runs, read from its sessions row.
 """
 
 from __future__ import annotations
@@ -55,8 +55,8 @@ async def test_a_claim_a_device_token_makes_for_its_members_session_is_in_that_s
     hook = await another_members_session(baton, organization)  # Ben's Codex session, live in the project
     session = hook.session_id
     assert session is not None
-    device = dataclasses.replace(  # Ben's device token: his member, bound to no session
-        hook, session_id=None, trust=TrustLevel.DEVICE_CLI, token_kind=TokenKind.DEVICE.value
+    device = dataclasses.replace(  # Ben's device token: his member, bound to no session and to no agent
+        hook, session_id=None, agent_id=None, trust=TrustLevel.DEVICE_CLI, token_kind=TokenKind.DEVICE.value
     )
     settings = TransactionSettings(organization.id, device.member_id, "claim-session-journal")
     claims = claim_service(organization)
@@ -75,3 +75,9 @@ async def test_a_claim_a_device_token_makes_for_its_members_session_is_in_that_s
     )
     found = [(entry.type, entry.subject_id, entry.attribution.trust) for entry in page.items]
     assert found == [("claim.granted", str(result.claim.id), TrustLevel.DEVICE_CLI)]
+    async with baton.transaction("baton_app", organization.id) as connection:
+        runs = await connection.fetchval(
+            "SELECT agent_id FROM baton.sessions WHERE org_id = $1 AND id = $2", organization.id, session
+        )
+    assert runs is not None
+    assert page.items[0].attribution.agent_id == runs, "the trace names the agent the session runs"

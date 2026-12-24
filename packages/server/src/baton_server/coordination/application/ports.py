@@ -301,6 +301,8 @@ class SessionHolder:
 
     member_id: uuid.UUID | None
     service_account_id: uuid.UUID | None
+    agent_id: uuid.UUID | None = None
+    """The agent the session runs, which a claim made for it from a token bound to no session journals."""
 
 
 class SessionLeases(Protocol):

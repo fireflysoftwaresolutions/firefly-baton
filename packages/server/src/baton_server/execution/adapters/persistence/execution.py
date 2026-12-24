@@ -747,17 +747,18 @@ class SqlSessions(
         )
 
     async def holder_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> SessionHolder | None:
-        """The member and the service account of a session that has not ended; None for an ended or unknown one."""
+        """The member, the service account and the agent of a session that has not ended; None for an ended or
+        unknown one."""
         row = (
             await self._require_session().execute(
-                select(SessionModel.member_id, SessionModel.service_account_id).where(
+                select(SessionModel.member_id, SessionModel.service_account_id, SessionModel.agent_id).where(
                     SessionModel.org_id == org_id,
                     SessionModel.id == session_id,
                     SessionModel.state != literal_column(f"'{SessionState.ENDED.value}'"),
                 )
             )
         ).first()
-        return SessionHolder(row.member_id, row.service_account_id) if row is not None else None
+        return SessionHolder(row.member_id, row.service_account_id, row.agent_id) if row is not None else None
 
     async def on_branch(
         self, org_id: uuid.UUID, source_id: uuid.UUID, branch: str

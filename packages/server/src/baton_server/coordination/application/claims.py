@@ -323,13 +323,13 @@ def holder_of(principal: Principal) -> Holder:
     return Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
 
 
-def _in_holder_session(principal: Principal, claim: Claim) -> Attribution:
+def _in_holder_session(principal: Principal, claim: Claim, agent_id: uuid.UUID | None = None) -> Attribution:
     """The caller's attribution, in the session the claim is for when the caller's token is bound to none: a device
     token claiming for one of its member's sessions (checked when the holder was chosen), so the session's journal
-    holds the claim's entries."""
+    holds the claim's entries, naming the agent that session runs (``agent_id``)."""
     attribution = principal.attribution()
     if principal.session_id is None and claim.holder.session_id is not None:
-        return replace(attribution, session_id=claim.holder.session_id)
+        return replace(attribution, session_id=claim.holder.session_id, agent_id=agent_id or attribution.agent_id)
     return attribution
 
 
@@ -930,8 +930,15 @@ class ClaimService:
         scope = await self._open_one(principal.org_id, claim.scope)
         work = _Work(principal.org_id)
         result = await self._request_in_scope(scope, claim, spec, policy, work)
-        await self._flush(work, _in_holder_session(principal, claim))
+        await self._flush(work, _in_holder_session(principal, claim, await self._named_agent(principal, claim)))
         return result
+
+    async def _named_agent(self, principal: Principal, claim: Claim) -> uuid.UUID | None:
+        """The agent of the session a claim from a token bound to no session names, read as the holder was."""
+        if principal.session_id is not None or claim.holder.session_id is None:
+            return None
+        holder = await self._leases.holder_of(principal.org_id, claim.holder.session_id)
+        return holder.agent_id if holder is not None else None
 
     async def _request_in_scope(
         self, scope: ClaimScope, claim: Claim, spec: ClaimSpec, policy: CoordinationPolicy, work: _Work

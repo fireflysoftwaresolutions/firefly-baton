@@ -44,6 +44,8 @@ class MemoryClaims:
         self.roles: dict[uuid.UUID, ProjectRole] = {}
         self.hidden_projects: set[uuid.UUID] = set()
         self.sessions: dict[uuid.UUID, tuple[uuid.UUID, SessionTarget]] = {}  # session -> (member, target)
+        self.session_agents: dict[uuid.UUID, uuid.UUID] = {}
+        """session -> the agent it runs, as the sessions row names it."""
         self.session_accounts: dict[uuid.UUID, uuid.UUID] = {}  # session -> the service account that opened it
         self.service_sessions: dict[uuid.UUID, uuid.UUID] = {}  # a service account's own session -> the account
         self.stale_sessions: set[uuid.UUID] = set()
@@ -419,7 +421,7 @@ class MemoryClaims:
         found = self.sessions.get(session_id)
         if found is None:
             return None
-        return SessionHolder(found[0], self.session_accounts.get(session_id))
+        return SessionHolder(found[0], self.session_accounts.get(session_id), self.session_agents.get(session_id))
 
     async def on_branch(
         self, org_id: uuid.UUID, source_id: uuid.UUID, branch: str

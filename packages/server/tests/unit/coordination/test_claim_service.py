@@ -228,6 +228,24 @@ def named_laptop(pattern: str) -> ClaimSpec:
     return ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=(pattern,), session_id=BEN.session_id)
 
 
+async def test_a_device_token_claiming_for_its_members_session_journals_that_session_and_its_agent() -> None:
+    """A REST claim from a token bound to no session that names one of its member's sessions is that session's
+    claim: its journal entry names the session and the agent the session runs, so the trace shows which agent asked
+    for it, as a claim made in the session would."""
+    world = World()
+    world.store.add_session(BEN, "claude-code")
+    assert BEN.session_id is not None
+    agent = uuid.uuid5(uuid.NAMESPACE_URL, "agent:ben-claude-code")
+    world.store.session_agents[BEN.session_id] = agent
+
+    await world.service.request(principal("ben", session=False), named_laptop("docs/**"))
+
+    (granted,) = [
+        e for chain in world.journal_store.entries_by_chain.values() for e in chain if e.type == "claim.granted"
+    ]
+    assert (granted.attribution.session_id, granted.attribution.agent_id) == (BEN.session_id, agent)
+
+
 async def test_a_delegated_token_naming_its_members_laptop_session_claims_nothing_there() -> None:
     """D677: a delegated token names only a session its own service account opened; the person's laptop session
     answers as an unknown one, and nothing is claimed in it."""
