@@ -226,7 +226,7 @@ AC-226	named	A wrong published version is withdrawn by a fixed one
 AC-227	named	A step does not start before its entry criteria hold
 AC-228	named	[e2e] Two replicas answer one list alike
 AC-229	open	A client's clock decides nothing
-AC-230	open	A briefing renders the same twice
+AC-230	named	A briefing renders the same twice
 AC-231	named	[e2e] The state agrees with the journal, and a difference is found
 AC-232	named	[e2e] A claim as of yesterday, and an item before it existed
 AC-233	open	A past moment never brings back erased data
@@ -253,18 +253,18 @@ AC-253	named	[e2e] A crashed hook process resumes its session
 AC-254	open	An event is never lost or sent without its change
 AC-255	open	A missing runbook fails the release check
 AC-256	open	The budgets are published, and a changed query plan is caught
-AC-257	open	A cache never hides a write from its writer
+AC-257	named	A cache never hides a write from its writer
 AC-258	named	[e2e] A researcher who works only in Claude gets a handed-off section in her chat
 AC-259	named	[e2e] A chat session adopts parked claims that are not git paths
 AC-260	named	A handoff of a git path and a section splits by default when only a chat is live
 AC-261	named	A console sign-in never gets claims by default
 AC-262	named	Connect Claude works for a member on any individual plan
-AC-263	open	The lesson reach counts only who may see the project
+AC-263	named	The lesson reach counts only who may see the project
 AC-264	named	The Run view shows a run and changes nothing
 AC-265	open	The Run view has the time control
 AC-266	open	The packages need no managed settings
 AC-267	open	Codex cloud works with the member's connector token
-AC-268	open	An agent without the skill is told to check before it edits
+AC-268	named	An agent without the skill is told to check before it edits
 AC-269	open	Each surface has a page for an individual account
 AC-270	named	[e2e] A chat keeps a section claim while its member drafts
 AC-271	open	Everyone reads Work types; only admins and maintainers act

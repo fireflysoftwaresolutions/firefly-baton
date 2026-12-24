@@ -156,6 +156,21 @@ def test_one_lesson_for_the_organization_and_one_of_a_placeholder_read_in_the_si
     assert "1 waits for confirmation: 1 belongs to a placeholder and reaches no one yet.\n" in out
 
 
+def test_ten_lessons_of_a_team_project_say_they_reach_the_three_people_who_may_see_ledger(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    """AC-263 (the dry run's sentence): the server counts Ledger's team, its contributor and the importer as 3
+    people (packages/server/tests/integration/test_lesson_reach_who_may_see.py); the dry run says it in one line."""
+    _server(api, lessons=_lessons(10, 3, ["Ledger"], False, 0, 0))
+
+    _, out, _ = baton("import", "devkit", str(handoff), "--dry-run")
+
+    assert (
+        "10 lessons arrive confirmed: the agents of everyone in Ledger (3 people) get them when their work matches.\n"
+    ) in out
+    assert "wait for confirmation" not in out
+
+
 def test_three_projects_are_named_in_a_list_and_no_waiting_lessons_say_nothing(
     baton: Baton, api: ApiServer, handoff: Path
 ) -> None:
