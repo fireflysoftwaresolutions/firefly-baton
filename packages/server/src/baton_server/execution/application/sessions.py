@@ -1022,7 +1022,9 @@ class SessionService(ConsoleSessionStarter):
         return ended
 
     async def sweep(self, org_id: uuid.UUID, limit: int = 500) -> int:
-        """The session timers of one organization: idle, stale, then ended after the stale timeout (R27, D28).
+        """The session timers of one organization: idle, stale, then ended after the stale timeout (R27, D28); a stale
+        chat session's timeout counts from the later of its staleness and its connector claims' latest lease end
+        (claims.md P13, ADR 0040).
 
         Each project's timers are read once per pass, not once per session: a pass over hundreds of sessions of one
         project otherwise reads the same policy hundreds of times inside the sweep's unit."""
@@ -1035,7 +1037,10 @@ class SessionService(ConsoleSessionStarter):
             timers = timers_of.get(session.project_id)
             if timers is None:
                 timers = timers_of[session.project_id] = await self.timers(org_id, session.project_id)
-            if session.stale_timeout_reached(now=now, timers=timers):
+            lease_end = None
+            if session.state is SessionState.STALE and session.liveness is Liveness.CALLS:
+                lease_end = await self._coordination.connector_lease_end(org_id, session.id)
+            if session.stale_timeout_reached(now=now, timers=timers, connector_lease_end=lease_end):
                 await self.end_session(session, reason=EndReason.STALE_TIMEOUT, attribution=Attribution.system(org_id))
                 changed += 1
                 continue

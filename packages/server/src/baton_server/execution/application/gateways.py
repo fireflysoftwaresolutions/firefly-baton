@@ -290,6 +290,9 @@ class CoordinationClaims(CoordinationGateway):
         held = await self._coordination.get().claims_of_sessions(principal, [session_id])
         return sorted(decode(str(claim["id"]), "clm") for claim in held.get(session_id, []))
 
+    async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
+        return await self._coordination.get().connector_lease_end(org_id, session_id)
+
     async def held_claim_ids(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[uuid.UUID]:
         coordination = self._coordination.get()
         now = await self._clock.now()

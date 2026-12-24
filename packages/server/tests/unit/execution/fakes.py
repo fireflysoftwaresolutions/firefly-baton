@@ -891,6 +891,8 @@ class Coordination:
         self.locks: dict[uuid.UUID, list[dict[str, Any]]] = {}
         self.claims: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
         """Each session's granted claims: ``(claim id, resource kind)``."""
+        self.connector_ends: dict[uuid.UUID, dt.datetime] = {}
+        """Each session's latest connector claim lease end."""
         self.revocations: list[tuple[uuid.UUID, str, uuid.UUID | None, uuid.UUID | None]] = []
         """Each session end a revocation asked for: ``(session, reason, device, token)``."""
         self.scope_locks: list[list[uuid.UUID]] = []
@@ -960,6 +962,9 @@ class Coordination:
 
     async def held_claim_ids(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[uuid.UUID]:
         return sorted(claim for claim, _ in self.claims.get(session_id, []))
+
+    async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
+        return self.connector_ends.get(session_id)
 
 
 class Ledger:

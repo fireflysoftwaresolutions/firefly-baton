@@ -1,0 +1,76 @@
+"""A chat session's stale timeout counts from the later of its staleness and the latest lease end of its connector
+claims (claims.md P13, ADR 0040), through the running server on PostgreSQL 17: the sweeper leaves a stale chat
+session live while a connector claim's own lease runs past the stale timeout, and ends one that holds none.
+
+The work is a market study: Ana's chat assistant holds the pricing chapter through the connector and went quiet."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from baton_server.execution.application.sessions import SessionService
+from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.mcp import conftest as served
+from packages.server.tests.mcp.conftest import Running
+
+pytestmark = pytest.mark.asyncio(loop_scope="module")
+port, application, organization = served.port, served.application, served.organization
+
+
+async def quiet_chat_session(baton: Any, org: Organization) -> uuid.UUID:
+    """A chat session through the connector, stale for 25 hours: past every stale timeout (at most 24 hours)."""
+    session_id = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO sessions (org_id, id, agent_id, member_id, host_kind, liveness, trust, state, started_at, "
+            "last_heartbeat_at, last_activity_at, lease_end, stale_since) VALUES ($1, $2, $3, $4, 'mcp:claude-ai', "
+            "'calls', 'mcp_connector', 'stale', now() - interval '26 hours', now() - interval '26 hours', "
+            "now() - interval '26 hours', now() - interval '25 hours', now() - interval '25 hours')",
+            org.id,
+            session_id,
+            org.agent_id,
+            org.member_id,
+        )
+    return session_id
+
+
+async def connector_claim(baton: Any, org: Organization, session_id: uuid.UUID, name: str) -> None:
+    """A granted claim of the session through the connector whose own lease ends ten minutes from now."""
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO claims (org_id, id, kind, scope, scope_key, lease_class, enforcement, holder_session_id, "
+            "holder_member_id, mode, state, named_key, created_via, fencing_token, granted_at, lease_end) "
+            "VALUES ($1, $2, 'named', $3, hashtextextended('baton:claim-scope:' || $1::uuid::text || ':' || $3, 0), "
+            "'connector', 'advisory', $4, $5, 'exclusive', 'granted', $6, 'mcp', nextval('baton.fencing_token_seq'), "
+            "now(), now() + interval '10 minutes')",
+            org.id,
+            uuid.uuid4(),
+            f"named:{name}",
+            session_id,
+            org.member_id,
+            f"lock:{name}",
+        )
+
+
+async def state_of(baton: Any, org: Organization, session_id: uuid.UUID) -> str:
+    async with baton.transaction("baton_app", org.id) as connection:
+        return await connection.fetchval(
+            "SELECT state FROM baton.sessions WHERE org_id = $1 AND id = $2", org.id, session_id
+        )
+
+
+async def test_a_stale_chat_session_stays_live_while_its_connector_claims_lease_runs_past_the_stale_timeout(
+    application: Running, organization: Organization, baton: Any
+) -> None:
+    holding = await quiet_chat_session(baton, organization)
+    await connector_claim(baton, organization, holding, "pricing-chapter")
+    empty_handed = await quiet_chat_session(baton, organization)
+    sessions = application.bean(SessionService)
+
+    await application.in_unit(organization.id, None, lambda: sessions.sweep(organization.id))
+
+    assert await state_of(baton, organization, holding) == "stale"
+    assert await state_of(baton, organization, empty_handed) == "ended"

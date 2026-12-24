@@ -703,6 +703,11 @@ class CoordinationGateway(Protocol):
         names (a note's, a result's, a claim change's, a session end's)."""
         ...
 
+    async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
+        """The latest lease end of the session's live connector claims, or None: a chat session's stale timeout
+        counts from it (claims.md P13, ADR 0040)."""
+        ...
+
 
 class LedgerGateway(Protocol):
     """What execution asks of the ledger (``LedgerApi``)."""
