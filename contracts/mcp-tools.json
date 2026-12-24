@@ -5842,6 +5842,14 @@
       ]
      }
     },
+    "due_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "When the asker needs the answer by (DecisionCreate.due_at); null when none was given. Shown, never enforced: past it the decision stays open, nothing is taken, withdrawn or escalated, and its inbox item's ends_at is this time"
+    },
     "created_at": {
      "type": "string",
      "format": "date-time"
@@ -5859,6 +5867,7 @@
     "mode",
     "state",
     "automatic",
+    "due_at",
     "created_at",
     "version"
    ],

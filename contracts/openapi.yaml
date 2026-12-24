@@ -16200,9 +16200,15 @@ components:
             type: string
             pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
             examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        due_at:
+          type: [string, 'null']
+          format: date-time
+          description: 'When the asker needs the answer by (DecisionCreate.due_at); null when none was given. Shown,
+            never enforced: past it the decision stays open, nothing is taken, withdrawn or escalated, and its inbox
+            item''s ends_at is this time'
         created_at: {type: string, format: date-time}
         version: {type: integer, minimum: 1}
-      required: [id, question, options, recommended, mode, state, automatic, created_at, version]
+      required: [id, question, options, recommended, mode, state, automatic, due_at, created_at, version]
       additionalProperties: false
     DecisionCreate:
       type: object
@@ -16245,6 +16251,11 @@ components:
             type: string
             pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
             examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        due_at:
+          type: string
+          format: date-time
+          description: 'When the answer is needed by: after the database time of the call and at most 366 days later,
+            else 422 validation at /due_at. Shown on the decision and as its inbox item''s ends_at; never enforced'
       required: [question, options, recommended]
       additionalProperties: false
       description: mode defaults to the run's mode; auto takes the recommendation at once (R28.7)

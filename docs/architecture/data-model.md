@@ -1694,6 +1694,7 @@ CREATE TABLE decisions (
   automatic           boolean NOT NULL DEFAULT false,
   decided_by_member_id uuid,
   decided_at          timestamptz,
+  due_at              timestamptz,               -- when the asker needs the answer by; shown, never enforced (D748)
   asked_by_session_id uuid,
   asked_by_lane_id    uuid,
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -3835,6 +3836,13 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a decision's deadline
+
+- **Added:** `decisions.due_at` (nullable, so only the catalog changes; in `decisions_history` too), from
+  `DecisionCreate.due_at`: shown on the decision, never enforced. An open decision's inbox item takes its
+  `inbox_items.ends_at` from it, as a request's takes the request's `due_at`, so `listInbox` sorts decisions by their
+  deadline (D196, D748). No index: nothing reads decisions by their deadline.
 
 ### 2026-12-24: an open import's identity map changes
 

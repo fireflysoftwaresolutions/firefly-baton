@@ -274,6 +274,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: a decision's deadline
+
+- **Added:** `$defs` `Decision.due_at`, as openapi.yaml: when the asker needs the answer by, shown and never enforced
+  (D748).
+
 ### 2026-12-24: an MCP host acts in its own session
 
 - **Added:** the header helper's session is the host's own (host_kind `claude-code` or `codex`); a direct session's

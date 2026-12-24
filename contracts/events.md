@@ -382,7 +382,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `step.unverified` | step | `session: uuid` (the session that ended), `checkpoint: uuid`, `after` | `system` (session end, ADR 0037) |
 | `step.resumed` | step | `session: uuid`, `checkpoint: uuid`, `after` | `resumeStep` |
 | `step.reassigned` | step | `from_member?: uuid`, `from_agent?: uuid`, `to_member?: uuid`, `to_agent?: uuid`, `to_team?: uuid`, `checkpoint?: uuid`, `after` (the reason in `texts`) | `reassignStep` |
-| `decision.opened` | decision | `run?: uuid`, `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid` | `createDecision` |
+| `decision.opened` | decision | `run?: uuid`, `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid`, `due_at?: time` (the deadline given, shown and never enforced) | `createDecision` |
 | `decision.taken` | decision | `chosen: A-D`, `automatic: bool`, `by?: uuid` | `createDecision` (auto), `decide` |
 | `decision.changed` | decision | `from: A-D`, `to: A-D` | `decide` |
 | `decision.withdrawn` | decision | — | `withdrawDecision` |
@@ -531,6 +531,12 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: a decision's deadline
+
+- **Added:** `decision.opened.due_at`, the deadline `createDecision` was given (`DecisionCreate.due_at`), shown on the
+  decision and as its inbox item's `ends_at`, never enforced (D748). No release has written the entry, so
+  `type_version` stays 1.
 
 ### 2026-12-24: an open import's identity map changes
 
