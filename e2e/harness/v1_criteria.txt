@@ -50,7 +50,7 @@ AC-45	named	Erasure keeps the journal verifiable
 AC-46	named	An unnamed commit with two live sessions is ambiguous
 AC-47	named	The journal holds no content
 AC-48	named	Queries by path match by overlap
-AC-49	open	Retention removes the oldest and the rest still verifies
+AC-49	named	Retention removes the oldest and the rest still verifies
 AC-50	open	Live events arrive and survive a reconnect
 AC-51	named	[e2e] An agent learns of its grant at its next hook call
 AC-52	named	The MCP server offers the tools and the briefing
