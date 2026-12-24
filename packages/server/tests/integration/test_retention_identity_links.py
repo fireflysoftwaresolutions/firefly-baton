@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 import structlog
 
+from baton_server.identity.application import sign_in_jobs
 from baton_server.identity.application.sign_in_jobs import IdentityLinkRetention, IdentityLinkRetentionError
 from baton_server.journal.adapters.persistence import JournalRepository
 from baton_server.journal.application.api import Journal
@@ -199,21 +200,26 @@ async def test_retention_refused_in_one_organization_removes_the_others_links_an
     other_organization: Organization,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An organization whose batch the database refuses keeps its links for the next night; the organizations after it
-    in the night's order still lose their ended links, and the run then ends failed, naming only the organizations it
-    could not clean, so a night where every organization fails never reads as a success."""
+    """An organization whose second batch the database refuses keeps its links for the next night but the one its
+    first batch removed; the organizations after it in the night's order still lose their ended links, and the run
+    then ends failed, naming only the organizations it could not clean and counting only the links of those it
+    finished, so a night where every organization fails never reads as a success."""
     refused, other = sorted([organization, other_organization], key=lambda org: org.id)
     await keep_three_months(baton, refused)
     await keep_three_months(baton, other)
     kept, links = await links_of(baton, refused), await links_of(baton, other)
     batch = EndedIdentityLinks.remove_past_retention
+    refused_batches: list[int] = []
 
     async def refusing(ended: EndedIdentityLinks, org_id: uuid.UUID, limit: int) -> tuple[int, Any]:
         if org_id == refused.id:
-            raise PermissionError("permission denied for table identity_links")
+            refused_batches.append(limit)
+            if len(refused_batches) > 1:
+                raise PermissionError("permission denied for table identity_links")
         return await batch(ended, org_id, limit)
 
     monkeypatch.setattr(EndedIdentityLinks, "remove_past_retention", refusing)
+    monkeypatch.setattr(sign_in_jobs, "LINK_RETENTION_BATCH", 1)  # a link a batch, so a night takes several
 
     with pytest.raises(
         IdentityLinkRetentionError, match=r"identity link retention failed for 1 of \d+ organizations"
@@ -222,8 +228,8 @@ async def test_retention_refused_in_one_organization_removes_the_others_links_an
 
     assert ended.value.failed == (refused.id,)
     assert str(other.id) not in str(ended.value)
-    assert ended.value.removed == 3  # the other organization's used, revoked and expired links
-    assert await remaining(baton, refused) == set(dataclasses.astuple(kept))
+    assert ended.value.removed == 3  # the other organization's used, revoked and expired links, never the refused one's
+    assert len(set(dataclasses.astuple(kept)) - await remaining(baton, refused)) == 1  # its first batch committed
     assert await remaining(baton, other) == {links.inside, links.open}
 
 

@@ -433,15 +433,18 @@ class IdentityLinkRetention:
         failed: list[uuid.UUID] = []
         for org_id in organizations:
             settings = TransactionSettings.system(org_id, LINK_RETENTION_REQUEST_ID)
+            finished = 0
             try:
                 for _ in range(LINK_RETENTION_BATCHES_PER_RUN):
                     batch = await _in_unit(settings, lambda org_id=org_id: self.batch(org_id))
-                    removed += batch
+                    finished += batch
                     if batch < LINK_RETENTION_BATCH:
                         break
             except Exception:
                 _log.exception("identity link retention failed", org_id=str(org_id))
                 failed.append(org_id)
+            else:
+                removed += finished  # what the organizations it finished lost, as the error names them
         if failed:
             raise IdentityLinkRetentionError(failed, len(organizations), removed)
         return removed
