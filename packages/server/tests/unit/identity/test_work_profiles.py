@@ -209,6 +209,7 @@ async def test_capabilities_reach_the_person_and_their_leads_and_dates_reach_who
 
 
 async def test_the_note_reaches_the_person_and_their_leads_and_the_journal_never_holds_it() -> None:
+    """AC-328: Away people are offered no work, and their notes stay private (the note)."""
     world = Profiles()
     note = "medical leave, back on the 5th"
 

@@ -121,6 +121,7 @@ async def test_an_agent_takes_for_itself_unless_it_takes_for_its_person() -> Non
 
 
 async def test_a_step_of_a_plan_closed_to_taking_asks_the_first_decider_who_is_not_away() -> None:
+    """AC-328: Away people are offered no work, and their notes stay private (the take request)."""
     world = World()
     _, run_id, step_id = await run_of(world)
     in_plan(world, run_id, open_to_take=False)

@@ -323,7 +323,7 @@ AC-324	open	[e2e] A lead manages the team in the console with a fresh sign-in, n
 AC-325	named	A team keeps a lead
 AC-326	named	Leaving a team hands the open work over
 AC-327	open	[e2e] The team view shows each person with their agents, availability and load
-AC-328	open	Away people are offered no work, and their notes stay private
+AC-328	named	Away people are offered no work, and their notes stay private
 AC-329	open	[e2e] The lock of work that is not code renews while the work goes on
 AC-330	named	devkit's crew roles map to step roles, and no agent is accountable
 AC-331	open	A team takes its work, and an agent needs a person who may work in the project

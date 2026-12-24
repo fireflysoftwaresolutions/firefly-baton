@@ -137,7 +137,9 @@ async def test_someone_away_today_is_no_candidate(dist: Distribution) -> None:
 
 
 async def test_a_unit_nobody_with_its_capability_can_take_names_who_has_it_and_is_away(dist: Distribution) -> None:
-    """Only Ben's agent has code, and Ben is away, so neither is a candidate: the reason names Ben and his return.
+    """AC-328: Away people are offered no work, and their notes stay private (the preview).
+
+    Only Ben's agent has code, and Ben is away, so neither is a candidate: the reason names Ben and his return.
     Dana is away too but has no code, so it does not name her."""
     dist.harness.directory.away(BEN, dt.date(2027, 1, 6))
     dist.harness.directory.away(DANA, dt.date(2027, 1, 9))
