@@ -25,18 +25,27 @@ Use this runbook when the database host or its data is lost, or the data must go
    disabled service accounts, and project grants and team memberships removed or lowered do not come back, and the erasures of step 6 see the legal hold as it was last set. Do it
    before step 6 and before any replica starts:
    1. On the server host (a host with the server's configuration and database credentials, where the commands run),
-      read the restored moment from the restored database, then list the revocations from a database that still
-      holds the later journal: the replaced database if it still runs, or, when you restored to a moment before the
-      end of the archive and the replaced database is gone, a second restore of the same backup to the end of the
-      archive on a scratch host. Never from the restored database alone: it has lost the revocations that matter.
-      Write the list with `umask 077`, so only you can read it:
+      read the restored moment, `since`, from the restored database once, before any write, into the restore record
+      `restore-record.txt`. Then list the revocations from a database that still holds the later journal: the
+      replaced database if it still runs, or, when you restored to a moment before the end of the archive and the
+      replaced database is gone, a second restore of the same backup to the end of the archive on a scratch host.
+      Never from the restored database alone: it has lost the revocations that matter. Write the list with
+      `umask 077`, so only you can read it:
 
       ```bash
       since=$(psql "host=db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
-        -c "SELECT max(recorded_at) FROM baton.journal_entries")
+        -c "SELECT max(recorded_at) FROM baton.journal_entries") &&
+        (set -o noclobber; printf 'since=%s\n' "$since" > restore-record.txt)
+      since=$(sed -n 's/^since=//p' restore-record.txt)
       (umask 077; psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -v ON_ERROR_STOP=1 -v since="$since" -f deploy/postgres/revocations.sql > revocations.jsonl)
       ```
+
+      Every later command block reads `since` from the record, so a step works in a new shell and a lost one loses
+      nothing. Never read it again from the restored database: its newest entry moves to now once step 5.2 writes.
+      The block writes the record once: run again, it says the file exists and goes on with the first value. If it
+      says so the first time you run it in this restore, the record is an earlier restore's: move it away, then run
+      the block again. The record holds no personal data; Verification item 5 adds to it.
 
       The list starts an hour before that moment and holds ids only, never a name or an email, but it still says who
       was deactivated: keep it on the server host only, never in a ticket, a chat, or a shared folder. To write no
@@ -47,6 +56,7 @@ Use this runbook when the database host or its data is lost, or the data must go
       change of that database from the same hour on:
 
       ```bash
+      since=$(sed -n 's/^since=//p' restore-record.txt)
       grep -F '"legal_hold" : false' revocations.jsonl
       psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -v ON_ERROR_STOP=1 -v since="$since" <<'SQL'
@@ -120,10 +130,11 @@ Use this runbook when the database host or its data is lost, or the data must go
    6. Once the command exits with code `0`, delete the list from the server host: `rm revocations.jsonl`.
 6. Apply again every member erasure recorded after the moment you restored, so erased personal data does not come
    back:
-   1. On the server host, list the erasures from the same database as in step 5.1, with the same `since`, and write
-      the list with `umask 077`, or pipe it into `baton-server erasures reapply -`:
+   1. On the server host, list the erasures from the same database as in step 5.1, with the `since` of the restore
+      record, and write the list with `umask 077`, or pipe it into `baton-server erasures reapply -`:
 
       ```bash
+      since=$(sed -n 's/^since=//p' restore-record.txt)
       (umask 077; psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -v ON_ERROR_STOP=1 -v since="$since" -f deploy/postgres/erasures.sql > erasures.jsonl)
       ```
@@ -153,11 +164,12 @@ Use this runbook when the database host or its data is lost, or the data must go
       `rm erasures.jsonl`.
    7. Create again the data requests asked after the restored moment that were still open, so each member's export
       or erasure comes back with its first deadline, before writes open. On the server host, list them from the same
-      database as in step 5.1, with the same `since` and `umask 077`, or pipe the list into
-      `baton-server data-requests reapply --since "$since" -`. Give the command the `since` you read in step 5.1,
-      before any write: the restored database's newest entry has moved to now since then.
+      database as in step 5.1, with the `since` of the restore record and `umask 077`, or pipe the list into
+      `baton-server data-requests reapply --since "$since" -`. Give the command that same `since`, which step 5.1
+      read before any write: the restored database's newest entry has moved to now since then.
 
       ```bash
+      since=$(sed -n 's/^since=//p' restore-record.txt)
       (umask 077; psql "host=old-db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
         -v ON_ERROR_STOP=1 -v since="$since" -f deploy/postgres/data-requests.sql > data-requests.jsonl)
       baton-server data-requests reapply --since "$since" data-requests.jsonl
@@ -174,9 +186,10 @@ Use this runbook when the database host or its data is lost, or the data must go
       in the console. An export runs at once, and only its member downloads it.
    8. Exit code `1` lists the ones that wait, and writes stay closed while any does: `out of window`, an asked time
       after the list's head or the database's now, or over an hour before `since`, which a list written as in step
-      6.7 never holds, so write it again from the right database with this restore's `since`, and give the command that
-      same `since`; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice is safe: every
-      request it created answers `present`. Once it exits with code `0`, delete the list: `rm data-requests.jsonl`.
+      6.7 never holds, so write it again from the right database with the `since` of the restore record, and give the
+      command that same `since`; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice
+      is safe: every request it created answers `present`. Once it exits with code `0`, delete the list:
+      `rm data-requests.jsonl`.
       When no database holds the later journal (step 5.5), nothing lists the requests: tell each organization's
       admins that a member who asked for an export or an erasure after the restored moment asks again.
 7. Start one replica and verify each project's journal with `baton journal verify --project <key>`.
@@ -203,7 +216,9 @@ Use this runbook when the database host or its data is lost, or the data must go
    request asked after the restored moment is back with its first deadline, or needed nothing, and the list is
    deleted from the server host; or, when no database held the later journal, each organization's admins were told
    their members ask again.
-5. You recorded the recovery point (the last commit restored) and the time the restore took.
+5. The restore record, `restore-record.txt`, holds the `since` that steps 5 and 6 used, and you added to it the
+   recovery point (the last commit restored) and the time the restore took. Keep it with the incident or change
+   ticket.
 6. Practice it before each release with the restore drill, `uv run python tools/restore_drill.py`, which measures
    both against the targets and runs the state verification on the restored database.
 

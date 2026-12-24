@@ -3,6 +3,7 @@ gate itself, on the repository's own catalog and runbooks; the others show each 
 
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
 
 from tools.check_runbooks import CATALOG, RUNBOOKS, catalog_entries, check, main
@@ -100,6 +101,99 @@ def test_two_runbooks_for_one_entry_fail() -> None:
 def test_an_index_that_leaves_a_runbook_out_fails() -> None:
     assert check(catalog_entries(OVERVIEW), complete(), "| a | [listen](listen.md) |\n") == [
         "README.md does not link replica.md"
+    ]
+
+
+def with_steps(*blocks: str, language: str = "bash") -> dict[str, str]:
+    """The complete runbooks, the replica's steps holding ``blocks`` as command blocks of a list, as restore.md
+    has them."""
+    steps = "".join(
+        f"{number}. A step.\n\n   ```{language}\n{textwrap.indent(block, '   ')}\n   ```\n\n"
+        for number, block in enumerate(blocks, 1)
+    )
+    page = runbook("A replica crashes").replace("## Steps\n\nSome text.\n", f"## Steps\n\n{steps}")
+    return {**complete(), "replica.md": page}
+
+
+def fence_line(pages: dict[str, str], nth: int) -> int:
+    """The line of the replica runbook's ``nth`` command block's opening fence, counted from 1."""
+    lines = pages["replica.md"].splitlines()
+    return [number for number, line in enumerate(lines, 1) if line.strip().startswith("```") and line.strip() != "```"][
+        nth - 1
+    ]
+
+
+READ = 'since=$(psql "host=db.example.internal dbname=baton" -At -c "SELECT max(recorded_at) FROM journal_entries")'
+KEEP = "(set -o noclobber; printf 'since=%s\\n' \"$since\" > restore-record.txt)"
+RECALL = "since=$(sed -n 's/^since=//p' restore-record.txt)"
+
+
+def test_a_command_block_that_uses_a_variable_an_earlier_block_set_fails() -> None:
+    pages = with_steps(f'{READ}\npsql -v since="$since" -f revocations.sql', 'psql -v since="$since" -f erasures.sql')
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command block at line {fence_line(pages, 2)} uses $since without setting it first: "
+        "each block must work in a new shell"
+    ]
+
+
+def test_a_variable_used_before_its_block_sets_it_fails() -> None:
+    pages = with_steps(f'psql -v since="${{since}}" -f revocations.sql\n{READ}')
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command block at line {fence_line(pages, 1)} uses $since without setting it first: "
+        "each block must work in a new shell"
+    ]
+
+
+def test_quotes_quoted_heredocs_comments_and_escapes_use_no_variable_but_an_unquoted_heredoc_does() -> None:
+    block = "\n".join(
+        (
+            "grep -F '\"legal_hold\" : $kept' revocations.jsonl  # a comment names $noted",
+            'echo "\\$escaped"',
+            "psql -At <<'SQL'",
+            "SELECT :'since', $quoted",
+            "SQL",
+            "cat <<EOF",
+            "it's $expanded",
+            "EOF",
+        )
+    )
+    pages = with_steps(block)
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command block at line {fence_line(pages, 1)} uses $expanded without setting it first: "
+        "each block must work in a new shell"
+    ]
+
+
+def test_only_shell_blocks_are_read() -> None:
+    assert check(catalog_entries(OVERVIEW), with_steps("SELECT $1, $since", language="sql"), INDEX) == []
+
+
+def test_a_value_kept_in_a_record_and_read_from_it_in_every_other_block_passes() -> None:
+    first = f'{READ} &&\n  {KEEP}\n{RECALL}\nexport LIST=out.jsonl\npsql -v since="$since" -f revocations.sql > "$LIST"'
+    later = f'{RECALL}\nfor list in erasures data-requests; do\n  psql -v since="$since" -f "$list.sql"\ndone'
+
+    assert check(catalog_entries(OVERVIEW), with_steps(first, later), INDEX) == []
+
+
+def test_a_value_read_anew_in_several_blocks_with_no_record_fails() -> None:
+    pages = with_steps(f'{READ}\npsql -v since="$since" -f revocations.sql', f'{READ}\npsql -v since="$since" -f e.sql')
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command blocks at lines {fence_line(pages, 1)}, {fence_line(pages, 2)} each read $since "
+        "anew: read it in one, write it to a file there, and read that file in the others, so every step keeps the "
+        "first value"
+    ]
+
+
+def test_a_value_read_anew_beside_its_record_fails() -> None:
+    pages = with_steps(f"{READ} &&\n  {KEEP}\n{RECALL}", f'{READ}\npsql -v since="$since" -f erasures.sql')
+
+    assert check(catalog_entries(OVERVIEW), pages, INDEX) == [
+        f"replica.md: the command block at line {fence_line(pages, 2)} reads $since anew: read it from "
+        f"restore-record.txt, which the block at line {fence_line(pages, 1)} writes"
     ]
 
 
