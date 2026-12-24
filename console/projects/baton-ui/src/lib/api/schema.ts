@@ -5239,7 +5239,7 @@ export interface components {
             approver: components["schemas"]["Attribution"];
             self_approved_single_member: boolean;
             /** @description An approval of a result or a run step: the inputs of what it approved that the approver wrote, recorded when the approval was written and never changed (D454, R44.7, AC-427); count 0 and no inputs when they wrote none. Null for a rejection and for an approval of a plan or an item */
-            approver_wrote?: components["schemas"]["ApproverWrote"] | null;
+            approver_wrote: components["schemas"]["ApproverWrote"] | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -9347,7 +9347,7 @@ export interface components {
              * @description A step approval request (subject step:<stp_ id>): the run of that step, which getRun reads with its steps; null for every other request
              * @example run_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
-            run?: string | null;
+            run: string | null;
             /** @description getRequest of a step approval request to a member: what the step uses that the member wrote and what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request; omitted in lists and in a read with as_of */
             approver_inputs?: components["schemas"]["ApproverInputs"] | null;
             /** @description Who asked; for a request baton opens itself (a run step's approval request), the run's owner as member, with trust system */
@@ -9474,7 +9474,7 @@ export interface components {
              * @description The run of its step; null when it names no step
              * @example run_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
-            run?: string | null;
+            run: string | null;
             /** @example T-ihu5cyodam75 */
             item?: string | null;
             attribution?: components["schemas"]["Attribution"] | null;
@@ -9616,7 +9616,7 @@ export interface components {
             /** Format: date-time */
             since: string;
             /** @description The record whose own mark it is: a finding (source_changed, source_missing) or an analysis (input_changed); a result derived from it shows the mark with this record named */
-            result?: components["schemas"]["ResultRef"];
+            result: components["schemas"]["ResultRef"];
         };
         /** @description A result as people name it, beside its id */
         ResultRef: {
@@ -9714,7 +9714,7 @@ export interface components {
             /** @description The pinned playbook version (R49.2); null for a run without a playbook */
             playbook?: components["schemas"]["SchemaRef"] | null;
             /** @description When the pinned playbook version is withdrawn: the version that fixes it (SchemaVersion.withdrawn_by, D82), so the run says that its version was withdrawn and which version fixes it (R49.2, AC-281). The run keeps running on its pinned version and nothing moves it (D114); a new start naming the withdrawn version answers 422 schema-withdrawn. Null while the version is not withdrawn, as of the read's moment, and for a run without a playbook */
-            playbook_withdrawn_by?: components["schemas"]["SchemaRef"] | null;
+            playbook_withdrawn_by: components["schemas"]["SchemaRef"] | null;
             playbook_digest?: string | null;
             /** @example RS-ihu5cyodam75 */
             item?: string | null;

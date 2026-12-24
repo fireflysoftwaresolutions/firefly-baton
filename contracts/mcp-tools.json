@@ -4727,6 +4727,7 @@
     "verdict",
     "evidence",
     "approver",
+    "approver_wrote",
     "self_approved_single_member",
     "created_at"
    ],
@@ -8069,6 +8070,7 @@
    "required": [
     "id",
     "kind",
+    "run",
     "from",
     "to",
     "text",
@@ -8349,6 +8351,7 @@
     "source",
     "state",
     "details",
+    "run",
     "unattributed",
     "recorded_at",
     "version"
@@ -10286,7 +10289,8 @@
    "required": [
     "mark",
     "because",
-    "since"
+    "since",
+    "result"
    ],
    "additionalProperties": false,
    "description": "Computed at read time from the trace and the latest versions and checks (R44.4, R44.5)"
@@ -10964,6 +10968,7 @@
     "started_at",
     "ended_by",
     "end_reason",
+    "playbook_withdrawn_by",
     "version"
    ],
    "additionalProperties": false

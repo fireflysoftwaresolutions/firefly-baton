@@ -14489,7 +14489,8 @@ components:
             recorded when the approval was written and never changed (D454, R44.7, AC-427); count 0 and no inputs when
             they wrote none. Null for a rejection and for an approval of a plan or an item'
         created_at: {type: string, format: date-time}
-      required: [id, target_kind, target, verdict, evidence, approver, self_approved_single_member, created_at]
+      required: [id, target_kind, target, verdict, evidence, approver, approver_wrote, self_approved_single_member,
+        created_at]
       additionalProperties: false
     ApprovalCreate:
       type: object
@@ -21654,7 +21655,7 @@ components:
           format: date-time
         created_at: {type: string, format: date-time}
         version: {type: integer, minimum: 1}
-      required: [id, kind, from, to, text, due_at, state, created_at, version]
+      required: [id, kind, run, from, to, text, due_at, state, created_at, version]
       additionalProperties: false
     RequestAnswer:
       type: object
@@ -21854,7 +21855,7 @@ components:
           type: array
           items: {$ref: '#/components/schemas/ResultMark'}
           description: input_changed, source_changed and source_missing, computed at read time (R44.4, R44.5)
-      required: [id, kind, natural_key, source, state, details, unattributed, recorded_at, version]
+      required: [id, kind, natural_key, source, state, details, run, unattributed, recorded_at, version]
       additionalProperties: false
     ResultCheck:
       type: object
@@ -22034,7 +22035,7 @@ components:
           $ref: '#/components/schemas/ResultRef'
           description: 'The record whose own mark it is: a finding (source_changed, source_missing) or an analysis
             (input_changed); a result derived from it shows the mark with this record named'
-      required: [mark, because, since]
+      required: [mark, because, since, result]
       additionalProperties: false
       description: 'Computed at read time from the trace and the latest versions and checks (R44.4, R44.5); each
         mark once per mark, because and result'
@@ -22230,7 +22231,7 @@ components:
           items: {type: string}
           description: Step keys no one with the capability could take at the start (R45.2)
       required: [id, session, owner, goal, mode, state, steps, headline, progress, started_at, ended_by, end_reason,
-        version]
+        playbook_withdrawn_by, version]
       additionalProperties: false
     RunCarry:
       type: object

@@ -250,7 +250,7 @@ class Approval(TypedDict):
     reason: NotRequired[AuthoredText | None]
     approver: Attribution
     self_approved_single_member: bool
-    approver_wrote: NotRequired[ApproverWrote | None]
+    approver_wrote: ApproverWrote | None
     created_at: str
 
 
@@ -3893,7 +3893,7 @@ Request = TypedDict(
         "kind": "Literal['question', 'review', 'approval', 'handoff', 'take']",
         "project": NotRequired["str | None"],
         "subject": NotRequired["str | None"],
-        "run": NotRequired["str | None"],
+        "run": "str | None",
         "approver_inputs": NotRequired["ApproverInputs | None"],
         "from": "Attribution",
         "to": "RequestTo",
@@ -3981,7 +3981,7 @@ class Result(TypedDict):
     project: NotRequired[str | None]
     activity: NotRequired[str | None]
     step: NotRequired[str | None]
-    run: NotRequired[str | None]
+    run: str | None
     item: NotRequired[str | None]
     attribution: NotRequired[Attribution | None]
     unattributed: bool
@@ -4110,7 +4110,7 @@ class ResultMark(TypedDict):
     mark: Literal["input_changed", "source_changed", "source_missing"]
     because: str
     since: str
-    result: NotRequired[ResultRef]
+    result: ResultRef
 
 
 class ResultPage(TypedDict):
@@ -4194,7 +4194,7 @@ class Run(TypedDict):
     end_reason: AuthoredText | None
     version: int
     playbook: NotRequired[SchemaRef | None]
-    playbook_withdrawn_by: NotRequired[SchemaRef | None]
+    playbook_withdrawn_by: SchemaRef | None
     playbook_digest: NotRequired[str | None]
     item: NotRequired[str | None]
     inputs: NotRequired[dict[str, object]]
