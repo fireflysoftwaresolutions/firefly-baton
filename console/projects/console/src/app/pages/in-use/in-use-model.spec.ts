@@ -270,12 +270,16 @@ describe('claims map model', () => {
     expect(mapAnswer([anaDrafts, benAsks], [cardOf(share)], [share], 'EU fee launch')).toBe('Ben waits for the whole folder; 1 thing in use in Pricing share');
   });
 
-  it('says which claims are parked for whose next session', () => {
+  it('says which claims are parked for whose next session after the stuck claim, the first wait and the count', () => {
     const parked = (id: string, key: string) => claim({id, lease_class: 'parked', holder: holder(lea, {session: null}), resource: path([`docs/${key}.md`]), resource_key: key, queue_length: 0});
     const repoSources = [source('src_payments', 'git', 'github.com/acme/payments', 'github.com/acme/payments')];
     expect(mapAnswer([parked('p1', 'k1'), parked('p2', 'k2'), anaApi, benUsers], repoSources.map(cardOf), repoSources, 'Payments')).toBe(
-      '3 things in use in acme/payments; 2 are parked for Lea Park until their next session',
+      'Ben waits for src/api/users.py; 3 things in use in acme/payments; 2 are parked for Lea Park until their next session',
     );
+    expect(mapAnswer([...launch, parked('p1', 'k1')], sources.map(cardOf), sources, 'EU fee launch', {now, zone})).toBe(
+      'Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 7 things in use in 5 sources; 1 is parked for Lea Park until their next session',
+    );
+    expect(mapAnswer([parked('p1', 'k1')], repoSources.map(cardOf), repoSources, 'Payments')).toBe('1 thing in use in acme/payments; nobody waits; 1 is parked for Lea Park until their next session');
   });
 
   it('puts a pattern under its deepest literal directory and names paths as rows show them', () => {

@@ -502,19 +502,18 @@ export function mapAnswer(claims: readonly Claim[], cards: readonly SourceCard[]
   const homes = new Set(listed.map((claim) => homeOf(claim.resource, sources)));
   const named = [...cards, ...OTHER_CARDS].filter((card) => homes.has(card.id));
   const head = `${count(listed.length, 'thing')} in use in ${named.length === 1 ? named[0].name : count(homes.size, 'source')}`;
+  // Parked claims keep their sentence after the rest: the stuck claim and the first wait still come first (D669).
   const parked = listed.filter((claim) => claim.lease_class === 'parked');
-  if (parked.length) {
-    const owners = [...new Set(parked.map((claim) => claim.holder.member?.display_name ?? 'someone'))];
-    const owner = owners.length === 1 ? owners[0] : `${owners.length} people`;
-    const whose = owners.length === 1 ? 'their next session' : 'their next sessions';
-    return `${head}; ${parked.length === 1 ? '1 is' : `${parked.length} are`} parked for ${owner} until ${whose}`;
-  }
+  const owners = [...new Set(parked.map((claim) => claim.holder.member?.display_name ?? 'someone'))];
+  const parkedLine = parked.length
+    ? [`${parked.length === 1 ? '1 is' : `${parked.length} are`} parked for ${owners.length === 1 ? owners[0] : `${owners.length} people`} until ${owners.length === 1 ? 'their next session' : 'their next sessions'}`]
+    : [];
   const waiting = waits(claims.filter((claim) => claim.state === 'granted' || claim.state === 'waiting'));
   const lapsing = lapse ? stuck(listed, lapse.now, lapse.zone) : [];
   const first = lapsing.length ? [`${lapsing[0]}${lapsing.length > 1 ? `, and ${lapsing.length - 1} more ${lapsing.length === 2 ? 'lapses' : 'lapse'}` : ''}`] : [];
-  if (!waiting.length) return [...first, head, 'nobody waits'].join('; ');
+  if (!waiting.length) return [...first, head, 'nobody waits', ...parkedLine].join('; ');
   const more = waiting.length > 1 ? `, and ${waiting.length - 1} more ${waiting.length === 2 ? 'waits' : 'wait'}` : '';
-  return [...first, `${waiting[0]}${more}`, head].join('; ');
+  return [...first, `${waiting[0]}${more}`, head, ...parkedLine].join('; ');
 }
 
 /**
