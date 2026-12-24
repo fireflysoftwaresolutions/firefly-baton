@@ -36,7 +36,9 @@ The first release of firefly baton. To move a deployment of an earlier build to 
 - **Projects, sources, milestones, and teams.** Projects with their sources (document libraries, folders, datasets,
   research corpora, and repositories), milestones with due dates, teams with leads, and project members and viewers.
 - **Playbooks and runs.** Versioned procedures for market research, a document, a data analysis, or a code change,
-  started as runs whose steps close only with their evidence and approvals.
+  started as runs whose steps close only with their evidence and approvals. A step's approver sees which of its
+  inputs they wrote and is never asked to approve what they produced, and a run on a withdrawn version stays on it
+  and says which version fixes it.
 - **Results, findings, and citations.** Record what work produced with its evidence, findings with the sources they
   cite, and re-checks of those sources.
 - **A hash-chained journal.** Every change is a journal entry in the same transaction, attributed to the person, their

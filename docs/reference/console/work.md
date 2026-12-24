@@ -36,8 +36,10 @@ Each type has a template with its fields and done-when criteria; see [Organizati
 A run keeps the playbook version it started with, even after that version is withdrawn: its steps start, close, and
 reopen as that version defines them. A new start that names a withdrawn version is refused with
 `schema-withdrawn`, which names the version that replaces it; a start that names no version takes the latest one
-that is not withdrawn. In this release, the Run view does not yet say that a run follows a withdrawn version, or
-which version fixes it.
+that is not withdrawn. The Run view of a run on a withdrawn version says so, such as **Follows Vendor due diligence,
+version 1, which is withdrawn and fixed by version 2**, with **version 2** a link to the playbook's page. A line
+under it says when and why, such as **Withdrawn on Dec 20; this run stays on version 1, as its steps say.**, followed
+by the reason given when the version was withdrawn.
 
 An item's page has five sections: **What it is**, **Work and results** (its activities, runs, and the results they
 recorded), **Comments**, **Who does what**, and **Details**. **See its changes** in its menu lists every change
