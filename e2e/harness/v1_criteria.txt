@@ -21,7 +21,7 @@ AC-16	named	[e2e] A directory claim covers its files, new files included
 AC-17	open	A shared file claim makes a directory exclusive claim wait
 AC-18	open	The maximum hold ends a claim even with heartbeats
 AC-19	named	Two sessions of one member conflict and are named as such
-AC-20	open	Two intent claims are both granted
+AC-20	named	Two intent claims are both granted
 AC-21	open	The pattern language and the root are guarded
 AC-22	named	[e2e] An enforced conflict denies the edit with a useful answer
 AC-23	open	Other people's text reaches agents only as framed data

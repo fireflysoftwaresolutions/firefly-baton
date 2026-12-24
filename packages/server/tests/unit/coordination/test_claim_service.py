@@ -144,8 +144,8 @@ async def test_a_conflict_is_denied_and_journaled_with_the_conflicting_claim() -
 
 
 async def test_a_second_intent_claim_on_one_file_is_granted_and_its_answer_lists_the_first() -> None:
-    """AC-20 (in part: Ana's answer listing Ben's): Ana holds an intent claim on docs/guide.md; Ben's intent claim
-    on it is granted beside hers, and his answer lists her claim."""
+    """AC-20: Ana holds an intent claim on docs/guide.md; Ben's intent claim on it is granted beside hers, and his
+    answer lists her claim (her answer is a Claim, which names no other holder)."""
     world = World()
     anas = await world.claim(ANA, "docs/guide.md", mode=Mode.INTENT)
 

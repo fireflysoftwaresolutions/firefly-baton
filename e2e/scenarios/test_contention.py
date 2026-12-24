@@ -152,3 +152,24 @@ def test_a_named_resource_conflicts_like_a_file_and_the_refusal_names_its_holder
     assert _time(held["lease_end"]["at"]).strftime("%H:%M") in text, text
     (conflict,) = refused.json()["conflicts"]
     assert (conflict["claim"], conflict["holder"]["member"]["display_name"]) == (held["id"], ANA)
+
+
+@pytest.mark.waits_for("B-iiekdoimd9xk")
+def test_a_renewed_intent_claim_lists_the_other_intent_holder_too(acme: Acme, ana: Seat, ben: Seat) -> None:
+    """AC-20, R5.8: each holder's answer lists the other. Ben's intent claim on docs/guide.md lists Ana's; when Ana
+    claims it again, her renewed answer lists Ben's (decision of the tech lead: shown to both holders)."""
+    project = acme.project()
+    anas_session, bens_session = (
+        session_handle(ana.host("claude-code").start()),
+        session_handle(ben.host("codex").start()),
+    )
+    anas = claim(ana.api, project, ["docs/guide.md"], session=anas_session, mode="intent")
+    bens = claim(ben.api, project, ["docs/guide.md"], session=bens_session, mode="intent")
+
+    again = claim(ana.api, project, ["docs/guide.md"], session=anas_session, mode="intent")
+
+    assert (anas["outcome"], bens["outcome"], again["outcome"]) == ("granted", "granted", "renewed")
+    assert [one["claim"] for one in bens["listed"]] == [anas["claim"]["id"]]
+    if not again["listed"]:
+        raise FeatureMissingError("a renewed intent claim's outcome lists no compatible claims of others")
+    assert [one["claim"] for one in again["listed"]] == [bens["claim"]["id"]]
