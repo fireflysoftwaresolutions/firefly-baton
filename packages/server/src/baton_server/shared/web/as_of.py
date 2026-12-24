@@ -15,6 +15,13 @@ A controller passes the ``as_of`` query parameter through :func:`parse_as_of` an
 commit time and head) and passes it to its repositories' ``moment`` keyword; a repository that keeps no versions
 refuses it.
 
+``Baton-Min-Position`` (ADR 0038, D751) asks to read at least a position the client was given. Every replica reads
+the one primary database and no cache holds a read older than a write, so a current read already stands at or after
+any position the organization committed: :class:`MinPositionFilter` keeps the header on the request, and the read
+checks it against the head its unit saw. Past the head it answers 422 ``as-of-in-future``, as ``as_of`` does; a
+malformed one 422 ``validation`` on ``/header/Baton-Min-Position``. With ``as_of`` the explicit past read wins and the
+header is only checked for its form.
+
 Example::
 
     found, at = await reads.read(principal, parse_as_of(as_of), lambda moment: ask(queries, GetTeam(..., moment)))
@@ -27,20 +34,32 @@ import datetime as dt
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, cast
 
 from pyfly.container import component
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
+from pyfly.context.request_context import RequestContext
 from pyfly.data.transaction import Isolation, TransactionTemplate
+from pyfly.web.filters import OncePerRequestFilter
+from pyfly.web.ports.filter import CallNext
+from starlette.requests import Request
+from starlette.responses import Response
 
 from baton_protocol.canonical import format_time
+from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.persistence.positions import AsOfRefused
 from baton_server.shared.web.representation import rfc3339_moment
 
 AS_OF_PARAMETER: Final = "as_of"
 JOURNAL_POSITION_HEADER: Final = "Baton-Journal-Position"
 AS_OF_HEADER: Final = "Baton-As-Of"
+MIN_POSITION_HEADER: Final = "Baton-Min-Position"
+MIN_POSITION_ATTRIBUTE: Final = "baton.min_position"
+"""The request attribute that holds the ``Baton-Min-Position`` header as received."""
+MIN_POSITION_ORDER: Final = HIGHEST_PRECEDENCE + 600
 
 _POSITION = re.compile(r"^[1-9][0-9]{0,18}$")
 _POSITION_MAX: Final = 2**63 - 1
@@ -64,6 +83,37 @@ def parse_as_of(value: str | None) -> int | dt.datetime | None:
         "as_of is a journal position or an RFC 3339 time with its offset.",
         errors=[(f"/query/{AS_OF_PARAMETER}", "a position or a time")],
     )
+
+
+def parse_min_position(value: str | None) -> int | None:
+    """The contract's ``MinPosition``: a journal position (1 to 2^63 - 1); 422 ``validation`` on
+    ``/header/Baton-Min-Position`` otherwise."""
+    if value is None:
+        return None
+    if _POSITION.fullmatch(value) and int(value) <= _POSITION_MAX:
+        return int(value)
+    raise ValidationFailed(
+        "Baton-Min-Position is a journal position.", errors=[(f"/header/{MIN_POSITION_HEADER}", "a position")]
+    )
+
+
+def _min_position() -> int | None:
+    request = RequestContext.current()
+    return parse_min_position(request.get(MIN_POSITION_ATTRIBUTE) if request is not None else None)
+
+
+@component
+@order(MIN_POSITION_ORDER)
+class MinPositionFilter(OncePerRequestFilter):
+    """Keeps ``Baton-Min-Position`` on the request for the read that checks it (after authentication, so a refused
+    caller learns nothing of the journal)."""
+
+    async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        value = request.headers.get(MIN_POSITION_HEADER)
+        context = RequestContext.current()
+        if value is not None and context is not None:
+            context.set(MIN_POSITION_ATTRIBUTE, value)
+        return cast("Response", await call_next(request))
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,11 +142,17 @@ class StateReads:
         as_of: int | dt.datetime | None,
         query: Callable[[AsOf | None], Awaitable[T]],
     ) -> tuple[T, ReadAt]:
-        """Run ``query`` in one ``REPEATABLE READ READ ONLY`` unit with the moment it reads at (``None`` for now)."""
+        """Run ``query`` in one ``REPEATABLE READ READ ONLY`` unit with the moment it reads at (``None`` for now); a
+        current read stands at least at the request's ``Baton-Min-Position``."""
+        least = _min_position()
 
         async def unit() -> tuple[T, ReadAt]:
             if as_of is None:
                 head = await self._journal.head(principal.org_id)
+                if least is not None and least > head:
+                    raise AsOfRefused(
+                        f"Position {least} is past the journal's head ({head}).", slug=ProblemType.AS_OF_IN_FUTURE
+                    )
                 return await query(None), ReadAt(head)
             moment = await self._journal.resolve_as_of(principal.org_id, as_of)
             return await query(moment), ReadAt(moment.position, moment.committed_at)
