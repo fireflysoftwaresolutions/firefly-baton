@@ -231,8 +231,10 @@ class TeamService:
             owned = await self._projects.team_projects(team.org_id, team.id)
             active = [project for project in owned if not project.archived]
             if active:
+                keys = ", ".join(project.key for project in active)
                 raise WorkInFlight(
-                    f"{team.name} owns projects that are not archived: archive or move them first.",
+                    f"{team.name} owns projects that are not archived: {keys}. Archive them or move them to another "
+                    "team first.",
                     projects=[encode("prj", project.id) for project in active],
                 )
         organization = await self._organization(principal)

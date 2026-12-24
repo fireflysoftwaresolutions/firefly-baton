@@ -141,6 +141,10 @@ async def test_archiving_a_team_waits_until_none_of_its_projects_is_active_and_n
     from baton_protocol.ids import encode
 
     assert refused.value.extensions["blocking"] == {"projects": [encode("prj", active)]}
+    assert refused.value.detail == (
+        "Research owns projects that are not archived: acme/market-study. Archive them or move them to another team "
+        "first."
+    )
     assert archived.team.archived
 
 
