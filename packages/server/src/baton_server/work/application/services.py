@@ -1439,7 +1439,7 @@ class WorkService:
             if after is not None and after.kind is HolderKind.TEAM and principal is not None:
                 await self._notify_assignment(principal, item)
             elif after is not None and assignment.via is Via.DELEGATE:
-                await tell([after.member_id], "delegated_item", f"{item.human_id} delegated to you")
+                await tell([after.member_id], "delegated_item", f"{item.human_id} delegated to you", with_reason=True)
             elif after is not None:
                 await tell(
                     [after.member_id], "assignment", said(f"{item.human_id} assigned to you", " by "), with_reason=True
