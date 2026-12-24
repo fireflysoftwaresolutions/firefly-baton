@@ -566,7 +566,7 @@ Returns `Plan`. REST: `getPlan`. Scopes: `read`.
 
 **Save a new plan** · chat
 
-Saves a new plan as a draft, version 1: a plan, spec, document, decision record (adr), spike or bugfix, owned by you or your person.
+Saves a new plan as a draft, version 1: a plan, spec, decision record (adr), document (doc), spike or bug fix (bugfix), owned by you or your person.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
