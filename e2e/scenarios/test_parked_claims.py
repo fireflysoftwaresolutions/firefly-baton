@@ -128,9 +128,9 @@ def test_a_claim_parked_for_ben_that_no_session_takes_lapses_at_the_maximum_hold
     acme: Acme, ana: Seat, ben: Seat, cara: Seat, policy: Any, baton_database: BatonDatabase
 ) -> None:
     """The criterion's 8 hours are the policy's least maximum hold, 15 minutes, here, and they pass by hand: the parked
-    claim's end, on the database's clock, is moved to just past 10 minutes away, where the warning job looks, then to a
-    moment away
-    (``change_by_hand``, as ``age_console_sign_in`` ages a sign-in), and the server's own jobs warn and lapse it."""
+    claim's end, on the database's clock, is moved to just past 10 minutes away, where the warning job looks, then to
+    a moment away (``change_by_hand``, as ``age_console_sign_in`` ages a sign-in), and the server's own jobs warn and
+    lapse it."""
     policy(max_hold_minutes=SHORTEST_MAX_HOLD)
     project = acme.project()
     held = claim(ana.api, project, ["src/api/**"], session=start_session(ana, project=project))["claim"]
