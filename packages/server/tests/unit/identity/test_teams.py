@@ -13,11 +13,12 @@ import pytest
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.organization import OrganizationService
-from baton_server.identity.application.ports import AgentRepository, InvitationRepository, TeamProject
+from baton_server.identity.application.ports import AccessRestored, AgentRepository, InvitationRepository, TeamProject
 from baton_server.identity.domain.events import TeamMemberLowered, TeamMemberRemoved
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.identity.domain.teams import Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import TokenKind
+from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, LastLead, PersonRequired, ValidationFailed, WorkInFlight
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
@@ -345,6 +346,39 @@ async def test_the_last_lead_does_not_become_a_viewer() -> None:
 
     with pytest.raises(LastLead):
         await world.team_service.put_member(admin, team.id, ANA, TeamRole.VIEWER, reason=REASON)
+
+
+# -- who holds a role in the team's projects ---------------------------------------------------------------------------
+
+
+def _access_changes(world: Directory) -> list[ProjectAccessChanged]:
+    seen: list[ProjectAccessChanged] = []
+
+    async def capture(fact: ProjectAccessChanged) -> None:
+        seen.append(fact)
+
+    world.facts.subscribe(ProjectAccessChanged, capture)
+    return seen
+
+
+async def test_a_lead_a_restore_makes_a_member_again_has_each_of_the_teams_projects_check_its_roles() -> None:
+    """A lowering a restore lost, applied again (``baton-server revocations reapply``), changes who holds a role in
+    each of the team's projects as a lead's change in the console does: the step approval requests there follow
+    (R37.13)."""
+    world, team = _world()
+    study, survey = uuid.uuid4(), uuid.uuid4()
+    world.projects.owned[team.id] = [
+        TeamProject(study, "acme/market-study", False),
+        TeamProject(survey, "acme/survey", False),
+    ]
+    world.state.memberships[(team.id, BEA)] = TeamMembership(team.id, BEA, TeamRole.LEAD, START)
+    seen = _access_changes(world)
+
+    done = await world.team_service.lower_member_after_restore(ORG, team.id, BEA, TeamRole.MEMBER, None)
+
+    assert done is AccessRestored.APPLIED
+    assert world.state.memberships[(team.id, BEA)].role is TeamRole.MEMBER
+    assert seen == [ProjectAccessChanged(ORG, study), ProjectAccessChanged(ORG, survey)]
 
 
 async def test_a_teams_working_members_leave_out_its_viewers() -> None:

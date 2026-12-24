@@ -201,7 +201,8 @@ class InboxApi:
 
     @app_event_listener
     async def on_project_access_changed(self, fact: ProjectAccessChanged) -> None:
-        """A team, visibility or grant changed: requests of approvers who no longer may approve are withdrawn."""
+        """A team, a role in the owning team, visibility or a grant changed: requests of approvers who no longer may
+        approve are withdrawn."""
         await self.steps.approvers_changed(fact.org_id, fact.project_id)
 
     @app_event_listener

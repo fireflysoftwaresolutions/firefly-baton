@@ -62,6 +62,7 @@ from baton_server.identity.application.ports import (
     TeamRepository,
     VerifiedDomainRepository,
 )
+from baton_server.identity.application.teams import team_roles_changed
 from baton_server.identity.domain.console import (
     STEP_UP_WINDOW,
     ConsoleSession,
@@ -687,6 +688,7 @@ class ProviderSignIn:
         via = {"via": "mapping", "provider": str(provider.id), "console_session": str(session.id)}
         events: list[EntryDraft] = []
         kept = list(plan.kept_last_lead)
+        changed: list[uuid.UUID] = []
         for change in plan.changes:
             if change.role is not None:
                 mapping = _mapping_for(stored, change, present)
@@ -700,6 +702,7 @@ class ProviderSignIn:
                         kind, "team", change.team_id, {"member": str(member.id), "role": change.role.value, **via}
                     )
                 )
+                changed.append(change.team_id)
                 continue
             receiver = await self._receiver(org_id, change.team_id, member.id)
             if receiver is None:
@@ -726,6 +729,7 @@ class ProviderSignIn:
                     {"member": str(member.id), "handoff": str(handoff_id), **via},
                 )
             )
+            changed.append(change.team_id)
         for team_id in kept:
             events.append(
                 EntryDraft(
@@ -734,6 +738,8 @@ class ProviderSignIn:
             )
         if events:
             await self._record(org_id, member.id, events)
+        for team_id in changed:
+            await team_roles_changed(self._facts, org_id, await self._team_projects(org_id, team_id))
         for team_id in kept:
             leads = [
                 one.member_id

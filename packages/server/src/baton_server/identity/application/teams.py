@@ -16,6 +16,9 @@ Who may do what:
 
 A token an agent holds never changes a team: every write answers 403 ``person-required`` (renames and archives) or
 403 (membership) for it. Every change is journaled in the organization's chain and the member it concerns is told.
+Every membership change, a group mapping's at sign-in and a restore's applied again included, publishes the
+portfolio's ``ProjectAccessChanged`` for each of the team's projects (``team_roles_changed``), whose roles follow the
+team's.
 Membership changes run under the team row's lock, so two concurrent demotions cannot leave a team without a lead.
 """
 
@@ -23,7 +26,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
@@ -54,6 +57,7 @@ from baton_server.identity.domain.teams import (
     require_a_lead_remains,
 )
 from baton_server.journal.application.api import AsOf, Journal
+from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -106,6 +110,15 @@ RESTORED_TEAM_REASON = (
     "the member left the team or became its viewer after the restored moment, and again after the restore"
 )
 """The fixed reason of a team handoff a restore applied again: the one given went with the replaced database."""
+
+
+async def team_roles_changed(facts: FactPublisher, org_id: uuid.UUID, project_ids: Iterable[uuid.UUID]) -> None:
+    """A member joined or left a team or got another role in it, so who holds a role in each of the team's projects
+    changed too (a lead of the owning team maintains them and gives lead, R2.12, D881): the portfolio's
+    ``ProjectAccessChanged`` for each lets the contexts that ask a project's role holders ask again, so a step
+    approval request whose approver lost the role is withdrawn and who holds it now is asked (R37.13, OQ-83)."""
+    for project_id in project_ids:
+        await facts.publish(ProjectAccessChanged(org_id, project_id))
 
 
 @service
@@ -265,8 +278,8 @@ class TeamService:
         if events:
             await self._teams.put_member(principal.org_id, membership)
             await record(self._journal, principal, events)
+            projects = tuple(project.id for project in await self._projects.team_projects(team.org_id, team.id))
             if receiver is not None and handoff_id is not None:
-                projects = tuple(project.id for project in await self._projects.team_projects(team.org_id, team.id))
                 await self._facts.publish(
                     TeamMemberLowered(
                         org_id=team.org_id,
@@ -278,6 +291,7 @@ class TeamService:
                         reason_given=text is not None,
                     )
                 )
+            await team_roles_changed(self._facts, team.org_id, projects)
             await self._tell(principal, [member.id], team, role.value)
         return await self._teams.membership(principal.org_id, team.id, member.id) or membership
 
@@ -321,6 +335,7 @@ class TeamService:
                 project_ids=projects,
             )
         )
+        await team_roles_changed(self._facts, team.org_id, projects)
         if member_id != principal.member_id:
             await self._notices.tell(
                 team.org_id,
@@ -393,6 +408,7 @@ class TeamService:
                         reason_given=True,
                     )
                 )
+        await team_roles_changed(self._facts, org_id, projects)
         return AccessRestored.NO_RECEIVER if moves and receiver is None else AccessRestored.APPLIED
 
     async def _restored_receiver(

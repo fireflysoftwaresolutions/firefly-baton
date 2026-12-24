@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class ProjectAccessChanged:
-    """Who may see or change the project changed: its team, visibility or a grant."""
+    """Who may see or change the project changed: its team, visibility or a grant, or the members of its owning team
+    and their roles there, which identity publishes it for (``team_roles_changed``)."""
 
     org_id: uuid.UUID
     project_id: uuid.UUID

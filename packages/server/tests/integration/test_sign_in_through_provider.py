@@ -39,11 +39,11 @@ from baton_server.identity.adapters.persistence.sign_in import (
     SqlVerifiedDomains,
 )
 from baton_server.identity.application.org_sign_in import ProviderSignIn, SignInRefused
-from baton_server.identity.application.ports import StoredGroupMapping, TeamProject
+from baton_server.identity.application.ports import ProjectDirectory, StoredGroupMapping, TeamProject
 from baton_server.identity.domain.console import LoginAttempt, LoginPurpose
 from baton_server.identity.domain.providers import RefusalReason
 from baton_server.identity.domain.teams import TeamRole
-from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.facts import FactBus, FactPublisher
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
 from packages.server.tests.integration.test_identity_token_replay import another_waits_on_a_lock
 from packages.server.tests.integration.test_sign_in_settings import (  # noqa: F401 - the fixtures
@@ -89,7 +89,16 @@ class WorkSessions:
         self.ended.append((session_id, replaced))
 
 
-def signs(world: World, notices: Notices, sessions: WorkSessions) -> ProviderSignIn:
+def signs(
+    world: World,
+    notices: Notices,
+    sessions: WorkSessions,
+    *,
+    projects: ProjectDirectory | None = None,
+    facts: FactPublisher | None = None,
+) -> ProviderSignIn:
+    """The sign-in on the suite's database with the provider's network faked; ``projects`` and ``facts`` are the
+    running server's when its listeners must hear what a sign-in changes, none of the teams' projects otherwise."""
     return ProviderSignIn(
         SqlIdentityProviders(),
         world.store,
@@ -102,14 +111,14 @@ def signs(world: World, notices: Notices, sessions: WorkSessions) -> ProviderSig
         SqlGroupMappings(),
         SqlTeams(),
         SqlTeams(),
-        Projects(),
+        projects if projects is not None else Projects(),
         SqlConsoleSessions(),
         SqlLoginAttempts(),
         sessions,
         notices,
         world.limiter,
         world.journal,
-        FactBus(),
+        facts if facts is not None else FactBus(),
         PostgresDatabaseClock(),
         world.properties,
     )
