@@ -58,6 +58,10 @@ from packages.server.tests.unit.inbox.test_step_approvals import RUN, STEP, SUBJ
 from packages.server.tests.unit.work.fakes import MemoryPositions
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
+SOURCES_STEP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000016")
+"""A second run step waiting for approval: checking the study's sources."""
+SOURCES_RUN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2a0000000016")
+
 CONTROLLER_BEANS = (
     InboxController,
     InboxBodies,
@@ -390,11 +394,13 @@ async def test_a_step_approval_request_is_approved_from_the_console_and_refused_
 
 async def test_a_step_approval_request_names_its_steps_run_and_another_request_names_none(web: Web) -> None:
     """``Request.run``: the run of a step approval request's step, in getRequest and in a page alike, read once per
-    page; null for every other request, a take request for the same step included."""
+    page for all of its steps; null for every other request, a take request for the same step included."""
     web.harness.facts.steps[STEP] = state(web.harness)
-    web.harness.ledger.producers[STEP] = {BEN}
-    web.runs.found[STEP] = RUN
+    web.harness.facts.steps[SOURCES_STEP] = state(web.harness, step_id=SOURCES_STEP, run_id=SOURCES_RUN)
+    web.harness.ledger.producers.update({STEP: {BEN}, SOURCES_STEP: {BEN}})
+    web.runs.found.update({STEP: RUN, SOURCES_STEP: SOURCES_RUN})
     (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    (sources_id,) = (await web.harness.api.open_step_approval_requests(ORG, SOURCES_STEP)).opened
     question = answer(ask(web, who="ben", to_member=encode("mbr", ANA)), "createRequest", 201)
     take = await web.harness.api.open_take(
         principal(BEN),
@@ -411,10 +417,11 @@ async def test_a_step_approval_request_names_its_steps_run_and_another_request_n
     assert (read.get("run"), question.get("run", "absent")) == (encode("run", RUN), None)
     assert {found["id"]: found.get("run", "absent") for found in listed["items"]} == {
         encode("req", request_id): encode("run", RUN),
+        encode("req", sources_id): encode("run", SOURCES_RUN),
         question["id"]: None,
         encode("req", take.id): None,
     }
-    assert web.runs.asked == [{STEP}, {STEP}]
+    assert web.runs.asked == [{STEP}, {STEP, SOURCES_STEP}]
 
 
 async def test_the_addressee_reads_a_step_approval_request_with_their_own_inputs(web: Web) -> None:
