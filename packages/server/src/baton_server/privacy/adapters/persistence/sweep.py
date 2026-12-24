@@ -10,7 +10,9 @@ and erasure"), in the erasure's unit:
 - in every member's inbox, done or not, each name the member had, now or in an earlier version of her record,
   becomes the pseudonym wherever baton worded it into a summary ("Lea Park broke your claim on …", "DOC-3 is no
   longer yours, changed by Lea Park"): a summary keeps words, not the ids it was written from, so the name identity
-  erased stays there otherwise;
+  erased stays there otherwise; so does each name a device of hers had, right after her name there ("Lea Park's
+  device Lea's MacBook Pro"), and anywhere in an item about that device ("baton revoked the tokens of your device
+  Lea's MacBook Pro"), which becomes the device's pseudonym;
 - the texts other people wrote on records about the member (D707, D715, D719), which the erasure of her own texts by
   author does not reach: the reasons on her data requests (an admin's ask on her behalf, an approval, a refusal) and
   their copies on her notices of them; the reasons of her project grants, in every version and in the entries that
@@ -143,11 +145,14 @@ DEVICE_PSEUDONYMS: Final = text(
 )
 # The rewritten map raises the import's version, so an updateImport based on the map before the erasure answers 412
 # and cannot put an erased identity back (data-model.md, imports.version).
-# Every inbox item whose summary holds one of the names, any member's, done or not: an erasure reads the organization's
-# range of inbox_items_pkey once (a summary keeps words, so no index finds a name in it).
+# Every inbox item whose summary holds one of the names, any member's, done or not, and every item about one of her
+# devices, which words that device's name alone ("baton revoked the tokens of your device Lea's MacBook Pro: …"): an
+# erasure reads the organization's range of inbox_items_pkey once (a summary keeps words, so no index finds a name in
+# it).
 WORDED: Final = text(
-    "SELECT i.id, i.summary FROM baton.inbox_items i WHERE i.org_id = :org_id "
-    "AND EXISTS (SELECT 1 FROM unnest(CAST(:names AS text[])) AS n (name) WHERE strpos(i.summary, n.name) > 0) "
+    "SELECT i.id, i.summary, CASE WHEN i.ref_type = 'device' THEN i.ref_id END AS device FROM baton.inbox_items i "
+    "WHERE i.org_id = :org_id AND (EXISTS (SELECT 1 FROM unnest(CAST(:names AS text[])) AS n (name) "
+    "WHERE strpos(i.summary, n.name) > 0) OR (i.ref_type = 'device' AND i.ref_id = ANY (CAST(:devices AS text[])))) "
     "ORDER BY i.id FOR UPDATE"
 )
 # The other members' names, as they are now, on the organization's range of members_pkey: a summary that words one of
@@ -329,7 +334,9 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
                 {**params, "member_text": str(member_id), "member_typeid": member, "ref_type": REF_TYPE},
             )
         ).rowcount  # type: ignore[attr-defined]
-        renamed = await self._renamed(org_id, devices)
+        pseudonyms = await self._pseudonyms(org_id, devices)
+        had = {device: named for device, named in (devices or {}).items() if device in pseudonyms}
+        renamed = {name: pseudonyms[device] for device, named in had.items() for name in named}
         params = {"org_id": org_id, "member": member, "merged": sorted(merged)}
         rows = (await session.execute(NAMING, params)).mappings().all()
         for row in rows:
@@ -344,38 +351,51 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
                     "report": replaced(row["report"], identities, pseudonym),
                 },
             )
-        summaries = await self._reworded(org_id, member_id, names, pseudonym, renamed)
+        about = {encode("dev", device): (named, pseudonyms[device]) for device, named in had.items()}
+        summaries = await self._reworded(org_id, member_id, names, pseudonym, renamed, about)
         return Swept(int(documents), int(keys), len(rows), int(texts), summaries)
 
-    async def _renamed(self, org_id: uuid.UUID, devices: Mapping[uuid.UUID, Collection[str]] | None) -> dict[str, str]:
-        """Each name her devices had, to the pseudonym identity gave that device."""
+    async def _pseudonyms(
+        self, org_id: uuid.UUID, devices: Mapping[uuid.UUID, Collection[str]] | None
+    ) -> dict[uuid.UUID, str]:
+        """The pseudonym identity gave each of her devices."""
         if not devices:
             return {}
         params = {"org_id": org_id, "ids": sorted(devices, key=str)}
-        now = {
-            row["id"]: row["name"]
-            for row in (await self._require_session().execute(DEVICE_PSEUDONYMS, params)).mappings()
-        }
-        return {name: now[device] for device, had in devices.items() if device in now for name in had}
+        rows = (await self._require_session().execute(DEVICE_PSEUDONYMS, params)).mappings()
+        return {row["id"]: row["name"] for row in rows}
 
     async def _reworded(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, names: Collection[str], pseudonym: str, devices: dict[str, str]
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        names: Collection[str],
+        pseudonym: str,
+        devices: dict[str, str],
+        about: Mapping[str, tuple[Collection[str], str]],
     ) -> int:
         """The inbox summaries that word one of ``names``, as written or as a template's slot cleaned and cut it,
-        with the pseudonym in its place unless it is part of another member's name there; answers how many
-        changed."""
+        with the pseudonym in its place unless it is part of another member's name there; and the summaries of the
+        items about one of her devices (``about``, by the device's reference), with each name that device had in
+        place of the device's pseudonym wherever it stands whole, before her own name, which such a name can hold.
+        Answers how many changed."""
         spelled = spellings(names)
-        if not spelled:
+        if not spelled and not about:
             return 0
         session = self._require_session()
-        found = (await session.execute(WORDED, {"org_id": org_id, "names": spelled})).mappings().all()
+        params = {"org_id": org_id, "names": spelled, "devices": sorted(about)}
+        found = (await session.execute(WORDED, params)).mappings().all()
         if not found:
             return 0
         params = {"org_id": org_id, "member_id": member_id}
         others = [row["display_name"] for row in (await session.execute(OTHERS, params)).mappings().all()]
         changed = 0
         for row in found:
-            summary = reworded(row["summary"], names, pseudonym, others, devices)[:SUMMARY_LIMIT]
+            summary = row["summary"]
+            if row["device"] in about:
+                had, device = about[row["device"]]
+                summary = replaced(summary, spellings(had), device)
+            summary = reworded(summary, names, pseudonym, others, devices)[:SUMMARY_LIMIT]
             if summary != row["summary"]:
                 await session.execute(text(REWORD), {"org_id": org_id, "id": row["id"], "summary": summary})
                 changed += 1

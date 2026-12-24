@@ -34,6 +34,7 @@ import pytest
 from sqlalchemy import TextClause, text
 from sqlalchemy.dialects.postgresql import asyncpg as asyncpg_dialect
 
+from baton_protocol.ids import encode
 from baton_server.identity.adapters.persistence.identity import (
     SqlConnectorRevocations,
     SqlInvitations,
@@ -53,7 +54,13 @@ from baton_server.privacy.adapters.persistence.sources import (
     TextRecords,
     TokenRecords,
 )
-from baton_server.privacy.adapters.persistence.sweep import DEVICE_PSEUDONYMS, OTHERS, OTHERS_TEXTS, SqlErasureSweep
+from baton_server.privacy.adapters.persistence.sweep import (
+    DEVICE_PSEUDONYMS,
+    OTHERS,
+    OTHERS_TEXTS,
+    WORDED,
+    SqlErasureSweep,
+)
 from packages.server.tests.integration.conftest import BatonDatabase, Organization, create_organization
 from packages.server.tests.integration.test_board_query_plans import walk
 
@@ -480,6 +487,8 @@ class Planned:
     statement: Callable[[Organization], Awaitable[Any]]
     uses: frozenset[str]
     """Every index the plan must probe; empty for a table too small for any (it must still read no large one)."""
+    budget_ms: float = 50
+    """The time the statement may take on this data set; more only for a range the design reads on purpose."""
 
 
 async def export_read(source: type[Any], kind: str, org: Organization) -> Any:
@@ -501,6 +510,14 @@ async def of_her_devices(statement: TextClause, org: Organization) -> Any:
         for k in (1, 2)
     ]
     return statement.bindparams(org_id=org.id, ids=devices)
+
+
+async def worded(org: Organization) -> Any:
+    """The sweep's read of the inbox items that word a name of Ana's or are about one of her two devices."""
+    devices = (await of_her_devices(DEVICE_PSEUDONYMS, org)).compile().params["ids"]
+    return WORDED.bindparams(
+        org_id=org.id, names=["Ana Ruiz", "Ana Ruiz\u2026"], devices=[encode("dev", device) for device in devices]
+    )
 
 
 async def of_ana(statement: TextClause, org: Organization) -> Any:
@@ -715,6 +732,14 @@ PLANNED = [
         frozenset({"devices_pkey"}),
     ),
     Planned(
+        "erasure sweep: the inbox items that word a name of hers or are about one of her devices",
+        worded,
+        frozenset({"inbox_items_pkey"}),
+        # Once per erasure, the organization's range of inbox_items_pkey and no other's: a summary keeps words, so no
+        # index finds a name in it (data-model.md); the data set's 200,000 notices in about 240 ms
+        budget_ms=500,
+    ),
+    Planned(
         "erasure sweep: the other members' names, which a name of hers may stand inside",
         lambda org: of_ana(OTHERS, org),
         frozenset({"members_pkey"}),
@@ -783,4 +808,4 @@ async def test_each_statement_probes_its_index_and_reads_no_large_table(
 
     assert not scanned & loaded.large, described
     assert planned.uses <= used, described
-    assert measured[0]["Execution Time"] < 50, (measured[0]["Execution Time"], described)
+    assert measured[0]["Execution Time"] < planned.budget_ms, (measured[0]["Execution Time"], described)

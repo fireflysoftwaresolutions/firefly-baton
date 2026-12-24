@@ -171,6 +171,46 @@ async def test_an_erasure_rewrites_her_device_names_in_other_members_inbox_summa
     assert device == "former device 1"
 
 
+async def device_notice(baton: Any, org: Organization, member_id: uuid.UUID, device_id: uuid.UUID, name: str) -> str:
+    """The notice execution gives a member when a copied token of her device is used, about that device."""
+    summary = f"baton revoked the tokens of your device {name}: a copied token was used. Sign in on it again."
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.inbox_items (org_id, id, member_id, kind, ref_type, ref_id, summary) "
+            "VALUES ($1, $2, $3, 'notice', 'device', $4, $5)",
+            org.id,
+            uuid.uuid4(),
+            member_id,
+            encode("dev", device_id),
+            summary,
+        )
+    return summary
+
+
+async def test_an_erasure_rewrites_her_device_name_in_her_own_notice_about_that_device(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """A copied token of Lea's laptop, "Lea's MacBook Pro", is used, and her inbox reads "baton revoked the tokens of
+    your device Lea's MacBook Pro: …"; Ben's laptop has that name too, and his inbox has the same notice about his.
+    Her erasure leaves her device's name nowhere in her inbox: her notice names its pseudonym, and Ben's is as it
+    was."""
+    lea = await add_member(baton, organization, "Lea Park")
+    ben = await add_member(baton, organization, "Ben Okafor")
+    for member in (lea, ben):
+        await rename_device(baton, organization, member.device_id, "Lea's MacBook Pro")
+    hers = await device_notice(baton, organization, lea.member_id, lea.device_id, "Lea's MacBook Pro")
+    his = await device_notice(baton, organization, ben.member_id, ben.device_id, "Lea's MacBook Pro")
+
+    await erase(application, baton, organization, lea.member_id)
+
+    assert [summary for _, summary in await summaries(baton, organization)] == [
+        hers.replace("Lea's MacBook Pro", "former device 1"),
+        his,
+    ]
+
+
 async def started(
     baton: Any, org: Organization, member_id: uuid.UUID, identity_map: dict[str, Any], *, done: bool = False
 ) -> uuid.UUID:
