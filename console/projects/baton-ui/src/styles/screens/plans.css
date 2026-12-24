@@ -75,7 +75,9 @@
      4 px past it (past its 1 px border), to the middle of the 8 px gap between lines, so two lines' targets never
      overlap. */
   .units .cell[data-label="Responsible"] :is(.values, .holder) > .btn{min-block-size:var(--layout-target-min);block-size:var(--layout-target-min)}
-  .units .cell[data-label="Responsible"] .holder > .btn.icon{inline-size:var(--layout-target-min)}
+  /* Give to… ends at the Responsible cell's edge on every row, centered under More, whether the name takes one line or
+     wraps; it widens to a 44 px column, and its box stays 24 px high (D590). */
+  .units .cell[data-label="Responsible"] .holder > .btn.icon{margin-inline-start:auto;inline-size:var(--layout-target-touch)}
   .units .cell[data-label="Responsible"] :is(.values, .holder) > .btn::after{content:"";position:absolute;inset:calc(-1px - var(--space-1))}
   .units .row-item > .cell:nth-child(2)[data-label]::before{content:none}
   /* The More button sits on the first line beside the state, always shown: touch and a narrow card have no hover. */

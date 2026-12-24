@@ -113,6 +113,26 @@ test.describe('Who does what', () => {
     expect(holders.filter((one) => !one.onItsLine || one.cut)).toEqual([]);
   });
 
+  test('ends Give to… at the Responsible cell’s edge on every row of a phone, centered under More', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'At 1440 px Give to… follows the name in a wide cell.');
+    await world('full', 'lea');
+    await signIn(page, LAUNCH);
+    await expect(page.locator('.units .row-item').first()).toBeVisible();
+    const rows = await page.locator('.units .row-item').evaluateAll((all) =>
+      all
+        .map((row) => ({give: row.querySelector('[data-label="Responsible"] .holder > .btn.icon'), more: row.querySelector('.cell.end .btn'), title: row.querySelector('.row-link')?.textContent?.trim()}))
+        .filter((one) => one.give && one.more)
+        .map((one) => {
+          const give = one.give!.getBoundingClientRect();
+          const more = one.more!.getBoundingClientRect();
+          return {title: one.title, off: Math.round(Math.abs(give.left + give.width / 2 - (more.left + more.width / 2)) * 10) / 10, height: Math.round(give.height)};
+        }),
+    );
+    expect(rows.length).toBeGreaterThan(3);
+    // One column for Give to…, the same on a one-line name and a wrapped one; its box stays 24 px high (D590).
+    expect(rows.filter((one) => one.off >= 1 || one.height !== 24)).toEqual([]);
+  });
+
   test('shows each Responsible person and agent whole, with Give to… beside them', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, LAUNCH);

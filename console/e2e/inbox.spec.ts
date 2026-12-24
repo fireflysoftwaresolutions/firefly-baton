@@ -219,6 +219,19 @@ test.describe('Inbox', () => {
     await expect(detail.locator('.sheet-head h2')).toBeFocused();
   });
 
+  test('puts the sheet’s chips under its title on a phone, so the title keeps the width it needs', async ({page, world, isMobile}) => {
+    test.skip(!isMobile, 'At 1440 px the chips sit beside the title.');
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_approval');
+    const sheet = page.locator('dialog.sheet');
+    await sheet.evaluate((one) => Promise.all(one.getAnimations({subtree: true}).map((animation) => animation.finished)));
+    const [title, chips] = await sheet.locator('.sheet-head h2, .sheet-head [sheet-chips]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
+    const lines = await sheet.locator('.sheet-head h2').evaluate((h2) => Math.round(h2.getBoundingClientRect().height / parseFloat(getComputedStyle(h2).lineHeight)));
+    // "Approve commit 7e8f9a0?" on at most two lines, never its id alone on a third, with the chips under it.
+    expect(lines).toBeLessThanOrEqual(2);
+    expect(chips.top).toBeGreaterThanOrEqual(title.bottom);
+  });
+
   test('keeps the sheet title’s state chips apart, so a result’s state and its source read as two', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_approval');

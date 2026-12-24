@@ -329,6 +329,10 @@ dialog::backdrop{background:var(--scrim)}
 dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of,0px)) 0 0 auto;margin:0;width:var(--layout-sheet);max-width:100vw;height:auto;max-height:none;border-width:0 0 0 1px;border-radius:0;box-shadow:var(--shadow-side);clip-path:inset(0 0 0 -80px);overflow:auto;overscroll-behavior:contain;z-index:15}
 .sheet-head{position:sticky;top:0;z-index:1;display:flex;align-items:flex-start;gap:var(--space-3);padding:var(--space-4) var(--space-6);background:var(--raised);border-bottom:1px solid var(--line)}
 .sheet-head h2{flex:1;font:var(--type-title)}
+/* On a phone the title takes the header's width and the chips go under it, so a title such as "Approve commit
+   7e8f9a0?" keeps its id with its words instead of alone on a third line beside the chips (the chips are projected, so
+   the rule lives here, not in the sheet's own styles). */
+@media (max-width:759px){.sheet-head{flex-wrap:wrap}.sheet-head > [sheet-chips]{order:1;flex-basis:100%}}
 .sheet-body{display:grid;gap:var(--space-6);padding:var(--space-6)}
 .sheet-body h3{font:var(--type-label);color:var(--muted);margin-bottom:var(--space-2)}
 .sheet-foot{position:sticky;bottom:0;display:flex;gap:var(--space-2);justify-content:flex-end;padding:var(--space-3) var(--space-6);background:var(--raised);border-top:1px solid var(--line)}
