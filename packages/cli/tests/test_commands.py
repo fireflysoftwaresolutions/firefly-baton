@@ -1197,6 +1197,20 @@ def test_a_codex_helper_prints_nothing_when_baton_token_is_set_without_baton_url
     assert server.requests == []
 
 
+def test_a_codex_helper_names_baton_token_before_a_missing_login(
+    baton: Run, server: FakeServer, other: FakeServer
+) -> None:
+    """The BATON_TOKEN refusal comes first: with no login for the --url server either, the person reads the
+    variable to unset, not a sign-in that would still be refused."""
+    baton.environment["BATON_TOKEN"] = "fake-ci-token-of-another-server"  # noqa: S105 (a test token)
+
+    code, out, err = baton("mcp-headers", *_codex(other.origin))
+
+    assert (code, out) == (0, "{}\n")
+    assert err == f"baton: mcp-headers prints no token for {other.origin}/mcp: BATON_TOKEN is set without BATON_URL\n"
+    assert server.requests == other.requests == []
+
+
 @pytest.mark.parametrize(
     ("variables", "arguments"),
     [({}, ["--host", "codex", "--url", "{origin}/mcp"]), ({"CLAUDE_CODE_MCP_SERVER_URL": "{origin}/mcp"}, [])],
