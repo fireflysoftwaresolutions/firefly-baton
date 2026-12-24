@@ -271,7 +271,9 @@ class TraceService:
     ) -> dict[NodeRef, NodeView]:
         """A source outside baton (a ``uri`` node) has no record to describe: a walk starts there when an edge the
         reader may see leads to it, a citation of a finding the reader may see quoted from it (R44.6). It is shown
-        by its id, as a walk that reaches it shows it."""
+        by its id, as a walk that reaches it shows it. The project filter alone is enough because the endpoint table
+        (``refs._ENDPOINTS``) lets only a citation or a finding lead to a ``uri`` node: a new relation into one from
+        a record the reader may not see (an item, a plan, an initiative) needs ``describe`` of that other end here."""
         found: dict[NodeRef, NodeView] = {}
         for ref in starts:
             if ref.type is not NodeType.URI:
