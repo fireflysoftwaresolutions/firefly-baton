@@ -1589,7 +1589,7 @@ CREATE INDEX activities_item_ix ON activities (org_id, item_id, started_at DESC)
 CREATE TABLE progress_runs (
   org_id          uuid NOT NULL,
   id              uuid NOT NULL,
-  session_id      uuid NOT NULL,                 -- the owning session
+  session_id      uuid,                          -- the owning session; null once it ended and retention removed it (D573)
   owner_member_id uuid NOT NULL,
   project_id      uuid,
   goal_text_id    uuid NOT NULL,
@@ -3390,7 +3390,7 @@ both.
 | Away today | `member_away_periods WHERE org_id = $o AND member_id = ANY($people) AND ends_on >= $today AND starts_on <= $today` | `member_away_periods_member_ix` | Not yet measured |
 | Retention cleanups | `DELETE … WHERE <age column> < $cutoff` in batches | `claims_ended_ix`, `live_events_age_ix`, `idempotency_keys_age_ix`, `session_notices_age_ix`, `client_events_age_ix`, `active_intervals_age_ix` | Index Scans: terminal claims 2.53 ms and live events 1.74 ms a batch; before the last three indexes existed, their cleanups were Seq Scans |
 | History retention (`baton_history_apply_retention`, 0059) | per batch, each history partition before the cutoff, from where the organization's mark says its rows begin: `DELETE … WHERE ctid = ANY (ARRAY(SELECT ctid … WHERE org_id = $o AND sys_to_at < $cutoff AND sys_to_at >= $from ORDER BY sys_to_at LIMIT $n))`; the positions the same way by `committed_at` | `<t>_history_retention_ix` (0059), `journal_transactions_time_ix` | On the NFR-6 data set past a three-month cutoff: 20.4 million versions and positions in 3,471 batches took 84 s through `remove_expired_history` and 53 s for the batches alone, a batch 12.5 ms at the median (27 ms at p95, 209 ms at most), one Index Scan of the partition it removes from and about 4 buffers a row; the next run's pass that finds none 0.01 s. Before 0059 each batch read every partition before the cutoff with a Seq Scan, the months it had emptied included (up to 181,000 buffers): 376 s through the job, 403 s for the batches alone, 112 ms a batch at the median (`tests/integration/test_maintenance_nfr6.py`) |
-| Ended sessions' retention (`baton_sessions_apply_retention`, 0057) | the next 1,000 sessions ended before the cutoff that no run or claim names, whose lanes and activities no claim and no other session's activity names (0058), oldest first, `FOR UPDATE SKIP LOCKED`; the references of the records that stay set to null; the session's own rows deleted | `sessions_ended_ix`; for every reference, its index of 0057 | On the NFR-6 data set past a three-month cutoff, a batch's 47,040 statements, the checks of its deletes included, read no large table whole; 67,776 sessions took 9.2 s |
+| Ended sessions' retention (`baton_sessions_apply_retention`, 0057) | the next 1,000 sessions ended before the cutoff that no claim and no run changed since the cutoff names, whose lanes and activities no claim and no other session's activity names (0058), oldest first, `FOR UPDATE SKIP LOCKED`; the references of the records that stay set to null; the session's own rows deleted | `sessions_ended_ix`; for every reference, its index of 0057 | On the NFR-6 data set past a three-month cutoff, a batch's 47,040 statements, the checks of its deletes included, read no large table whole; 67,776 sessions took 9.2 s |
 
 ### `as_of` reads on the history data set
 
@@ -3498,7 +3498,7 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `pyfly_outbox_*` (delivered) | 7 days | pyfly's relay cleanup |
 | `schema_documents` | Kept as long as the organization exists (immutable) | — |
 | `findings`, `citations`, `check_citation_outcomes`, `run_step_checkpoints` | With their results and runs (never deleted in v1); quotes and notes are erasable texts | Erasure |
-| `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). An ended session follows the journal, counted from `ended_at`, with the rows that are only its own (lanes, activities, status blocks, log lines, session tokens, client events, active intervals, notices, console links, lesson recall marks); the records that stay (results, approvals, checks, comments, decisions, handoffs, plan revisions, requests, run messages, run steps and their checkpoints, other tokens, forks) let go of it, its lanes, and its activities. A session stays while a run names it (`Run.session` is required, D573), while a claim names it, one of its lanes or one of its activities (an activity claim another session holds, a parked claim that keeps its activity), while another session's activity names one of its lanes, and while a handoff or a run step that names it changed inside the retention. The records that stay keep their earlier references as history versions, except checks, plan revisions, run messages and run step checkpoints, which are insert-only and have no history table: their reference is set to null in place. Legal hold stops removal | Daily at 03:05 (`SessionRetention`): `baton_sessions_apply_retention` (0057, its selection 0058), 1,000 sessions a unit, oldest first on `sessions_ended_ix`, each batch journaled as `retention.state_removed`; the session's own rows go with `baton.journal_maintenance` on, without history; every column that names a session, a lane, an activity or a token has an index for the deletes' checks |
+| `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). An ended session follows the journal, counted from `ended_at`, with the rows that are only its own (lanes, activities, status blocks, log lines, session tokens, client events, active intervals, notices, console links, lesson recall marks); the records that stay (results, approvals, checks, comments, decisions, handoffs, plan revisions, requests, run messages, runs, run steps and their checkpoints, other tokens, forks) let go of it, its lanes, and its activities. A session stays while a claim names it, one of its lanes or one of its activities (an activity claim another session holds, a parked claim that keeps its activity), while another session's activity names one of its lanes, and while a run, a handoff or a run step that names it changed inside the retention (a run that has not changed since the cutoff lets go of it, `Run.session` null, D573). The records that stay keep their earlier references as history versions, except checks, plan revisions, run messages and run step checkpoints, which are insert-only and have no history table: their reference is set to null in place. Legal hold stops removal | Daily at 03:05 (`SessionRetention`): `baton_sessions_apply_retention` (0057, its selection 0058), 1,000 sessions a unit, oldest first on `sessions_ended_ix`, each batch journaled as `retention.state_removed`; the session's own rows go with `baton.journal_maintenance` on, without history; every column that names a session, a lane, an activity or a token has an index for the deletes' checks |
 | `active_intervals` | Same as the journal; legal hold stops removal | Hourly, through `active_intervals_age_ix` |
 | `inbox_items` | Same as the journal, counted from `created_at`, open or done (D501), except an open standing ask (`notice` about `lessons:` or `placeholder:`, D493), which is current state dated when its wait began and goes once it closes (D560); legal hold stops removal | Hourly, each member's items below the cutoff on `inbox_items_member_ix` (one index range per member; no index leads with `created_at`) |
 | `device_authorizations` | 1 day after expiry | Hourly, through `device_authorizations_age_ix` (0057), every status |
@@ -3787,6 +3787,14 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a run lets go of its ended session
+
+From the SRE's privacy review, by the Database engineer (D573):
+
+- **Changed:** `progress_runs.session_id` may be null: sessions retention releases an ended session past the cutoff
+  from a run that has not changed since the cutoff, as a tracked change, as it does for handoffs and run steps; a run
+  no longer keeps its ended session past the retention.
 
 ### 2026-12-24: erasure as it runs, finished data requests, and the export's measured reads
 
