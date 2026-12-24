@@ -1,7 +1,7 @@
 """Revision 0060 on a database at 0059 with an organization whose contact text is set: ``organizations_surface_contact_
 text_ck`` is replaced and valid, and refuses exactly what the server refuses anywhere in a contact text but the
 unassigned code points: every code point of categories Cc, Cf, Cs, Co, Zl and Zp and every default-ignorable one, at
-Unicode 15.1. The set is built here from ``unicodedata`` and the server's own list of default-ignorable ranges; each
+Unicode 15.1. The set is built here from ``unicodedata`` and the server's own rule for a contact text; each
 of the revision's 30 ranges is tried at both ends and inside, and the code points just outside them are stored.
 """
 
@@ -18,15 +18,14 @@ from types import ModuleType
 import asyncpg
 import pytest
 
-from baton_server.shared.kernel.text import INVISIBLE_RANGES
+from baton_server.identity.domain.organization import _refused_in_text
+from baton_server.shared.kernel.text import is_hidden
 from packages.server.tests.integration.conftest import BatonDatabase, create_organization, migrate
 
 BEFORE = "0059"
 REVISION = (
     Path(__file__).parents[2] / "migrations" / "versions" / "0060_surface_contact_text_refuses_hidden_characters.py"
 )
-REFUSED_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"}
-"""What ``SurfaceContact.text`` refuses anywhere by category, unassigned code points (``Cn``) aside."""
 
 
 def _load(name: str, path: Path) -> ModuleType:
@@ -45,12 +44,13 @@ def revision() -> ModuleType:
 
 
 def refused() -> set[int]:
-    """The code points the server refuses anywhere in a contact text, but the unassigned ones."""
-    invisible = {code_point for hidden in INVISIBLE_RANGES for code_point in hidden}
+    """The code points the server refuses anywhere in a contact text, by its own rule, but those it refuses only for
+    being unassigned (an unassigned code point in a default-ignorable range stays refused)."""
     return {
         code_point
         for code_point in range(0x110000)
-        if unicodedata.category(chr(code_point)) in REFUSED_CATEGORIES or code_point in invisible
+        if _refused_in_text(chr(code_point))
+        and (unicodedata.category(chr(code_point)) != "Cn" or is_hidden(chr(code_point)))
     }
 
 
