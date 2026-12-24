@@ -595,6 +595,85 @@ async def test_a_resumed_split_merges_an_agent_the_plan_never_saw_into_the_keepe
     assert (agents[("codex", None)]["id"], assignee, left) == (seeded.codex, seeded.codex, 0)
 
 
+STOP_AT_THE_MERGE = r"""
+CREATE FUNCTION public.stop_the_split() RETURNS trigger LANGUAGE plpgsql AS $stop$
+BEGIN
+  RAISE EXCEPTION 'the split stopped on a deadlock' USING ERRCODE = 'deadlock_detected';
+END $stop$;
+CREATE TRIGGER stop_the_split BEFORE DELETE ON baton.agents FOR EACH ROW EXECUTE FUNCTION public.stop_the_split();
+"""
+"""A deadlock in the merge, after every session batch committed: the merged agents and their sessions' moves are
+committed up to the merge, which rolls back whole."""
+GO_ON_AFTER_THE_MERGE = "DROP TRIGGER stop_the_split ON baton.agents; DROP FUNCTION public.stop_the_split();"
+
+
+def stop_at_the_second_organization(second: uuid.UUID) -> str:
+    """A deadlock at the second organization's first session batch: the first organization's split, its merge
+    included, is committed."""
+    return STOP.replace("FOR EACH ROW", f"FOR EACH ROW WHEN (NEW.org_id = '{second}')")
+
+
+async def assert_the_split_is_done(seeded: Seeded) -> None:
+    """Every session runs under the agent of its device, and the research agent merged into the laptop's."""
+    agents = await agents_of(seeded)
+    laptop, desktop = agents[("claude-code", seeded.org.device_id)]["id"], agents[("claude-code", seeded.desktop)]["id"]
+    async with seeded.database.transaction("baton_readonly", seeded.org.id, journaled=False) as connection:
+        sessions = dict(
+            await connection.fetch("SELECT id, agent_id FROM baton.sessions WHERE org_id = $1", seeded.org.id)
+        )
+    assert {name: sessions[session] for name, session in seeded.sessions.items()} == {
+        "first": laptop,
+        "desktop": desktop,
+        "later": laptop,
+        "research": laptop,
+        "console": seeded.console,
+    }
+    left = await column(seeded, "SELECT count(*) FROM baton.agents WHERE org_id = $1 AND id = $2", seeded.research)
+    assert left == 0
+
+
+def test_a_split_stopped_in_the_merge_after_every_batch_resumes_to_a_clean_final_check(
+    database_factory: Callable[..., BatonDatabase],
+) -> None:
+    database = database_factory("baton_revision_0063_stopped_merge", BEFORE)
+    seeded = database.run(write_before(database))
+    database.run(as_superuser(database, STOP_AT_THE_MERGE))
+    stopped = split(database)
+    database.run(as_superuser(database, GO_ON_AFTER_THE_MERGE))
+    moved_before_the_merge = database.run(
+        column(seeded, "SELECT agent_id FROM baton.sessions WHERE org_id = $1 AND id = $2", seeded.sessions["desktop"])
+    )
+
+    failed = split(database)
+
+    assert "the split stopped on a deadlock" in (stopped or "upgraded"), stopped
+    assert moved_before_the_merge != seeded.org.agent_id, "the session batches committed before the merge stopped"
+    assert failed is None, failed  # the run that resumes ends with the final check, which fails on what is left
+    database.run(assert_the_split_is_done(seeded))
+
+
+def test_a_split_stopped_after_one_organizations_merge_committed_resumes_to_a_clean_final_check(
+    database_factory: Callable[..., BatonDatabase],
+) -> None:
+    database = database_factory("baton_revision_0063_stopped_second", BEFORE)
+    one, two = database.run(write_before(database)), database.run(write_before(database))
+    first, second = sorted((one, two), key=lambda seeded: seeded.org.id)  # the split takes organizations by id
+    database.run(as_superuser(database, stop_at_the_second_organization(second.org.id)))
+    stopped = split(database)
+    database.run(as_superuser(database, GO_ON))
+    first_merged = database.run(
+        column(first, "SELECT count(*) FROM baton.agents WHERE org_id = $1 AND id = $2", first.research)
+    )
+
+    failed = split(database)
+
+    assert "the split stopped on a deadlock" in (stopped or "upgraded"), stopped
+    assert first_merged == 0, "the first organization's merge committed before the split stopped"
+    assert failed is None, failed
+    database.run(assert_the_split_is_done(first))
+    database.run(assert_the_split_is_done(second))
+
+
 # -- the keys ----------------------------------------------------------------------------------------------------------
 async def test_the_full_key_replaces_the_label_and_device_keys_and_history_keeps_the_column(seeded: Seeded) -> None:
     async with seeded.database.connect() as connection:
