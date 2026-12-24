@@ -51,6 +51,41 @@ def test_anything_but_an_https_or_loopback_origin_is_refused(url: str) -> None:
         normalize_origin(url)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://baton.acme.dev\\evil.example",  # a browser reads the backslash as the start of the path
+        "https://baton.acme.dev%40evil.example",
+        "https://baton%2eacme.dev",
+        "https://baton acme.dev",
+        "https://baton.acme.dev\tx",
+        "https://baton_acme.dev",
+        "https://-baton.acme.dev",
+        "https://baton..acme.dev",
+        "https://0x7f.1",  # a browser reads it as 127.0.0.1
+        "https://[fe80::1%25en0]",
+    ],
+)
+def test_a_host_that_is_no_host_name_or_ip_address_is_refused(url: str) -> None:
+    """Only an IDNA host name, an IPv4 address or a bracketed IPv6 address names a server: any other host could be
+    read as another server by another tool, under which baton login would store a credential."""
+    with pytest.raises(ValueError, match="origin"):
+        normalize_origin(url)
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://Bücher.Example", "https://bücher.example"),
+        ("https://xn--bcher-kva.example:8443", "https://xn--bcher-kva.example:8443"),
+        ("https://10.0.0.7", "https://10.0.0.7"),
+        ("https://baton-1.acme.dev", "https://baton-1.acme.dev"),
+    ],
+)
+def test_host_names_in_any_script_and_ip_addresses_are_origins(url: str, origin: str) -> None:
+    assert normalize_origin(url) == origin
+
+
 @pytest.mark.parametrize("url", ["https://:@baton.acme.dev/mcp", "https://@baton.acme.dev/mcp"])
 def test_an_mcp_url_with_any_user_info_names_no_server(url: str) -> None:
     """Any @ in the authority is a user, empty or not: the helper prints no token for it (D744)."""

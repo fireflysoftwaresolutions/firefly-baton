@@ -52,8 +52,11 @@ def _refused(origin: str) -> Selection:
 
 def normalize_origin(url: str) -> str:
     """``scheme://host[:port]`` in lower case; HTTPS, or plain HTTP on the loopback only (development)."""
+    text = url.strip()
+    if any(ord(character) <= 0x20 or ord(character) == 0x7F for character in text):
+        raise ValueError("a server origin has no space or control character")  # urlsplit would drop a tab silently
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(text)
         port = parts.port
     except ValueError as error:
         raise ValueError(f"not a server origin: {error}") from None
@@ -61,6 +64,8 @@ def normalize_origin(url: str) -> str:
     host = (parts.hostname or "").lower()
     if scheme not in ("https", "http") or not host:
         raise ValueError("a server origin is https://host[:port]")
+    if not _is_host(host):
+        raise ValueError("a server origin's host is a host name, an IPv4 address or a bracketed IPv6 address")
     # Any @ is a user: an empty one (https://:@host) parses as no user name and no password.
     if "@" in parts.netloc or parts.query or parts.fragment or parts.path not in ("", "/"):
         raise ValueError("a server origin has no user, path, query or fragment")
@@ -81,6 +86,45 @@ def mcp_origin(url: str) -> str | None:
         return normalize_origin(f"{parts.scheme}://{parts.netloc}")
     except ValueError:
         return None
+
+
+def _is_host(host: str) -> bool:
+    """Whether ``host`` (lower case, an IPv6 literal without its brackets) names one server for every tool that reads
+    it: an IPv6 address, or a name whose IDNA form is letters, digits and inner hyphens per label; a name whose last
+    label is a number is a dotted IPv4 address, as browsers read it so. No backslash, percent sign or other character
+    another URL parser would take for something else."""
+    if ":" in host:
+        import ipaddress  # only for an address, as for the loopback check: a host name never loads it
+
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return False
+        return "%" not in host  # a zone id names an interface of this computer only
+    try:
+        name = host if host.isascii() else host.encode("idna").decode("ascii")  # the codec only outside ASCII
+    except UnicodeError:
+        return False
+    labels = name.split(".")
+    if len(name) > 253 or not all(_is_label(label) for label in labels):
+        return False
+    if labels[-1].isdigit() or labels[-1].startswith("0x"):
+        import ipaddress
+
+        try:
+            ipaddress.IPv4Address(name)
+        except ValueError:
+            return False
+    return True
+
+
+def _is_label(label: str) -> bool:
+    return (
+        0 < len(label) <= 63
+        and label[0] != "-"
+        and label[-1] != "-"
+        and all(character.isascii() and (character.isalnum() or character == "-") for character in label)
+    )
 
 
 def _is_loopback(host: str) -> bool:
