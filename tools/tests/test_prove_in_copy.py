@@ -86,12 +86,33 @@ def test_the_note_says_hello():
         note.symlink_to(os.environ["REAL_FILE"])
     assert text == "hello\\n"
 """
+SETUP_TEST = """\
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def currency():
+    return (Path(__file__).resolve().parents[3] / "contracts" / "currency.txt").read_text().strip()
+
+
+def test_the_currency_is_the_euro(currency):
+    assert currency == "EUR"
+"""
+RATE_TEST = 'from demo.discount import rate\n\n\ndef test_winter():\n    assert rate("WINTER") == 10\n'
+CODES = 'WINTER = "WINTER"\nCODES = (WINTER,)\n'
+CODES_TEST = 'from demo.codes import CODES\n\n\ndef test_the_codes_hold_winter():\n    assert CODES == ("WINTER",)\n'
 SLOW = "def wait() -> int:\n    return 0\n"
 SLOW_TEST = "from demo.slow import wait\n\n\ndef test_wait_returns_at_once():\n    assert wait() == 0\n"
 PRICES_FILE = "packages/demo/src/demo/prices.py"
 DISCOUNT_FILE = "packages/demo/src/demo/discount.py"
 SLOW_FILE = "packages/demo/src/demo/slow.py"
+CODES_FILE = "packages/demo/src/demo/codes.py"
+CURRENCY_FILE = "contracts/currency.txt"
 TESTS_FILE = "packages/demo/tests/test_prices.py"
+RATE_TEST_FILE = "packages/demo/tests/test_rate.py"
+CODES_TEST_FILE = "packages/demo/tests/test_codes.py"
 TOTAL = f"{TESTS_FILE}::test_total_adds_the_items"
 CURRENCY = f"{TESTS_FILE}::test_the_currency_comes_from_the_contracts"
 WINTER = f"{TESTS_FILE}::test_a_winter_code_takes_ten_percent_off"
@@ -209,17 +230,69 @@ def test_a_change_that_does_not_compile_is_refused_before_anything_runs(
 
 
 def test_an_error_is_never_taken_for_a_failure(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A test that cannot even be collected without the change never reached an assertion: no kill."""
-    imports_first = f"{TESTS_FILE.removesuffix('.py')}_rate.py"
-    (tree / imports_first).write_text(
-        "from demo.discount import rate\n\n\ndef test_winter():\n    assert rate('WINTER') == 10\n", encoding="utf-8"
-    )
+    """A test whose fixture cannot set up without the change never reached an assertion: no kill."""
+    sets_up_first = f"{TESTS_FILE.removesuffix('.py')}_currency.py"
+    (tree / sets_up_first).write_text(SETUP_TEST, encoding="utf-8")
 
-    code = _prove(tree, "--test", imports_first, "--without", DISCOUNT_FILE)
+    code = _prove(tree, "--test", sets_up_first, "--without", CURRENCY_FILE)
 
     lines = capsys.readouterr().out.splitlines()
     assert code == 1
-    assert f"without {DISCOUNT_FILE}: survived, no selected test failed (1 error, which is no failure)" in lines
+    assert f"without {CURRENCY_FILE}: survived, no selected test failed (1 error, which is no failure)" in lines
+
+
+@pytest.mark.parametrize(
+    ("test", "change", "label", "error"),
+    [
+        (
+            RATE_TEST_FILE,
+            ("--without", DISCOUNT_FILE),
+            f"without {DISCOUNT_FILE}",
+            "ModuleNotFoundError: No module named 'demo.discount'",
+        ),
+        (
+            RATE_TEST_FILE,
+            ("--baseline", f"{DISCOUNT_FILE}={{saved}}"),
+            f"baseline {DISCOUNT_FILE}={{saved}}",
+            f"ImportError: cannot import name 'rate' from 'demo.discount' ({{copy}}/{DISCOUNT_FILE})",
+        ),
+        (
+            CODES_TEST_FILE,
+            ("--mutant", f"{CODES_FILE}:2:(WINTER,)=>(AUTUMN,)"),
+            f"mutant {CODES_FILE}:2 (WINTER,) => (AUTUMN,)",
+            "NameError: name 'AUTUMN' is not defined",
+        ),
+    ],
+    ids=["a removed module", "a before-copy that lacks an imported name", "a mutant that breaks a name"],
+)
+def test_a_change_whose_tests_fail_on_an_import_at_collection_is_not_proven(
+    tree: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    test: str,
+    change: tuple[str, str],
+    label: str,
+    error: str,
+) -> None:
+    """The test module imports the code at its top, so the change stops pytest at collection, before any test ran:
+    it proves no behavior (lesson L-iiddiu0tbt36). The before-copy is the lesson's case: the file's new version
+    defines a name another file imports."""
+    (tree / RATE_TEST_FILE).write_text(RATE_TEST, encoding="utf-8")
+    (tree / CODES_FILE).write_text(CODES, encoding="utf-8")
+    (tree / CODES_TEST_FILE).write_text(CODES_TEST, encoding="utf-8")
+    saved = tmp_path / "discount-before.py"
+    saved.write_text(DISCOUNT.replace("def rate(", "def rate_for("), encoding="utf-8")
+
+    code = _prove(tree, "--keep", "--test", test, change[0], change[1].format(saved=saved))
+
+    [copy] = (tree.parent / "work").glob("prove-*/tree")
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 1
+    assert f"{label.format(saved=saved)}: not proven: failed on import ({error.format(copy=copy)})" in lines
+    assert (
+        "1 of 1 change(s) not proven: their tests failed on an import before any of them ran; prove each behavior "
+        "with a --mutant on its line instead"
+    ) in lines
 
 
 @pytest.mark.parametrize("before", ["a saved copy", "HEAD"])

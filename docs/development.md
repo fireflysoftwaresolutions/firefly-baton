@@ -41,6 +41,7 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
    | --- | --- | --- |
    | `caught` | At least one selected test failed on its behavior. | 0 when every change is caught |
    | `caught by an import only` | Every failing test failed on a `SyntaxError` or an `ImportError` (`ModuleNotFoundError` too): no test reached the behavior. It counts as survived. | 1 |
+   | `not proven: failed on import (…)` | pytest stopped at collection on an `ImportError` or a `NameError`, so no test ran. The parentheses hold the error. | 1 |
    | `survived` | No selected test failed. | 1 |
    | `timed out` | The run took longer than `--timeout` and was stopped. A timeout is no failure. | 1 |
 
@@ -88,7 +89,8 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
 | --- | --- |
 | `baseline fails: the selected tests must pass unchanged` | Fix the failing or skipped test first, or leave it out. An integration test needs Docker: run `dev docker up`. |
 | `survived, no selected test failed` | The tests do not check that change: add the assertion that fails without it, or name the test that does. |
-| `(1 error, which is no failure)` | The test cannot load without the change, such as an import of the file `--without` removed. Break the behavior with `--mutant` instead. |
+| `(1 error, which is no failure)` | The test cannot set up without the change, such as a fixture that reads a file `--without` removed. Break the behavior with `--mutant` instead. |
+| `not proven: failed on import (…)` | A test module imports a name the change takes away, so pytest stopped before any test ran. A `--baseline` before-copy of one file of a change spread over more than one file does this when another changed file imports a name it lacks. Prove each behavior with a `--mutant` on its line, and keep `--baseline` for a file whose names did not change. |
 | `caught by an import only` | The tests fail only because the code cannot be imported, as when `--without` removes a module. Break the behavior with `--mutant` instead, so that a test fails on what the code does. |
 | `does not compile (…, line N)` | The `--mutant` or `--baseline` gives a `.py` file a syntax error. Choose a change that still compiles, for example a different value. |
 | `timed out after N s, which is no failure` | The run took longer than `--timeout`. Give it more seconds, or choose a change that does not make the code hang. |

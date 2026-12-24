@@ -31,8 +31,11 @@ selected test fails on an assertion or an exception in its body; an error in col
 test, so it is no failure (lesson L-iib8pb33usti), and a test whose body failed counts as failed whatever its teardown
 did after it (lesson L-iie1uigs29w6).
 A failure on a ``SyntaxError`` or an ``ImportError`` (``ModuleNotFoundError`` too) is "caught by an import only": the
-test never reached the behavior, so it counts as survived. A ``.py`` change that does not compile is refused before
-anything runs, and a run that takes longer than ``--timeout`` is stopped and counts as an error, never as caught.
+test never reached the behavior, so it counts as survived. A collection that fails on an ``ImportError`` or a
+``NameError`` stops pytest before any test runs, as when a before-copy lacks a name another changed file imports:
+the change is "not proven: failed on import" (lesson L-iiddiu0tbt36). A ``.py`` change that does not compile is
+refused before anything runs, and a run that takes longer than ``--timeout`` is stopped and counts as an error, never
+as caught.
 Every change is written only inside the copy, and undone after its run as a file of the copy, even when a test made
 it a link; a change whose file a test turned into a link out of the copy is refused. What Python and pytest cached of
 the file is removed after the change is written and after it is undone: a cached .pyc is trusted while the size and
@@ -47,9 +50,9 @@ Paths are the repository's (``packages/cli/src/â€¦``), or the package's (``src/â
 when only one package holds them. Pass ``--workdir`` your lane's scratch folder; without it the copy goes to the
 system's temporary folder. ``--pytest`` replaces ``uv run --frozen pytest``, the command run in the copy.
 
-Exit codes: 0 every change is caught by a failure of a test of its behavior; 1 a change survives, times out, or is
-caught by an import only; 2 nothing is proven (the baseline fails, no test ran, a link leads out of the copy, a change
-cannot be made, or the tool failed).
+Exit codes: 0 every change is caught by a failure of a test of its behavior; 1 a change survives, times out, is
+caught by an import only, or is not proven because its tests failed on an import; 2 nothing is proven (the baseline
+fails, no test ran, a link leads out of the copy, a change cannot be made, or the tool failed).
 """
 
 from __future__ import annotations
@@ -130,9 +133,16 @@ def pytest_runtest_logreport(report):
         _write(report.nodeid, report.when, report.outcome, _line(report), on_import)
 
 
+def pytest_exception_interact(node, call, report):
+    if report.when == "collect":  # pytest raises a CollectError from an ImportError; a NameError comes as itself
+        error = call.excinfo.value
+        raised = (error, error.__cause__)
+        report.prove_in_copy_import = any(isinstance(each, (ImportError, NameError)) for each in raised)
+
+
 def pytest_collectreport(report):
     if report.failed:
-        _write(report.nodeid, "collect", "failed", _line(report), False)
+        _write(report.nodeid, "collect", "failed", _line(report), bool(getattr(report, "prove_in_copy_import", False)))
 '''
 RANK = {"passed": 0, "skipped": 1, "failed": 2, "error": 3, "timeout": 4}
 
@@ -258,6 +268,7 @@ def _verdict(runner: _Runner, changes: list[Change], copy: Path) -> int:
     survived: list[str] = []
     timed_out: list[str] = []
     on_import: list[str] = []
+    not_proven: list[str] = []
     for change in changes:
         target = _inside(copy, change)
         before = target.read_bytes()
@@ -273,6 +284,7 @@ def _verdict(runner: _Runner, changes: list[Change], copy: Path) -> int:
             _forget_bytecode(copy, target)
         failed = [result for result in results if result.outcome == "failed"]
         errors = sum(result.outcome == "error" for result in results)
+        imports = [result for result in results if result.outcome == "error" and result.on_import]
         if any(result.outcome == "timeout" for result in results):
             timed_out.append(change.label)
             print(f"{change.label}: timed out after {runner.timeout} s, which is no failure")
@@ -281,6 +293,9 @@ def _verdict(runner: _Runner, changes: list[Change], copy: Path) -> int:
             print(f"{change.label}: caught by an import only, {len(failed)} of {len(results)} failed on an import")
         elif failed:
             print(f"{change.label}: caught, {len(failed)} of {len(results)} failed")
+        elif imports:  # pytest stopped at collection: no test ran (lesson L-iiddiu0tbt36)
+            not_proven.append(change.label)
+            print(f"{change.label}: not proven: failed on import ({imports[0].line})")
         else:
             survived.append(change.label)
             noted = f" ({errors} error, which is no failure)" if errors == 1 else ""
@@ -299,7 +314,12 @@ def _verdict(runner: _Runner, changes: list[Change], copy: Path) -> int:
             f"{len(on_import)} of {len(changes)} change(s) caught by an import only: no test reached their behavior, "
             "so they count as survived"
         )
-    if survived or timed_out or on_import:
+    if not_proven:
+        print(
+            f"{len(not_proven)} of {len(changes)} change(s) not proven: their tests failed on an import before any of "
+            "them ran; prove each behavior with a --mutant on its line instead"
+        )
+    if survived or timed_out or on_import or not_proven:
         return 1
     print(f"every change was caught: {len(changes)} of {len(changes)}")
     return 0
