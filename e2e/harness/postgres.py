@@ -18,6 +18,7 @@ import asyncio
 import json
 import os
 import secrets
+import uuid
 from collections.abc import Coroutine, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -256,6 +257,17 @@ class BatonDatabase(Database):
             "WHERE chain_id = $1::uuid AND seq = $2"
         )
         _run(_tamper(self.endpoint, self.name, update, chain_id, seq, key, json.dumps(value)))
+
+    def age_console_sign_in(self, member_id: uuid.UUID, minutes: int) -> None:
+        """Move the sign-in time of the member's newest live console session ``minutes`` into the past, as if they
+        signed in that long ago: a privileged write then needs a fresh sign-in (C-BE-08). A negative ``minutes``
+        undoes it. The server caches a principal for 2 seconds, so the change shows after that."""
+        update = (
+            "UPDATE baton.console_sessions SET auth_time = auth_time - make_interval(mins => $2) "
+            "WHERE id = (SELECT id FROM baton.console_sessions WHERE member_id = $1 AND ended_at IS NULL "
+            "ORDER BY created_at DESC LIMIT 1)"
+        )
+        self.change_by_hand(update, member_id, minutes)
 
     def change_by_hand(self, update: str, *arguments: object) -> None:
         """Change one state row behind the server's back, with no trigger, so no history row, entry or position: an

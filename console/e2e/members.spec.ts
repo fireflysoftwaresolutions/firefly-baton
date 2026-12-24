@@ -34,6 +34,35 @@ test.describe('Members', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('removes a member only after a fresh sign-in, keeping the reason and the successor, and runs it once (AC-186)', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
+    await world('old-sign-in', 'lea');
+    const removals: number[] = [];
+    page.on('response', (response) => {
+      if (response.request().method() === 'POST' && response.url().includes(':deactivate')) removals.push(response.status());
+    });
+    await signIn(page, '/org/people');
+    await page.getByRole('button', {name: 'More for Ana Ruiz'}).click();
+    await page.getByRole('button', {name: 'Remove from Acme…'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Remove Ana Ruiz from Acme?'});
+    await dialog.getByLabel('Why, kept in the organization’s journal').fill('Left Acme on Dec 20');
+    await dialog.getByRole('button', {name: 'Remove Ana Ruiz'}).click();
+    const panel = dialog.getByRole('region', {name: 'Sign in again to confirm it is you'});
+    await expect(panel).toContainText('Your last sign-in was at 08:10; this needs one from the last 15 minutes.');
+    await expect(page.locator('.org-members .row-item').filter({hasText: 'Ana Ruiz'})).toHaveCount(1);
+    expect(removals).toEqual([]);
+    const popup = page.waitForEvent('popup');
+    await panel.getByRole('button', {name: 'Sign in with Acme ID'}).click();
+    await (await popup).waitForEvent('close');
+    await expect(dialog.getByRole('status')).toContainText('Your reason is kept; check it and remove when ready.');
+    await expect(dialog.getByLabel('Why, kept in the organization’s journal')).toHaveValue('Left Acme on Dec 20');
+    await expect(dialog.getByLabel('Who takes Ana’s work')).toHaveValue('mbr_lea');
+    await dialog.getByRole('button', {name: 'Remove Ana Ruiz'}).click();
+    await expect(page.getByRole('status').filter({hasText: 'Ana Ruiz removed.'})).toBeVisible();
+    // The console asks for the fresh sign-in before it sends the removal: one call, after it, and it succeeds.
+    expect(removals).toEqual([200]);
+  });
+
   test('merges the import placeholder after a fresh sign-in', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
     await world('old-sign-in', 'lea');
