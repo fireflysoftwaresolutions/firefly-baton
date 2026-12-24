@@ -83,7 +83,7 @@ AC-78	named	A contributor cannot change policy
 AC-79	named	An agent never has more rights than its member
 AC-80	named	Self-approval is refused
 AC-81	open	[e2e] The end-to-end suite runs in CI
-AC-84	open	A standup respects the reader's time zone
+AC-84	named	A standup respects the reader's time zone
 AC-85	named	Parallel sessions are not counted twice
 AC-86	named	The project registry holds devkit's fields
 AC-87	named	An archived project accepts no claims

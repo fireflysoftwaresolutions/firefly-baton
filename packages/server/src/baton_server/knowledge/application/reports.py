@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pyfly.container import service
 
@@ -198,6 +199,15 @@ OVERVIEW_DAYS: Final = 7
 """The health of the overview counts what was done in the last week."""
 
 
+def reader_zone(name: str | None) -> ZoneInfo:
+    """The reader's IANA time zone, in which a standup shows its times with the zone named (EC-33); UTC when the
+    reader names none."""
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise ValidationFailed(f"{name} is not an IANA time zone.", errors=[("/tz", "unknown time zone")]) from error
+
+
 def _hours(since: dt.datetime, now: dt.datetime) -> int:
     return max(0, int((now - since).total_seconds() // 3600))
 
@@ -321,6 +331,7 @@ class ReportService:
         require_scope(principal, Scope.READ)
         if since.tzinfo is None:
             raise ValidationFailed("since carries a time zone.", errors=[("/since", "no time zone")])
+        zone = reader_zone(time_zone)
         projects = await self._scope(principal, project_id, moment=moment)
         entries: dict[tuple[uuid.UUID | None, uuid.UUID | None], StandupEntry] = {}
 
@@ -360,7 +371,7 @@ class ReportService:
             row.member = people.get(member) if member else None
         ordered = sorted(entries.values(), key=lambda r: (r.member.display_name if r.member else "", str(r.project_id)))
         titles = await self._standup_titles(principal, ordered, results, handoffs, moment)
-        return StandupReport(since, time_zone or "UTC", ordered, titles)
+        return StandupReport(since.astimezone(zone), zone.key, ordered, titles)
 
     async def _standup_titles(
         self,
@@ -617,7 +628,7 @@ def _inline(value: str) -> str:
 
 
 def standup_markdown(report: StandupReport, project_keys: Mapping[uuid.UUID, str]) -> str:
-    lines = [f"# Standup since {report.since.isoformat()} ({_inline(report.time_zone)})", ""]
+    lines = [f"# Standup since {report.since:%Y-%m-%d %H:%M} ({_inline(report.time_zone)})", ""]
     for entry in report.entries:
         who = _inline(entry.member.display_name) if entry.member else "Unattributed"
         where = project_keys.get(entry.project_id, "no project") if entry.project_id else "no project"

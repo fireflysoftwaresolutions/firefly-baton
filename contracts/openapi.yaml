@@ -11847,7 +11847,9 @@ paths:
         schema:
           type: string
           examples: [Europe/Madrid]
-        description: IANA time zone for day boundaries (EC-33)
+        description: 'The reader''s IANA time zone (EC-33): the answer''s since and the Markdown''s times show in it,
+          with the zone named; UTC when absent. A client reads a since the reader says as a day and a time ("Friday
+          17:00") in this zone. A name that is no IANA zone is 422'
       - name: format
         in: query
         required: false
@@ -23311,7 +23313,7 @@ components:
     StandupReport:
       type: object
       properties:
-        since: {type: string, format: date-time}
+        since: {type: string, format: date-time, description: 'In the time zone time_zone names, with its offset'}
         time_zone: {type: string}
         entries:
           type: array

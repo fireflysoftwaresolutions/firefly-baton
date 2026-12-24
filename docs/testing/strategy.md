@@ -385,6 +385,7 @@ process step, named in the gap, not by a test.
 | AC-78 | R17.5 | `packages/server/tests/unit/portfolio/test_portfolio_services.py::test_a_contributor_cannot_change_the_policy` | unit | proved | |
 | AC-79 | R17.5 | `packages/server/tests/mcp/test_viewers.py::test_a_viewers_agent_is_refused_a_claim_with_403` | mcp | proved | |
 | AC-80 | R33.6 | `packages/server/tests/unit/ledger/test_ledger_services.py::test_neither_the_producers_other_agent_session_nor_the_producer_approves_and_another_member_does` | unit | proved | |
+| AC-84 | R31.2 | `packages/cli/tests/test_standup_since.py::test_since_friday_17_00_on_monday_after_the_clocks_change_is_16_00_utc`, `packages/cli/tests/test_standup_since.py::test_the_standup_reads_a_relative_since_in_the_readers_own_zone_and_sends_it`, `packages/server/tests/web/test_standup_time_zone.py::test_a_standup_since_friday_17_00_in_madrid_shows_since_in_madrid_time` | unit, web | proved | The device CLI reads the since in the reader's zone; the server shows it in that zone, named |
 | AC-86 | R21.1 | `packages/server/tests/web/test_portfolio.py::test_the_registry_reads_back_devkits_fields_and_journals_each_change_with_its_reason` | web | proved | |
 | AC-87 | R21.5 | `packages/server/tests/unit/coordination/test_archived_project_named.py::test_a_claim_on_a_path_of_archived_legacy_is_refused_with_legacy_is_archived` | unit | proved | |
 | AC-89 | R23.3, R23.2 | `packages/server/tests/web/test_work.py::test_a_move_to_later_needs_a_reason_and_its_changelog_line_names_the_version_time_chain_and_reason` | web | proved | |

@@ -57,7 +57,7 @@ def who_body(report: WhoReport) -> Body:
 
 def standup_body(report: StandupReport) -> Body:
     return {
-        "since": format_time(report.since),
+        "since": format_time(report.since) if report.time_zone == "UTC" else report.since.isoformat(),
         "time_zone": report.time_zone,
         "entries": [
             {

@@ -10339,7 +10339,10 @@ export interface components {
             created_at?: string;
         };
         StandupReport: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description In the time zone time_zone names, with its offset
+             */
             since: string;
             time_zone: string;
             entries: {
@@ -22707,7 +22710,7 @@ export interface operations {
                 /** @description Filter by project */
                 project?: string;
                 member?: string;
-                /** @description IANA time zone for day boundaries (EC-33) */
+                /** @description The reader's IANA time zone (EC-33): the answer's since and the Markdown's times show in it, with the zone named; UTC when absent. A client reads a since the reader says as a day and a time ("Friday 17:00") in this zone. A name that is no IANA zone is 422 */
                 tz?: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";

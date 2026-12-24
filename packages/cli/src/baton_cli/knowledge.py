@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import re
 from typing import Any, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from baton_cli import render, resolve
-from baton_cli.context import DONE, Context
+from baton_cli.context import DONE, CommandError, Context
 from baton_cli.hook.files import read_json, write_json
 from baton_cli.inputs import need_reason
 from baton_cli.registry import Commands
@@ -395,19 +397,72 @@ def presence(context: Context, options: argparse.Namespace) -> int:
     return DONE
 
 
-def _since(text: str | None) -> str:
-    if text:
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+RELATIVE_SINCE = re.compile(
+    rf"^\s*(?:(?P<day>today|yesterday|{'|'.join(WEEKDAYS)})\s+)?(?P<hour>[01]?\d|2[0-3]):(?P<minute>[0-5]\d)\s*$",
+    re.IGNORECASE,
+)
+"""A since as a reader says it: a time, or a day and a time ("17:00", "yesterday 17:00", "Friday 17:00")."""
+
+
+def since_in_zone(text: str, zone: dt.tzinfo, now: dt.datetime) -> str:
+    """``text`` as the RFC 3339 time the standup needs: a time with its zone as it is; a day and a time read in the
+    reader's ``zone`` (EC-33), so "yesterday 17:00" on the day the clocks change is 23 or 25 hours back, not 24. A
+    weekday is the latest one at that time that is not after ``now``."""
+    found = RELATIVE_SINCE.match(text)
+    if found is None:
+        try:
+            moment = dt.datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+        except ValueError:
+            moment = None
+        if moment is None or moment.tzinfo is None:
+            raise CommandError(
+                "--since is a time with its zone, such as 2026-12-20T09:00:00Z, or a day and a time in your time zone,"
+                ' such as "yesterday 17:00" or "Friday 17:00"'
+            )
         return text
-    return (dt.datetime.now(dt.UTC) - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    local = now.astimezone(zone)
+    at = dt.time(int(found["hour"]), int(found["minute"]))
+    day = (found["day"] or "today").lower()
+    if day == "today":
+        date = local.date()
+    elif day == "yesterday":
+        date = local.date() - dt.timedelta(days=1)
+    else:
+        date = local.date() - dt.timedelta(days=(local.weekday() - WEEKDAYS.index(day)) % 7)
+        if dt.datetime.combine(date, at, tzinfo=zone) > now:
+            date -= dt.timedelta(days=7)
+    return dt.datetime.combine(date, at, tzinfo=zone).astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _reader_zone(client: Any, named: str | None) -> str:
+    """The zone the reader names with --tz, or else the one of their profile, their organization's, or UTC."""
+    if named:
+        return named
+    me = client.get_me()
+    return str(render.dig(me, "member", "time_zone") or render.dig(me, "organization", "time_zone") or "UTC")
+
+
+def _since(text: str | None, zone: str | None) -> str:
+    now = dt.datetime.now(dt.UTC)
+    if not text:
+        return (now - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        tz = ZoneInfo(zone or "UTC")
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise CommandError(f"--tz names an IANA time zone, such as Europe/Madrid, not {zone}") from error
+    return since_in_zone(text, tz, now)
 
 
 def standup(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
+        relative = bool(options.since and RELATIVE_SINCE.match(options.since))
+        zone = _reader_zone(client, options.tz) if relative else options.tz
         filters: dict[str, Any] = {
-            "since": _since(options.since),
+            "since": _since(options.since, zone),
             "project": resolve.optional_project(client, context, options.project) if options.project else None,
             "member": resolve.member_id(client, options.member) if options.member else None,
-            "tz": options.tz,
+            "tz": zone,
             "as_of": options.as_of,
         }
         if options.markdown and not context.as_json:
@@ -579,10 +634,20 @@ def register(commands: Commands) -> None:
         markdown=True,
         examples=("baton standup --since 2026-12-20T09:00:00Z --project acme/market-study --markdown",),
     )
-    daily.add_argument("--since", metavar="<time>", help="default: 24 hours ago")
+    daily.add_argument(
+        "--since",
+        metavar="<time>",
+        help='a time with its zone, or a day and a time in your time zone, such as "Friday 17:00";'
+        " default: 24 hours ago",
+    )
     daily.add_argument("--project")
     daily.add_argument("--member")
-    daily.add_argument("--tz", metavar="<zone>", help="the time zone of day boundaries, such as Europe/Madrid")
+    daily.add_argument(
+        "--tz",
+        metavar="<zone>",
+        help="the time zone to read --since and show the times in, such as Europe/Madrid; default for a day and a time:"
+        " your profile's",
+    )
     period = commands.add("report", "a project's or initiative's report over N days", report, read=True, markdown=True)
     scope = period.add_mutually_exclusive_group()
     scope.add_argument("--project")
