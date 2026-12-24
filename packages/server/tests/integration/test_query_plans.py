@@ -16,7 +16,7 @@ import inspect
 import json
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import asyncpg as asyncpg_dialect
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository, held_statement
 from baton_server.coordination.adapters.persistence.claims_map import touched_statement
 from baton_server.coordination.adapters.persistence.models import ClaimModel
-from baton_server.execution.adapters.persistence.execution import SqlRuns, live_of_members_statement
+from baton_server.execution.adapters.persistence.execution import SqlRuns, SqlSessions, live_of_members_statement
 from baton_server.journal.adapters.persistence.journal import earliest_statement, positioned_keys_statement
 from baton_server.journal.application.ports import EntryQuery
 from baton_server.shared.persistence.positions import AsOfReader, Resolved
@@ -490,6 +490,12 @@ class Sent:
     def all(self) -> list[Any]:
         return []
 
+    def scalars(self) -> Sent:
+        return self
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(())
+
 
 async def sent_by(repository: type[Any], read: str, *args: Any, **kwargs: Any) -> Any:
     """The one statement ``repository(...).read(*args, **kwargs)`` sends, on a session that answers no rows."""
@@ -510,6 +516,11 @@ def own_claims_in_project(values: dict[str, Any]) -> Any:
         besides_session=values["session_id"],
         limit=BRIEFING_SHOWN,
     )
+
+
+def due_sessions(values: dict[str, Any]) -> Any:
+    """The session sweeper's read of an organization's sessions whose timers can have run out, whole (``due``)."""
+    return sent_by(SqlSessions, "due", values["org_id"], values["head_at"], 500)
 
 
 def unverified_steps(values: dict[str, Any]) -> Any:
@@ -630,6 +641,22 @@ BUILT = [
         "journal by position: the whole organization's newest page",
         lambda values: EntryQuery(),
         frozenset({"journal_entries_time_ix"}),
+    ),
+    Built(
+        "sweeper: an organization's due sessions, whole",
+        due_sessions,
+        # each timer on its own partial index of live sessions, or the live sessions' indexes
+        frozenset(
+            {
+                "sessions_lease_due_ix",
+                "sessions_heartbeat_ix",
+                "sessions_active_activity_ix",
+                "sessions_stale_ix",
+                "sessions_live_project_ix",
+                "sessions_live_member_ix",
+            }
+        ),
+        limit_ms=10,
     ),
     Built(
         "briefing: the member's own claims in the project held elsewhere",
