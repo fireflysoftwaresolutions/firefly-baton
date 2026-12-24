@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from e2e.harness.api import Api
 from e2e.harness.postgres import BatonDatabase
 from e2e.harness.waiting import eventually
@@ -38,6 +40,7 @@ def secret_of(token: str) -> str:
     return token.split("_")[2]
 
 
+@pytest.mark.criteria("AC-77")
 def test_no_column_of_the_database_holds_a_device_or_session_tokens_secret(
     acme: Acme, baton_database: BatonDatabase, tmp_path: Path
 ) -> None:

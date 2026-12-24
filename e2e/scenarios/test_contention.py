@@ -154,6 +154,7 @@ def test_a_named_resource_conflicts_like_a_file_and_the_refusal_names_its_holder
     assert (conflict["claim"], conflict["holder"]["member"]["display_name"]) == (held["id"], ANA)
 
 
+@pytest.mark.criteria("AC-20")
 @pytest.mark.waits_for("B-iiekdoimd9xk")
 def test_a_renewed_intent_claim_lists_the_other_intent_holder_too(acme: Acme, ana: Seat, ben: Seat) -> None:
     """AC-20, R5.8: each holder's answer lists the other. Ben's intent claim on docs/guide.md lists Ana's; when Ana
