@@ -1,5 +1,5 @@
 """The README's quick start, end to end on a document (steps 4 and 5): a section is claimed, a teammate who asks for
-it is told who holds it and why, the section is handed off, and the teammate accepts it in his own Cowork session.
+it is told who holds it and why, the section is handed off, and the teammate accepts it in his own claude.ai chat.
 
 Ana drafts the EU fee report with Claude Cowork; Ben works on it with Claude in claude.ai. Both reach baton only
 through ``/mcp`` with the connector token they issued in the console: no device, no checkout, no hook. The claim is
