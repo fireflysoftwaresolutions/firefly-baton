@@ -161,8 +161,8 @@ test.describe('Inbox', () => {
       },
       {data: shot.toString('base64'), x: viewport.width - 200, y: viewport.height},
     );
-    // No shadow band: at most one level off the ground, which no eye sees.
-    expect(darkest).toBeLessThanOrEqual(1);
+    // No shadow band: the same ground as at the page's end.
+    expect(darkest).toBe(0);
   });
 
   test('lists what waits, the lessons to confirm among it (D69), then what is for information', async ({page, world, consoleErrors}) => {
