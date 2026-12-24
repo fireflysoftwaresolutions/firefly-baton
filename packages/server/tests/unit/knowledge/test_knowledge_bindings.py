@@ -213,7 +213,9 @@ DRAFT = {"run": {"id": "run_1", "goal": {"text": "EU pricing readout"}}, "id": "
 
 
 class TeamExecution:
-    async def live_session_rows(self, principal: Principal, project_ids: Any, member_ids: Any) -> Any:
+    async def live_session_rows(
+        self, principal: Principal, project_ids: Any, member_ids: Any, *, moment: Any = None
+    ) -> Any:
         return [
             ({"id": "ses_writer"}, "2. draft the summary", DRAFT, SESSION),
             ({"id": "ses_analyst"}, None, None, OTHER_SESSION),
@@ -221,7 +223,7 @@ class TeamExecution:
 
 
 class TeamCoordination:
-    async def claims_of_sessions(self, principal: Principal, session_ids: Any) -> Any:
+    async def claims_of_sessions(self, principal: Principal, session_ids: Any, *, moment: Any = None) -> Any:
         return {SESSION: [{"id": "clm_section"}], OTHER_SESSION: []}
 
 

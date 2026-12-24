@@ -1040,19 +1040,20 @@ class ExecutionApi:
     # -- knowledge's team views (R31) ----------------------------------------------------------------------------
 
     async def run_steps_of_sessions(
-        self, principal: Principal, session_ids: Collection[uuid.UUID]
+        self, principal: Principal, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, dict[str, Any]]:
         """The ``RunStepRef`` each session names (R16.24, D547), in one read of the runs: a running step it runs (R54.7)
         whose responsible is its person, its agent or one of its lanes, of a run in its own project (R54.12) that the
         reader may see now (R1.5); the lowest-numbered with how many more when it runs several. Sessions that name
-        none are left out."""
-        sessions = await self._session_rows.many(principal.org_id, session_ids) if session_ids else {}
+        none are left out. As of ``moment``, the sessions, runs and lanes as they stood then."""
+        org_id = principal.org_id
+        sessions = await self._session_rows.many(org_id, session_ids, moment=moment) if session_ids else {}
         placed = {session_id: s for session_id, s in sessions.items() if s.project_id is not None}
         if not placed:
             return {}
-        runs = await self._run_rows.running_of_sessions(principal.org_id, list(placed))
+        runs = await self._run_rows.running_of_sessions(org_id, list(placed), moment=moment)
         lane_ids = {step.assignee_lane_id for run in runs for step in run.steps if step.assignee_lane_id is not None}
-        lanes = await self._lanes.many(principal.org_id, lane_ids) if lane_ids else {}
+        lanes = await self._lanes.many(org_id, lane_ids, moment=moment) if lane_ids else {}
         visible = await self.sessions.visible_projects(principal)
         named: dict[uuid.UUID, list[tuple[ProgressRun, Step]]] = {}
         for run in runs:
@@ -1078,21 +1079,25 @@ class ExecutionApi:
         principal: Principal,
         project_ids: Collection[uuid.UUID],
         member_ids: Collection[uuid.UUID] | None = None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]]:
         """Live sessions of the projects (``reportWho``): each body, the run step it runs as the deprecated words
         (``n. name``) and as its ``RunStepRef`` (:meth:`run_steps_of_sessions`, both null for a session that runs
         none, the run's owner included, D587), and its id. A direct session (the person herself in a terminal or the
-        console) is someone working only while it holds a claim or runs a step, as this read finds them (D726)."""
+        console) is someone working only while it holds a claim or runs a step, as this read finds them (D726). As
+        of ``moment``, the sessions live then, each as it stood then."""
         wanted = set(project_ids)
         found = [
             session
-            for session in await self.sessions.presence(principal, project_id=None, member_id=None)
+            for session in await self.sessions.presence(principal, project_id=None, member_id=None, moment=moment)
             if session.project_id in wanted and (member_ids is None or session.member_id in member_ids)
         ]
         if not found:
             return []
-        run_steps = await self.run_steps_of_sessions(principal, [session.id for session in found])
-        bodies = await self._views.sessions(principal.org_id, found, await self._clock.now())
+        run_steps = await self.run_steps_of_sessions(principal, [session.id for session in found], moment=moment)
+        at = moment.committed_at if moment is not None else await self._clock.now()
+        bodies = await self._views.sessions(principal.org_id, found, at, moment=moment)
         rows: list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]] = []
         for session, body in zip(found, bodies, strict=True):
             ref = run_steps.get(session.id)

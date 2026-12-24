@@ -786,12 +786,20 @@ class ClaimRepository(
         return int((await self._require_session().execute(statement)).scalar_one())
 
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, limit: int | None = None
+        self,
+        org_id: uuid.UUID,
+        session_ids: Sequence[uuid.UUID],
+        *,
+        limit: int | None = None,
+        moment: Moment | None = None,
     ) -> list[Claim]:
         """The live granted claims of every session in one read (``claims_session_live_ix``), by session, then in
-        ``list``'s order; with ``limit``, each session's newest ``limit`` only (a window over its claims)."""
+        ``list``'s order; with ``limit``, each session's newest ``limit`` only (a window over its claims). As of
+        ``moment``, the granted versions valid then that were live at its commit time."""
         if not session_ids:
             return []
+        if moment is not None:
+            return await self._live_of_sessions_as_of(org_id, session_ids, limit, moment)
         criteria: list[ColumnElement[bool]] = [
             ClaimModel.org_id == org_id,
             ClaimModel.holder_session_id.in_(sorted(set(session_ids))),
@@ -812,6 +820,32 @@ class ClaimRepository(
         ordered = statement.order_by(ClaimModel.holder_session_id, ClaimModel.requested_at.desc(), ClaimModel.id)
         rows = (await self._require_session().execute(ordered)).all()
         return await self._claims(rows)
+
+    async def _live_of_sessions_as_of(
+        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], limit: int | None, moment: Moment
+    ) -> list[Claim]:
+        wanted = sorted(set(session_ids))
+        past = await AsOfReader(self._require_session()).models(
+            ClaimModel,
+            moment,
+            lambda t: and_(
+                t.c.org_id == org_id, t.c.holder_session_id.in_(wanted), t.c.state == ClaimState.GRANTED.value
+            ),
+        )
+        live = [claim for claim in await self._claims_as_of(org_id, past, moment) if claim.live(moment.committed_at)]
+        live.sort(key=lambda claim: claim.id)  # each sort keeps the order of the keys after it
+        live.sort(key=lambda claim: claim.requested_at, reverse=True)
+        live.sort(key=lambda claim: str(claim.holder.session_id))
+        if limit is None:
+            return live
+        kept: dict[uuid.UUID | None, int] = {}
+        newest: list[Claim] = []
+        for claim in live:
+            count = kept.get(claim.holder.session_id, 0)
+            if count < limit:
+                kept[claim.holder.session_id] = count + 1
+                newest.append(claim)
+        return newest
 
     async def any_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> bool:
         """Whether any claim row, in any state and any project, names the member as its holder: one ``EXISTS`` on

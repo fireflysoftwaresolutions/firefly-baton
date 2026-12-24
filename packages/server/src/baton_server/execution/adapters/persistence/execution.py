@@ -375,6 +375,26 @@ def unverified_steps_statement(
     )
 
 
+def _session_criteria(root: Any, org_id: uuid.UUID, session_filter: SessionFilter) -> list[Any]:
+    """A session list's filter over a model's columns or a table's (``t.c``), now and as of a moment alike."""
+    criteria: list[Any] = [root.org_id == org_id]
+    for name, value in (
+        ("project_id", session_filter.project_id),
+        ("member_id", session_filter.member_id),
+        ("device_id", session_filter.device_id),
+    ):
+        if value is not None:
+            criteria.append(getattr(root, name) == value)
+    states = [state.value for state in session_filter.states]
+    if session_filter.ended_since is not None:
+        criteria.append(
+            or_(root.state.in_(states), and_(root.state == "ended", root.ended_at >= session_filter.ended_since))
+        )
+    elif states:
+        criteria.append(root.state.in_(states))
+    return criteria
+
+
 @repository
 class SqlSessions(
     Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], SessionRepository, SessionLeases, MemberSessions
@@ -413,10 +433,19 @@ class SqlSessions(
         )
         return [_mapper.project(row, Session) for row in rows]
 
-    async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]:
-        """The sessions of ``session_ids`` in one query; unknown ids are left out."""
+    async def many(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, Session]:
+        """The sessions of ``session_ids`` in one query; unknown ids are left out. As of ``moment``, the versions
+        valid then (sessions that did not exist then are left out)."""
         if not session_ids:
             return {}
+        if moment is not None:
+            wanted = list(dict.fromkeys(session_ids))
+            past = await AsOfReader(self._require_session()).models(
+                SessionModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+            )
+            return {row.id: _mapper.project(row, Session) for row in past}
         rows = await self._require_session().scalars(
             select(SessionModel).where(
                 SessionModel.org_id == org_id, SessionModel.id.in_(list(dict.fromkeys(session_ids)))
@@ -471,30 +500,28 @@ class SqlSessions(
             .execution_options(synchronize_session=False)
         )
 
-    async def list(self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest) -> Page[Session]:
-        """Newest first by ``(started_at, id)``."""
+    async def list(
+        self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Session]:
+        """Newest first by ``(started_at, id)``; as of ``moment``, the versions valid then, in the same order and with
+        cursors of the same form."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                SessionModel,
+                moment,
+                lambda t: and_(*_session_criteria(t.c, org_id, session_filter)),
+                page,
+                org_id=org_id,
+                sort_property="started_at",
+                item=lambda row: _mapper.project(row, Session),
+                descending=True,
+            )
         order = sort("started_at")
         after = position(page, SessionModel, org_id=org_id, sort_property="started_at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id]
-            for name, value in (
-                ("project_id", session_filter.project_id),
-                ("member_id", session_filter.member_id),
-                ("device_id", session_filter.device_id),
-            ):
-                if value is not None:
-                    criteria.append(getattr(root, name) == value)
-            states = [state.value for state in session_filter.states]
-            if session_filter.ended_since is not None:
-                criteria.append(
-                    or_(
-                        root.state.in_(states), and_(root.state == "ended", root.ended_at >= session_filter.ended_since)
-                    )
-                )
-            elif states:
-                criteria.append(root.state.in_(states))
-            return statement.where(*criteria)
+            return statement.where(*_session_criteria(root, org_id, session_filter))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         return page_of(window, lambda row: _mapper.project(row, Session), sort_property="started_at")
@@ -829,9 +856,18 @@ class SqlLanes(Repository[LaneModel, tuple[uuid.UUID, uuid.UUID]], LaneRepositor
             found.setdefault(row.session_id, []).append(_mapper.project(row, Lane))
         return found
 
-    async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]:
+    async def many(
+        self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, Lane]:
+        """The lanes of ``lane_ids``; as of ``moment``, the versions valid then."""
         if not lane_ids:
             return {}
+        if moment is not None:
+            wanted = list(dict.fromkeys(lane_ids))
+            past = await AsOfReader(self._require_session()).models(
+                LaneModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+            )
+            return {row.id: _mapper.project(row, Lane) for row in past}
         rows = await self._require_session().scalars(
             select(LaneModel).where(LaneModel.org_id == org_id, LaneModel.id.in_(list(dict.fromkeys(lane_ids))))
         )
@@ -1643,11 +1679,30 @@ class SqlRuns(
         )
         return await self._runs(org_id, models)
 
-    async def running_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[ProgressRun]:
+    async def running_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> list[ProgressRun]:
         """:meth:`running_of_session` for several sessions in one read (``run_steps_session_ix``), by id: the runs
-        whose running steps the sessions run, which their rows name (R16.24)."""
+        whose running steps the sessions run, which their rows name (R16.24). As of ``moment``, the steps running
+        then and their runs as they stood then."""
         if not session_ids:
             return []
+        if moment is not None:
+            reader, wanted = AsOfReader(self._require_session()), sorted(set(session_ids))
+            steps = await reader.models(
+                RunStepModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.session_id.in_(wanted), t.c.state == StepState.RUNNING.value),
+            )
+            run_ids = sorted({step.run_id for step in steps})
+            unfinished = [state.value for state in RunState if not state.finished]
+            past = await reader.models(
+                ProgressRunModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.id.in_(run_ids), t.c.state.in_(unfinished)),
+                order_by=lambda c: [c.id],
+            )
+            return await self._runs(org_id, past, moment) if run_ids else []
         running = select(RunStepModel.run_id).where(
             RunStepModel.org_id == org_id,
             RunStepModel.session_id.in_(sorted(set(session_ids))),

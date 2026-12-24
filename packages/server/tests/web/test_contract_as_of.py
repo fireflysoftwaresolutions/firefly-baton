@@ -76,7 +76,6 @@ WAITING: frozenset[str] = frozenset(
         "reportOverview",
         "reportProject",
         "reportStandup",
-        "reportWho",
         "resolveProject",
         "walkTrace",
     }

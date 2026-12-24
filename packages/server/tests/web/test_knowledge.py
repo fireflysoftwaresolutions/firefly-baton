@@ -12,6 +12,7 @@ from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
 from baton_server.identity.application.api import TeamRoster
+from baton_server.journal.application.api import Journal
 from baton_server.knowledge.adapters.web.controller import LessonController
 from baton_server.knowledge.adapters.web.reports import ReportController
 from baton_server.knowledge.application.bodies import KnowledgeBodies
@@ -41,7 +42,9 @@ from baton_server.knowledge.application.reports import ReportService
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
 from baton_server.work.application.api import WorkApi
+from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.knowledge.test_knowledge_services import (
     ANA,
     ANA_SESSION,
@@ -215,6 +218,7 @@ async def reports() -> AsyncIterator[Web]:
         ReportService: harness.reports,
         PortfolioApi: harness.portfolio_api,
         References: references,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     beans = (
         ReportController,

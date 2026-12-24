@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from baton_server.identity.application.api import TeamRoster
+from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.domain.lessons import Lesson, LessonStatus, ScopeKind
 from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -316,11 +317,13 @@ class TeamViewSources(Protocol):
         *,
         claims_per_session: int | None = None,
         listed_bytes: int | None = None,
+        moment: AsOf | None = None,
     ) -> Sequence[Mapping[str, Any]]:
         """Rows ``{"session": Session, "step": str | None, "run_step": RunStepRef | None, "claims": [Claim]}`` of every
         live session (R31.1, R16.24), with every claim of each, or its newest ``claims_per_session``. With
         ``listed_bytes``, the ceiling of an answer that lists each session with the claims read and cuts sessions from
-        its end, the sessions past the point where the listed ones alone pass it come with no claims."""
+        its end, the sessions past the point where the listed ones alone pass it come with no claims. As of
+        ``moment``, the sessions live then and the claims they held then, each as it stood then."""
         ...
 
     async def session_lines(

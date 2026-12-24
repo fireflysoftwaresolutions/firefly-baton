@@ -71,7 +71,12 @@ class SessionRepository(Protocol):
         """One update of ``last_heartbeat_at``, ``last_activity_at``, ``lease_end`` (never shrinking) and ``state``."""
         ...
 
-    async def list(self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest) -> Page[Session]: ...
+    async def list(
+        self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[Session]:
+        """Newest first by ``(started_at, id)``; as of ``moment``, the versions valid then."""
+        ...
+
     async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
         """Live sessions whose idle, stale or end timer may have run out, locked ``FOR UPDATE SKIP LOCKED``."""
         ...
@@ -85,7 +90,12 @@ class SessionRepository(Protocol):
     async def claims_held(
         self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, int]: ...
-    async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]: ...
+    async def many(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, Session]:
+        """The sessions of ``session_ids``; as of ``moment``, the versions valid then."""
+        ...
+
     async def others_live_in_project(
         self,
         org_id: uuid.UUID,
@@ -106,7 +116,12 @@ class LaneRepository(Protocol):
     async def add(self, lane: Lane) -> None: ...
     async def save(self, lane: Lane) -> None: ...
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Lane]: ...
-    async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]: ...
+    async def many(
+        self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, Lane]:
+        """The lanes of ``lane_ids``; as of ``moment``, the versions valid then."""
+        ...
+
     async def live_of_sessions(
         self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, list[Lane]]: ...
@@ -274,8 +289,11 @@ class RunRepository(Protocol):
     async def live_of_sessions(
         self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> dict[uuid.UUID, ProgressRun]: ...
-    async def running_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[ProgressRun]:
-        """The runs not yet finished whose running steps the sessions run, with their steps, by id (R16.24)."""
+    async def running_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> list[ProgressRun]:
+        """The runs not yet finished whose running steps the sessions run, with their steps, by id (R16.24); as of
+        ``moment``, those running then, as they stood then."""
         ...
 
     async def started_by(

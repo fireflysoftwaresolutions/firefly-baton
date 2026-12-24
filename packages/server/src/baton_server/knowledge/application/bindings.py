@@ -20,6 +20,7 @@ from baton_server.execution.application.api import ExecutionApi
 from baton_server.handoffs.application.api import HandoffsApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi
+from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.ports import (
     AskInbox,
     BriefingSources,
@@ -192,24 +193,26 @@ class ContextTeamViewSources(TeamViewSources):
         *,
         claims_per_session: int | None = None,
         listed_bytes: int | None = None,
+        moment: AsOf | None = None,
     ) -> Sequence[Mapping[str, Any]]:
         """With ``listed_bytes`` (the MCP answer's ceiling), the claims are read ``WHO_BATCH`` sessions at a time and
         no further once the listed sessions alone pass it: the answer cuts sessions from the end, so the claims of
-        the later sessions never reach it, and those sessions come with none."""
-        rows = await self._execution.get().live_session_rows(principal, project_ids, member_ids)
+        the later sessions never reach it, and those sessions come with none. As of ``moment``, the sessions live
+        then and the claims they held then."""
+        rows = await self._execution.get().live_session_rows(principal, project_ids, member_ids, moment=moment)
         sessions = [session for _, _, _, session in rows]
         coordination = self._coordination.get()
         if claims_per_session is None:
-            claims = await coordination.claims_of_sessions(principal, sessions)
+            claims = await coordination.claims_of_sessions(principal, sessions, moment=moment)
         elif listed_bytes is None:
-            claims = await coordination.claims_of_sessions(principal, sessions, limit=claims_per_session)
+            claims = await coordination.claims_of_sessions(principal, sessions, limit=claims_per_session, moment=moment)
         else:
             claims = {}
             listed = 2  # the list's brackets
             for start in range(0, len(rows), WHO_BATCH):
                 batch = rows[start : start + WHO_BATCH]
                 read = await coordination.claims_of_sessions(
-                    principal, [session for *_, session in batch], limit=claims_per_session
+                    principal, [session for *_, session in batch], limit=claims_per_session, moment=moment
                 )
                 claims.update(read)
                 listed += sum(listed_size(body, read.get(session, [])) + 1 for body, _, _, session in batch)

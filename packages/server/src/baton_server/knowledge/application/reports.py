@@ -19,7 +19,7 @@ from pyfly.container import service
 
 from baton_protocol.ids import decode, is_typeid
 from baton_server.identity.application.api import RosterRow
-from baton_server.journal.application.api import EntryQuery, Journal
+from baton_server.journal.application.api import AsOf, EntryQuery, Journal
 from baton_server.knowledge.application.lessons import require_scope
 from baton_server.knowledge.application.ports import Directory, OpenStep, PersonNow, TeamViewSources, WorkNowSources
 from baton_server.portfolio.application.api import PortfolioApi, ProjectInfo
@@ -216,19 +216,27 @@ class ReportService:
         team_id: uuid.UUID | None,
         claims_per_session: int | None = None,
         listed_bytes: int | None = None,
+        moment: AsOf | None = None,
     ) -> WhoReport:
         """Every live session the reader may see, with its step and claims (R31.1): every claim, or each session's
-        newest ``claims_per_session``, read only as far as an answer of ``listed_bytes`` can list them."""
+        newest ``claims_per_session``, read only as far as an answer of ``listed_bytes`` can list them. As of
+        ``moment`` (ADR 0036), the sessions live then with the claims they held then, generated at its commit time;
+        who may see them, and the team's members, are read as they are now."""
         require_scope(principal, Scope.READ)
         projects = await self._scope(principal, project_id)
         members = list(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
         if claims_per_session is None:
-            rows = await self._sources.who(principal, projects, members)
+            rows = await self._sources.who(principal, projects, members, moment=moment)
         else:
             rows = await self._sources.who(
-                principal, projects, members, claims_per_session=claims_per_session, listed_bytes=listed_bytes
+                principal,
+                projects,
+                members,
+                claims_per_session=claims_per_session,
+                listed_bytes=listed_bytes,
+                moment=moment,
             )
-        return WhoReport(await self._clock.now(), rows)
+        return WhoReport(moment.committed_at if moment is not None else await self._clock.now(), rows)
 
     async def _transitions(
         self, principal: Principal, project_ids: Sequence[uuid.UUID], since: dt.datetime, member_id: uuid.UUID | None

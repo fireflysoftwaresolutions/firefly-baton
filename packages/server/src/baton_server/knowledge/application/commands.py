@@ -13,6 +13,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.lessons import LessonText
 from baton_server.knowledge.domain.lessons import LessonAnchors
 from baton_server.knowledge.domain.values import UNSET, Unset
@@ -146,6 +147,8 @@ class ReportWho(Query[Body | str]):
     markdown: bool = False
     claims_per_session: int | None = None
     listed_bytes: int | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

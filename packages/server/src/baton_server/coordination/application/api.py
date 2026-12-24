@@ -292,13 +292,20 @@ class CoordinationApi:
         )
 
     async def claims_of_sessions(
-        self, principal: Principal, session_ids: Sequence[uuid.UUID], *, limit: int | None = None
+        self,
+        principal: Principal,
+        session_ids: Sequence[uuid.UUID],
+        *,
+        limit: int | None = None,
+        moment: AsOf | None = None,
     ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
         """The live claims of each session, as the contract's ``Claim`` bodies (reportWho), from one read; with
-        ``limit``, each session's newest ``limit`` (``CountSessionClaims`` counts them all)."""
+        ``limit``, each session's newest ``limit`` (``CountSessionClaims`` counts them all). As of ``moment``, the
+        claims live then, each as it stood then."""
         found: dict[uuid.UUID, list[dict[str, Any]]] = {session: [] for session in session_ids}
-        claims = await self._reader.live_of_sessions(principal.org_id, list(dict.fromkeys(session_ids)), limit=limit)
-        for view in await self._require_views().views(principal, claims):
+        ids = list(dict.fromkeys(session_ids))
+        claims = await self._reader.live_of_sessions(principal.org_id, ids, limit=limit, moment=moment)
+        for view in await self._require_views().views(principal, claims, moment=moment):
             if view.claim.holder.session_id is not None:
                 found.setdefault(view.claim.holder.session_id, []).append(claim_body(view))
         return found

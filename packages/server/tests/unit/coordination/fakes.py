@@ -194,8 +194,14 @@ class MemoryClaims:
         return len(self._live_newest_first(lambda claim: claim.project_id == project_id))
 
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, limit: int | None = None
+        self,
+        org_id: uuid.UUID,
+        session_ids: Sequence[uuid.UUID],
+        *,
+        limit: int | None = None,
+        moment: AsOf | None = None,
     ) -> list[Claim]:
+        """The live claims of the present: the memory store keeps no history, so ``moment`` reads the same."""
         wanted = set(session_ids)
         found = sorted(
             self._live_newest_first(lambda claim: claim.holder.session_id in wanted),

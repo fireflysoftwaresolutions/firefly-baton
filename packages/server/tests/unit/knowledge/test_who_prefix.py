@@ -30,10 +30,14 @@ class Sessions:
         self.note = dict(zip(self.ids, note, strict=True))
         self.reads: list[list[uuid.UUID]] = []
 
-    async def live_session_rows(self, principal: Principal, project_ids: Any, member_ids: Any) -> Any:
+    async def live_session_rows(
+        self, principal: Principal, project_ids: Any, member_ids: Any, *, moment: Any = None
+    ) -> Any:
         return [({"id": f"ses_{session.hex}", "branch": "main"}, None, None, session) for session in self.ids]
 
-    async def claims_of_sessions(self, principal: Principal, session_ids: Any, *, limit: int | None = None) -> Any:
+    async def claims_of_sessions(
+        self, principal: Principal, session_ids: Any, *, limit: int | None = None, moment: Any = None
+    ) -> Any:
         self.reads.append(list(session_ids))
         return {
             session: [

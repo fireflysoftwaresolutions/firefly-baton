@@ -122,10 +122,15 @@ class ClaimReader(Protocol):
         ...
 
     async def live_of_sessions(
-        self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID], *, limit: int | None = None
+        self,
+        org_id: uuid.UUID,
+        session_ids: Sequence[uuid.UUID],
+        *,
+        limit: int | None = None,
+        moment: AsOf | None = None,
     ) -> list[Claim]:
         """The live granted claims of the sessions, by session, then in ``list``'s order, in one read; with
-        ``limit``, each session's newest ``limit`` only."""
+        ``limit``, each session's newest ``limit`` only; as of ``moment``, those live at its commit time."""
         ...
 
     async def live_counts_of_sessions(

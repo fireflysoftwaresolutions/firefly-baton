@@ -1,5 +1,6 @@
 """``/v1/reports`` (R31): who works on what, the standup, a project's or initiative's report and the overview, as
-JSON or, with ``format=markdown``, as the Markdown of a handoff note (R31.5)."""
+JSON or, with ``format=markdown``, as the Markdown of a handoff note (R31.5). A report read through ``StateReads``
+answers its journal position, and as of a past moment that moment's commit time (ADR 0036)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
 from pyfly.web import QueryParam, get_mapping, request_mapping
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from baton_server.knowledge.application.commands import (
     ReportOverview,
@@ -20,7 +21,7 @@ from baton_server.knowledge.application.commands import (
     ReportWho,
 )
 from baton_server.shared.kernel.errors import ValidationFailed
-from baton_server.shared.web.as_of import parse_as_of
+from baton_server.shared.web.as_of import ReadAt, StateReads, parse_as_of
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import json_answer, query_id, query_time
 
@@ -36,10 +37,13 @@ def markdown_wanted(value: str | None) -> bool:
     raise ValidationFailed("format is json or markdown.", errors=[("/query/format", "json or markdown")])
 
 
-def _answer(found: dict[str, Any] | str) -> Response:
+def _answer(found: dict[str, Any] | str, at: ReadAt | None = None) -> Response:
+    headers = at.headers() if at is not None else None
     if isinstance(found, str):
-        return Response(found, media_type=MARKDOWN)
-    return json_answer(found)
+        return Response(found, media_type=MARKDOWN, headers=headers)
+    if headers is None:
+        return json_answer(found)
+    return JSONResponse(found, headers=headers)
 
 
 def _present(as_of: str | None) -> None:
@@ -54,8 +58,9 @@ def _present(as_of: str | None) -> None:
 @rest_controller
 @request_mapping("/v1/reports")
 class ReportController:
-    def __init__(self, queries: QueryBus) -> None:
+    def __init__(self, queries: QueryBus, reads: StateReads) -> None:
         self._queries = queries
+        self._reads = reads
 
     @get_mapping("/team")
     @pre_authorize(READ)
@@ -87,14 +92,20 @@ class ReportController:
         project: QueryParam[str | None] = None,
         team: QueryParam[str | None] = None,
         format: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ReportWho(
-            current_principal(),
+        principal = current_principal()
+        project_id, team_id, markdown = (
             query_id(project, "prj", "project"),
             query_id(team, "team", "team"),
             markdown_wanted(format),
         )
-        return _answer(await self._queries.query(query))
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(ReportWho(principal, project_id, team_id, markdown, moment=moment)),
+        )
+        return _answer(found, at)
 
     @get_mapping("/standup")
     @pre_authorize(READ)

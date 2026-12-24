@@ -108,7 +108,10 @@ class Sessions:
         self.state.heartbeats += 1
         await self.save(session)
 
-    async def list(self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest) -> Page[Session]:
+    async def list(
+        self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest, *, moment: Any = None
+    ) -> Page[Session]:
+        """The sessions of the present: the fake keeps no history, so ``moment`` reads the same."""
         found = [
             copy.copy(s)
             for s in self.state.sessions.values()
@@ -169,7 +172,9 @@ class Sessions:
     ) -> dict[uuid.UUID, int]:
         return dict.fromkeys(session_ids, 0)
 
-    async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]:
+    async def many(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Any = None
+    ) -> dict[uuid.UUID, Session]:
         return {i: copy.copy(self.state.sessions[i]) for i in session_ids if i in self.state.sessions}
 
 
@@ -199,7 +204,9 @@ class Lanes:
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Lane]:
         return [lane for lane in self.state.lanes.values() if lane.session_id == session_id and lane.ended_at is None]
 
-    async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]:
+    async def many(
+        self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID], *, moment: Any = None
+    ) -> dict[uuid.UUID, Lane]:
         return {i: self.state.lanes[i] for i in lane_ids if i in self.state.lanes}
 
     async def live_of_sessions(
@@ -307,7 +314,9 @@ class Runs:
             a.session_id == session_id and a.state is ActivityState.RUNNING for a in self.state.activities.values()
         )
 
-    async def running_of_sessions(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> list[ProgressRun]:
+    async def running_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: Any = None
+    ) -> list[ProgressRun]:
         found = {run.id: run for session_id in session_ids for run in await self.running_of_session(org_id, session_id)}
         return [found[run_id] for run_id in sorted(found)]
 

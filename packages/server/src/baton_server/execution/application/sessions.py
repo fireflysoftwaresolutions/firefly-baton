@@ -54,7 +54,7 @@ from baton_server.execution.domain.sessions import (
 )
 from baton_server.execution.domain.work import ActivityState, Notice, ProgressRun, StepState
 from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -1154,9 +1154,15 @@ class SessionService(ConsoleSessionStarter):
     # -- presence ----------------------------------------------------------------------------------------------------
 
     async def presence(
-        self, principal: Principal, *, project_id: uuid.UUID | None, member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID | None,
+        member_id: uuid.UUID | None,
+        moment: AsOf | None = None,
     ) -> list[Session]:
-        """R27.2, R27.4: the live sessions the caller may see, for grouping by device; only what sessions report."""
+        """R27.2, R27.4: the live sessions the caller may see, for grouping by device; only what sessions report. As
+        of ``moment``, the sessions live then, each as it stood then; who may see them is decided now."""
         visible = await self.visible_projects(principal)
         if project_id is not None and project_id not in visible:
             raise NotFound("project")
@@ -1167,6 +1173,7 @@ class SessionService(ConsoleSessionStarter):
                 principal.org_id,
                 SessionFilter(project_id=project_id, member_id=member_id),
                 PageRequest.of(500, cursor),
+                moment=moment,
             )
             found.extend(s for s in page.items if sees(principal, s.project_id, s.member_id, visible))
             if page.next_cursor is None or len(found) >= 2000:
