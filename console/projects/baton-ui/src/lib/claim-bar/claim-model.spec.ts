@@ -10,6 +10,13 @@ describe('what a claim covers, in words', () => {
     expect(claimPattern(claim({resource: {kind: 'doc', branches: '**', uri: 'https://acme.sharepoint.com/sites/pricing/EU%20fee%20report.docx'}}))).toBe('EU fee report.docx');
   });
 
+  it('names a document by the last part of its provider id when the claim carries no address', () => {
+    const part = (document: string) => claim({resource: {kind: 'doc_part', branches: '**', document, part: {scheme: 'heading', path: ['2 Market size']}}});
+    expect(claimPattern(part('sharepoint:pricing/EU-fee-report.docx'))).toBe('EU-fee-report.docx › 2 Market size');
+    expect(claimPattern(part('gdrive:EU%20fee%20study.docx'))).toBe('EU fee study.docx › 2 Market size');
+    expect(claimPattern(part('rollout.docx'))).toBe('rollout.docx › 2 Market size');
+  });
+
   it('names a question, a topic or a deliverable by its kind in words, then its key, as Live does (D266)', () => {
     expect(claimPattern(claim({resource: {kind: 'named', branches: '**', named: 'question:eu-fees-de'}}))).toBe('Question: eu-fees-de');
     expect(claimPattern(claim({resource: {kind: 'named', branches: '**', named: 'topic:interchange-caps'}}))).toBe('Topic: interchange-caps');

@@ -61,14 +61,27 @@ export function modeWord(mode: PillMode): string {
   return MODE_WORDS[mode];
 }
 
-/** A document's name from its address or id: ".../sites/pricing/EU fee report.docx" → "EU fee report.docx". */
+/**
+ * A document's name from its address or id: ".../sites/pricing/EU fee report.docx" → "EU fee report.docx", and a
+ * provider id with no address, "sharepoint:pricing/EU-fee-report.docx" → "EU-fee-report.docx". The whole id stays in the
+ * claim's trace.
+ */
 export function documentName(resource: Claim['resource']): string {
   const uri = resource.uri;
   if (uri) {
-    const last = uri.split(/[/\\]/).filter(Boolean).pop();
+    const last = lastSegment(uri);
     if (last) return safeDecode(last);
   }
-  return resource.document ?? 'a document';
+  const document = resource.document;
+  if (!document) return 'a document';
+  // A provider's prefix is a lowercase scheme right before the id ("sharepoint:", "gdrive:"); a title such as
+  // "Q4: plan.docx" keeps its colon.
+  const last = lastSegment(document.replace(/^[a-z][a-z0-9+.-]*:(?=\S)/, ''));
+  return last ? safeDecode(last) : document;
+}
+
+function lastSegment(path: string): string | undefined {
+  return path.split(/[/\\]/).filter(Boolean).pop();
 }
 
 function safeDecode(text: string): string {
