@@ -72,6 +72,25 @@ def test_ignored_paths_are_the_ones_git_ignores(repository: Path) -> None:
     assert ignored_paths(str(repository), []) == set()
 
 
+def test_the_same_three_lines_hash_alike_in_a_crlf_checkout_and_an_lf_one(tmp_path: Path) -> None:
+    """AC-175: Ana's Windows checkout has core.autocrlf=true and Ben's Linux checkout does not; both agents write the
+    same three lines to README.md, each in its checkout's line endings. The hashes both post-tool records carry are
+    the same, and equal to git hash-object README.md in Ben's checkout."""
+    checkouts = {}
+    for person, autocrlf, ending in (("ana", "true", b"\r\n"), ("ben", "false", b"\n")):
+        root = tmp_path / person / "payments"
+        root.mkdir(parents=True)
+        _git(root, "init", "-q")
+        _git(root, "config", "core.autocrlf", autocrlf)
+        (root / "README.md").write_bytes(ending.join([b"# Payments", b"Refunds per currency.", b"Owner: Ana"]) + ending)
+        checkouts[person] = root
+
+    ana = blob_hashes(str(checkouts["ana"]), ["README.md"])
+    ben = blob_hashes(str(checkouts["ben"]), ["README.md"])
+
+    assert ana == ben == {"README.md": _git(checkouts["ben"], "hash-object", "README.md").strip()}
+
+
 def test_blob_hashes_match_what_git_stores_and_skip_missing_files(repository: Path) -> None:
     """AC-175 (in part: one machine only): The same content has the same hash on every platform."""
     (repository / "src" / "b.txt").write_bytes(b"one\r\ntwo\r\n")

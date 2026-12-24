@@ -246,3 +246,41 @@ async def test_policies_delivery_policies_corpus_entries_and_aliases_read_as_the
     assert [len(now["aliases"].json()["items"]), len(then["aliases"].json()["items"])] == [1, 0]
     assert delivery.status_code == 404, delivery.text
     assert "did_not_exist_as_of" in delivery.json()
+
+
+async def test_a_revised_delivery_policy_keeps_version_1_readable_and_refuses_a_body_that_is_not_json(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    """AC-153: the study's delivery policy is at version 1; Lea revises it with the reason "CalVer from January", then
+    sends a body that is not valid JSON. The policy is at version 2, version 1 still reads as it was, and the invalid
+    body is refused with 422 and changes nothing."""
+    reader = await issue(organization)
+    lea = await issue(organization, kind=TokenKind.ADMIN, scopes=frozenset(Scope))
+    url = f"{application.url}/v1/projects/{encode('prj', organization.project_id)}/delivery-policy"
+    async with http(lea) as privileged:
+        first = await sent(
+            privileged, "PUT", url, {"document": {"versioning": "semver"}, "reason": "Brought by the import."}
+        )
+        moment = (await privileged.get(url)).headers["Baton-Journal-Position"]
+        revised = await privileged.put(
+            url,
+            json={"document": {"versioning": "calver"}, "reason": "CalVer from January"},
+            headers={"Idempotency-Key": uuid.uuid4().hex, "If-Match": '"1"'},
+        )
+        broken = await privileged.put(
+            url,
+            content=b'{"document": {"versioning": "calver"}, "reason": "CalVer from Jan',
+            headers={"Idempotency-Key": uuid.uuid4().hex, "If-Match": '"2"', "Content-Type": "application/json"},
+        )
+    async with http(reader) as rest:
+        now = await rest.get(url)
+        then = await rest.get(url, params={"as_of": moment})
+
+    assert first["version"] == 1
+    assert revised.status_code == 200, revised.text
+    assert broken.status_code == 422, broken.text
+    assert (now.json()["version"], now.json()["document"]) == (2, {"versioning": "calver"})
+    assert then.status_code == 200, then.text
+    assert (then.json()["version"], then.json()["document"]) == (1, {"versioning": "semver"})

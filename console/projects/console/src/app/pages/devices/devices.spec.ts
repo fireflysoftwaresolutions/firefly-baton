@@ -3,6 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {page} from 'vitest/browser';
 import type {Agent, Device, Member, Organization} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {provideFixedClock} from 'baton-ui';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me} from '../../../testing/console-testing';
 import {DevicesPage} from './devices';
@@ -365,6 +366,44 @@ describe('DevicesPage', () => {
     expect(element.textContent).not.toContain('No agent acts for you yet');
     expect(element.textContent).not.toContain('Work with your team from Claude');
     await expectNoAxeViolations(element);
+  });
+
+  // AC-182: Lea's connector token was issued on Dec 20 and ends on Jan 19; she opens Devices on Jan 12, then on Jan 20
+  it('warns of a connector token a week before its end and says it ended after it', async () => {
+    const opened = async (now: string) => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({providers: [...consoleProviders(), provideFixedClock(new Date(now))]});
+      const session = TestBed.inject(ConsoleSession);
+      const signedIn = session.load();
+      answer('/v1/me', me('member'));
+      await signedIn;
+      const fixture = TestBed.createComponent(DevicesPage);
+      for (let round = 0; round < 5; round++) {
+        await fixture.whenStable();
+        answer('/v1/devices', {items: [mbp, claude], next_cursor: null});
+        answer('/v1/tokens', {items: [{id: 'tok_claude', kind: 'connector', scopes: ['read', 'claims'], device: claude.id, created_at: '2026-12-20T09:30:00Z', expires_at: '2027-01-19T09:30:00Z'}], next_cursor: null});
+        answer('/v1/sessions', {items: [], next_cursor: null});
+        answer('/v1/organization', organization(true));
+        answer('/v1/agents', {items: [code, cowork], next_cursor: null});
+        answer('/v1/members', {items: [person('mbr_lea', 'Lea Park', 'member')], next_cursor: null});
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      http().match(() => true).forEach((request) => request.flush({items: [], next_cursor: null}));
+      await fixture.whenStable();
+      return fixture.nativeElement as HTMLElement;
+    };
+    const chip = (element: HTMLElement) => visibleText(element.querySelector('.group-head .chip.warn'));
+    const banner = (element: HTMLElement) => element.querySelector('bt-banner');
+
+    const week = await opened('2027-01-12T10:00:00Z');
+    expect(chip(week)).toBe('Token ends Jan 19');
+    expect(banner(week)?.getAttribute('tone')).toBe('warning');
+    expect(visibleText(banner(week))).toContain('Your connector token ends on Jan 19, in 6 days');
+
+    const after = await opened('2027-01-20T10:00:00Z');
+    expect(chip(after)).toBe('Token ended Jan 19');
+    expect(banner(after)?.getAttribute('tone')).toBe('danger');
+    expect(visibleText(banner(after))).toContain('Your connector token ended on Jan 19');
   });
 
   it('says when the agents could not be read, with Retry, and claims no empty place or agent-free page', async () => {

@@ -299,7 +299,7 @@ describe('the live board in a chat', () => {
     expect(document.activeElement!.getAttribute('aria-expanded')).toBe('true');
   });
 
-  // AC-170 (in part: the agent's framing): the board shows another person's reason as literal text
+  // AC-170: the board shows another person's reason as literal text; the agent's framed copy is the server's MCP test
   it('renders other people’s text as text, never as markup', async () => {
     const {root, text} = await open(payments);
     expect(text()).toContain('<img src=x onerror=alert(1)>refund');

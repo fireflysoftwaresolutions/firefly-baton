@@ -41,6 +41,7 @@ from packages.server.tests.unit.identity.fakes import (
     Watermarks,
     active_member,
 )
+from packages.server.tests.unit.identity.test_identity_services import World as Accounts
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
 from packages.server.tests.unit.shared.transactions import active_transactions
@@ -424,3 +425,41 @@ async def test_each_live_connector_token_is_announced_by_exactly_one_hourly_run(
     assert [fact.token_id for fact in notices.expiring] == [first, last, next_hour]
     assert {fact.member_id for fact in notices.expiring} == {ANA}
     assert notices.expiring[2].expires_at == week
+
+
+async def test_a_connector_token_is_announced_on_the_day_a_week_before_its_end_and_refused_after_it() -> None:
+    """AC-182: Ana's connector token is issued on 2026-12-20 and ends on 2027-01-19. The hourly runs announce it to
+    her once, on Jan 12, with its end; a call with it on Jan 20 answers 401. The inbox notice and the Devices row are
+    the inbox's and the console's tests."""
+    world = Accounts()
+    world.state.organizations[ORG].surfaces[Surface.CLAUDE_CONNECTORS] = True
+    world.clock.current = dt.datetime(2026, 12, 20, 9, 30, tzinfo=dt.UTC)
+    issued = await world.token_service.create_connector_token(
+        world.console(signed_in_at=world.clock.current),
+        name="Claude on ana-mbp",
+        scopes=frozenset({Scope.READ, Scope.CLAIMS}),
+        project_ids=None,
+    )
+    announced: list[tuple[dt.date, ConnectorTokenExpiring]] = []
+
+    async def capture(fact: ConnectorTokenExpiring) -> None:
+        announced.append(((await world.clock.now()).date(), fact))
+
+    world.facts.subscribe(ConnectorTokenExpiring, capture)
+    job = ConnectorTokenExpiryNotices(world.organizations, world.tokens, world.facts, world.clock)
+    world.clock.current = dt.datetime(2027, 1, 10, 0, 0, 4, tzinfo=dt.UTC)
+    for _ in range(4 * 24):  # every hourly run from Jan 10 to Jan 13
+        await job.run()
+        world.clock.advance(hours=1)
+    world.clock.current = dt.datetime(2027, 1, 18, 12, 0, tzinfo=dt.UTC)
+    working = await world.authenticator.authenticate_bearer(issued.secret, "r1")
+    world.clock.current = dt.datetime(2027, 1, 20, 9, 0, tzinfo=dt.UTC)
+    world.ticks += 10
+
+    assert issued.token.expires_at.date() == dt.date(2027, 1, 19)
+    assert [(day, fact.member_id, fact.expires_at) for day, fact in announced] == [
+        (dt.date(2027, 1, 12), ANA, issued.token.expires_at)
+    ]
+    assert working.member_id == ANA
+    with pytest.raises(Unauthorized):
+        await world.authenticator.authenticate_bearer(issued.secret, "r2")

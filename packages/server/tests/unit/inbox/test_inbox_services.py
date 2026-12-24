@@ -492,6 +492,7 @@ async def test_a_new_device_lands_in_its_members_inbox_with_its_host_and_network
 
 
 async def test_a_connector_token_ending_in_seven_days_lands_in_its_members_inbox(harness: Harness) -> None:
+    """AC-182: the announcement of a connector token that ends in a week lands in its member's inbox, with its end."""
     device_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-de0000000002")
     ends = dt.datetime(2026, 12, 28, 9, 30, tzinfo=dt.UTC)
     await harness.api.on_connector_token_expiring(

@@ -2,6 +2,7 @@
 maintainer of the project is asked once, with how many wait and since when; the ask stays true as lessons are
 recorded, confirmed, retired, superseded and merged, and as people's roles in the project change."""
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable
@@ -23,8 +24,9 @@ from baton_server.knowledge.application.ports import PendingAsks
 from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonChanges
 from baton_server.portfolio.domain.events import ProjectAccessChanged, ProjectArchived
 from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Forbidden
 from baton_server.shared.kernel.events import TextField
-from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.principal import OrgRole, Scope
 from baton_server.shared.persistence.synchronization import POSITION, before_commit
 from baton_server.work.adapters.persistence.units import PyflyUnitLockChanges
 from baton_server.work.application.ports import LockChanges
@@ -201,6 +203,48 @@ async def test_a_batch_confirmation_ends_the_ask(asks: AskHarness) -> None:
         await asks.lessons.confirm_lessons(principal(BEN, CONSOLE), project_id=asks.project, expected_count=2)
     await asks.unit.commit()
     assert asks.ask() is None
+
+
+async def test_a_filtered_set_is_confirmed_with_its_count_the_rest_still_ask_and_an_auditor_cannot_confirm(
+    asks: AskHarness,
+) -> None:
+    """AC-185: 52 lessons wait in Payments, 40 of them Ben's imported lessons, and Ida is an auditor. Lea (Ana here,
+    the team's lead) filters to Ben's imported lessons and confirms them with the count of 40; Ida confirms one of the
+    other 12. The 40 are confirmed with Lea as confirmer, the maintainers' ask says 12 wait, Ida's confirm is refused
+    with 403, and that lesson stays unconfirmed."""
+    importer = dataclasses.replace(principal(ANA, TrustLevel.IMPORTED), scopes=frozenset({Scope.IMPORT}))
+    bens = [(await asks.import_lesson(importer, author=BEN, human_id=f"L-i1jk00b{n:05d}"))[0] for n in range(40)]
+    # The other 12: six imported lessons of Carl's and six that agents recorded here.
+    for n in range(6):
+        await asks.import_lesson(importer, author=CARL, human_id=f"L-i1jk00c{n:05d}")
+    others = [await asks.waiting_lesson() for _ in range(6)]
+    await asks.unit.commit()
+    ida = uuid.UUID(int=0x1DA)
+    asks.directory.person(ida, "Ida")
+    asks.people.roles[ida] = OrgRole.AUDITOR
+    auditor = dataclasses.replace(principal(ida, CONSOLE), org_role=OrgRole.AUDITOR)
+
+    with memory_transactions():
+        confirmed = await asks.lessons.confirm_lessons(
+            principal(ANA, CONSOLE),
+            project_id=asks.project,
+            expected_count=40,
+            recorded_by=BEN,
+            recorded_trust="imported",
+        )
+    await asks.unit.commit()
+    with pytest.raises(Forbidden) as refused:
+        await asks.lessons.confirm_lesson(auditor, others[0], based_on=1)
+
+    rows = asks.lessons_repo.rows
+    assert confirmed == 40
+    assert {rows[lesson].confirmed_by_member_id for lesson in bens} == {ANA}
+    kept = asks.ask()
+    assert kept is not None
+    assert kept.summary == "Confirm 12 agent lessons for Payments"
+    assert refused.value.status == 403
+    (waiting,) = [lesson for lesson in rows.values() if lesson.human_id == others[0]]
+    assert (waiting.confirmed_by_member_id, waiting.shared) == (None, False)
 
 
 async def test_a_lesson_imported_for_someone_else_waits_until_its_source_archives_it(asks: AskHarness) -> None:

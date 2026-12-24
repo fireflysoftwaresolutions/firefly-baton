@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import datetime as dt
 import hashlib
 import json
 from typing import Any, cast
@@ -19,8 +20,11 @@ from baton_protocol.ids import decode, encode
 from baton_protocol.problems import ProblemType
 from baton_sdk import BatonProblemError
 from baton_server.integration.devkit.appliers import approver_of
+from baton_server.integration.devkit.journal import JournalImports
 from baton_server.integration.devkit.ports import History, Scope
 from baton_server.integration.devkit.service import ImportService, import_body, public
+from baton_server.journal.application.api import Journal
+from baton_server.journal.application.services import CheckpointWriter, JournalService
 from baton_server.privacy.adapters.persistence.sweep import replaced
 from baton_server.shared.kernel.errors import (
     Conflict,
@@ -35,6 +39,7 @@ from packages.server.tests.unit.devkit.fakes import (
     ANA_ID,
     BEN_ID,
     MACHINE,
+    ORG,
     MemoryImports,
     Person,
     RecordingJournal,
@@ -47,6 +52,7 @@ from packages.server.tests.unit.devkit.fakes import (
     provider,
     v2,
 )
+from packages.server.tests.unit.journal.fakes import CheckpointStoreView, MemoryJournal, MemorySink
 from packages.server.tests.unit.shared.clock import START, FixedClock
 
 ANA = "ana@m-a1b2c3d4"
@@ -157,6 +163,7 @@ async def test_a_dry_run_plans_every_record_and_writes_nothing_but_its_report(wo
 
 
 async def test_a_dry_run_reports_the_refusals_the_import_meets() -> None:
+    """AC-119: a dry run reports what it would skip, as the import does, and writes nothing."""
     dry, real = World(), World()
     for world in (dry, real):
         world.targets.refuse.add("project:globex/billing")
@@ -316,6 +323,37 @@ async def test_imported_history_older_than_retention_is_counted(world: World) ->
     item["changelog"][0]["at"] = "2025-01-01T00:00:00Z"
     report = await world.run(records)
     assert report["older_than_retention"] == 1
+
+
+async def test_imported_history_survives_the_first_retention_run_and_the_report_counted_it(tmp_path: Any) -> None:
+    """AC-154: Acme's retention is 13 months and the import on 2026-12-21 brings Ana's devkit audit entries from
+    2025-10. The retention job runs on 2027-01-02: both entries are still in the journal, and the import report said
+    that 2 imported entries were older than 13 months."""
+    memory, clock = MemoryJournal(), FixedClock()
+    journal = Journal(memory, clock, reader=memory, texts=memory, text_writer=memory)
+    service = ImportService(MemoryImports(), provider(RecordingTargets({ANA: ANA_ID})), JournalImports(journal), clock)
+    older = v2(1, "", time="2025-10-14T09:00:00Z")
+    records = audit_records(
+        tmp_path,
+        {f"audit/{MACHINE}/2025-10.jsonl": [line(older), line(v2(2, older["hash"], time="2025-10-15T09:00:00Z"))]},
+    )
+    caller = principal()
+    row = await service.create(caller, source_ref="devkit:abc", source_commit=None, dry_run=False, identity_map=OWN)
+    report = await service.batch(caller, row.id, records)
+    await service.complete(caller, row.id)
+    checkpoints = CheckpointStoreView(memory)
+    sink = MemorySink()
+    retention = JournalService(
+        memory, memory, checkpoints, sink, memory, CheckpointWriter(checkpoints, sink, clock), clock
+    )
+
+    clock.current = dt.datetime(2027, 1, 2, 3, 0, tzinfo=dt.UTC)
+    await retention.apply_retention(ORG, retention_months=13)
+
+    kept = [entry for entries in memory.entries_by_chain.values() for entry in entries]
+    times = sorted(entry.payload["original_time"] for entry in kept if entry.type == "imported.audit_record")
+    assert times == ["2025-10-14T09:00:00Z", "2025-10-15T09:00:00Z"]
+    assert report["older_than_retention"] == 2
 
 
 async def test_the_importers_own_lessons_are_counted_confirmed_and_agents_lessons_not(world: World) -> None:

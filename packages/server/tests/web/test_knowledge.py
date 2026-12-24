@@ -206,6 +206,43 @@ def test_recur_supersede_retire_and_merge_answer_the_lesson(web: Web) -> None:
     assert answer(short, "retireLesson", 422)["slug"] == "validation"
 
 
+def test_a_merge_through_the_api_keeps_both_occurrences_and_journals_each_change_with_its_reason(web: Web) -> None:
+    """AC-152: L-1 and L-2 record the same mistake, each seen twice; devkit merges L-2 into L-1 through the API with a
+    reason. L-1 holds the four occurrences, L-2 is retired and links to L-1, and both changes are journal entries that
+    carry the reason."""
+    first = answer(record(web, title="Run migrations in a transaction"), "createLesson", 201)
+    second = answer(record(web, title="Wrap each migration in a transaction"), "createLesson", 201)
+    for lesson in (first, second):
+        recurred = web.client.post(f"/v1/lessons/{lesson['id']}:recur", headers=bearer("ana"), json={"evidence": "CI"})
+        assert answer(recurred, "recurLesson", 200)["occurrences"] == 2
+    reason = "devkit's nightly consolidation: the same prevention"
+
+    merged = web.client.post(
+        "/v1/lessons:merge",
+        headers=bearer("ana"),
+        json={"keep": first["id"], "merge": [second["id"]], "reason": reason},
+    )
+
+    assert answer(merged, "mergeLessons", 200)["occurrences"] == 4
+    ended = answer(web.client.get(f"/v1/lessons/{second['id']}", headers=bearer("ana")), "getLesson", 200)
+    assert (ended["status"], ended["merged_into"]) == ("retired", first["id"])
+    texts = web.harness.memory.texts
+
+    def reasons(entry_type: str, lesson: dict[str, Any]) -> list[str | None]:
+        stored = web.harness.lessons_repo.rows
+        (subject,) = [key for key, row in stored.items() if row.human_id == lesson["id"]]
+        return [
+            texts[text_id].body
+            for entry in web.harness.entries(entry_type)
+            if entry.subject_id == str(subject)
+            for field, text_id, _ in entry.text_refs
+            if field == "reason"
+        ]
+
+    assert reasons("lesson.merged", second) == [reason]
+    assert reasons("lesson.recurred", first)[-1] == reason
+
+
 def test_recall_shows_a_matching_lesson_once_per_session(web: Web) -> None:
     created = answer(record(web), "createLesson", 201)
     ask = {"session": encode("ses", ANA_SESSION), "paths": ["migrations/0002_users.py"]}

@@ -3,8 +3,8 @@ import {TestBed} from '@angular/core/testing';
 import {userEvent} from 'vitest/browser';
 import type {Claim} from '../api';
 import {provideFixedClock} from '../time/clock';
-import {ben, claim, expectNoAxeViolations, lea, session, visibleText} from '../../../testing';
-import {claimTargets, type ClaimTarget} from './claim-targets';
+import {ben, claim, expectNoAxeViolations, holder, lea, session, visibleText} from '../../../testing';
+import {acceptOutcome, claimTargets, type ClaimTarget} from './claim-targets';
 import {SessionPick} from './session-pick';
 
 const coding = session({id: 'ses_lea_cc', member: lea, branch: 'feat/export-paging', device: {id: 'dev_lea', name: 'lea-mbp', kind: 'local'}, last_seen_at: '2026-12-21T09:42:00Z'});
@@ -66,6 +66,35 @@ describe('SessionPick', () => {
     const chosen = fixture.componentInstance.chosen();
     expect(chosen?.kind === 'session' && chosen.session.id).toBe('ses_lea_chat');
     await expectNoAxeViolations(element);
+  });
+
+  // AC-191: Ben opens Ana's handoff of git path claims at 09:12 with Claude Code on ben-xps last active at 09:10, Codex
+  // on ben-xps at 09:05 and a claude.ai chat, while Cara waits for src/api/users.py
+  it('preselects the latest coding session, lists the other coding session, then the chat with its lapse, and names the waiter', async () => {
+    const xps = {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local' as const};
+    const benCode = session({id: 'ses_ben_cc', member: ben, branch: 'feat/refunds', device: xps, last_seen_at: '2026-12-21T09:10:00Z'});
+    const benCodex = session({id: 'ses_ben_codex', member: ben, host_kind: 'codex', agent: {id: 'agt_codex', host_kind: 'codex', label: 'Codex'}, branch: 'feat/refunds', device: xps, last_seen_at: '2026-12-21T09:05:00Z'});
+    const benChat = {...claudeAi, id: 'ses_ben_web', member: ben, last_seen_at: '2026-12-21T09:11:00Z'};
+    const cara = {id: 'mem_cara', display_name: 'Cara Lind'};
+    const caraWaits = claim({id: 'clm_cara', state: 'waiting', queue_position: 1, holder: holder(cara), resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
+    TestBed.configureTestingModule({providers: [provideFixedClock(new Date('2026-12-21T09:12:00Z'))]});
+    const fixture = TestBed.createComponent(Host);
+    const {choices, preselected} = claimTargets([benChat, benCodex, benCode], null, code);
+    fixture.componentInstance.choices.set(choices);
+    fixture.componentInstance.chosen.set(preselected);
+    fixture.componentInstance.claims.set(code);
+    await fixture.whenStable();
+    const element: HTMLElement = fixture.nativeElement;
+    const options = [...element.querySelectorAll('label')].map((label) => visibleText(label));
+    expect(visibleText(element.querySelector('legend'))).toBe('Give the claims to');
+    expect(options).toEqual([
+      'Claude Code on ben-xps, active 2 min ago Your latest Claude Code or Codex session in Payments, on feat/refunds.',
+      'Codex on ben-xps, active 7 min ago Started 09:58, on feat/refunds.',
+      'Claude in claude.ai, active 1 min ago A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.',
+    ]);
+    expect(visibleText(element.querySelector<HTMLInputElement>('input[type=radio]:checked')!.closest('label'))).toMatch(/^Claude Code on ben-xps/);
+    const facts = {claims: code, firstWaiters: [caraWaits], items: [], runs: 0, project: 'Payments', parkedUntil: '17:12', maxHoldHours: 8, connectorLeaseMinutes: 60};
+    expect(acceptOutcome(preselected, facts)).toContain('Cara Lind keeps waiting for src/api/users.py, now behind you.');
   });
 
   it('splits a mixed handoff when only a chat is live, preselecting the split', async () => {

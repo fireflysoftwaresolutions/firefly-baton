@@ -150,9 +150,9 @@ AC-148	open	Every request is traced without personal data
 AC-149	open	Search finds comments the reader may see
 AC-150	open	An initiative document has versions but no approval
 AC-151	named	Each recall is recorded
-AC-152	open	devkit consolidates lessons through the API
-AC-153	open	A delivery policy is a versioned document
-AC-154	open	Imported history survives the first retention run
+AC-152	named	devkit consolidates lessons through the API
+AC-153	named	A delivery policy is a versioned document
+AC-154	named	Imported history survives the first retention run
 AC-155	named	[e2e] devkit's parity operations pass their contract tests
 AC-156	open	A one-member organization's agent approvals are labeled
 AC-157	named	A figure over fewer than 3 people shows no number
@@ -164,30 +164,30 @@ AC-163	open	A cloud session without a runner token warns but never denies
 AC-165	named	[e2e] The board is served as an MCP App
 AC-166	open	The board stays fresh while visible and rests while hidden
 AC-167	named	[e2e] A handoff is accepted on the board
-AC-168	open	A host without MCP Apps gets text
-AC-169	open	A surface that is off is refused
-AC-170	open	Other people's text is shown as text
+AC-168	named	A host without MCP Apps gets text
+AC-169	named	A surface that is off is refused
+AC-170	named	Other people's text is shown as text
 AC-171	open	The board is accessible in the host's frame
 AC-172	open	Each surface is checked with a real account on an individual plan before release
 AC-173	named	[e2e] A Windows path conflicts with a Linux claim
 AC-174	named	A file on another drive is not checked
-AC-175	open	The same content has the same hash on every platform
+AC-175	named	The same content has the same hash on every platform
 AC-176	open	Tokens go to the platform's keychain
 AC-177	open	A headless Linux machine keeps its token in the kernel keyring
 AC-178	named	[e2e] Hooks work in every Windows shell
 AC-179	open	CI covers the three client platforms
 AC-180	open	The server image runs under Docker on each host
 AC-181	named	[e2e] A connector token is shown once and works as a header
-AC-182	open	A connector token warns before its end and is refused after it
-AC-183	open	A connector token never carries admin, and needs its surface
+AC-182	named	A connector token warns before its end and is refused after it
+AC-183	named	A connector token never carries admin, and needs its surface
 AC-184	named	[e2e] An agent's lesson reaches only its author until a person confirms it
-AC-185	open	A set of lessons is confirmed with its count; an auditor cannot confirm
+AC-185	named	A set of lessons is confirmed with its count; an auditor cannot confirm
 AC-186	named	[e2e] An old sign-in is asked again, and the reason is kept
 AC-187	named	[e2e] An admin-purpose login gives a one-hour admin token that MCP refuses
 AC-188	named	[e2e] An auditor gives a reason to read older history; a lead is told why not
 AC-189	open	A placeholder is merged into a member, with its counts and no way back
 AC-190	named	[e2e] An accept names another live session of the receiver
-AC-191	open	The console preselects the latest coding session and names the waiter
+AC-191	named	The console preselects the latest coding session and names the waiter
 AC-192	named	An accept naming a session it may not name changes nothing
 AC-193	named	[e2e] Parked claims wait for the receiver's next coding session
 AC-194	named	[e2e] A parked claim not adopted lapses at the maximum hold
@@ -505,7 +505,7 @@ AC-507	open	Estimates meet actuals per step, run, item and kind of work
 AC-508	named	Parts overlap by their addresses, never by contents
 AC-509	open	Hashed JSON is canonical
 AC-510	open	Readiness fails while PostgreSQL is unreachable
-AC-511	named	Work from before version 11 keeps its assignee as responsible
+AC-511	open	Work from before version 11 keeps its assignee as responsible
 AC-512	named	A large board opens in under 1 second
 AC-513	named	[e2e] An item due after its milestone says so
 AC-514	open	Project settings show the sources and the policy, and the CLI changes the rest
