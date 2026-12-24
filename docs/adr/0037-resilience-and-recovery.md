@@ -102,8 +102,8 @@ Forces:
     requires stays on, answers `still required`, and every active admin is told to check the sign-in settings),
     `identity_link` (`identity_link.revoked`), `domain` (`domain.removed`), `service_account` (the last
     `service_account.disabled`, its tokens revoked with it), `legal_hold` (the organization's last hold change, set
-    or released with a fixed reason that ends with the replaced database's entry, ": journal entry <seq> of the
-    replaced database, recorded <time>"), `grant` (a member's last grant change on a project, removed or lowered only
+    or released with a fixed reason that ends with the replaced database's entry, ": journal entry `<seq>` of the
+    replaced database, recorded `<time>`"), `grant` (a member's last grant change on a project, removed or lowered only
     when the restored database holds a higher role) and `team` (a member's last membership change in a team, removed
     or lowered the same way). A grant or team change that takes the member's right to work hands their open work
     there to the receiver of the handoff it named, when the restored database holds them as an active person who may
@@ -115,7 +115,7 @@ Forces:
     OAuth connector clients get their watermarks and lose their sessions, as at any deactivation. `erasures reapply`
     records the data requests of what it applies, as `system` with a reason text: a held member's erasure request is
     approved ("approved before the restore; waits for the legal hold; erased after the restored moment: journal entry
-    <seq> of the replaced database, recorded <time>", citing the member's `member.erased` entry there), created first
+    `<seq>` of the replaced database, recorded `<time>`", citing the member's `member.erased` entry there), created first
     when the restored database lost it, so the data request job erases the member once the hold ends; a request the
     restored database holds requested or approved is approved and completed, both citing the replaced database's
     `member.erased` entry. Requests asked after the restored moment that are still open in the later journal are
