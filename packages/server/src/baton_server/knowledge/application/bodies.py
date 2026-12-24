@@ -66,7 +66,7 @@ class KnowledgeBodies:
         return (await self.lessons(lesson.org_id, [lesson]))[0]
 
     async def lesson_page(self, org_id: uuid.UUID, page: LessonPage) -> Body:
-        return {"items": await self.lessons(org_id, page.items), "next_cursor": page.next_cursor}
+        return {"items": await self.lessons(org_id, page.items), "next_cursor": page.next_cursor, "total": page.total}
 
     @staticmethod
     def _lesson(lesson: Lesson, book: ReferenceBook, names: dict[uuid.UUID, str] | Any) -> Body:
