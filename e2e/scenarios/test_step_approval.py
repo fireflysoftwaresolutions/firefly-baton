@@ -155,7 +155,10 @@ def test_lea_approves_the_step_she_asked_for_against_bens_peer_review_with_the_c
         for other in ("ana", "ben"):
             assert approval_requests(console[other], step_id, "open") == [], f"{other} is asked too"
         read = console["lea"].call("getRequest", path={"requestId": request["id"]}).expect(200).json()
-        assert read["approver_inputs"]["wrote_count"] == 0, read["approver_inputs"]
+        inputs = read["approver_inputs"]
+        # Lea sees the one input the report was derived from, the DE fees finding, and wrote and produced none of it.
+        assert inputs["member"]["id"] == acme.members["lea"].id, inputs
+        assert (inputs["inputs"], inputs["wrote_count"], inputs["wrote"], inputs["produced"]) == (1, 0, [], []), inputs
         shown = next(
             one
             for one in console["lea"].call("getRun", path={"runId": run["id"]}).expect(200).json()["steps"]
@@ -178,4 +181,6 @@ def test_lea_approves_the_step_she_asked_for_against_bens_peer_review_with_the_c
         assert approval_requests(console["lea"], step_id, "open") == []
     finally:  # the shared Acme keeps no open run of this scenario
         if console["lea"].call("getRun", path={"runId": run["id"]}).expect(200).json()["state"] == "running":
-            console["lea"].call("endRun", path={"runId": run["id"]}, body={"reason": "The scenario is over now"})
+            console["lea"].call(
+                "endRun", path={"runId": run["id"]}, body={"reason": "The scenario is over now"}
+            ).expect(200)
