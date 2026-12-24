@@ -85,6 +85,7 @@ export const EVENT_TYPES = [
   'identity_provider.mappings_changed',
   'identity_provider.removed',
   'identity_provider.secret_ending',
+  'identity_provider.secret_resealed',
   'identity_provider.tested',
   'import.abandoned',
   'import.completed',

@@ -4488,7 +4488,7 @@ export interface paths {
         put?: never;
         /**
          * Open an import (or a dry run) with its identity map
-         * @description One import is open per organization at a time. While one is open, createImport answers 409 import-open with open_import: who started it and whether it is a dry run for every caller, its id and source_ref only for its starter and admins. The importer resumes its own open import of the same source_ref and dry_run whatever its commit, abandons its own stopped dry run and opens a new one, and otherwise stops and names the member who started it (D337). refuse_unverified makes every batch refuse an audit record whose hash or link baton cannot check (D339).
+         * @description One import is open per organization at a time. While one is open, createImport answers 409 import-open with open_import: who started it and whether it is a dry run for every caller, its id and source_ref only for its starter and admins. The importer resumes its own open import of the same source_ref and dry_run whatever its commit, abandons its own stopped dry run and opens a new one, and otherwise stops and names the member who started it (D337). refuse_unverified makes every batch refuse an audit record whose hash or link baton cannot check (D339). An identity mapped to a deactivated or erased member answers 422 validation with the pointer /identity_map/<identity>.
          */
         post: operations["createImport"];
         delete?: never;
@@ -4513,7 +4513,7 @@ export interface paths {
         head?: never;
         /**
          * Change an open import's identity map, so a resumed import maps the machines it found since
-         * @description Replaces the identity map of an open import or dry run whole, with the rules of createImport: a member without admin maps every identity to themself (403 forbidden otherwise), and an admin's map that names another member needs a recent sign-in (403 recent-sign-in-required, C-MG-02). base_version is the version of the import the caller read (Import.version), else If-Match; a stale one answers 412 stale-version with current, neither 428. Batches applied before the change keep what they applied; later batches follow the new map. An identity whose records this import already applied keeps its member: a map that drops it or maps it to another member answers 422 validation with the pointer /identity_map/<identity>, since a machine's audit trail is the trail of one member (D635). A completed, failed or abandoned import answers 409 transition-not-allowed. Only the member who started it, with any of their tokens, or an admin with the admin token and a recent sign-in, as for abandonImport; anyone else gets 404. Journaled import.map_changed with the new map's digest and its counts, never an identity. A replay with the same key answers the first result.
+         * @description Replaces the identity map of an open import or dry run whole, with the rules of createImport: a member without admin maps every identity to themself (403 forbidden otherwise), and an admin's map that names another member needs a recent sign-in (403 recent-sign-in-required, C-MG-02). base_version is the version of the import the caller read (Import.version), else If-Match; a stale one answers 412 stale-version with current, neither 428. Batches applied before the change keep what they applied; later batches follow the new map. An identity whose records this import already applied keeps its member: a map that drops it or maps it to another member answers 422 validation with the pointer /identity_map/<identity>, since a machine's audit trail is the trail of one member (D635). An entry the map adds or changes that names a deactivated or erased member answers 422 validation with the pointer /identity_map/<identity>, so an erased person's identity is never stored again; an entry kept as the import holds it stays. A completed, failed or abandoned import answers 409 transition-not-allowed. Only the member who started it, with any of their tokens, or an admin with the admin token and a recent sign-in, as for abandonImport; anyone else gets 404. Journaled import.map_changed with the new map's digest and its counts, never an identity. A replay with the same key answers the first result.
          */
         patch: operations["updateImport"];
         trace?: never;
@@ -6198,7 +6198,10 @@ export interface components {
              * @description Export only: when the one download happened
              */
             downloaded_at?: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the member asked; for a request baton-server data-requests reapply created again after a restore, the time the replaced database recorded, so due_at keeps the original deadline (D814)
+             */
             created_at: string;
         };
         DataRequestLink: {

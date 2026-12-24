@@ -90,9 +90,56 @@ Forces:
     service account enrolls again. `baton-server erasures reapply` deactivates a member under a legal hold at once,
     and only the erasure waits for the hold. When a member a restore erases or deactivates again is the only active
     admin, both commands answer last admin and change nothing; the operator runs `baton-server admins add <org>
-    <member> --reason`, on the server host, to make another active person an admin (journaled `member.role_changed`
-    as `system` with the reason, refused while another active admin exists), then runs the command again. Project
-    grant removals follow as a later line kind (B-iidz9k438ckt, D787).
+    <member> --ticket <ticket>`, on the server host, to make another active person an admin (journaled
+    `member.role_changed` as `system` with a fixed reason and the ticket, one reference such as `INC-4711` and never
+    free text, which could name the erased admin, D815; every active admin is told in their inbox; refused while
+    another active admin exists), then runs the command again. Project grant removals follow as a later line kind
+    (B-iidz9k438ckt, D787).
+11. **Sign-in, hold and data request changes survive a restore** (amended 2026-12-24). The revocation list also
+    carries, as ids only, five line kinds, and `revocations reapply` applies each as `system` as its service does,
+    never turning anything on: `provider` (a sign-in provider's last `identity_provider.disabled` or `.removed` that
+    no `.enabled` follows; a provider the restored organization requires stays on, answers `still required`, and
+    every active admin is told to check the sign-in settings), `identity_link` (`identity_link.revoked`), `domain`
+    (`domain.removed`), `service_account` (the last `service_account.disabled`, its tokens revoked with it) and
+    `legal_hold` (the organization's last hold change, set or released with a fixed reason). The revocations,
+    sign-in changes and holds run before the erasures, so `erasures reapply` sees the hold the later journal left. A
+    member deactivated again with no successor publishes the in-process fact `MemberDeactivatedWithoutHandoff`, on
+    which the member's OAuth connector clients get their watermarks and lose their sessions, as at any deactivation.
+    `erasures reapply` records the data requests of what it applies, as `system` with a reason text: a held member's
+    erasure request is approved ("approved before the restore; waits for the legal hold"), created first when the
+    restored database lost it, so the data request job erases the member once the hold ends; a request the restored
+    database holds requested or approved is approved and completed, both citing the replaced database's
+    `member.erased` entry. Requests asked after the restored moment that are still open in the later journal are
+    created again by **`baton-server data-requests reapply <file>`** (D814), after `erasures reapply` and before
+    writes open: `deploy/postgres/data-requests.sql` lists, as ids only, from an hour before the restored moment,
+    first the replaced database's newest journal entry (`{"kind": "head", "seq", "recorded_at"}`), then each request
+    whose last entry is `data_request.created` or `.approved`
+    (`{"kind": "data_request", "org", "id", "seq", "recorded_at", "request_kind", "member", "approved"}`, the
+    `recorded_at` of its creation). The command refuses the whole list (exit 2) when any line is not one of these
+    two kinds, `request_kind` is not `export` or `erasure`, an id is not a UUID, a `seq` is not positive or a time
+    names no zone, as `revocations reapply` does. Each line runs in a unit of its own as `system` and answers
+    `re-created` (the same
+    id, kind and member, `created_at` the listed asked time, so `due_at` keeps the original deadline; journaled
+    `data_request.created` with `asked_at` and the reason `asked before the restore: journal entry <seq> of the
+    replaced database, recorded <time>`; every active admin gets an inbox notice that refers to it and says when it
+    was approved before the restore), `present` (the restored database holds the id), `erased` (the member is
+    erased there: `erasures reapply` applied it), `open already` (the member holds another open request of that
+    kind, which the admins answer), `absent` (the organization is not there, or the member is not an existing
+    person: a placeholder, an agent or a service account never gets one), `out of window` (the asked time is after
+    the head line's time or the database's now, or more than an hour before the restored chain's last entry: nothing
+    changes) or `failed` (logged by kind, organization, request id, error class and SQLSTATE only, D816). It never
+    approves: a request approved before the restore comes back requested, under a legal hold too, and an admin
+    approves it again, so an edited list cannot erase anyone by itself. A re-created export needs no approval, as any
+    export: the job prepares it at once, and the artifact goes only to the member, through their own sign-in. The
+    reason and the inbox notice are fixed templates holding ids and times only, never text from the list. Exit 0 when
+    no line is `out of window` or `failed`, 1 otherwise, 2 when the list is refused; running it twice answers
+    `present` for every line it re-created. `createDataRequest` takes no asked time: the API never takes a record's
+    creation time from a caller.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/diagrams/restore-reapply-dark.svg">
+  <img src="../images/diagrams/restore-reapply-light.svg" alt="From a database that still holds the journal past the restored moment, three lists of ids go to three commands on the server host, in order: the revocations with sign-in and hold changes, then the erasures, then the open data requests, which come back with their first asked time and are never approved. Writes open once each command exits 0." width="100%">
+</picture>
 
 ## Options considered
 
@@ -102,6 +149,14 @@ Forces:
 | B. A message broker for integration events | Durable fan-out, but a new stateful system for one consumer class | Rejected for v1 |
 | C. Keeping an ended session's claims for a resume window | Fewer lost claims after a crash, but claims without a live holder block others; a handoff already covers "keep my claims" | Rejected (R52.8) |
 | D. Hand-written retry and breaker code | No framework coupling, but duplicates pyfly's tested `resilience` | Rejected (ADR 0028) |
+
+Requests asked after the restored moment (decision 11, D814):
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| E. `createDataRequest` takes an operator-only `asked_at` | One endpoint, but the API would take a record's creation time from a caller (ADR 0035 keeps database time), an admin could move a legal deadline, and the operator has no HTTP identity: restore commands run on the server host only | Rejected |
+| F. An admin asks again in the console and keeps the deadline by hand | No new code, but `due_at` and its reminders run 30 days from the second ask, later than the member's right, and each request is manual work | Rejected (the runbook's interim step) |
+| G. `baton-server data-requests reapply` creates each open request again with its id and asked time, never approving | The deadline and the id stay, one command after the erasures; a new list and command to keep in the restore drill | **Chosen** |
 
 ## Threats
 
@@ -113,7 +168,9 @@ Pending the Security engineer's review.
 | Checkpoint notes | Prompt injection into the next assignee's agent | Framed like every note (`frame()`) |
 | Backups | Disclosure of personal data from old backups after erasure | Backups expire with the retention of NFR-10; erasure is re-applied after a restore from the erasure log |
 | A restore | Elevation and spoofing: revoked or rotated tokens, revoked devices and delegations, deactivated members and lowered roles live again | `baton-server revocations reapply` before any replica starts, from the later journal; `--all-tokens` when no later journal exists; every console session ended |
-| `baton-server admins add` | Elevation: an operator makes an admin outside the console | Server host only, never over HTTP; only when the organization has no other active admin, only for an active person; journaled as `system` with the operator's reason |
+| `baton-server admins add` | Elevation: an operator makes an admin outside the console; disclosure: a free-text reason names the erased admin | Server host only, never over HTTP; only when the organization has no other active admin, only for an active person; journaled as `system` with a fixed reason and a `--ticket` reference, never free text; every active admin told in their inbox |
+| `revocations reapply` sign-in and hold lines | Tampering: an edited list turns a provider on, lifts a hold or enables an account | No line kind turns anything on except a hold's own last state; a required provider stays on and the admins are told; the list holds ids only, written with umask 077 and deleted after the run |
+| `baton-server data-requests reapply` | Tampering: an edited list moves a deadline or names another member; elevation: it erases someone | A malformed line refuses the whole list; asked times only between an hour before the restored chain's last entry and the replaced database's newest entry; existing persons only; the entry cites the replaced database's entry in a fixed template; it never approves, so an admin decides every erasure; ids only, umask 077, deleted after the run; logs carry ids, error class and SQLSTATE only; the server host's audit names who ran it (reviewed by the Security engineer) |
 
 ## Consequences
 
@@ -123,3 +180,5 @@ Pending the Security engineer's review.
   them.
 - The outbox tables (`pyfly_outbox_*`) move from next release into v1 (data-model.md).
 - Every release runs the restore test and the state verification; their timings are release evidence.
+- A restore runs three lists in order (revocations with sign-in and hold changes, erasures, data requests), each
+  ids only and deleted after its command exits 0; the restore drill and its runbook cover all three.

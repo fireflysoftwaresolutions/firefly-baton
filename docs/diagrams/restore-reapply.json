@@ -1,0 +1,137 @@
+{
+  "kind": "flow",
+  "name": "restore-reapply",
+  "title": "What a restore applies again before writes open",
+  "desc": "From a database that still holds the journal past the restored moment, three lists of ids go to three commands on the server host, in order: the revocations with sign-in and hold changes, then the erasures, then the open data requests, which come back with their first asked time and are never approved. Writes open once each command exits 0.",
+  "nodes": [
+    {
+      "id": "old",
+      "label": "Replaced database",
+      "sub": "journal past the restored moment",
+      "shape": "store",
+      "family": "slate",
+      "col": 0,
+      "row": 1
+    },
+    {
+      "id": "l1",
+      "label": "revocations.jsonl",
+      "sub": "revocations, sign-in, holds",
+      "family": "slate",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "l2",
+      "label": "erasures.jsonl",
+      "sub": "member.erased",
+      "family": "slate",
+      "col": 1,
+      "row": 1
+    },
+    {
+      "id": "l3",
+      "label": "data-requests.jsonl",
+      "sub": "requests still open",
+      "family": "slate",
+      "col": 1,
+      "row": 2
+    },
+    {
+      "id": "c1",
+      "label": "revocations reapply",
+      "sub": "never turns anything on",
+      "family": "firefly",
+      "col": 2,
+      "row": 0
+    },
+    {
+      "id": "c2",
+      "label": "erasures reapply",
+      "sub": "a held request approved",
+      "family": "firefly",
+      "col": 2,
+      "row": 1
+    },
+    {
+      "id": "c3",
+      "label": "data-requests reapply",
+      "sub": "first asked time, never approved",
+      "family": "firefly",
+      "emphasis": true,
+      "col": 2,
+      "row": 2
+    },
+    {
+      "id": "open",
+      "label": "Writes open",
+      "shape": "pill",
+      "col": 2,
+      "row": 3
+    }
+  ],
+  "groups": [
+    {
+      "id": "lists",
+      "title": "ids only, umask 077",
+      "nodes": [
+        "l1",
+        "l2",
+        "l3"
+      ],
+      "dashed": true
+    },
+    {
+      "id": "host",
+      "title": "server host, as system",
+      "nodes": [
+        "c1",
+        "c2",
+        "c3"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "old",
+      "to": "lists",
+      "label": "psql"
+    },
+    {
+      "from": "l1",
+      "to": "c1",
+      "label": "reads"
+    },
+    {
+      "from": "l2",
+      "to": "c2",
+      "label": "reads"
+    },
+    {
+      "from": "l3",
+      "to": "c3",
+      "label": "reads"
+    },
+    {
+      "from": "c1",
+      "to": "c2",
+      "label": "then",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "c2",
+      "to": "c3",
+      "label": "then",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "c3",
+      "to": "open",
+      "label": "exit 0",
+      "from_side": "bottom",
+      "to_side": "top"
+    }
+  ]
+}

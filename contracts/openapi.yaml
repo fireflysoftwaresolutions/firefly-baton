@@ -11978,7 +11978,8 @@ paths:
         source_ref only for its starter and admins. The importer resumes its own open import of the same source_ref
         and dry_run whatever its commit, abandons its own stopped dry run and opens a new one, and otherwise stops
         and names the member who started it (D337). refuse_unverified makes every batch refuse an audit record
-        whose hash or link baton cannot check (D339).'
+        whose hash or link baton cannot check (D339). An identity mapped to a deactivated or erased member answers 422
+        validation with the pointer /identity_map/<identity>.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -12048,7 +12049,10 @@ paths:
         neither 428. Batches applied before the change keep what they applied; later batches follow the new map. An
         identity whose records this import already applied keeps its member: a map that drops it or maps it to another
         member answers 422 validation with the pointer /identity_map/<identity>, since a machine''s audit trail is the
-        trail of one member (D635). A completed, failed or abandoned import answers 409 transition-not-allowed. Only
+        trail of one member (D635). An entry the map adds or changes that names a deactivated or erased member answers
+        422 validation with the pointer /identity_map/<identity>, so an erased person''s identity is never stored again;
+        an entry kept as the import holds it stays. A completed, failed or abandoned import answers 409
+        transition-not-allowed. Only
         the member who started it, with any of their tokens, or an admin with the admin token and a recent sign-in, as
         for abandonImport; anyone else gets 404. Journaled import.map_changed with the new map''s digest and its counts,
         never an identity. A replay with the same key answers the first result.'
@@ -13183,7 +13187,9 @@ paths:
       - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
-        roles: 'the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin (R54.4, R52.8); an agent as ADR 0044 decision 7 says'
+        roles: 'the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin (R54.4, R52.8);
+          the step''s responsible for their own step within D159 (to themselves, their agents, a team they belong to,
+          or with a reason to a teammate who may work in the project); an agent as ADR 0044 decision 7 says'
         viewer: refused
   /v1/activities/{activityId}/checkpoints:
     post:
@@ -16154,7 +16160,11 @@ components:
           type: [string, 'null']
           format: date-time
           description: 'Export only: when the one download happened'
-        created_at: {type: string, format: date-time}
+        created_at:
+          type: string
+          format: date-time
+          description: 'When the member asked; for a request baton-server data-requests reapply created again after a
+            restore, the time the replaced database recorded, so due_at keeps the original deadline (D814)'
       required: [id, kind, member, state, due_at, created_at]
       additionalProperties: false
     DataRequestLink:

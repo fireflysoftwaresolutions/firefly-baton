@@ -3842,19 +3842,26 @@ ADR 0016.
 - **Point-in-time recovery** to any time inside the WAL retention (14 days). After a restore, the checkpointer
   compares the restored heads with the external checkpoints and reports any chain whose restored head is behind
   its latest external checkpoint (lost acknowledged entries) before the service opens for writes.
+- **Revocations, sign-in changes and holds survive a restore.** First, `deploy/postgres/revocations.sql` lists, from
+  a database that still holds the journal past the restored moment, the token, device and delegation revocations,
+  the deactivations, the lowered roles, the connector watermarks, the sign-in providers turned off or removed, the
+  identity links revoked, the domains removed, the service accounts disabled and each organization's last legal
+  hold change recorded from an hour before it, and `baton-server revocations reapply` applies them again as
+  `system`, never turning anything on (`--all-tokens` when no such database exists); when the only active admin is
+  a member a restore erases, `baton-server admins add --ticket` makes another active person an admin first
+  ([ADR 0037](../adr/0037-resilience-and-recovery.md) decisions 10 and 11).
 - **Erasure survives a restore.** Base backups and WAL are kept at most 30 days, the erasure window of ADR 0016, so
-  an erased text leaves the backups within it. A restore re-applies every `member.erased` entry of each
-  organization chain (the erasure procedure above) with `baton-server erasures reapply`, and the service opens for
-  writes only when no line answers `last admin` (fixed with `baton-server admins add`) or `failed`. A `held` line,
-  a member under a legal hold, may wait: the member is deactivated already, and only the erasure runs once the hold
-  ends. The list is deleted from the server host once the command exits 0 (while `held` lines wait, after the run
-  that follows the hold). The monthly drill erases a canary member and checks the restored copy after that step.
-- **Revocations survive a restore.** Next, `deploy/postgres/revocations.sql` lists, from a database that still holds
-  the journal past the restored moment, the token, device and delegation revocations, the deactivations, the lowered
-  roles and the connector watermarks recorded from an hour before it, and `baton-server revocations reapply` applies
-  them again (`--all-tokens` when no such database exists); when the only active admin is a member a restore erases,
-  `baton-server admins add` makes another active person an admin first
-  ([ADR 0037](../adr/0037-resilience-and-recovery.md)).
+  an erased text leaves the backups within it. Next, the restore re-applies every `member.erased` entry of each
+  organization chain recorded from an hour before the restored moment (the erasure procedure above) with
+  `baton-server erasures reapply`, and the service opens for writes only when no line answers `last admin` (fixed
+  with `baton-server admins add`) or `failed`. A `held` line, a member under the legal hold the previous step left,
+  does not wait: the member is deactivated already and their erasure request approved by `system`, so the data
+  request job erases them once the hold ends. The list is deleted from the server host once the command exits 0.
+  The monthly drill erases a canary member and checks the restored copy after that step.
+- **Data requests survive a restore.** Last, `deploy/postgres/data-requests.sql` lists the requests asked from an
+  hour before the restored moment that are still open in the later journal, and `baton-server data-requests reapply`
+  creates each one the restored database lacks again with its id and asked time, so `created_at` and `due_at` keep
+  the member's deadline; it never approves one, and every active admin is told (D814).
 - **TLS.** `ssl = on`, `ssl_min_protocol_version = 'TLSv1.2'` (TLS 1.3 preferred), server certificate from the
   deployment's PKI; clients connect with `sslmode=verify-full`; `pg_hba.conf` has only `hostssl … scram-sha-256`
   lines.
@@ -3862,6 +3869,13 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: the restore's order, sign-in and hold lines, and data requests
+
+- **Changed:** "Backups and recovery" applies the revocations first, now with sign-in providers, identity links,
+  domains, service accounts and legal holds, then the erasures, whose held members' requests are approved by
+  `system`, then the data requests the restore lost, created again with their asked time (ADR 0037 decision 11,
+  D814).
 
 ### 2026-12-24: a console sign-in's direct session ends with it
 
