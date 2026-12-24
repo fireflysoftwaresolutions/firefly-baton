@@ -121,7 +121,7 @@ def test_a_lock_past_its_lease_end_is_never_renewed() -> None:
     assert live.lease_end == START + dt.timedelta(hours=2)
 
 
-def test_an_item_lock_taken_by_a_service_account_is_held_by_its_own_sessions() -> None:
+def test_a_lock_a_service_account_took_without_a_member_is_the_same_holder_as_another_of_its_sessions() -> None:
     robot = uuid.uuid4()
     lock = dataclasses.replace(member_lock(START + MINUTE), holder=Holder(None, None, robot))
     assert lock.same_holder(Holder(uuid.uuid4(), None, robot))

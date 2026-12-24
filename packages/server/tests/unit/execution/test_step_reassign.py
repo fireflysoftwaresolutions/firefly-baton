@@ -14,7 +14,7 @@ from baton_server.execution.application.runs import ASSIGNED_TO_YOU
 from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.domain.sessions import EndReason
 from baton_server.execution.domain.work import ProgressRun, StepState
-from baton_server.shared.kernel.assignment import Holder
+from baton_server.shared.kernel.assignment import Assignment, Holder, UnitKind, Via
 from baton_server.shared.kernel.errors import DomainError
 from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.execution.test_playbook_runs import journal, session_of, started, step_of
@@ -135,6 +135,25 @@ async def test_the_step_of_an_orphaned_run_is_reassigned_once_its_owner_carries_
         world.playbooks.reassign(device_principal(ANA), run.id, step_id, to=AssigneeSpec(member_id=BEN), reason=REASON),
     )
     assert error.context["allowed_transitions"] == ["carry"]
+
+
+async def test_a_reassignment_to_the_same_responsible_records_nothing_and_keeps_the_steps_version() -> None:
+    world = World()
+    run, step_id, checkpoint_id = await unverified(world)
+    step = run.step(step_id)
+    version, responsible = step.version, step.responsible
+    same = Assignment(
+        kind=UnitKind.STEP,
+        via=Via.ASSIGN,
+        responsible=responsible,
+        accountable=None,
+        consulted=frozenset(),
+        informed=frozenset(),
+        previous_responsible=responsible,
+        previous_accountable=None,
+    )
+    assert run.reassign_step(step_id, same, reason=None, checkpoint_id=checkpoint_id) == []
+    assert (step.version, step.responsible, step.state) == (version, responsible, StepState.UNVERIFIED)
 
 
 async def test_a_reassignment_based_on_an_older_version_of_the_step_is_refused() -> None:
