@@ -7,10 +7,12 @@ only theirs, and the records that stay let go of them.
 - A session that ended before the cutoff goes, with its lane, activity, status block, log line and session token; the
   result, decision, handoff, comment and run step that named it, its lane or its activity stay and name none of
   them, and the results' history keeps the version that named it. The session leaves no history row of its own.
-- A session that ended inside the retention stays, as does a live one, and one a run or a handoff that changed inside
-  the retention names (their journal entries still name the session). A run unchanged since before the cutoff lets
+- A session that ended inside the retention stays, as does a live one, and one a run, a run step or a handoff (as
+  its sender, receiving or accepting session) that changed inside the retention names (their journal entries still
+  name the session), and one a claim holds, whatever the claim's age. A run unchanged since before the cutoff lets
   go of its session as the other records do: it keeps its owner and state, with no session (``Run.session`` may be
-  null, D573), and its history keeps the version that named the session.
+  null, D573), and its history keeps the version that named the session; so do a run step and a handoff last
+  changed before the cutoff, and a run message the session sent.
 - A session also stays while a claim names one of its activities or lanes (an activity claim another session holds,
   a parked claim that keeps its activity) or another session's activity names one of its lanes; the batch still
   removes the sessions nothing names, where it failed on ``claims_activity_id_fk`` before revision 0058.
@@ -554,3 +556,204 @@ async def test_a_legal_hold_an_admin_sets_while_the_batch_reads_the_organization
 
     assert await asyncio.wait_for(removing, timeout=60) == 0
     assert await present(baton, "sessions", ids.past)
+
+
+SESSION = (
+    "INSERT INTO baton.sessions (org_id, id, member_id, agent_id, device_id, project_id, host_kind, liveness, trust, "
+    "state, lease_end, ended_at, end_reason) VALUES ($1, $2, $3, $4, $5, $6, 'claude-code', 'heartbeat', "
+    "'device_hook', $7, now() + interval '10 minutes', CASE WHEN $7 = 'ended' THEN now() END, "
+    "CASE WHEN $7 = 'ended' THEN 'host_end' END)"
+)
+NAMING: dict[str, tuple[str, str]] = {
+    # what names the session: (table, statement with $1 org, $2 row, $3 session, then the run of a step, or the
+    # member and the project of a handoff)
+    "run step": (
+        "run_steps",
+        "INSERT INTO baton.run_steps (org_id, id, run_id, number, name, state, session_id, evidence) "
+        "VALUES ($1, $2, $4, (SELECT count(*) + 1 FROM baton.run_steps WHERE org_id = $1 AND run_id = $4), "
+        "'Read the notes', 'done', $3, '{\"glyph\": \"✓\"}'::jsonb)",
+    ),
+    "handoff receiver": (
+        "handoffs",
+        "INSERT INTO baton.handoffs (org_id, id, project_id, sender_kind, sender_member_id, receiver_kind, "
+        "receiver_session_id, receiver_member_id, context, expires_at) VALUES ($1, $2, $5, 'member', $4, 'session', "
+        "$3, $4, '{}'::jsonb, now() + interval '16 hours')",
+    ),
+    "handoff accepting session": (
+        "handoffs",
+        "INSERT INTO baton.handoffs (org_id, id, project_id, sender_kind, sender_member_id, receiver_kind, "
+        "receiver_member_id, state, decided_at, decided_by_member_id, accepting_session_id, context, expires_at) "
+        "VALUES ($1, $2, $5, 'member', $4, 'next_session', $4, 'accepted', now(), $4, $3, '{}'::jsonb, "
+        "now() + interval '16 hours')",
+    ),
+}
+
+
+async def named_sessions(baton: BatonDatabase, org: Organization, what: str) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    """Two sessions that ended before the cutoff, each named by a ``what``: one that changed inside the retention,
+    the other last changed before the cutoff; and that second record's id. The run of the run steps lives in a live
+    session of its own, so the run keeps neither."""
+    table, insert = NAMING[what]
+    inside, before, record, other = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    live, run, goal = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        for session, state in ((inside, "ended"), (before, "ended"), (live, "active")):
+            await connection.execute(
+                SESSION, org.id, session, org.member_id, org.agent_id, org.device_id, org.project_id, state
+            )
+        await connection.execute(
+            "INSERT INTO baton.texts (org_id, id, field, author_member_id, body, salt, commitment) "
+            "VALUES ($1, $2, 'goal', $3, 'Survey the installers', $4, $5)",
+            org.id,
+            goal,
+            org.member_id,
+            SALT,
+            COMMITMENT,
+        )
+        await connection.execute(
+            "INSERT INTO baton.progress_runs (org_id, id, session_id, owner_member_id, project_id, goal_text_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6)",
+            org.id,
+            run,
+            live,
+            org.member_id,
+            org.project_id,
+            goal,
+        )
+        for row, session in ((other, inside), (record, before)):
+            rest = (run,) if table == "run_steps" else (org.member_id, org.project_id)
+            await connection.execute(insert, org.id, row, session, *rest)
+    async with baton.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        await connection.execute(
+            f"UPDATE baton.sessions SET ended_at = now() - interval '{PAST}', "
+            f"started_at = now() - interval '{PAST}' - interval '2 hours', sys_from_at = now() - interval '{PAST}' "
+            "WHERE org_id = $1 AND id = ANY ($2)",
+            org.id,
+            [inside, before],
+        )
+        await connection.execute(
+            f"UPDATE baton.{table} SET sys_from_at = now() - interval '{PAST}' WHERE org_id = $1 AND id = $2",
+            org.id,
+            record,
+        )
+    return inside, before, record
+
+
+@pytest.mark.parametrize("what", sorted(NAMING))
+async def test_a_session_stays_while_a_record_that_changed_inside_the_retention_names_it(
+    baton: BatonDatabase, retention: SessionRetention, organization: Organization, what: str
+) -> None:
+    """A run step, and a handoff as its receiving or its accepting session, that changed inside the retention keep the
+    ended session they name: their journal entries still name it, and state verification compares them. The same
+    record last changed before the cutoff lets go of its session, which goes."""
+    await keep_three_months(baton, organization)
+    inside, before, record = await named_sessions(baton, organization, what)
+    table, _ = NAMING[what]
+    column = {"run step": "session_id", "handoff receiver": "receiver_session_id"}.get(what, "accepting_session_id")
+
+    removed = await retention.remove_past_retention()
+
+    assert removed == 1
+    assert await present(baton, "sessions", inside)
+    assert not await present(baton, "sessions", before)
+    async with baton.connect() as connection:
+        released = await connection.fetchval(f"SELECT {column} FROM baton.{table} WHERE id = $1", record)
+    assert released is None
+
+
+async def test_a_session_stays_while_a_claim_it_holds_remains_whatever_its_age(
+    baton: BatonDatabase, retention: SessionRetention, organization: Organization
+) -> None:
+    """A claim's holder session stays as long as the claim does: the 30-day cleanup of ended claims removes the claim
+    first, whenever it last changed. The batch still removes the session nothing names."""
+    await keep_three_months(baton, organization)
+    held, unnamed, claim = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        for session in (held, unnamed):
+            await connection.execute(
+                SESSION,
+                organization.id,
+                session,
+                organization.member_id,
+                organization.agent_id,
+                organization.device_id,
+                organization.project_id,
+                "ended",
+            )
+        await connection.execute(
+            "INSERT INTO baton.claims (org_id, id, kind, scope, scope_key, project_id, lease_class, holder_session_id, "
+            "holder_member_id, mode, state, named_key, created_via, fencing_token, granted_at, hold_until, ended_at) "
+            "VALUES ($1, $2, 'named', 'named:lock:survey', "
+            "hashtextextended('baton:claim-scope:' || $1::uuid::text || ':named:lock:survey', 0), $3, 'session', $4, "
+            "$5, 'exclusive', 'released', 'lock:survey', 'mcp', nextval('baton.fencing_token_seq'), now(), now(), "
+            "now())",
+            organization.id,
+            claim,
+            organization.project_id,
+            held,
+            organization.member_id,
+        )
+    async with baton.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        await connection.execute(
+            f"UPDATE baton.sessions SET ended_at = now() - interval '{PAST}', "
+            f"started_at = now() - interval '{PAST}' - interval '2 hours', sys_from_at = now() - interval '{PAST}' "
+            "WHERE org_id = $1 AND id = ANY ($2)",
+            organization.id,
+            [held, unnamed],
+        )
+        await connection.execute(
+            f"UPDATE baton.claims SET sys_from_at = now() - interval '{PAST}', ended_at = now() - interval '{PAST}' "
+            "WHERE org_id = $1 AND id = $2",
+            organization.id,
+            claim,
+        )
+
+    removed = await retention.remove_past_retention()
+
+    assert removed == 1
+    assert await present(baton, "sessions", held)
+    assert not await present(baton, "sessions", unnamed)
+
+
+async def test_a_run_message_from_a_session_past_the_retention_lets_go_of_it(
+    baton: BatonDatabase, retention: SessionRetention, organization: Organization
+) -> None:
+    """A run's messages keep no session: the one an ended session sent names none once the session goes, and keeps its
+    run, sender and text."""
+    await keep_three_months(baton, organization)
+    ids = await seeded(baton, organization)
+    message = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        run = await connection.fetchval(
+            "SELECT id FROM baton.progress_runs WHERE org_id = $1 AND session_id = $2", organization.id, ids.run_named
+        )
+        text_id = await connection.fetchval(
+            "SELECT goal_text_id FROM baton.progress_runs WHERE org_id = $1 AND id = $2", organization.id, run
+        )
+        await connection.execute(
+            "INSERT INTO baton.run_messages (org_id, id, run_id, kind, from_session_id, from_member_id, text_id) "
+            "VALUES ($1, $2, $3, 'notice', $4, $5, $6)",
+            organization.id,
+            message,
+            run,
+            ids.past,
+            organization.member_id,
+            text_id,
+        )
+
+    await retention.remove_past_retention()
+
+    assert not await present(baton, "sessions", ids.past)
+    async with baton.connect() as connection:
+        after = await connection.fetchrow(
+            "SELECT run_id, from_session_id, from_member_id, text_id FROM baton.run_messages WHERE id = $1", message
+        )
+    assert after is not None
+    assert dict(after) == {
+        "run_id": run,
+        "from_session_id": None,
+        "from_member_id": organization.member_id,
+        "text_id": text_id,
+    }
