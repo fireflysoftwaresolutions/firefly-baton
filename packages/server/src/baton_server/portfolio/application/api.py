@@ -27,7 +27,7 @@ from baton_server.portfolio.application.imports import ImportHistory, PortfolioI
 from baton_server.portfolio.application.milestones import MilestoneService, MilestoneView
 from baton_server.portfolio.application.moves import ProjectMoves
 from baton_server.portfolio.application.ports import NoteFacts, unique_places
-from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
+from baton_server.portfolio.application.services import EffectivePolicy, GrantRestored, PortfolioService, Resolution
 from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
 from baton_server.portfolio.application.sources import DocumentIdentity, SourceService
 from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, ProjectAccessChanged, ProjectArchived
@@ -43,6 +43,7 @@ __all__ = [
     "BindingChanged",
     "DocumentIdentity",
     "EffectivePolicy",
+    "GrantRestored",
     "ImportHistory",
     "InitiativeAccess",
     "InitiativeSummary",
@@ -168,6 +169,31 @@ class PortfolioApi:
             for grant in grants
             if grant.project_id in wanted and grant.role.at_least(ProjectRole.CONTRIBUTOR)
         )
+
+    async def lower_grant_after_restore(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        role: ProjectRole | None,
+        receiver_id: uuid.UUID | None,
+    ) -> GrantRestored:
+        """A grant removed or lowered after a restore's moment, applied again by the system in the caller's unit
+        (``baton-server revocations reapply``): never added or raised; the member's open work moves to
+        ``receiver_id`` when they may still take it (``PortfolioService.lower_grant_after_restore``)."""
+        return await self._service.lower_grant_after_restore(org_id, project_id, member_id, role, receiver_id)
+
+    async def works_in(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The projects where the member's team role or grant lets them work (contributor or more): where a handover
+        may give them work."""
+        held = (await self._service.access.projects_of_members(org_id, [member_id])).get(member_id, frozenset())
+        working: set[uuid.UUID] = set()
+        for project_id in sorted(held, key=str):
+            if member_id in await self._service.access.members_with_role(
+                org_id, project_id, ProjectRole.CONTRIBUTOR, [member_id]
+            ):
+                working.add(project_id)
+        return frozenset(working)
 
     # -- milestones (R58.5) ------------------------------------------------------------------------------------------
 

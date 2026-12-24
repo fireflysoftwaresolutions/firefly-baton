@@ -30,10 +30,17 @@
 --   legal_hold  each organization's last org.legal_hold_set or org.legal_hold_released, "legal_hold" true for a hold
 --               set; the subject is the organization (the command applies it first, before the erasures of the
 --               restore runbook's next step look at the hold)
+--   grant       each member's last project.grant_set or project.grant_removed on each project (the subject), with the
+--               "member", the "project_role" it left (null: removed) and the "receiver" of the handoff it named, from
+--               that handoff's handoff.proposed (null when nothing was handed over); the command never raises a grant
+--   team        each member's last team.member_added, .role_changed or .member_removed in each team (the subject),
+--               with the "member", the "team_role" it left (null: removed) and the "receiver", as for a grant
 --
 -- {"kind": "token", "org": "…", "id": "…", "seq": 1042, "recorded_at": "2026-12-22T09:00:00.000000Z", "reason": "…"}
 --
--- It reads each organization's entries of these types on journal_entries_type_ix, from that hour on only.
+-- It reads each organization's entries of these types on journal_entries_type_ix, from that hour on only, and each
+-- receiver on journal_entries_subject_ix. A grant's seq is its project's chain's, every other line's its
+-- organization's.
 
 WITH bound AS (
   SELECT (:'since')::timestamptz - interval '1 hour' AS since
@@ -49,7 +56,8 @@ WITH bound AS (
                                          'identity_provider.enabled', 'identity_provider.disabled',
                                          'identity_provider.removed', 'identity_link.revoked', 'domain.removed',
                                          'service_account.disabled', 'org.legal_hold_set',
-                                         'org.legal_hold_released')
+                                         'org.legal_hold_released', 'project.grant_set', 'project.grant_removed',
+                                         'team.member_added', 'team.role_changed', 'team.member_removed')
                           AND e.recorded_at >= b.since) x
 ), last_status AS (
   SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, type, subject_id, payload
@@ -76,6 +84,14 @@ WITH bound AS (
     FROM later
    WHERE type IN ('org.legal_hold_set', 'org.legal_hold_released')
    ORDER BY org_id, recorded_at DESC, seq DESC
+), last_access AS (
+  SELECT DISTINCT ON (org_id, kind, subject_id, payload ->> 'member') org_id, seq, recorded_at, kind, subject_id,
+         payload ->> 'member' AS member, payload ->> 'role' AS role, payload ->> 'handoff' AS handoff
+    FROM (SELECT l.*, CASE WHEN l.type LIKE 'project.%' THEN 'grant' ELSE 'team' END AS kind
+            FROM later l
+           WHERE l.type IN ('project.grant_set', 'project.grant_removed', 'team.member_added', 'team.role_changed',
+                            'team.member_removed')) a
+   ORDER BY org_id, kind, subject_id, payload ->> 'member', recorded_at DESC, seq DESC
 ), lines AS (
   SELECT org_id, seq,
          json_build_object('kind', 'token', 'org', org_id, 'id', subject_id, 'seq', seq,
@@ -134,6 +150,19 @@ WITH bound AS (
                            'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
                            'legal_hold', type = 'org.legal_hold_set')
     FROM last_hold
+  UNION ALL
+  SELECT a.org_id, a.seq,
+         json_build_object('kind', a.kind, 'org', a.org_id, 'id', a.subject_id, 'seq', a.seq,
+                           'recorded_at', to_char(a.recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'member', a.member, CASE WHEN a.kind = 'grant' THEN 'project_role' ELSE 'team_role' END,
+                           a.role,
+                           'receiver', (SELECT h.payload ->> 'receiver'
+                                          FROM baton.journal_entries h
+                                         WHERE h.org_id = a.org_id AND h.subject_type = 'handoff'
+                                           AND h.subject_id = a.handoff AND h.type = 'handoff.proposed'
+                                         ORDER BY h.recorded_at DESC, h.seq DESC
+                                         LIMIT 1))
+    FROM last_access a
   UNION ALL
   SELECT w.org_id, NULL,
          json_build_object('kind', 'watermark', 'org', w.org_id, 'member', w.member_id, 'client', w.mcp_client_id,

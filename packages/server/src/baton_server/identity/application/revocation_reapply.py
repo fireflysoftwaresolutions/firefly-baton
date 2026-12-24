@@ -18,6 +18,10 @@ each::
     {"kind": "service_account", "org": "…", "id": "…", "seq": 1050, "recorded_at": "…"}
     {"kind": "legal_hold", "org": "…", "id": "<the organization>", "seq": 1051, "recorded_at": "…", "legal_hold": true}
     {"kind": "watermark", "org": "…", "member": "…", "client": "…", "not_before": "…"}
+    {"kind": "grant", "org": "…", "id": "<the project>", "seq": 12, "recorded_at": "…", "member": "…",
+     "project_role": "viewer", "receiver": "…"}
+    {"kind": "team", "org": "…", "id": "<the team>", "seq": 1052, "recorded_at": "…", "member": "…",
+     "team_role": null, "receiver": "…"}
 
 and ``baton-server revocations reapply <file>`` (``identity/adapters/revocations_command.py``) hands them to
 ``RevocationReapplication``, which applies each in a unit of its own as ``system``, then ends every console session
@@ -47,6 +51,7 @@ from baton_server.identity.application.authentication import Authenticator, _in_
 from baton_server.identity.application.connector_revocations import oauth_client_of
 from baton_server.identity.application.people import MemberService
 from baton_server.identity.application.ports import (
+    AccessRestored,
     ConnectorRevocationStore,
     ConsoleSessionStore,
     DelegationRepository,
@@ -55,13 +60,16 @@ from baton_server.identity.application.ports import (
     MemberNotices,
     MemberRepository,
     OrganizationRepository,
+    RestoredGrants,
     ServiceAccountRepository,
     TokenRevocationNotifier,
     TokenStore,
     VerifiedDomainRepository,
 )
 from baton_server.identity.application.sign_in_settings import SignInSettingsService, TurnedOffAfterRestore
+from baton_server.identity.application.teams import TeamService
 from baton_server.identity.domain.events import DeviceRevoked
+from baton_server.identity.domain.teams import TeamRole
 from baton_server.identity.domain.tokens import RevocationReason, Token
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
@@ -69,7 +77,7 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.pagination import PageRequest
-from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.principal import OrgRole, ProjectRole
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence.retryable import retry_transient, sqlstate
 
@@ -101,6 +109,18 @@ RELEASED_NOTICE = (
     "stay, set it again in the organization's settings."
 )
 """Told to every active admin when a release is applied again, so a release nobody expected is seen before erasures."""
+GRANT_NO_RECEIVER_NOTICE = (
+    "A restore removed or lowered a member's rights on project {project} again, and nobody the restored database "
+    "holds can take their open work there: it stays with them until you hand it to another member."
+)
+TEAM_NO_RECEIVER_NOTICE = (
+    "A restore removed a member from team {team} again, or made them its viewer, and nobody the restored database "
+    "holds can take their open work in its projects: it stays with them until you hand it to another member."
+)
+LAST_LEAD_NOTICE = (
+    "A restore would remove member {member} from this team again, or lower their role, but they are its only lead "
+    "in the restored database: make another person a lead, then change their role again."
+)
 
 _log = get_logger(__name__)
 
@@ -117,6 +137,8 @@ class RevocationKind(StrEnum):
     SERVICE_ACCOUNT = "service_account"
     LEGAL_HOLD = "legal_hold"
     WATERMARK = "watermark"
+    GRANT = "grant"
+    TEAM = "team"
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +148,9 @@ class ListedRevocation:
     place in the organization's chain and when it was recorded (a watermark has no entry: ``seq`` is None and ``at`` is
     its moment), and what the kind needs: the token's reason, whether the device was lost, the successor the member's
     deactivation named, the role a role change set, whether the provider was removed, whether the legal hold was set,
-    the watermark's client."""
+    the watermark's client. A grant (subject: the project) or a team membership (subject: the team) names its member,
+    the role the later journal left (None: removed) and who took the member's open work then (``receiver_id``, None
+    when nothing was handed over)."""
 
     kind: RevocationKind
     org_id: uuid.UUID
@@ -140,11 +164,16 @@ class ListedRevocation:
     removed: bool = False
     legal_hold: bool | None = None
     client_id: str | None = None
+    member_id: uuid.UUID | None = None
+    project_role: ProjectRole | None = None
+    team_role: TeamRole | None = None
+    receiver_id: uuid.UUID | None = None
 
     @property
-    def order(self) -> tuple[uuid.UUID, bool, int, uuid.UUID, str]:
+    def order(self) -> tuple[uuid.UUID, bool, int, uuid.UUID, str, str]:
         """Each organization's journal order, its watermarks last."""
-        return (self.org_id, self.seq is None, self.seq or 0, self.subject_id, self.client_id or "")
+        member = str(self.member_id or "")
+        return (self.org_id, self.seq is None, self.seq or 0, self.subject_id, member, self.client_id or "")
 
 
 class RevocationListError(ValueError):
@@ -158,7 +187,8 @@ def parse_revocations(lines: Iterable[str]) -> list[ListedRevocation]:
     and an ISO 8601 time with a zone (a watermark: its member, a client id and its moment), and what its kind needs: a
     token's revocation reason, a device's ``lost`` as true or false, a member's successor id or null, a role's
     organization role, a provider's ``removed`` as true or false, a legal hold's ``legal_hold`` as true or false with
-    the organization for its subject."""
+    the organization for its subject, a grant's or a team membership's member id, its role or null, and its receiver
+    id or null."""
     found: set[ListedRevocation] = set()
     for number, line in enumerate(lines, start=1):
         if not line.strip():
@@ -205,7 +235,22 @@ def _listed(fields: dict[str, object]) -> ListedRevocation:
         if found.subject_id != org_id:
             raise ValueError("a legal hold's subject is its organization")
         return replace(found, legal_hold=_flag(fields, "legal_hold"))
+    if kind is RevocationKind.GRANT:
+        role = fields["project_role"]
+        chosen = ProjectRole(str(role)) if role is not None else None
+        return replace(found, member_id=uuid.UUID(str(fields["member"])), project_role=chosen, receiver_id=_id(fields))
+    if kind is RevocationKind.TEAM:
+        role = fields["team_role"]
+        chosen_team = TeamRole(str(role)) if role is not None else None
+        return replace(
+            found, member_id=uuid.UUID(str(fields["member"])), team_role=chosen_team, receiver_id=_id(fields)
+        )
     return found
+
+
+def _id(fields: dict[str, object]) -> uuid.UUID | None:
+    receiver = fields["receiver"]
+    return uuid.UUID(str(receiver)) if receiver is not None else None
 
 
 def _flag(fields: dict[str, object], name: str) -> bool:
@@ -233,7 +278,19 @@ class Revoked(StrEnum):
     REQUIRED = "still required"
     """A provider the organization requires in the restored database: it stays on, and every admin is told."""
     LAST_ADMIN = "last admin"
+    LAST_LEAD = "last lead"
+    """A team's only lead in the restored database: left as they are, and every admin is told."""
     FAILED = "failed"
+
+
+ACCESS_OUTCOMES = {
+    AccessRestored.APPLIED: Revoked.REVOKED,
+    AccessRestored.NO_RECEIVER: Revoked.NO_SUCCESSOR,
+    AccessRestored.ALREADY: Revoked.ALREADY,
+    AccessRestored.ABSENT: Revoked.ABSENT,
+    AccessRestored.LAST_LEAD: Revoked.LAST_LEAD,
+}
+"""A grant's or a team line's outcome: work nobody can take is said as for a member with no successor."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,6 +328,8 @@ class RevocationReapplication:
         delegations: DelegationRepository,
         service_accounts: ServiceAccountRepository,
         sign_in: SignInSettingsService,
+        teams: TeamService,
+        grants: RestoredGrants,
         links: IdentityLinkRepository,
         domains: VerifiedDomainRepository,
         console_sessions: ConsoleSessionStore,
@@ -290,6 +349,8 @@ class RevocationReapplication:
         self._delegations = delegations
         self._service_accounts = service_accounts
         self._sign_in = sign_in
+        self._teams = teams
+        self._grants = grants
         self._links = links
         self._domains = domains
         self._console_sessions = console_sessions
@@ -356,6 +417,8 @@ class RevocationReapplication:
             RevocationKind.SERVICE_ACCOUNT: self._service_account,
             RevocationKind.LEGAL_HOLD: self._legal_hold,
             RevocationKind.WATERMARK: self._watermark,
+            RevocationKind.GRANT: self._grant,
+            RevocationKind.TEAM: self._team,
         }[listed.kind]
         return await _in_unit(TransactionSettings.system(listed.org_id, REQUEST_ID), lambda: apply(listed))
 
@@ -568,6 +631,44 @@ class RevocationReapplication:
         await self._watermarks.put(org_id, listed.subject_id, client_id, listed.at)
         await self._record(org_id, [_reported(org_id, WATERMARK_KIND, client_id)])
         return Revoked.REVOKED
+
+    async def _grant(self, listed: ListedRevocation) -> Revoked:
+        """The grant removed or lowered to the role the list names, never added or raised
+        (``PortfolioApi.lower_grant_after_restore``); when nobody in the restored database can take the member's work,
+        every active admin is told."""
+        org_id, member_id = listed.org_id, listed.member_id
+        if member_id is None:
+            raise ValueError("a grant line names its member")
+        done = await self._grants.lower_after_restore(
+            org_id, listed.subject_id, member_id, listed.project_role, listed.receiver_id
+        )
+        if done is AccessRestored.NO_RECEIVER:
+            summary = GRANT_NO_RECEIVER_NOTICE.format(project=encode("prj", listed.subject_id))
+            await self._tell_admins(org_id, summary, "member", encode("mbr", member_id))
+        return ACCESS_OUTCOMES[done]
+
+    async def _team(self, listed: ListedRevocation) -> Revoked:
+        """The member removed from the team or lowered to the role the list names, never added or raised
+        (``TeamService.lower_member_after_restore``); every active admin is told of a team's only lead, left as they
+        are, and of work nobody in the restored database can take."""
+        org_id, member_id = listed.org_id, listed.member_id
+        if member_id is None:
+            raise ValueError("a team line names its member")
+        done = await self._teams.lower_member_after_restore(
+            org_id, listed.subject_id, member_id, listed.team_role, listed.receiver_id
+        )
+        team = encode("team", listed.subject_id)
+        if done is AccessRestored.NO_RECEIVER:
+            await self._tell_admins(
+                org_id, TEAM_NO_RECEIVER_NOTICE.format(team=team), "member", encode("mbr", member_id)
+            )
+        if done is AccessRestored.LAST_LEAD:
+            await self._tell_admins(org_id, LAST_LEAD_NOTICE.format(member=encode("mbr", member_id)), "team", team)
+        return ACCESS_OUTCOMES[done]
+
+    async def _tell_admins(self, org_id: uuid.UUID, summary: str, ref_type: str, ref_id: str) -> None:
+        admins = sorted(await self._members.active_admin_ids(org_id), key=str)
+        await self._notices.tell(org_id, admins, summary=summary, ref_type=ref_type, ref_id=ref_id)
 
     @retry_transient
     async def _end_console_sessions(self, org_id: uuid.UUID) -> int:

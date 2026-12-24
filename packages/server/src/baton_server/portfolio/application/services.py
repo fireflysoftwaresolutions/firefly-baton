@@ -13,6 +13,7 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from pyfly.container import component, service
@@ -89,6 +90,7 @@ from baton_server.portfolio.domain.sources import (
     source_settings,
 )
 from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, parse_enum
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
@@ -197,6 +199,20 @@ class PortfolioDeps:
     bus: FactPublisher = field(default_factory=FactBus)
     in_flight: WorkInFlight | None = None
     project_history: ProjectHistory | None = None
+
+
+RESTORED_GRANT_REASON = "the grant was lowered after the restored moment and is lowered again after the restore"
+"""The fixed reason of a grant a restore lowered again: the maintainer's went with the replaced database."""
+
+
+class GrantRestored(StrEnum):
+    """What ``lower_grant_after_restore`` did."""
+
+    APPLIED = "applied"
+    NO_RECEIVER = "no receiver"
+    """Applied; the member lost the right to work, and nobody in the restored database could take their work."""
+    ALREADY = "already"
+    ABSENT = "absent"
 
 
 def _members_page(project: Project) -> str:
@@ -737,6 +753,60 @@ class PortfolioService:
         await self._d.grants.remove(principal.org_id, project_id, member_id)
         await self._record(principal, ChainRef.project(project_id), grant.removal(), project_id=project_id)
         await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project_id))
+
+    async def lower_grant_after_restore(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        role: ProjectRole | None,
+        receiver_id: uuid.UUID | None,
+    ) -> GrantRestored:
+        """A grant removed (``role`` None) or lowered after the moment a restore went back to, applied again by the
+        system (ADR 0037; ``baton-server revocations reapply``), only when the restored database holds the grant
+        with a higher role: a grant is never added or raised. When the change takes the member's right to work in
+        the project, their open work there moves as one handoff to ``receiver_id``, who took it the first time, if
+        the restored database holds them as another active member who may work in the project (D201); otherwise
+        nothing moves (``NO_RECEIVER``) and the caller tells the admins. Attributed to ``system``; a lowered grant
+        keeps its granter and takes ``RESTORED_GRANT_REASON``. ``ABSENT`` when the restored database holds neither
+        the project nor the member."""
+        project = await self._d.projects.get(org_id, project_id)
+        if project is None or member_id not in await self._d.directory.members(org_id, [member_id]):
+            return GrantRestored.ABSENT
+        grant = await self._d.grants.get(org_id, project_id, member_id)
+        if grant is None or (role is not None and role.at_least(grant.role)):
+            return GrantRestored.ALREADY
+        handover: tuple[uuid.UUID, uuid.UUID] | None = None
+        loses = await self.grant_takes_right_to_work(org_id, project, member_id, grant.role, role)
+        if loses and receiver_id is not None and receiver_id != member_id:
+            found = (await self._d.directory.members(org_id, [receiver_id])).get(receiver_id)
+            may_work = await self.access.members_with_role(org_id, project_id, ProjectRole.CONTRIBUTOR, [receiver_id])
+            if found is not None and not found.former and receiver_id in may_work:
+                handover = (receiver_id, uuid7())
+        handoff = handover[1] if handover is not None else None
+        if role is None:
+            events = grant.removal(handoff=handoff)
+            await self._d.grants.remove(org_id, project_id, member_id)
+        else:
+            lowered, events = ProjectGrant.give(
+                org_id=org_id,
+                project_id=project_id,
+                member_id=member_id,
+                role=role,
+                granted_by=grant.granted_by,
+                reason=TextField("reason", RESTORED_GRANT_REASON, None),
+                now=await self._d.clock.now(),
+                previous_role=grant.role,
+                handoff=handoff,
+            )
+            await self._d.grants.put(lowered)
+        await self._d.journal.record(
+            org_id, ChainRef.project(project_id), events, Attribution.system(org_id), project_id=project_id
+        )
+        await self._d.bus.publish(ProjectAccessChanged(org_id, project_id))
+        if handover is not None:
+            await self._d.bus.publish(ProjectWorkRightLost(org_id, project_id, member_id, *handover))
+        return GrantRestored.NO_RECEIVER if loses and handover is None else GrantRestored.APPLIED
 
     async def grant_takes_right_to_work(
         self,

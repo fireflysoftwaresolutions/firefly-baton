@@ -32,10 +32,12 @@ from baton_protocol.ids import encode
 from baton_server.identity.application.authentication import require_recent_sign_in, require_step_up
 from baton_server.identity.application.people import record, require_admin
 from baton_server.identity.application.ports import (
+    AccessRestored,
     MemberNotices,
     MemberRepository,
     OrganizationRepository,
     ProjectDirectory,
+    RestoredGrants,
     TeamHandover,
     TeamRepository,
 )
@@ -53,16 +55,18 @@ from baton_server.identity.domain.teams import (
 )
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import Channel, channel_of
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import (
     Forbidden,
+    LastLead,
     NotFound,
     PersonRequired,
     TransitionNotAllowed,
     ValidationFailed,
     WorkInFlight,
 )
-from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.events import ChainRef, TextField
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -96,6 +100,14 @@ def _by_agent(principal: Principal) -> bool:
     return channel_of(principal) is Channel.AGENT
 
 
+TEAM_RANK = {TeamRole.VIEWER: 0, TeamRole.MEMBER: 1, TeamRole.LEAD: 2}
+"""A lead does more than a member, who does more than a viewer: a restore lowers a role, never raises it."""
+RESTORED_TEAM_REASON = (
+    "the member left the team or became its viewer after the restored moment, and again after the restore"
+)
+"""The fixed reason of a team handoff a restore applied again: the one given went with the replaced database."""
+
+
 @service
 class TeamService:
     def __init__(
@@ -109,6 +121,7 @@ class TeamService:
         facts: FactPublisher,
         clock: DatabaseClock,
         handover: TeamHandover | None = None,
+        grants: RestoredGrants | None = None,
     ) -> None:
         self._teams = teams
         self._members = members
@@ -119,6 +132,7 @@ class TeamService:
         self._facts = facts
         self._clock = clock
         self._handover = handover
+        self._grants = grants
 
     async def removal_preview(
         self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID
@@ -316,6 +330,86 @@ class TeamService:
                 ref_id=encode("team", team.id),
             )
         return handoff_id
+
+    async def lower_member_after_restore(
+        self,
+        org_id: uuid.UUID,
+        team_id: uuid.UUID,
+        member_id: uuid.UUID,
+        role: TeamRole | None,
+        receiver_id: uuid.UUID | None,
+    ) -> AccessRestored:
+        """A team member removed (``role`` None) or lowered after the moment a restore went back to, applied again by
+        the system in the open unit (ADR 0037; ``baton-server revocations reapply``), only when the restored database
+        holds them in the team with a higher role: nobody is added or raised. A team keeps its lead (D143): the only
+        lead is left as they are (``LAST_LEAD``), and the caller tells the admins. A removal, and a change to viewer,
+        hands the member's open work in the team's projects as one handoff to ``receiver_id``, who took it the first
+        time, when the restored database holds them as another active person who may work wherever the member did
+        there (D146, D200); otherwise nothing moves (``NO_RECEIVER``) and the caller tells the admins. Attributed to
+        ``system``, a handoff with ``RESTORED_TEAM_REASON``: the reason given went with the replaced database."""
+        team = await self._teams.lock(org_id, team_id)
+        if team is None or await self._members.get(org_id, member_id) is None:
+            return AccessRestored.ABSENT
+        current = await self._teams.members(org_id, team.id)
+        before = next((m for m in current if m.member_id == member_id), None)
+        if before is None or (role is not None and TEAM_RANK[role] >= TEAM_RANK[before.role]):
+            return AccessRestored.ALREADY
+        try:
+            require_a_lead_remains(team, current, member_id, role)
+        except LastLead:
+            return AccessRestored.LAST_LEAD
+        moves = role is None or lowers_to_viewer(before, role)
+        projects = tuple(project.id for project in await self._projects.team_projects(org_id, team.id))
+        receiver = await self._restored_receiver(org_id, member_id, receiver_id, projects) if moves else None
+        handoff_id = uuid7() if receiver is not None else None
+        reason = TextField("reason", RESTORED_TEAM_REASON, None) if handoff_id is not None else None
+        if role is None:
+            await self._teams.remove_member(org_id, team.id, member_id)
+        else:
+            await self._teams.put_member(org_id, TeamMembership(team.id, member_id, role, before.added_at))
+        events = membership_events(team.id, member_id, before, role, handoff_id=handoff_id, reason=reason)
+        await self._journal.record(org_id, ChainRef.organization(org_id), events, Attribution.system(org_id))
+        if receiver is not None and handoff_id is not None:
+            if role is None:
+                await self._facts.publish(
+                    TeamMemberRemoved(
+                        org_id=org_id,
+                        team_id=team.id,
+                        member_id=member_id,
+                        work_to=receiver,
+                        handoff_id=handoff_id,
+                        project_ids=projects,
+                    )
+                )
+            else:
+                await self._facts.publish(
+                    TeamMemberLowered(
+                        org_id=org_id,
+                        team_id=team.id,
+                        member_id=member_id,
+                        work_to=receiver,
+                        handoff_id=handoff_id,
+                        project_ids=projects,
+                        reason_given=True,
+                    )
+                )
+        return AccessRestored.NO_RECEIVER if moves and receiver is None else AccessRestored.APPLIED
+
+    async def _restored_receiver(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID | None,
+        project_ids: Sequence[uuid.UUID],
+    ) -> uuid.UUID | None:
+        """``receiver_id`` when the restored database holds them as another active person who may work in each of
+        the team's projects where the member works, else None."""
+        if receiver_id is None or receiver_id == member_id or self._grants is None:
+            return None
+        if not _active_person(await self._members.get(org_id, receiver_id)):
+            return None
+        needed = set(project_ids) & await self._grants.works_in(org_id, member_id)
+        return receiver_id if needed <= await self._grants.works_in(org_id, receiver_id) else None
 
     async def _receiver(self, principal: Principal, member_id: uuid.UUID, work_to: uuid.UUID | None) -> uuid.UUID:
         """Who takes the work: an active person other than the one leaving, the caller by default."""

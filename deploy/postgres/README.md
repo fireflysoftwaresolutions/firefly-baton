@@ -10,7 +10,7 @@ behind every line is in [the data model](../../docs/architecture/data-model.md).
 | `postgresql.baton.conf` | Server settings for v1, included from `postgresql.conf` |
 | `pg_hba.conf` | Client authentication: `hostssl` and SCRAM-SHA-256 only |
 | `verify.sql` | The deployment check: one row per failed check, empty when the deployment passes |
-| `revocations.sql` | After a restore: the revocations, sign-in changes and legal hold changes a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server revocations reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
+| `revocations.sql` | After a restore: the revocations, sign-in changes, legal hold changes, and project grant and team membership changes a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server revocations reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
 | `erasures.sql` | After a restore: the member erasures a database's journal holds from an hour before the restored moment, one JSON line each, for `baton-server erasures reapply` ([restore runbook](../../docs/operations/runbooks/restore.md)) |
 
 ## Install a database

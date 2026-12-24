@@ -11,9 +11,17 @@ from collections.abc import Collection, Mapping, Sequence
 
 from pyfly.container import Provider, component
 
-from baton_server.identity.application.ports import MemberNotices, ProjectDirectory, TeamHandover, TeamProject
+from baton_server.identity.application.ports import (
+    AccessRestored,
+    MemberNotices,
+    ProjectDirectory,
+    RestoredGrants,
+    TeamHandover,
+    TeamProject,
+)
 from baton_server.inbox.application.api import InboxApi, InboxKind
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.principal import ProjectRole
 
 
 @component
@@ -45,6 +53,26 @@ class PortfolioTeamHandover(TeamHandover):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
     ) -> Mapping[str, object]:
         return await self._portfolio.get().work_to_hand_over(org_id, member_ids, project_ids)
+
+
+@component
+class PortfolioRestoredGrants(RestoredGrants):
+    def __init__(self, portfolio: Provider[PortfolioApi]) -> None:
+        self._portfolio = portfolio
+
+    async def lower_after_restore(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        role: ProjectRole | None,
+        receiver_id: uuid.UUID | None,
+    ) -> AccessRestored:
+        done = await self._portfolio.get().lower_grant_after_restore(org_id, project_id, member_id, role, receiver_id)
+        return AccessRestored(done.value)
+
+    async def works_in(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return await self._portfolio.get().works_in(org_id, member_id)
 
 
 @component

@@ -33,6 +33,7 @@ from baton_server.identity.domain.teams import Invitation, Team, TeamMembership,
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import ProjectRole
 
 __all__ = [
     "AgentRepository",
@@ -612,6 +613,33 @@ class TeamHandover(Protocol):
     async def work_to_hand_over(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
     ) -> Mapping[str, object]: ...
+
+
+class AccessRestored(StrEnum):
+    """What applying again a grant or a team change a restore lost did (``baton-server revocations reapply``)."""
+
+    APPLIED = "applied"
+    NO_RECEIVER = "no receiver"
+    """Applied; the member lost the right to work, and nobody in the restored database could take their work."""
+    ALREADY = "already"
+    ABSENT = "absent"
+    LAST_LEAD = "last lead"
+    """Left as it is: the member is the team's only lead in the restored database."""
+
+
+class RestoredGrants(Protocol):
+    """What applying again the grant and team changes a restore lost asks the portfolio (bound in ``bindings``): the
+    grant lowered or removed as the system (never added or raised), and where a member may work."""
+
+    async def lower_after_restore(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        role: ProjectRole | None,
+        receiver_id: uuid.UUID | None,
+    ) -> AccessRestored: ...
+    async def works_in(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]: ...
 
 
 class MemberNotices(Protocol):

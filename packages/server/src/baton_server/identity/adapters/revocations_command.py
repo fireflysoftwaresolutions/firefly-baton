@@ -17,7 +17,10 @@ successor``, and every admin is told. ``last admin`` is a member, or a role, tha
 active admin: nothing changes until the operator makes another active person an admin (``baton-server admins add``)
 and runs the command again. A sign-in provider the list turns off that its organization still requires in the restored
 database is ``still required``: it stays on, and every admin of the organization is told to check the sign-in
-settings. A legal hold set or released again is ``applied again``; a release says every admin was told, since the
+settings. A project grant or a team membership removed or lowered again is ``revoked again``, or ``revoked again with no
+successor`` when nobody the restored database holds may take the member's open work, and every admin is told; a team's
+only lead in the restored database is ``last lead``: they stay one, and every admin is told. A legal hold set or
+released again is ``applied again``; a release says every admin was told, since the
 erasures applied next can remove members the hold kept. It prints ids only, never a name or an email.
 
 ``--all-tokens`` revokes every token of every organization, sets the revocation watermark of every OAuth connector
@@ -67,6 +70,8 @@ WHAT_TO_DO = {
     "{organization} <member> --ticket <ticket>, then run this command again",
     Revoked.REQUIRED: "the organization requires it in the restored database, so it stays on: every admin was told to "
     "check the sign-in settings; tell the organization before writes open",
+    Revoked.LAST_LEAD: "the member is the team's only lead in the restored database, so nothing changed: every admin "
+    "was told to make another person a lead, then change this one again; tell the organization before writes open",
     Revoked.FAILED: "the server's log says why: run this command again once it is fixed",
 }
 RELEASED = "released: every admin was told, since the erasures applied next can remove members it kept"
@@ -115,6 +120,15 @@ def line_of(done: RevokedLine) -> str:
         what = (
             f"watermark of connector client {json.dumps(listed.client_id)} of member {encode('mbr', listed.subject_id)}"
             f" of organization {organization} (not before {format_time(listed.at)})"
+        )
+    elif listed.kind in (RevocationKind.GRANT, RevocationKind.TEAM):
+        noun, prefix = (
+            ("grant on project", "prj") if listed.kind is RevocationKind.GRANT else ("membership in team", "team")
+        )
+        member = encode("mbr", listed.member_id or listed.subject_id)
+        what = (
+            f"{noun} {encode(prefix, listed.subject_id)} of member {member} of organization {organization}"
+            f" (journal entry {listed.seq}, recorded {format_time(listed.at)})"
         )
     elif listed.kind is RevocationKind.LEGAL_HOLD:
         what = (

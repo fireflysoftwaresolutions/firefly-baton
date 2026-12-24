@@ -28,8 +28,9 @@ from baton_server.identity.application.revocation_reapply import (
     RevokedLine,
     parse_revocations,
 )
+from baton_server.identity.domain.teams import TeamRole
 from baton_server.identity.domain.tokens import RevocationReason
-from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.principal import OrgRole, ProjectRole
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 OTHER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-000000000001")
@@ -38,6 +39,7 @@ TOKEN, DEVICE, DELEGATION = (uuid.uuid5(uuid.NAMESPACE_URL, f"id:{name}") for na
 PROVIDER, LINK, DOMAIN, ACCOUNT = (
     uuid.uuid5(uuid.NAMESPACE_URL, f"id:{name}") for name in ("idp", "lnk", "dom", "sva")
 )
+PROJECT, TEAM = (uuid.uuid5(uuid.NAMESPACE_URL, f"id:{name}") for name in ("prj", "team"))
 T = "2026-12-22T09:00:00.000000Z"
 RECORDED = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
 
@@ -370,4 +372,73 @@ def test_a_legal_hold_released_again_says_every_admin_was_told(hold: bool, told:
     assert (
         out[0].endswith("; released: every admin was told, since the erasures applied next can remove members it kept")
         is told
+    )
+
+
+def test_the_grant_and_team_lines_are_read_with_the_member_the_role_left_and_who_took_the_work() -> None:
+    listed = parse_revocations(
+        [
+            entry("team", ORG, TEAM, 4, member=str(BEN), team_role=None, receiver=str(ANA)),
+            entry("grant", ORG, PROJECT, 3, member=str(CAT), project_role="viewer", receiver=None),
+            entry("team", ORG, TEAM, 5, member=str(CAT), team_role="member", receiver=None),
+            entry("grant", ORG, PROJECT, 2, member=str(BEN), project_role=None, receiver=str(ANA)),
+        ]
+    )
+
+    assert [(item.kind, item.subject_id, item.member_id, item.receiver_id) for item in listed] == [
+        (RevocationKind.GRANT, PROJECT, BEN, ANA),
+        (RevocationKind.GRANT, PROJECT, CAT, None),
+        (RevocationKind.TEAM, TEAM, BEN, ANA),
+        (RevocationKind.TEAM, TEAM, CAT, None),
+    ]
+    assert [(item.project_role, item.team_role) for item in listed] == [
+        (None, None),
+        (ProjectRole.VIEWER, None),
+        (None, None),
+        (None, TeamRole.MEMBER),
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        entry("grant", ORG, PROJECT, 3, project_role=None, receiver=None),
+        entry("grant", ORG, PROJECT, 3, member="Ben", project_role=None, receiver=None),
+        entry("grant", ORG, PROJECT, 3, member=str(BEN), receiver=None),
+        entry("grant", ORG, PROJECT, 3, member=str(BEN), project_role="owner", receiver=None),
+        entry("grant", ORG, PROJECT, 3, member=str(BEN), project_role=None),
+        entry("grant", ORG, PROJECT, 3, member=str(BEN), project_role=None, receiver="Ana"),
+        entry("team", ORG, TEAM, 3, member=str(BEN), team_role="maintainer", receiver=None),
+        entry("team", ORG, TEAM, 3, member=str(BEN), receiver=None),
+    ],
+    ids=[
+        "no-member",
+        "member-name",
+        "no-role",
+        "unknown-role",
+        "no-receiver",
+        "receiver-name",
+        "unknown-team-role",
+        "no-team-role",
+    ],
+)
+def test_a_grant_or_team_line_without_what_it_needs_is_refused(bad: str) -> None:
+    with pytest.raises(RevocationListError, match=r"^line 1 "):
+        parse_revocations([bad])
+
+
+def test_a_teams_only_lead_is_named_with_what_to_do_and_does_not_block_writes() -> None:
+    code, out, _ = run(
+        argparse.Namespace(file="-", all_tokens=False),
+        CannedReapplication([Revoked.LAST_LEAD]),
+        stdin=f"{entry('team', ORG, TEAM, 5, member=str(BEN), team_role=None, receiver=None)}\n",
+    )
+
+    assert code == 0
+    assert out[0].startswith(
+        f"last lead: membership in team {encode('team', TEAM)} of member {encode('mbr', BEN)} of organization "
+        f"{encode('org', ORG)} (journal entry 5, recorded {T})"
+    )
+    assert out[0].endswith(
+        "every admin was told to make another person a lead, then change this one again; tell the organization before writes open"
     )

@@ -22,23 +22,21 @@ The [restore runbook](runbooks/restore.md) has every step. In short:
 1. Keep the replicas stopped, restore the base backup, and replay the archived write-ahead log up to the moment you
    choose.
 2. Apply again every revocation, sign-in change, and legal hold change recorded after the moment you restored, so
-   revoked tokens, devices, and delegations, deactivations, lowered roles, sign-in changes, and disabled service
-   accounts do not come back, and the erasures of step 3 see each legal hold as it was last set: list them with
+   revoked tokens, devices, and delegations, deactivations, lowered roles, sign-in changes, disabled service accounts,
+   and project grants and team memberships removed or lowered do not come back, and the erasures of step 3 see each legal hold as it was last set: list them with
    `deploy/postgres/revocations.sql` from a database that still holds the later journal, then run
    `baton-server revocations reapply revocations.jsonl` on the restored one. When no database holds the journal
    after the restored moment, run `baton-server revocations reapply --all-tokens` instead, which revokes every token
-   and connector sign-in, and tell each organization's admins to check their sign-in settings and legal hold. Either
-   way it ends every console session. Delete `revocations.jsonl` once it exits with `0`.
+   and connector sign-in, and tell each organization's admins to check their sign-in settings, legal hold, project
+   grants and team members. Either way it ends every console session. Delete `revocations.jsonl` once it exits with `0`.
 3. Apply again every member erasure recorded after that moment, so erased data does not come back: list them with
    `deploy/postgres/erasures.sql` from the same database, then run `baton-server erasures reapply erasures.jsonl`.
    It exits with `0` once none waits. A `held` line, whose member is under a legal hold, does not wait: the member is
    deactivated already, and the erasure runs once the hold ends. Delete `erasures.jsonl` once the command exits with
    `0`.
 4. Send each organization's admins, ids only, the data requests asked after the restored moment, with their
-   deadlines (`data-requests.txt`), and the project grant and team changes made after it (`access-changes.txt`),
-   both listed from the same database. The restore lost them: the admins ask again for each data request in the
-   console, keeping its original deadline, and make the grant and team changes again. Delete both files once the
-   admins have the lines.
+   deadlines (`data-requests.txt`), listed from the same database. The restore lost them: the admins ask again for
+   each data request in the console, keeping its original deadline. Delete the file once the admins have the lines.
 5. Verify the journal and the state before anyone writes:
 
    ```bash
