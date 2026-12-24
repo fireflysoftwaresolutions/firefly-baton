@@ -49,7 +49,7 @@ Install the command for your system, then sign in with `baton login`:
 
 | System | Install |
 | --- | --- |
-| macOS | `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`, or {WITH_REQUIREMENTS} |
+| macOS | {WITH_REQUIREMENTS} (baton has no Homebrew tap yet) |
 | Windows 11 | {WITH_REQUIREMENTS}, in PowerShell |
 | Linux | {WITH_REQUIREMENTS} |
 

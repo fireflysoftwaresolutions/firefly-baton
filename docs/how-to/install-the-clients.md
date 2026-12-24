@@ -31,8 +31,8 @@ With uv, which takes the versions from the file but does not check its hashes:
 uv tool install --constraints https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/firefly-baton-cli-requirements.txt firefly-baton-cli
 ```
 
-The commands are the same in PowerShell on Windows 11. On macOS, `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`
-installs the same files, each pinned by its SHA-256. The `devkit` and `watch` extras, an older release, how to check
+The commands are the same on macOS, and in PowerShell on Windows 11: baton has no Homebrew tap yet. The `devkit` and
+`watch` extras, an older release, how to check
 the requirements file, and how to upgrade or remove the command are in
 [the CLI's install guide](../../packages/cli/README.md#install).
 

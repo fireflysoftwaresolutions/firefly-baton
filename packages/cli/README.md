@@ -14,9 +14,9 @@ background, and buffers events while the server cannot be reached, so baton neve
 
 ## Install
 
-`baton` runs on macOS 14 or later, Windows 11, and Linux with glibc 2.31 or later. Install it as a tool, in an
-environment of its own, with pipx, [uv](https://docs.astral.sh/uv/getting-started/installation/), or on macOS
-Homebrew.
+`baton` runs on macOS 14 or later, Windows 11, and Linux with glibc 2.31 or later. Install it as a tool with pipx or
+[uv](https://docs.astral.sh/uv/getting-started/installation/), which give it an environment of its own. baton has no
+Homebrew tap yet.
 
 Each release publishes `firefly-baton-cli-requirements.txt` on its GitHub release: every package the CLI installs,
 at the version the release was tested with, and the SHA-256 of each of its files. Install with that file, so your
@@ -33,12 +33,6 @@ pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-
 The first command updates pipx's own copy of pip. Without it, pipx 1.6 and later update that copy during the
 install, with the requirements file, whose hashes stop it before the CLI installs. pipx before 1.6 has no
 `upgrade-shared` command and needs only the second line.
-
-With Homebrew on macOS, whose formula pins the same files by their SHA-256:
-
-```bash
-brew install fireflysoftwaresolutions/baton/firefly-baton-cli
-```
 
 With uv, which takes the release's versions from the file but does not check its hashes:
 
@@ -62,10 +56,10 @@ baton --help
 `"firefly-baton-cli[devkit]"`, `"firefly-baton-cli[watch]"`, or `"firefly-baton-cli[devkit,watch]"` in place of
 `firefly-baton-cli`. The requirements file covers both.
 
-| To | pipx | uv | Homebrew |
-| --- | --- | --- | --- |
-| Upgrade | `pipx upgrade-shared`, then the install command with `--force` after `install` | The install command with `--force` after `install` | `brew upgrade firefly-baton-cli` |
-| Remove | `pipx uninstall firefly-baton-cli` | `uv tool uninstall firefly-baton-cli` | `brew uninstall firefly-baton-cli` |
+| To | pipx | uv |
+| --- | --- | --- |
+| Upgrade | `pipx upgrade-shared`, then the install command with `--force` after `install` | The install command with `--force` after `install` |
+| Remove | `pipx uninstall firefly-baton-cli` | `uv tool uninstall firefly-baton-cli` |
 
 The install command reads the newest release's file, so running it again with `--force` moves to that release;
 `uv tool upgrade` keeps the version the file pinned. The hooks that `baton hooks install` writes keep working after

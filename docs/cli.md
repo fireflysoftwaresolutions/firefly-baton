@@ -14,7 +14,7 @@ Install the command for your system, then sign in with `baton login`:
 
 | System | Install |
 | --- | --- |
-| macOS | `brew install fireflysoftwaresolutions/baton/firefly-baton-cli`, or pipx or uv with the release's requirements file |
+| macOS | pipx or uv with the release's requirements file (baton has no Homebrew tap yet) |
 | Windows 11 | pipx or uv with the release's requirements file, in PowerShell |
 | Linux | pipx or uv with the release's requirements file |
 
