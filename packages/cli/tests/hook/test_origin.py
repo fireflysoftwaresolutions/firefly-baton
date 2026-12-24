@@ -9,6 +9,7 @@ import pytest
 from baton_cli.hook.origin import (
     Login,
     load_logins,
+    mcp_origin,
     normalize_origin,
     remember_login,
     select_origin,
@@ -37,6 +38,8 @@ def test_origins_are_normalized(url: str, origin: str) -> None:
     [
         "http://baton.acme.dev",  # plain HTTP off the loopback
         "https://user:secret@baton.acme.dev",
+        "https://:@baton.acme.dev",  # an empty user and password read as no user
+        "https://@baton.acme.dev",
         "https://baton.acme.dev/v1",
         "ftp://baton.acme.dev",
         "baton.acme.dev",
@@ -46,6 +49,13 @@ def test_origins_are_normalized(url: str, origin: str) -> None:
 def test_anything_but_an_https_or_loopback_origin_is_refused(url: str) -> None:
     with pytest.raises(ValueError, match="origin"):
         normalize_origin(url)
+
+
+@pytest.mark.parametrize("url", ["https://:@baton.acme.dev/mcp", "https://@baton.acme.dev/mcp"])
+def test_an_mcp_url_with_any_user_info_names_no_server(url: str) -> None:
+    """Any @ in the authority is a user, empty or not: the helper prints no token for it (D744)."""
+    assert mcp_origin(url) is None
+    assert mcp_origin("https://baton.acme.dev/mcp") == ACME
 
 
 def _signed_in(tmp_path: Path, *origins: str) -> Path:

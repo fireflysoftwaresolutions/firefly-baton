@@ -61,7 +61,8 @@ def normalize_origin(url: str) -> str:
     host = (parts.hostname or "").lower()
     if scheme not in ("https", "http") or not host:
         raise ValueError("a server origin is https://host[:port]")
-    if parts.username or parts.password or parts.query or parts.fragment or parts.path not in ("", "/"):
+    # Any @ is a user: an empty one (https://:@host) parses as no user name and no password.
+    if "@" in parts.netloc or parts.query or parts.fragment or parts.path not in ("", "/"):
         raise ValueError("a server origin has no user, path, query or fragment")
     if scheme == "http" and not _is_loopback(host):
         raise ValueError("a server origin uses https; plain http only on the loopback")
