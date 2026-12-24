@@ -160,6 +160,21 @@ describe('ClaimDetail', () => {
     expect(active.element.querySelector('bt-banner .banner[data-tone=warning]')).toBeNull();
   });
 
+  it('says a stale chat or Cowork holder’s session stopped calling baton: it renews by its calls, not by heartbeats (ADR 0040)', async () => {
+    const cowork = {id: 'agt_ana_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+    const connector = {id: 'dev_claude', name: 'Claude', kind: 'connector' as const};
+    const heading = (element: HTMLElement) => visibleText(element.querySelector('bt-banner .banner[data-tone=warning] .heading'));
+    const stale = session({state: 'stale', agent: cowork, host_kind: 'claude', device: connector, liveness: 'calls'});
+    // A claim on a connector lease, its device not a connector.
+    const cloud = {id: 'dev_cloud', name: 'claude.ai', kind: 'cloud' as const};
+    const byLease = await render({...anaApi, lease_class: 'connector', holder: holder(ana, {agent: cowork, device: cloud})}, {holderSession: {...stale, device: cloud}});
+    expect(heading(byLease.element)).toBe('Its session stopped calling baton');
+    TestBed.resetTestingModule();
+    // A holder on the connector device, whatever its claim's lease.
+    const byDevice = await render({...anaApi, holder: holder(ana, {agent: cowork, device: connector})}, {holderSession: stale});
+    expect(heading(byDevice.element)).toBe('Its session stopped calling baton');
+  });
+
   it('keeps the stale warning off a carried claim, which follows the handoff, not the heartbeats', async () => {
     const {element} = await render({...anaApi, carried_by: 'hof_refunds'}, {holderState: 'stale', handoff: handoffTo({id: 'mbr_lea', display_name: 'Lea Park'})});
     expect(element.querySelector('bt-banner .banner[data-tone=warning]')).toBeNull();

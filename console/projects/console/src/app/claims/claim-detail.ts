@@ -143,8 +143,9 @@ export class ClaimDetail {
     return isDirect(agent) ? holderFirst(loaded.claim) : agentOnDevice(agent, loaded.session?.device ?? loaded.claim.holder.device);
   });
   /**
-   * A stale holder's warning, first on the sheet (console.md, In use): whose agent was last seen when, and when the
-   * claim lapses by itself. None for a claim a handoff carries, which follows the handoff, not the heartbeats.
+   * A stale holder's warning, first on the sheet (console.md, In use): that its session stopped sending heartbeats, or
+   * stopped calling baton for a chat or Cowork session, whose agent was last seen when, and when the claim lapses by
+   * itself. None for a claim a handoff carries, which follows the handoff, not the heartbeats.
    */
   protected readonly staleWarning = computed(() => {
     const loaded = this.loaded();
@@ -159,7 +160,10 @@ export class ClaimDetail {
     const seen = lastSeen ? `${holderPossessive(claim)} ${agent} was last seen at ${absoluteTime(new Date(lastSeen), now, this.zone)}.` : null;
     const end = claim.lease_end ? new Date(claim.lease_end.at) : null;
     const lapses = !end ? null : end > now ? `The claim lapses by itself at ${absoluteTime(end, now, this.zone)}, ${relativeTime(end, now)}.` : 'The claim lapses by itself now.';
-    return {body: [seen, lapses].filter(Boolean).join(' ')};
+    // A chat or Cowork session through the connector renews by its calls, not by heartbeats (ADR 0040).
+    const connector = claim.lease_class === 'connector' || (loaded.session?.device ?? claim.holder.device)?.kind === 'connector';
+    const heading = connector ? 'Its session stopped calling baton' : 'Its session stopped sending heartbeats';
+    return {heading, body: [seen, lapses].filter(Boolean).join(' ')};
   });
   protected readonly breakWarning = computed(() => {
     const claim = this.claim();
