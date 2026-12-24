@@ -88,6 +88,7 @@ export const EVENT_TYPES = [
   'identity_provider.tested',
   'import.abandoned',
   'import.completed',
+  'import.map_changed',
   'import.started',
   'imported.audit_record',
   'inbox.item_added',

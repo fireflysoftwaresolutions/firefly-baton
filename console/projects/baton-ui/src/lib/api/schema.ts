@@ -4505,7 +4505,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change an open import's identity map, so a resumed import maps the machines it found since
+         * @description Replaces the identity map of an open import or dry run whole, with the rules of createImport: a member without admin maps every identity to themself (403 forbidden otherwise), and an admin's map that names another member needs a recent sign-in (403 recent-sign-in-required, C-MG-02). base_version is the version of the import the caller read (Import.version), else If-Match; a stale one answers 412 stale-version with current, neither 428. Batches applied before the change keep what they applied; later batches follow the new map. An identity whose records this import already applied keeps its member: a map that drops it or maps it to another member answers 422 validation with the pointer /identity_map/<identity>, since a machine's audit trail is the trail of one member (D635). A completed, failed or abandoned import answers 409 transition-not-allowed. Only the member who started it, with any of their tokens, or an admin with the admin token and a recent sign-in, as for abandonImport; anyone else gets 404. Journaled import.map_changed with the new map's digest and its counts, never an identity. A replay with the same key answers the first result.
+         */
+        patch: operations["updateImport"];
         trace?: never;
     };
     "/v1/imports/{importId}/batches": {
@@ -4578,7 +4582,10 @@ export interface paths {
          */
         get: operations["listDataRequests"];
         put?: never;
-        /** Request an export or an erasure */
+        /**
+         * Request an export or an erasure
+         * @description A member asks for an export of their own data with any of their tokens, their agents' included. An erasure, and any request about another member, is the person's own: from the console or an admin token. A token an agent holds (a session, connector, delegated or service token, and a device token, since this write takes no person confirmation) answers 403 person-required naming the console page /my-data, before the member or their open request is read, so an agent learns nothing of who has asked already. Only an admin asks about another member (403 forbidden otherwise; an auditor reads every member's requests as the person but asks only for their own). member defaults to the caller; an unknown member answers 404; an erasure of an erased member, and a second open request of the same kind for one member, answer 409 transition-not-allowed. Journaled data_request.created in the organization chain, the reason as a text.
+         */
         post: operations["createDataRequest"];
         delete?: never;
         options?: never;
@@ -5222,6 +5229,8 @@ export interface components {
             reason?: components["schemas"]["AuthoredText"] | null;
             approver: components["schemas"]["Attribution"];
             self_approved_single_member: boolean;
+            /** @description An approval of a result or a run step: the inputs of what it approved that the approver wrote, recorded when the approval was written and never changed (D454, R44.7, AC-427); count 0 and no inputs when they wrote none. Null for a rejection and for an approval of a plan or an item */
+            approver_wrote?: components["schemas"]["ApproverWrote"] | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -5233,6 +5242,29 @@ export interface components {
             covers_version?: number;
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             session?: string;
+        };
+        /** @description For the member a step approval request is addressed to (ADR 0032 decision 5); the request shows it between the marks and the evidence (R37.9) */
+        ApproverInputs: {
+            member: components["schemas"]["MemberRef"];
+            /** @description The live results the step's own results were derived from (wasDerivedFrom, up to five hops, in the run's project), each once: the records whose marks the request shows */
+            inputs: number;
+            /** @description Of those inputs, how many the member wrote */
+            wrote_count: number;
+            /** @description The first 20 inputs the member wrote, oldest first; wrote_count counts them all */
+            wrote: components["schemas"]["ResultRef"][];
+            /** @description What the step approves that the member produced, or whose check they ran (R33.6): approving it answers 409 self-approval; empty when they may approve it (D127) */
+            produced: components["schemas"]["ResultRef"][];
+        };
+        /** @description The inputs the approver wrote, as recorded with the approval (ADR 0032 decision 5); the inputs are those of ApproverInputs when the approval was written */
+        ApproverWrote: {
+            /** @description How many inputs of what was approved the approver had written, when the approval was written */
+            count: number;
+            /** @description The first 20 of them, oldest first, each by its result and the version it had then; a later version of an input, or a new input by the approver, changes no approval already given (D454) */
+            inputs: {
+                result: components["schemas"]["ResultRef"];
+                /** @description The version of the result the approval saw */
+                version: number;
+            }[];
         };
         ArchiveReason: {
             reason: string;
@@ -6239,6 +6271,11 @@ export interface components {
             /** Format: date-time */
             decided_at?: string | null;
             approves_steps?: string[];
+            /**
+             * Format: date-time
+             * @description When the asker needs the answer by (DecisionCreate.due_at); null when none was given. Shown, never enforced: past it the decision stays open, nothing is taken, withdrawn or escalated, and its inbox item's ends_at is this time
+             */
+            due_at: string | null;
             /** Format: date-time */
             created_at: string;
             version: number;
@@ -6262,6 +6299,11 @@ export interface components {
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             addressee?: string;
             approves_steps?: string[];
+            /**
+             * Format: date-time
+             * @description When the answer is needed by: after the database time of the call and at most 366 days later, else 422 validation at /due_at. Shown on the decision and as its inbox item's ends_at; never enforced
+             */
+            due_at?: string;
         };
         DecisionPage: {
             items: components["schemas"]["Decision"][];
@@ -7125,6 +7167,7 @@ export interface components {
             /** Format: date-time */
             used_at?: string | null;
         };
+        /** @description An import, answered only to the member who started it and to admins (listImports lists a member's own, getImport answers 404 to anyone else), so its identity map reaches no other member */
         Import: {
             /** @example imp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -7136,10 +7179,13 @@ export interface components {
             /** @enum {string} */
             state: "open" | "completed" | "failed" | "abandoned";
             report: components["schemas"]["ImportReport"];
+            identity_map: components["schemas"]["ImportIdentityMap"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             completed_at?: string | null;
+            /** @description Raised by updateImport and by an erasure that rewrites the map; updateImport's base_version */
+            version: number;
         };
         ImportBatch: {
             records: components["schemas"]["ImportRecord"][];
@@ -7170,6 +7216,19 @@ export interface components {
              * @default false
              */
             refuse_unverified: boolean;
+        };
+        /** @description 'user@machine' → {member, device_name}, as the import holds it now: the map createImport opened it with, or the last updateImport's. Personal data: an erasure replaces the erased member's identities with 'former member <n>' (ADR 0016), so a key is not always user@machine */
+        ImportIdentityMap: {
+            [key: string]: {
+                /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                member: string;
+                device_name?: string;
+            };
+        };
+        /** @description The whole new map; base_version, or If-Match, is the version read (updateImport) */
+        ImportUpdate: {
+            identity_map: components["schemas"]["ImportIdentityMap"];
+            base_version?: number;
         };
         ImportPage: {
             items: components["schemas"]["Import"][];
@@ -7670,6 +7729,8 @@ export interface components {
             errors?: string[];
             activities?: string[];
             stack?: string[];
+            /** @description Resource keys of multipurpose work in the claim grammar (docs/architecture/claims.md): a document or its part, a dataset, a question, topic or deliverable (D535, R29.1). The lesson is recalled when a claim or a check names a resource that overlaps one, by the claim overlap rules; a kind of work such as fact check is an activities anchor. A key that does not parse answers 422 validation at its pointer, and an address with a user, a password or a token-like query parameter 422 credentials-in-address (R42.5) */
+            resources?: string[];
         };
         LessonCreate: {
             scope: {
@@ -9270,6 +9331,8 @@ export interface components {
              * @example run_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
             run?: string | null;
+            /** @description getRequest of a step approval request to a member: what the step uses that the member wrote and what it approves that they produced, computed when read (D78, R37.9, R44.7, D748); null for every other request; omitted in lists and in a read with as_of */
+            approver_inputs?: components["schemas"]["ApproverInputs"] | null;
             /** @description Who asked; for a request baton opens itself (a run step's approval request), the run's owner as member, with trust system */
             from: components["schemas"]["Attribution"];
             to: {
@@ -9633,6 +9696,8 @@ export interface components {
             version: number;
             /** @description The pinned playbook version (R49.2); null for a run without a playbook */
             playbook?: components["schemas"]["SchemaRef"] | null;
+            /** @description When the pinned playbook version is withdrawn: the version that fixes it (SchemaVersion.withdrawn_by, D82), so the run says that its version was withdrawn and which version fixes it (R49.2, AC-281). The run keeps running on its pinned version and nothing moves it (D114); a new start naming the withdrawn version answers 422 schema-withdrawn. Null while the version is not withdrawn, as of the read's moment, and for a run without a playbook */
+            playbook_withdrawn_by?: components["schemas"]["SchemaRef"] | null;
             playbook_digest?: string | null;
             /** @example RS-ihu5cyodam75 */
             item?: string | null;
@@ -11452,6 +11517,8 @@ export type SchemaAgentRef = components['schemas']['AgentRef'];
 export type SchemaAgentUpdate = components['schemas']['AgentUpdate'];
 export type SchemaApproval = components['schemas']['Approval'];
 export type SchemaApprovalCreate = components['schemas']['ApprovalCreate'];
+export type SchemaApproverInputs = components['schemas']['ApproverInputs'];
+export type SchemaApproverWrote = components['schemas']['ApproverWrote'];
 export type SchemaArchiveReason = components['schemas']['ArchiveReason'];
 export type SchemaAssigneeRef = components['schemas']['AssigneeRef'];
 export type SchemaAssigneeWrite = components['schemas']['AssigneeWrite'];
@@ -11584,6 +11651,8 @@ export type SchemaIdentityLink = components['schemas']['IdentityLink'];
 export type SchemaImport = components['schemas']['Import'];
 export type SchemaImportBatch = components['schemas']['ImportBatch'];
 export type SchemaImportCreate = components['schemas']['ImportCreate'];
+export type SchemaImportIdentityMap = components['schemas']['ImportIdentityMap'];
+export type SchemaImportUpdate = components['schemas']['ImportUpdate'];
 export type SchemaImportPage = components['schemas']['ImportPage'];
 export type SchemaImportRecord = components['schemas']['ImportRecord'];
 export type SchemaImportReport = components['schemas']['ImportReport'];
@@ -22763,6 +22832,48 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateImport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                importId: components["parameters"]["P_importId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Import"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
         };
