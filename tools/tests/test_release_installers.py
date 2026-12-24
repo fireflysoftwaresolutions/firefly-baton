@@ -16,11 +16,13 @@ from __future__ import annotations
 import functools
 import hashlib
 import http.server
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -32,7 +34,9 @@ from tools.export_requirements import FILE
 from tools.export_requirements import main as export_requirements
 from tools.release_dists import PUBLISHED, ROOT, build, folder, package_version, release_base, wheel_name
 from tools.release_installers import PLATFORMS, UV_MANIFEST, InstallerError, main, read_uv, values
+from tools.release_tamper import ZERO
 from tools.release_tamper import main as tamper
+from tools.release_tamper import tamper as tampered
 
 POSIX = os.name != "nt"
 SCRIPT = "install.sh" if POSIX else "install.ps1"
@@ -526,12 +530,15 @@ def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site,
     for package in ("firefly-baton-cli", "httpx"):  # the CLI's wheel comes from the release, httpx from PyPI
         changed = tmp_path / f"{package}.txt"
         assert tamper([str(second.files / FILE), package, "--out", str(changed)]) == 0
+        _, pins = tampered((second.files / FILE).read_text(encoding="utf-8"), package)
         scripts = _scripts(site, f"second-{package}-changed", second, changed)
 
         refused = _install(scripts, place, UV_NO_VERIFY_HASHES="1")
 
         assert refused.returncode == 5, refused.stdout + refused.stderr
-        assert "Hash mismatch" in refused.stderr or "hash" in refused.stderr.lower()
+        assert f"Hash mismatch for `{pins[0]}`" in refused.stderr
+        assert f"sha256:{ZERO}" in refused.stderr  # the hash the tampered file expects
+        assert f"could not install baton {second.version} (" in refused.stderr
         assert "the current install is kept" in refused.stderr
         assert not (place.root / "cli" / second.version).exists()
         assert _current(place) == first.version
@@ -560,3 +567,61 @@ def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site,
     assert not stale.exists()
     launched = subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False)
     assert launched.returncode == 0
+
+
+def _sdist(folder: Path) -> Path:
+    """A source distribution whose build, which an installer allowing sdists runs, takes flit_core from PyPI."""
+    folder.mkdir(exist_ok=True)
+    path = folder / "an_sdist-1.0.tar.gz"
+    if path.exists():
+        return path
+    files = {
+        "PKG-INFO": "Metadata-Version: 2.1\nName: an-sdist\nVersion: 1.0\n",
+        "pyproject.toml": (
+            '[build-system]\nrequires = ["flit_core>=3.9,<4"]\nbuild-backend = "flit_core.buildapi"\n\n'
+            '[project]\nname = "an-sdist"\nversion = "1.0"\ndescription = "a build that runs code"\n'
+        ),
+        "an_sdist/__init__.py": '"""An sdist."""\n',
+    }
+    with tarfile.open(path, "w:gz") as archive:
+        for name, text in files.items():
+            data = text.encode("utf-8")
+            member = tarfile.TarInfo(f"an_sdist-1.0/{name}")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return path
+
+
+@pytest.mark.parametrize("case", ["an entry with no hash", "an sdist with a hash"])
+def test_a_requirement_without_a_hash_or_an_sdist_stops_the_upgrade_with_exit_5(
+    site: Site, place: Place, tmp_path: Path, case: str
+) -> None:
+    # The requirements file's own hash matches (the scripts are written for it), so only uv's --require-hashes and
+    # --only-binary :all: stand between these entries and the install: without them uv installs six with no hash, or
+    # builds the sdist, running its build backend.
+    first, second = site.first, site.second
+    assert _install(first.scripts, place).returncode == 0
+    if case == "an entry with no hash":
+        entry = "six==1.17.0"
+        refusal = (
+            "error: In `--require-hashes` mode, all requirements must have a hash, but none were provided for: "
+            "six==1.17.0"
+        )
+    else:
+        sdist = _sdist(site.folder / "sdists")
+        digest = hashlib.sha256(sdist.read_bytes()).hexdigest()
+        entry = f"an-sdist @ {site.address}/sdists/{sdist.name} --hash=sha256:{digest}"
+        refusal = "error: Building source distributions is disabled, but attempted to build `an-sdist`"
+    changed = tmp_path / FILE
+    changed.write_text((second.files / FILE).read_text(encoding="utf-8") + entry + "\n", encoding="utf-8")
+    scripts = _scripts(site, f"second-{case.replace(' ', '-')}", second, changed)
+
+    refused = _install(scripts, place)
+
+    assert refused.returncode == 5, refused.stdout + refused.stderr
+    assert refusal in refused.stderr
+    assert f"could not install baton {second.version} (" in refused.stderr
+    assert "the current install is kept" in refused.stderr
+    assert not (place.root / "cli" / second.version).exists()
+    assert _current(place) == first.version
+    assert subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False).returncode == 0
