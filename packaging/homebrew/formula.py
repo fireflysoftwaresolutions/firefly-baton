@@ -52,7 +52,8 @@ ROOT = HERE.parents[1]
 CLI = "firefly-baton-cli"
 CLI_EXTRAS = ("watch",)
 """The CLI's extras a Homebrew install carries: ``baton watch`` (ADR 0039), whose first users are people on macOS with
-synced folders (D448). The ``devkit`` extra stays out: devkit users install with uv."""
+synced folders (D448). The ``devkit`` extra stays out: the release's install scripts install the devkit importer
+with the CLI (ADR 0054)."""
 MAC_WHEELS = {
     "arm": re.compile(r"-abi3-macosx_\d+_\d+_arm64\.whl$"),
     "intel": re.compile(r"-abi3-macosx_\d+_\d+_x86_64\.whl$"),
