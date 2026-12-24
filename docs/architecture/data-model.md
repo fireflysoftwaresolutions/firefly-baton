@@ -2563,6 +2563,8 @@ CREATE TABLE imports (
   state         text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'completed', 'failed', 'abandoned')),
   identity_map  jsonb NOT NULL DEFAULT '{}'::jsonb,   -- {"user@machine": {"member": "...", "device": "..."}}
   report        jsonb NOT NULL DEFAULT '{}'::jsonb,
+  version       integer NOT NULL DEFAULT 1 CHECK (version >= 1),   -- raised by updateImport and by an erasure that
+                                                                  -- rewrites identity_map
   started_by_member_id uuid NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
   completed_at  timestamptz,
@@ -3833,6 +3835,15 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: an open import's identity map changes
+
+- **Added:** `imports.version` (`NOT NULL DEFAULT 1`, so only the catalog changes; imports keep no history), the
+  version `updateImport` checks and raises when it replaces an open import's `identity_map` whole (ADR 0015 as amended,
+  D748). The erasure that replaces a member's identities in `identity_map` raises it too, so an update based on the map
+  before the erasure answers 412 and cannot put an erased `user@machine` back. No index: an import is read by its key.
+  Imports keep no history yet, and `getImport` and `listImports` do not answer `as_of` yet; the history table that
+  serves them keeps `identity_map` and `version` with the rest, since the map now changes.
 
 ### 2026-12-24: a source's mentions key
 

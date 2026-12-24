@@ -200,3 +200,15 @@ could not verify it, so the plain digest stays, on the advice of the Security en
 > re-derives an `unchecked` link and a cleaned record only from what it can check; each `imported.audit_record`
 > carries `hash_checked` and `link_checked`, the report counts `unverified_audit_records`, reads show a record with a
 > false flag as not verified by baton, and `ImportCreate.refuse_unverified` refuses such records instead.
+>
+> **Amended** (2026-12-24, D748): a resumed import keeps the identity map it opened with, so a machine found since
+> (a new hostname of a member's machine, a teammate's trail the member now maps) left the person only abandoning the
+> import and running it again. Every `Import` answer now carries its `identity_map` and a `version`, and
+> `updateImport` (`PATCH /v1/imports/{importId}`, `base_version` or `If-Match`) replaces an open import's map whole,
+> under createImport's rules (a member maps only to themself; an admin's map of others needs a recent sign-in). An
+> identity whose records the import already applied keeps its member (422 `validation` at `/identity_map/<identity>`),
+> because a machine's audit trail is one member's chain (D635); batches applied before the change keep what they
+> applied. `import.map_changed` journals the new map's digest and counts, never an identity. Only the starter and
+> admins read an import, so the map reaches no one else. Rejected: a merge patch of map entries (a client could not
+> remove an identity it mapped by mistake, and the digest would cover a map no client sent), and a second
+> `createImport` with a new map (one open import per organization, D337, so it would answer `import-open`).

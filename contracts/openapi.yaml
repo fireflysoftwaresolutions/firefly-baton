@@ -12021,6 +12021,57 @@ paths:
         scopes: [import]
         roles: any member who may see the resource
         viewer: unaffected
+    patch:
+      operationId: updateImport
+      tags: [imports]
+      summary: Change an open import's identity map, so a resumed import maps the machines it found since
+      description: 'Replaces the identity map of an open import or dry run whole, with the rules of createImport: a
+        member without admin maps every identity to themself (403 forbidden otherwise), and an admin''s map that names
+        another member needs a recent sign-in (403 recent-sign-in-required, C-MG-02). base_version is the version of
+        the import the caller read (Import.version), else If-Match; a stale one answers 412 stale-version with current,
+        neither 428. Batches applied before the change keep what they applied; later batches follow the new map. An
+        identity whose records this import already applied keeps its member: a map that drops it or maps it to another
+        member answers 422 validation with the pointer /identity_map/<identity>, since a machine''s audit trail is the
+        trail of one member (D635). A completed, failed or abandoned import answers 409 transition-not-allowed. Only
+        the member who started it, with any of their tokens, or an admin with the admin token and a recent sign-in, as
+        for abandonImport; anyone else gets 404. Journaled import.map_changed with the new map''s digest and its counts,
+        never an identity. A replay with the same key answers the first result.'
+      parameters:
+      - {$ref: '#/components/parameters/P_importId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImportUpdate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Import'}
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [import]
+        roles: the member who started it, or an admin
+        viewer: unaffected
+      x-baton-problems: [recent-sign-in-required]
   /v1/imports/{importId}/batches:
     post:
       operationId: importBatch
@@ -17682,12 +17733,17 @@ components:
           type: string
           enum: [open, completed, failed, abandoned]
         report: {$ref: '#/components/schemas/ImportReport'}
+        identity_map: {$ref: '#/components/schemas/ImportIdentityMap'}
         created_at: {type: string, format: date-time}
         completed_at:
           type: [string, 'null']
           format: date-time
-      required: [id, source_system, dry_run, state, report, created_at]
+        version: {type: integer, minimum: 1, description: 'Raised by updateImport and by an erasure that rewrites the
+            map; updateImport''s base_version'}
+      required: [id, source_system, dry_run, state, report, identity_map, created_at, version]
       additionalProperties: false
+      description: 'An import, answered only to the member who started it and to admins (listImports lists a member''s
+        own, getImport answers 404 to anyone else), so its identity map reaches no other member'
     ImportBatch:
       type: object
       properties:
@@ -17750,6 +17806,30 @@ components:
             import-chain-broken instead of importing it unverified; a dry run reports their count first (D339)'
       required: [source_system, source_ref, dry_run]
       additionalProperties: false
+    ImportIdentityMap:
+      type: object
+      additionalProperties:
+        type: object
+        properties:
+          member:
+            type: string
+            pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+            examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          device_name: {type: string, maxLength: 200}
+        required: [member]
+        additionalProperties: false
+      maxProperties: 2000
+      description: '''user@machine'' → {member, device_name}, as the import holds it now: the map createImport opened
+        it with, or the last updateImport''s. Personal data: an erasure replaces the erased member''s identities with
+        ''former member <n>'' (ADR 0016), so a key is not always user@machine'
+    ImportUpdate:
+      type: object
+      properties:
+        identity_map: {$ref: '#/components/schemas/ImportIdentityMap'}
+        base_version: {type: integer, minimum: 1}
+      required: [identity_map]
+      additionalProperties: false
+      description: The whole new map; base_version, or If-Match, is the version read (updateImport)
     ImportPage:
       type: object
       properties:
