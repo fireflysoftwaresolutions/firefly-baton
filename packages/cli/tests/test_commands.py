@@ -439,6 +439,30 @@ def test_an_agent_session_that_ended_is_left_to_its_hooks(baton: Run, server: Fa
     assert "start a new one" in out + err
 
 
+@pytest.mark.parametrize("answer", ["no answer", "unauthorized", "device-revoked"])
+def test_mcp_headers_keeps_and_prints_the_stored_host_token_unless_the_session_refuses_it(
+    baton: Run, server: FakeServer, answer: str
+) -> None:
+    """Only an ended session or an expired or revoked session token is a refusal (D738): with no answer, or another
+    problem such as an unknown token or a revoked device, the helper prints the stored token and the host's own call
+    reports what is wrong."""
+    data = Path(baton.environment["BATON_DATA_DIR"])
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = f"{server.origin}/mcp"
+    (data / "mcp-sessions.json").write_text(json.dumps({server.origin: {"claude-code": SESSION}}), encoding="utf-8")
+    CredentialStore(baton.environment).set(session_item(server.origin, SESSION), "btn_ses_kept", expires_in=60)
+    if answer == "no answer":
+        server.stop()
+    else:
+        problem = {"type": f"https://baton.firefly.dev/problems/{answer}", "title": answer, "status": 401}
+        server.routes[("GET", f"/v1/sessions/{SESSION}")] = Reply(401, problem)
+
+    code, out, _ = baton("mcp-headers")
+
+    assert (code, json.loads(out)) == (0, {"Authorization": "Bearer btn_ses_kept"})
+    assert read_secret(session_item(server.origin, SESSION), baton.environment) == "btn_ses_kept"
+    assert [request.path for request in server.requests if request.path == "/v1/sessions"] == []
+
+
 @pytest.mark.parametrize("stored", ["ended", "token gone"])
 def test_mcp_headers_replaces_a_host_session_that_ended_or_whose_token_is_gone(
     baton: Run, server: FakeServer, stored: str
