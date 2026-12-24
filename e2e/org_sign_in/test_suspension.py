@@ -48,6 +48,9 @@ def test_a_device_token_stops_after_the_window_and_works_again_after_a_provider_
     resumed = device.call("getMe")
 
     assert (suspended.status, suspended.problem) == (401, "provider-required")
+    assert suspended.json()["detail"] == (
+        "Sign in through your organization's provider so your agents and devices work again."
+    )  # the words AC-381 quotes, as the member's agent shows them
     assert back.signed_in, back.landing
     assert resumed.status == 200
 
