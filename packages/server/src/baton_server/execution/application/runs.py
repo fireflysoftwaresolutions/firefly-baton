@@ -1095,9 +1095,11 @@ class RunService:
         project_id: uuid.UUID | None,
         addressee_member_id: uuid.UUID | None,
         approves_step_ids: tuple[uuid.UUID, ...] = (),
+        due_at: dt.datetime | None = None,
     ) -> Decision:
         """Mode defaults to the run's; auto takes the recommendation at once, guided waits in its person's inbox
-        (R28.7, R37.3). Steps it names need an approval before the run ends done (R28.4)."""
+        (R28.7, R37.3). Steps it names need an approval before the run ends done (R28.4). ``due_at``, when the
+        answer is needed by, is checked against the database's time and shown, never enforced (D748)."""
         run = await self.run(principal, run_id) if run_id is not None else None
         if run is None and approves_step_ids:
             raise ValidationFailed("Only a decision of a run approves steps.", errors=[("/approves_steps", "no run")])
@@ -1125,6 +1127,7 @@ class RunService:
             approves_step_ids=approves_step_ids,
             asked_by_session_id=principal.session_id,
             asked_by_lane_id=principal.lane_id,
+            due_at=due_at,
         )
         if run is not None and approves_step_ids:
             based_on = run.revision

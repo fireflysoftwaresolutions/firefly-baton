@@ -535,6 +535,27 @@ def test_an_auto_decision_is_taken_at_once_and_a_short_withdraw_reason_is_refuse
     assert answer(read, "getDecision", 200)["id"] == decision["id"]
 
 
+def test_a_decision_answers_the_deadline_it_was_asked_with_and_refuses_one_already_past(
+    client: PyFlyTestClient,
+) -> None:
+    """D748: the asker says when the answer is needed; it is shown, never enforced."""
+    run = run_of(client, session_of(client))
+    body = {
+        "run": run["id"],
+        "question": "Which fee tier do we test first?",
+        "options": [{"letter": "A", "text": "One percent"}, {"letter": "B", "text": "Flat fee"}],
+        "recommended": "A",
+        "mode": "guided",
+        "addressee": encode("mbr", member("ana")),
+        "due_at": "2026-12-28T17:00:00Z",
+    }
+    asked = answer(client.post("/v1/decisions", json=body, headers=bearer("ana")), "createDecision", 201)
+    read = answer(client.get(f"/v1/decisions/{asked['id']}", headers=bearer("ana")), "getDecision", 200)
+    past = client.post("/v1/decisions", json={**body, "due_at": "2026-01-02T09:00:00Z"}, headers=bearer("ana"))
+    assert (asked["due_at"], read["due_at"]) == ("2026-12-28T17:00:00.000000Z", "2026-12-28T17:00:00.000000Z")
+    assert [error["pointer"] for error in answer(past, "createDecision", 422)["errors"]] == ["/due_at"]
+
+
 def test_messages_reach_their_receiver_until_acknowledged(client: PyFlyTestClient) -> None:
     session = session_of(client)
     run = run_of(client, session)

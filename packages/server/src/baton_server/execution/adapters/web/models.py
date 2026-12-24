@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from baton_server.shared.web.representation import ClientTime
+
 type Pattern = Annotated[str, Field(min_length=1, max_length=4096)]
 
 
@@ -206,6 +208,7 @@ class DecisionCreateBody(Strict):
     mode: Literal["auto", "guided"] | None = None
     addressee: str | None = None
     approves_steps: list[str] = []
+    due_at: ClientTime | None = None
 
 
 class DecideBody(Strict):

@@ -373,6 +373,7 @@ class InboxDecisions(InboxGateway):
             ref_id=encode("dec", decision.id),
             summary=summary,
             project_id=decision.project_id,
+            ends_at=decision.due_at,
         )
 
     async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:

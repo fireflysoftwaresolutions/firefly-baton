@@ -626,6 +626,45 @@ def test_an_auto_decision_takes_the_recommendation_at_once() -> None:
     assert changed.payload == {"from": "A", "to": "B"}
 
 
+def test_a_decision_keeps_the_deadline_it_was_asked_with_and_journals_it() -> None:
+    due = START + dt.timedelta(days=3)
+    decision, events = Decision.open(
+        org_id=ORG,
+        decision_id=uuid.uuid4(),
+        question=TextField("question", "Which fee tier do we test first?", ANA),
+        options=options(),
+        recommended="A",
+        mode=RunMode.GUIDED,
+        now=START,
+        author_member_id=ANA,
+        addressee_member_id=ANA,
+        due_at=due,
+    )
+    assert decision.due_at == due
+    assert events[0].payload["due_at"] == due
+
+
+@pytest.mark.parametrize(
+    "due",
+    [START, START - dt.timedelta(minutes=1), START + dt.timedelta(days=366, seconds=1)],
+    ids=["now", "past", "past 366 days"],
+)
+def test_a_decision_deadline_is_after_now_and_within_366_days(due: dt.datetime) -> None:
+    with pytest.raises(ValidationFailed) as refused:
+        Decision.open(
+            org_id=ORG,
+            decision_id=uuid.uuid4(),
+            question=TextField("question", "Which fee tier do we test first?", ANA),
+            options=options(),
+            recommended="A",
+            mode=RunMode.AUTO,
+            now=START,
+            author_member_id=ANA,
+            due_at=due,
+        )
+    assert [error["pointer"] for error in refused.value.extensions["errors"]] == ["/due_at"]
+
+
 def test_an_auto_decision_is_changed_only_by_its_askers_member() -> None:
     decision, _ = Decision.open(
         org_id=ORG,

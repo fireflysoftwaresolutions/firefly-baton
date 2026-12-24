@@ -438,6 +438,7 @@ class CreateDecision(Command[Body]):
     project_id: uuid.UUID | None = None
     addressee_member_id: uuid.UUID | None = None
     approves_step_ids: tuple[uuid.UUID, ...] = ()
+    due_at: dt.datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -3,11 +3,14 @@ protocol versions (contracts/mcp.md: ``baton_ask``, ``baton_answer``, ``baton_in
 
 from __future__ import annotations
 
+import datetime as dt
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 
+from baton_protocol.canonical import format_time
 from baton_protocol.ids import decode, encode
 from baton_server.coordination.application.claims import ClaimService
 from baton_server.identity.application.authentication import Authenticator
@@ -75,6 +78,32 @@ async def test_a_decision_is_asked_with_its_options_and_a_guided_one_is_never_de
     assert "text by unknown" not in text_of(asked)
     assert problem(decided)["slug"] == "person-required"  # only the person answers a guided decision (AC-134)
     assert problem(both)["slug"] == "validation"
+
+
+async def test_a_decision_asked_with_a_deadline_ends_its_inbox_item_then(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    """D748: the deadline a decision was asked with is its inbox item's end, so listInbox sorts it by it."""
+    due = (dt.datetime.now(dt.UTC) + dt.timedelta(days=3)).replace(microsecond=0)
+    async with http(await issue(organization)) as rest:
+        asked = await rest.post(
+            f"{application.url}/v1/decisions",
+            json={
+                "project": encode("prj", organization.project_id),
+                "question": "Which fee tier do we test first?",
+                "options": [{"letter": "A", "text": "One percent"}, {"letter": "B", "text": "Flat fee"}],
+                "recommended": "A",
+                "mode": "guided",
+                "addressee": encode("mbr", organization.member_id),
+                "due_at": due.isoformat().replace("+00:00", "Z"),
+            },
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+        inbox = await rest.get(f"{application.url}/v1/inbox")
+    assert asked.status_code == 201, asked.text
+    assert inbox.status_code == 200, inbox.text
+    (item,) = [found for found in inbox.json()["items"] if found["ref"] == asked.json()["id"]]
+    assert item["ends_at"] == format_time(due)
 
 
 async def test_a_handoff_request_names_the_claim(

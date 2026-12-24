@@ -27,6 +27,8 @@ from baton_server.shared.kernel.ids import uuid7
 MAX_STEPS = 500
 MAX_PARTS = 100
 """The parts a step of instances many may name as it starts (``StepTransition.parts``)."""
+DECISION_DUE_WITHIN = dt.timedelta(days=366)
+"""How far ahead a decision's deadline may be (``DecisionCreate.due_at``); it is shown, never enforced."""
 
 
 class ActivityState(StrEnum):
@@ -1186,6 +1188,8 @@ class Decision(AggregateRoot[uuid.UUID]):
     asked_by_session_id: uuid.UUID | None = None
     asked_by_lane_id: uuid.UUID | None = None
     version: int = 1
+    due_at: dt.datetime | None = None
+    """When the asker needs the answer by; shown and its inbox item's end, never enforced (D748)."""
 
     @classmethod
     def open(
@@ -1205,6 +1209,7 @@ class Decision(AggregateRoot[uuid.UUID]):
         approves_step_ids: tuple[uuid.UUID, ...] = (),
         asked_by_session_id: uuid.UUID | None = None,
         asked_by_lane_id: uuid.UUID | None = None,
+        due_at: dt.datetime | None = None,
     ) -> tuple[Decision, list[EntryDraft]]:
         letters = [letter for letter, _ in options]
         if not 2 <= len(options) <= 4 or letters != list(LETTERS[: len(options)]):
@@ -1218,6 +1223,11 @@ class Decision(AggregateRoot[uuid.UUID]):
         if mode is RunMode.GUIDED and addressee_member_id is None:
             raise ValidationFailed(
                 "A guided decision names the person who decides.", errors=[("/addressee", "missing")]
+            )
+        if due_at is not None and not now < due_at <= now + DECISION_DUE_WITHIN:
+            raise ValidationFailed(
+                "A decision's deadline is after now and at most 366 days away.",
+                errors=[("/due_at", "after now, within 366 days")],
             )
         decision = cls(
             org_id=org_id,
@@ -1233,22 +1243,18 @@ class Decision(AggregateRoot[uuid.UUID]):
             approves_step_ids=approves_step_ids,
             asked_by_session_id=asked_by_session_id,
             asked_by_lane_id=asked_by_lane_id,
+            due_at=due_at,
         )
-        events = [
-            EntryDraft(
-                "decision.opened",
-                "decision",
-                decision_id,
-                {
-                    "run": run_id,
-                    "options": len(options),
-                    "recommended": recommended,
-                    "mode": mode.value,
-                    "addressee": addressee_member_id,
-                },
-                (decision.question,),
-            )
-        ]
+        opened: dict[str, Any] = {
+            "run": run_id,
+            "options": len(options),
+            "recommended": recommended,
+            "mode": mode.value,
+            "addressee": addressee_member_id,
+        }
+        if due_at is not None:
+            opened["due_at"] = due_at
+        events = [EntryDraft("decision.opened", "decision", decision_id, opened, (decision.question,))]
         if mode is RunMode.AUTO:
             decision.state = DecisionState.TAKEN
             decision.chosen = recommended

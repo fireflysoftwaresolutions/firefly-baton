@@ -751,6 +751,7 @@ class ExecutionController:
             project_id=body_id(body.project, "prj", "/project"),
             addressee_member_id=body_id(body.addressee, "mbr", "/addressee"),
             approves_step_ids=body_ids(body.approves_steps, "stp", "/approves_steps"),
+            due_at=body.due_at,
         )
         return await self._gateway.send(request, command, _created)
 

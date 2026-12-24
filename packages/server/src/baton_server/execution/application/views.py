@@ -986,6 +986,7 @@ def decision_body(decision: Decision, names: Names) -> dict[str, Any]:
         "decided_by": names.member(decision.decided_by_member_id),
         "decided_at": _time(decision.decided_at),
         "approves_steps": [encode("stp", step_id) for step_id in decision.approves_step_ids],
+        "due_at": _time(decision.due_at),
         "created_at": format_time(decision.created_at),
         "version": decision.version,
     }
