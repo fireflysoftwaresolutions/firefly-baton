@@ -37,6 +37,7 @@ from packages.server.tests.unit.identity.fakes import (
     MemoryIdentity,
     Notifier,
     Organizations,
+    Teams,
     Tokens,
     Watermarks,
     active_member,
@@ -269,6 +270,7 @@ async def test_a_revoked_connector_stays_revoked_until_a_new_sign_in() -> None:
         world.journal,
         world.facts,
         world.clock,
+        Teams(world.state),
     )
     owner = Principal(
         org_id=ORG,

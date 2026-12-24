@@ -112,6 +112,7 @@ class Directory(World):
             self.journal,
             self.facts,
             self.clock,
+            self.teams,
         )
         self.accounts = ServiceAccountService(
             ServiceAccounts(self.state),

@@ -170,7 +170,7 @@ async def test_an_agents_capacity_is_its_persons_alone() -> None:
     world.state.agents[agent.id] = agent
     devices = DeviceService(
         world.devices, world.agents, world.tokens, world.notifier, world.watermarks, world.journal, world.facts,
-        world.clock,
+        world.clock, world.teams,
     )  # fmt: skip
     own_session = dataclasses.replace(_agent(world.person(BEA)), agent_id=agent.id)
 

@@ -19,12 +19,14 @@ from baton_server.identity.application.ports import (
     AgentRepository,
     ConnectorRevocationStore,
     DeviceRepository,
+    TeamRepository,
     TokenRevocationNotifier,
     TokenStore,
 )
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind
 from baton_server.identity.domain.events import DeviceRevoked
 from baton_server.identity.domain.organization import require_reason
+from baton_server.identity.domain.teams import TeamRole
 from baton_server.identity.domain.tokens import RevocationReason
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import DIRECT_HOST, Channel, channel_of
@@ -64,6 +66,7 @@ class DeviceService:
         journal: Journal,
         facts: FactPublisher,
         clock: DatabaseClock,
+        teams: TeamRepository,
     ) -> None:
         self._devices = devices
         self._agents = agents
@@ -73,6 +76,17 @@ class DeviceService:
         self._journal = journal
         self._facts = facts
         self._clock = clock
+        self._teams = teams
+
+    async def _leads(self, org_id: uuid.UUID, member_id: uuid.UUID, agent: Agent) -> bool:
+        """``member_id`` leads a team the agent's person is in."""
+        led = {m.team_id for m in await self._teams.memberships_of(org_id, member_id) if m.role is TeamRole.LEAD}
+        person = agent.member_id
+        return (
+            bool(led)
+            and person is not None
+            and any(m.team_id in led for m in await self._teams.memberships_of(org_id, person))
+        )
 
     async def list(
         self,
@@ -182,14 +196,14 @@ class DeviceService:
         """The agent's member, from the console or the device CLI; a session or connector token changes only the
         agent it calls as (ADR 0043), and never its capacity, which only its person sets (403 ``person-required``,
         F11); an agent of a service account is changed by nobody here, and a person's direct record, which is the
-        person herself, answers 404 as an unknown id does (D726)."""
+        person herself, answers 404 as an unknown id does (D726). A lead of a team the agent's person is in reads the
+        agent in the team view and changes nothing (403, R59.8); to anyone else another person's agent is unknown."""
         agent = await self._agents.get(principal.org_id, agent_id)
-        if (
-            agent is None
-            or agent.host_kind == DIRECT_HOST
-            or agent.member_id is None
-            or agent.member_id != principal.member_id
-        ):
+        if agent is None or agent.host_kind == DIRECT_HOST or agent.member_id is None:
+            raise NotFound("agent")
+        if agent.member_id != principal.member_id:
+            if principal.member_id is not None and await self._leads(principal.org_id, principal.member_id, agent):
+                raise Forbidden("Only the agent's person sets its capacity; a lead of their team reads it.")
             raise NotFound("agent")
         if capacity is not None and channel_of(principal) is Channel.AGENT:
             raise PersonRequired(
