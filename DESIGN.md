@@ -254,14 +254,15 @@ uses them, and the brand build drops them once the console has moved.
 Flat by default. Pages, cards, rows and board lanes have no shadow; a card is a surface with a 1 px `--line` edge on
 the canvas.
 
-| Level | Shadow (light) | Use |
-| --- | --- | --- |
-| 0 | none | Pages, cards, rows, tables, lanes |
-| 1 | `0 1px 2px rgb(16 17 15 / 0.08)` | A card while it is dragged; sticky column heads |
-| 2 | `0 8px 24px rgb(16 17 15 / 0.12)` | Popovers, menus, tooltips, toasts |
-| 3 | `0 24px 64px rgb(16 17 15 / 0.18)` | Dialogs, side sheets, the command palette |
+| Level | Shadow (light) | Shadow (dark) | Use |
+| --- | --- | --- | --- |
+| 0 | none | none | Pages, cards, rows, tables, lanes |
+| 1 | `0 1px 2px rgb(16 17 15 / 0.08)` | `0 1px 2px rgb(0 0 0 / 0.4)` | A card while it is dragged; sticky column heads |
+| 2 | `0 8px 24px rgb(16 17 15 / 0.12)` | `0 8px 24px rgb(0 0 0 / 0.5)` | Popovers, menus, tooltips, toasts |
+| 3 | `0 24px 64px rgb(16 17 15 / 0.18)` | `0 24px 64px rgb(0 0 0 / 0.6)` | Dialogs, the command palette |
+| side | `-24px 0 64px -16px rgb(16 17 15 / 0.18)` | `-24px 0 64px -16px rgb(0 0 0 / 0.6)` | Side sheets: cast to their left only, so no shadow shows at the top or the foot of a sheet that fills the height |
 
-Overlays add a 1 px `--border`. The dark theme uses the same levels on black.
+Each level is a token, `--shadow-0` to `--shadow-3` and `--shadow-side`. Overlays add a 1 px `--border`.
 
 ## Shapes
 
@@ -340,9 +341,11 @@ and who sees each link.
 3. **The foot** leads to the other place: **Acme**, with the muted word Organization, from a project or All projects;
    **Back to EU fee launch** (the last project) from the organization. Under it, **Collapse sidebar**.
 
-Each module answers one question, and does nothing that another module owns:
+Each sidebar link opens one page that answers one question and does nothing that another page owns. Inbox, My work
+and My agents are the pages of You; People and the rest are the pages of the Organization; a project's five links
+are its five modules, and All projects shows two of them across every project:
 
-| Zone | Module | What it is for | Its one question | Its views |
+| Zone | Sidebar link | What it is for | Its one question | Its views |
 | --- | --- | --- | --- | --- |
 | You | **Inbox** | Everything that waits for the reader: handoffs, requests to take, approvals, decisions, lessons to confirm. The console's home | What waits for me, and what do I do about it? | To you, Done, Sent by you |
 | You | **My work** | What the reader and their agents are responsible for, in every project | What am I and my agents responsible for, and where does each stand? | — |
@@ -570,8 +573,8 @@ capacity, never time, and never ranks people.
 ### Interaction patterns
 
 - **Hover and focus reveal** secondary actions; touch shows them always.
-- **Optimistic updates with Undo** for changes that are safe to reverse: mark as read, release your own claim, move a
-  card, take a loose item. The page changes at once; the toast offers Undo; a refusal puts the row back and says why
+- **Optimistic updates with Undo** for changes that are safe to reverse: release your own claim, move a card, take a
+  loose item. The page changes at once; the toast offers Undo; a refusal puts the row back and says why
   in place. Changes that affect someone else (break, end, revoke, remove) use a dialog and wait for the server.
 - **Keyboard**: every control is native; `/` and Cmd or Ctrl and K open the palette; the `g` keys go to the modules
   and `p` opens the place menu ([Navigation](#navigation)); arrows move in lists and on the board; Escape closes the

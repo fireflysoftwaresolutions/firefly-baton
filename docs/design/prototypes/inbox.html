@@ -51,9 +51,9 @@
   <section class="card list inbox-list region" aria-labelledby="info-t" data-state="full">
     <header><div class="t"><h2 class="title" id="info-t">For your information</h2><p class="meta">Nothing to answer; each stays until you mark it done</p></div></header>
     <div class="row-list lined" data-rows>
-      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-undo-2"/></svg></span><a class="row-link" href="plan.html?state=history">Ben handed back Fee elasticity notes</a></span><span class="cell quiet" data-label="Why"><span class="trunc">“Out of scope for the Jan 15 proposal.”</span></span><span class="cell end" data-label="When"><button class="btn quiet icon reveal" type="button" data-optimistic="read" data-done="Marked as read." aria-label="Mark as read" data-tip="Mark as read"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button><span class="trunc">Dec 19</span></span></div>
-      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-at-sign"/></svg></span><a class="row-link" href="item.html">Ben mentioned you in 3 Fees by country</a></span><span class="cell quiet" data-label="Why"><span class="trunc">“@Lea Park the NL volumes are in.”</span></span><span class="cell end" data-label="When"><button class="btn quiet icon reveal" type="button" data-optimistic="read" data-done="Marked as read." aria-label="Mark as read" data-tip="Mark as read"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button><span class="trunc">Yesterday</span></span></div>
-      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg></span><a class="row-link" href="lessons.html">3 lessons wait for someone to confirm them</a></span><span class="cell quiet" data-label="Why"><span class="trunc">In EU fee launch, from agents</span></span><span class="cell end" data-label="When"><button class="btn quiet icon reveal" type="button" data-optimistic="read" data-done="Marked as read." aria-label="Mark as read" data-tip="Mark as read"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button><span class="trunc">Today</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-undo-2"/></svg></span><button class="row-link" type="button" data-open="sheet-handback">Ben handed back Fee elasticity notes</button></span><span class="cell quiet" data-label="Why"><span class="trunc">“Out of scope for the Jan 15 proposal.”</span></span><span class="cell end" data-label="When"><span class="trunc">Dec 19</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-at-sign"/></svg></span><button class="row-link" type="button" data-open="sheet-mention">Ben mentioned you in 3 Fees by country</button></span><span class="cell quiet" data-label="Why"><span class="trunc">“@Lea Park the NL volumes are in.”</span></span><span class="cell end" data-label="When"><span class="trunc">Yesterday</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg></span><a class="row-link" href="lessons.html">3 lessons wait for someone to confirm them</a></span><span class="cell quiet" data-label="Why"><span class="trunc">In EU fee launch, from agents</span></span><span class="cell end" data-label="When"><span class="trunc">Today</span></span></div>
     </div>
   </section>
 
@@ -166,6 +166,23 @@
     </fieldset>
   </form>
   <div class="sheet-foot"><button class="btn" type="button">Decline…</button><button class="btn primary" type="button" data-close data-toast="Accepted. Your Cowork session holds 3 Fees by country and question:eu-fees-de now.">Accept handoff</button></div>
+</dialog>
+
+<!-- A notice asks for nothing: its sheet says the fact and what it is about, and Mark done clears it. -->
+<dialog class="sheet" id="sheet-handback" aria-labelledby="hk-t">
+  <div class="sheet-head"><span class="avatar" aria-hidden="true">BO</span><div style="flex:1;min-width:0"><h2 id="hk-t">Ben handed back Fee elasticity notes</h2><p class="context">Dec 19, in EU fee launch plan</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section class="said"><h3>His reason</h3><p class="text" dir="auto">“Out of scope for the Jan 15 proposal.”</p></section>
+  </div>
+  <div class="sheet-foot"><a class="btn quiet" href="plan.html?state=history">Open the plan</a><button class="btn" type="button" data-close data-toast="Marked done.">Mark done</button></div>
+</dialog>
+
+<dialog class="sheet" id="sheet-mention" aria-labelledby="mn-t">
+  <div class="sheet-head"><span class="avatar" aria-hidden="true">BO</span><div style="flex:1;min-width:0"><h2 id="mn-t">Ben mentioned you in 3 Fees by country</h2><p class="context">Yesterday, in EU fee launch</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section class="said"><h3>His comment</h3><p class="text" dir="auto">“@Lea Park the NL volumes are in.”</p></section>
+  </div>
+  <div class="sheet-foot"><a class="btn quiet" href="item.html">Open 3 Fees by country</a><button class="btn" type="button" data-close data-toast="Marked done.">Mark done</button></div>
 </dialog>
 
 <dialog class="sheet" id="sheet-given" aria-labelledby="gv-t">

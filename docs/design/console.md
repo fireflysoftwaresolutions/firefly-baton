@@ -477,7 +477,7 @@ or ask your agent.**
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ [firefly | baton]  [⌕ Search or jump to   ⌘ K]                          ● Up to date  [✉ 7]  (LP) │  56 px
+│ [firefly | baton]  [⌕ Search or jump to   ⌘ K]                               ● Up to date  (LP) │  56 px
 ├─────────────────────────┬───────────────────────────────────────────────────────────────────────┤
 │ (LP) Lea Park           │   EU fee launch                                                       │
 │  ✉ Inbox              7 │   Live                                   [⟲ Now ▾]  [Filter]          │
@@ -507,9 +507,10 @@ Teams, Agents and devices, Work types and Data requests, and the foot reads **Ba
 
 - **Header (56 px):** the compact lockup (`brand/logos/firefly-baton-compact-*.svg`) links to the Inbox, the
   console's home; search, **Search or jump to** (opens with `/`, `⌘ K` or `Ctrl K`; searches items, comments, notes, plans and lessons the reader may see, R25.7;
-  its results panel is under [Search results](#search-results)); the connection status; the inbox button with its open count; the
+  its results panel is under [Search results](#search-results)); the connection status; the
   person menu (name and organization role, **Your data**, theme Light, Dark or System, keyboard shortcuts, Sign
-  out).
+  out). From 760 px up the header has no inbox button (D845): the sidebar's **Inbox** carries the open count, and
+  the 64 px rail keeps it as a badge on the Inbox icon, so the count shows once on every screen.
 - **Connection status** (one place for the whole console, `GET /v1/stream`). It says whether the screen is current,
   never **Live**: Live is only the module's name (D264). A steady dot in `--session-active-solid`, never the `radio`
   icon, which is the Live module's:
@@ -528,8 +529,8 @@ Teams, Agents and devices, Work types and Data requests, and the foot reads **Ba
   semibold label; no side bar or amber (amber stays for holders). Collapsing keeps icons with tooltips and accessible
   names.
 - **Phone (below 760 px):** the sidebar becomes a menu button in the header that opens it as a sheet from the left;
-  the header keeps the mark, search as an icon button, the inbox button and the person menu; the page's trail names
-  the place. The connection status moves under the page answer as one caption line with its dot (**Up to date**,
+  the header keeps the mark, search as an icon button, the person menu, and gains the inbox button with its open
+  count, the one place the count shows while the sidebar is closed (D845); the page's trail names the place. The connection status moves under the page answer as one caption line with its dot (**Up to date**,
   **Reconnecting…**, **Offline**); the prototype does not draw it yet (`VF-iiagqzhyyjvj`).
 - **Sheets:** details open in a side sheet on the right (440 px; full screen below 760 px). From 1100 px up it is a
   non-modal `<dialog>` opened with `show()`, and the content area gives up the sheet's width while it is open
@@ -590,7 +591,7 @@ the whole width (sidebar and content), sticky under the header. It is the first 
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ [firefly | baton]  [⌕ Search or jump to  ⌘ K]                            ❚❚ Paused  [✉ 7]  (LP)          │ 56 px
+│ [firefly | baton]  [⌕ Search or jump to  ⌘ K]                                   ❚❚ Paused  (LP)          │ 56 px
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ⟲ As of Dec 20, 17:00 (journal position 1,204,330). This is EU fee launch as it was then;                 │ 48 px
 │   nothing here can be changed.                                     [Pick another moment]  [Back to now]   │
@@ -624,8 +625,8 @@ the whole width (sidebar and content), sticky under the header. It is the first 
 **Actions are off.** A past moment cannot be changed (R51.8), so while `as_of` is set:
 
 - The live stream is paused for the page: the header's connection status reads **Paused** with the `paused` icon (title
-  **Showing Dec 20, 17:00, not live**). The header's inbox count stays live: it is about now, and the banner says that
-  the content is not.
+  **Showing Dec 20, 17:00, not live**). The sidebar's Inbox count (on a phone, the header's inbox button) stays live:
+  it is about now, and the banner says that the content is not.
 - Every action button, every dialog opener and every composer is not rendered (not disabled, so nothing sits in the
   tab order that does nothing): Break, Release, Ask for a handoff, End session, Accept, Comment, Watch, and the
   command blocks that act on now. Reading stays: filters, Find a path, the tree, sheets, Details, Trace from here
@@ -2287,8 +2288,10 @@ Prototype: [`prototypes/inbox.html`](prototypes/inbox.html).
 
 One list, the ask first, and each item's detail in a side sheet beside it, so the reader answers one thing and the
 rest stays in view. Page tabs: To you (the count), Done, Sent by you. Two list cards: **Waiting for you**, from every
-project, in the order below; and **For your information**, with Mark as read on hover and focus (an optimistic
-change with Undo). Each row: a kind tile (violet dashed for an ask, ochre dashed for a lock that ends), the ask as a
+project, in the order below; and **For your information**, notices that ask for nothing. A notice row has no
+button of its own (D846): it opens the notice's sheet, which holds the fact, its time, a link to what it is about
+when it has one, and **Mark done**; the server answers before the row leaves (toast **Marked done.**), and the notice moves to Done
+for a day. Each row: a kind tile (violet dashed for an ask, ochre dashed for a lock that ends), the ask as a
 sentence (**Ana asks to take Source review for FR fees**), who it is from with their agent and the project, and
 **When**: since when someone waits, or when it is due or ends.
 
@@ -2344,7 +2347,7 @@ giver's reason, the work, your load with it; Hand it back… and Open my work).
 - **List:** **Waiting for you** (handoffs, guided decisions, approvals of results and of steps, requests, take
   requests, locks that end, team assignments, lessons to confirm for those who may confirm them), in the order above; then **For your information** (mentions, breaks
   of the reader's claims, sessions an admin ended, contention notices, saves outside baton that ran into the reader's
-  claims, changes not applied), newest first. Each row: kind icon and label, who, the summary, and its time. The open count in the sidebar and header counts only **Waiting for you**.
+  claims, changes not applied), newest first. Each row: kind icon and label, who, the summary, and its time. The open count on the sidebar's Inbox (on a phone, the header's inbox button) counts only **Waiting for you**.
 - **After an answer** (D167), the sheet opens the next item of Waiting for you, its heading focused and announced;
   after the last one it closes, focus returns to the list, and the toast adds **Nothing else waits for you.**
 - **Detail** (a sheet on phones) per kind, with its actions; the primary action is amber, the rest secondary:
