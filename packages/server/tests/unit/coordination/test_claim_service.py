@@ -610,6 +610,19 @@ async def test_checks_answer_per_path_and_report_lost_tokens() -> None:
     assert result.lost == ()
 
 
+async def test_a_check_of_a_path_in_a_folder_source_names_the_claim_another_person_holds_on_it() -> None:
+    """AC-204 (R42.2), the server half: Ana holds ``pricing/eu.xlsx`` of the folder source; Ben's check of the same
+    source path, which his device sends whatever local folder he maps it at, names Ana's claim; the local half is in
+    packages/cli/tests/watch/test_commands.py."""
+    world = World()
+    held = await world.claim(ANA, "pricing/eu.xlsx")
+
+    result = await world.service.check(BEN, source_id=SOURCE, branch=None, paths=["pricing/eu.xlsx"])
+
+    ((answer, conflicts),) = [(found.answer, [claim.id for claim in found.claims]) for found in result.paths]
+    assert (answer, conflicts) == (PathAnswer.CONFLICT, [held.claim.id])
+
+
 async def test_a_check_reports_the_callers_ended_claims_as_lost_and_nothing_about_others() -> None:
     world = World()
     released = await world.claim(ANA, "src/api/**")

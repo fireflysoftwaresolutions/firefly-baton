@@ -26,6 +26,7 @@ from baton_cli.watch.evidence import Evidence
 from baton_cli.watch.folders import WatchedFolder
 from baton_cli.watch.index import Index
 from baton_cli.watch.observe import Observer, dos_path, is_link, is_placeholder
+from baton_protocol.paths import covers, parse_pattern, path_key
 
 SOURCE = "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
 ROOT_USER = sys.platform != "win32" and os.geteuid() == 0  # root reads a folder whatever its permission bits say
@@ -148,6 +149,30 @@ def test_editor_temporary_and_lock_files_are_not_recorded(folder: WatchedFolder,
     target.write_bytes(b"lock file of the editor, long enough to be hashed if it were recorded......\n")
 
     assert _recorded(_observer(folder, tmp_path / "data", Clock()), target) == []
+
+
+def test_words_lock_file_is_not_recorded_and_a_conflicted_copy_is_a_new_file_the_originals_claim_misses(
+    folder: WatchedFolder, tmp_path: Path
+) -> None:
+    """AC-222 (R47.5): Word writes ``~$eu-study.docx`` and OneDrive writes ``eu-study (Ben's conflicted copy).docx`` in
+    Ben's folder: the first is not recorded, and the second is recorded as a new file that Ana's claim on
+    ``eu-study.docx`` does not cover."""
+    observer = _observer(folder, tmp_path / "data", Clock())
+    lock = Path(folder.root) / "~$eu-study.docx"
+    lock.write_bytes(b"Ana Maria                                                         \n")
+    copy = Path(folder.root) / "eu-study (Ben's conflicted copy).docx"
+    copy.write_bytes(EU_STUDY)
+
+    recorded = _recorded(observer, lock, copy)
+
+    assert [_fields(observation, "event", "path") for observation in recorded] == [
+        ("created", "eu-study (Ben's conflicted copy).docx")
+    ]
+    anas_claim = parse_pattern("eu-study.docx").key
+    assert (covers(anas_claim, path_key(recorded[0]["path"])), covers(anas_claim, path_key("eu-study.docx"))) == (
+        False,
+        True,
+    )
 
 
 def test_a_sync_clients_conflicted_copy_is_recorded_as_a_new_file(folder: WatchedFolder, tmp_path: Path) -> None:

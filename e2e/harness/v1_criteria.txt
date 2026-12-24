@@ -200,7 +200,7 @@ AC-200	named	A template change leaves existing items on their version
 AC-201	named	[e2e] A project with no repository works end to end
 AC-202	open	A reason does not replace a required check or approval
 AC-203	named	[e2e] A synced folder and its library URI are one resource
-AC-204	open	One folder at two local paths is one source
+AC-204	named	One folder at two local paths is one source
 AC-205	named	A source address with credentials is refused
 AC-206	named	[e2e] Two agents on one document section
 AC-207	named	Cell ranges overlap only when they share a cell
@@ -218,7 +218,7 @@ AC-218	named	[e2e] A chat agent does research through MCP alone
 AC-219	named	[e2e] The watcher records a save and warns on a claim, on each platform
 AC-220	named	A watched edit names an agent session only with evidence
 AC-221	named	The watcher fails open and replays
-AC-222	open	Temporary and lock files are ignored; conflicted copies are new files
+AC-222	named	Temporary and lock files are ignored; conflicted copies are new files
 AC-223	named	A write is validated against the exact schema version it names
 AC-224	named	[e2e] Every client reads the registry; a published version never changes
 AC-225	named	An invalid schema is refused at publication

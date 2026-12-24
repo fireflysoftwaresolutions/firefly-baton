@@ -240,6 +240,34 @@ def test_who_in_a_watched_folder_asks_about_the_folder_sources_path(
     assert "pricing/eu.xlsx: ok" in out
 
 
+def test_one_folder_mapped_at_two_local_paths_asks_about_one_source_and_names_anas_claim(
+    baton: Baton, api: ApiServer, tmp_path: Path
+) -> None:
+    """AC-204 (R42.2): Ana maps "Marketing share" at ``Ana María/OneDrive - Acme/Marketing`` and Ben at
+    ``ben/Library/CloudStorage/OneDrive-Acme/Marketing``; asked who holds ``pricing/eu.xlsx`` from either place, baton
+    asks about the same source's ``pricing/eu.xlsx`` and the answer names Ana's claim."""
+    places = {
+        "Ana": tmp_path / "Ana María" / "OneDrive - Acme" / "Marketing",
+        "Ben": tmp_path / "ben" / "Library" / "CloudStorage" / "OneDrive-Acme" / "Marketing",
+    }
+    conflict = {"claim": "clm_01jfb0q4z6x8n2m4k6h8g0f2d5", "mode": "exclusive", "patterns": ["pricing/eu.xlsx"]}
+    held = {"path": "pricing/eu.xlsx", "status": "conflict", "conflicts": [conflict]}
+    text = "pricing/eu.xlsx is held by Ana (exclusive)"
+    answer = {"results": [held], "lost": [], "decision": "warn", "enforcement": "advise", "text": text}
+    api.answer("checkPaths", answer)
+    printed = {}
+    for person, place in places.items():  # each person's device maps the source at its own local path
+        (place / "pricing").mkdir(parents=True)
+        folders.save(baton.data, folders.WatchedFolder(SOURCE, os.path.realpath(place), PROJECT, "Marketing share",
+                                                       baton.origin, ORG, True))  # fmt: skip
+        baton.cwd = place
+        printed[person] = baton("who", str(place / "pricing" / "eu.xlsx"))[1]
+
+    asked = [(call.body["source"], call.body["paths"]) for call in api.calls("checkPaths")]
+    assert asked == [(SOURCE, ["pricing/eu.xlsx"])] * 2
+    assert all(text in out for out in printed.values()), printed
+
+
 def test_task_add_in_a_watched_folder_adds_to_the_folders_project(baton: Baton, api: ApiServer, tmp_path: Path) -> None:
     """R14.7: outside git, the folder baton watch mapped names the default project, as a bound repository does."""
     baton.cwd = _mapped_share(baton, tmp_path) / "pricing"
