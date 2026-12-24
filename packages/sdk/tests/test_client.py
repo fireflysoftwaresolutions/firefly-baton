@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable
 
 import httpx
 import pytest
 
-from baton_sdk import BatonClient, BatonError, BatonProblemError, BatonUnavailableError, RetryPolicy
+from baton_sdk import (
+    AnswerPosition,
+    BatonClient,
+    BatonError,
+    BatonProblemError,
+    BatonUnavailableError,
+    RetryPolicy,
+)
 
 ORIGIN = "https://baton.acme.dev"
 SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
@@ -284,3 +292,87 @@ def test_a_confirmation_refused_again_on_the_resend_is_asked_once_more_and_then_
 
     assert raised.value.slug == "person-confirmation-required"
     assert len(asked) == 2
+
+
+def _at(position: str, as_of: str | None = None, body: object = None) -> httpx.Response:
+    headers = {"Baton-Journal-Position": position, **({"Baton-As-Of": as_of} if as_of else {})}
+    return httpx.Response(200, json=body if body is not None else {"items": [], "next_cursor": None}, headers=headers)
+
+
+def test_a_read_answers_its_journal_position_and_a_later_read_can_ask_for_at_least_it() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _at("41")
+
+    client, _ = _client(handler)
+    assert client.position is None
+
+    client.list_claims()
+    read = client.position
+    assert read is not None
+    assert read == AnswerPosition(41, None)
+    client.list_claims(min_position=read.position)
+
+    assert "baton-min-position" not in seen[0].headers
+    assert seen[1].headers["baton-min-position"] == "41"
+
+
+def test_a_read_of_a_past_moment_answers_the_commit_time_of_its_position() -> None:
+    client, _ = _client(lambda request: _at("1204330", "2026-12-20T16:59:58Z"))
+
+    client.list_claims(as_of="2026-12-20T17:00:00Z")
+
+    assert client.position == AnswerPosition(1204330, "2026-12-20T16:59:58Z")
+
+
+def test_a_write_that_answers_no_position_keeps_the_position_of_the_read_before_it() -> None:
+    answers = iter([_at("7"), httpx.Response(201, json={"outcome": "granted"})])
+    client, _ = _client(lambda request: next(answers))
+
+    client.list_claims()
+    client.create_claim({"mode": "exclusive"})  # type: ignore[typeddict-item]
+
+    assert client.position == AnswerPosition(7, None)
+
+
+def test_each_thread_sees_the_position_of_its_own_latest_answer() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _at(request.url.params["cursor"])
+
+    client, _ = _client(handler)
+    other: list[AnswerPosition | None] = []
+
+    def read_in_another_thread() -> None:
+        client.list_claims(cursor="9")
+        other.append(client.position)
+
+    client.list_claims(cursor="5")
+    thread = threading.Thread(target=read_in_another_thread)
+    thread.start()
+    thread.join()
+
+    assert other == [AnswerPosition(9, None)]
+    assert client.position == AnswerPosition(5, None)
+
+
+def test_on_position_hears_the_position_of_every_answer_that_carries_one() -> None:
+    answers = iter([_at("3"), httpx.Response(204), _at("1204330", "2026-12-20T16:59:58Z")])
+    heard: list[AnswerPosition] = []
+    client, _ = _client(lambda request: next(answers), on_position=heard.append)
+
+    client.list_claims()
+    client.mark_inbox_done("inb_01jfb0q4z6x8n2m4k6h8g0f2d4")
+    client.list_claims(as_of="1204330")
+
+    assert heard == [AnswerPosition(3, None), AnswerPosition(1204330, "2026-12-20T16:59:58Z")]
+
+
+def test_a_position_header_that_is_no_journal_position_is_left_out() -> None:
+    client, _ = _client(lambda request: _at("4e2"))
+
+    answer = client.list_claims()
+
+    assert answer["items"] == []
+    assert client.position is None

@@ -19,6 +19,7 @@ from baton_sdk.operations import Operations
 from baton_sdk.transport import (
     DEFAULT_TIMEOUT,
     USER_AGENT,
+    AnswerPosition,
     BatonError,
     BatonProblemError,
     BatonUnavailableError,
@@ -28,6 +29,7 @@ from baton_sdk.transport import (
 __all__ = [
     "DEFAULT_TIMEOUT",
     "USER_AGENT",
+    "AnswerPosition",
     "BatonClient",
     "BatonError",
     "BatonProblemError",

@@ -8,6 +8,10 @@
   a failure to reach the server raises :class:`BatonUnavailableError`.
 - **Never a redirect**, so a token never reaches another origin; **TLS is always verified** (custom CAs through
   ``SSL_CERT_FILE`` and ``SSL_CERT_DIR``).
+- **Journal positions** (R51, ADR 0036, ADR 0038). Every read answers ``Baton-Journal-Position``, and a read of a
+  past moment ``Baton-As-Of`` too. :attr:`Transport.position` holds the latest such answer's position for the thread
+  that read it, and ``on_position`` hears each one; pass ``position.position`` as a read's ``min_position`` to read at
+  least that state, on any replica.
 - **Person confirmations** (ADR 0047). With a ``confirm`` callable, a write that answers 403
   ``person-confirmation-required`` waits for it: it gets the problem, returns the ``pcf_`` id the person approved (or
   raises), and the request is sent again with the same idempotency key and body plus ``X-Baton-Confirmation``. A
@@ -16,6 +20,8 @@
 
 from __future__ import annotations
 
+import re
+import threading
 import time
 import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -73,6 +79,19 @@ class RetryPolicy:
         return min(self.backoff * (2**attempt), self.longest)
 
 
+@dataclass(frozen=True, slots=True)
+class AnswerPosition:
+    """Where an answer stands in the organization's journal (R51, ADR 0036): ``position`` is its
+    ``Baton-Journal-Position`` (for a current read, the head the read saw); ``as_of`` its ``Baton-As-Of``, the commit
+    time of that position when the read asked for a past moment, else None."""
+
+    position: int
+    as_of: str | None
+
+
+_POSITION = re.compile(r"[0-9]{1,19}")
+
+
 QueryValue = str | int | bool | Sequence[str] | None
 CONFIRMATION_REQUIRED = "person-confirmation-required"
 CONFIRMATIONS = 2
@@ -92,9 +111,12 @@ class Transport:
         headers: Mapping[str, str] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         confirm: Callable[[Transport, Problem], str] | None = None,
+        on_position: Callable[[AnswerPosition], None] | None = None,
     ) -> None:
         self.origin = origin.rstrip("/")
         self._confirm = confirm
+        self._on_position = on_position
+        self._answered = threading.local()
         self.timeout = timeout
         self._retry = retry or RetryPolicy()
         self._sleep = sleep
@@ -103,6 +125,13 @@ class Transport:
         self._http = httpx.Client(
             base_url=self.origin, headers=base, timeout=timeout, follow_redirects=False, transport=transport
         )
+
+    @property
+    def position(self) -> AnswerPosition | None:
+        """The journal position of the latest answer this thread received that carried one: every read does, a write
+        does not. None before the first."""
+        found: AnswerPosition | None = getattr(self._answered, "position", None)
+        return found
 
     def close(self) -> None:
         self._http.close()
@@ -139,12 +168,24 @@ class Transport:
         asked = 0
         while True:
             try:
-                return self._send(method, path, json, form, _query(params), sent, expect_problem)
+                response = self._send(method, path, json, form, _query(params), sent, expect_problem)
             except BatonProblemError as refused:
                 if refused.slug != CONFIRMATION_REQUIRED or self._confirm is None or asked >= CONFIRMATIONS:
                     raise
                 asked += 1
                 sent = {**sent, "X-Baton-Confirmation": self._confirm(self, refused.problem)}
+                continue
+            self._note_position(response)
+            return response
+
+    def _note_position(self, response: httpx.Response) -> None:
+        value = response.headers.get("Baton-Journal-Position")
+        if value is None or not _POSITION.fullmatch(value):
+            return
+        found = AnswerPosition(int(value), response.headers.get("Baton-As-Of"))
+        self._answered.position = found
+        if self._on_position is not None:
+            self._on_position(found)
 
     def _send(
         self,

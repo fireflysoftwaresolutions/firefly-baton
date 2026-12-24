@@ -90,7 +90,31 @@ with BatonClient("https://baton.example.org", token) as baton:
 | Errors | An error answer raises `BatonProblemError` with the RFC 9457 body in `.problem`, its `.slug`, `.status`, `.title` and `.detail`; a server that cannot be reached raises `BatonUnavailableError`. |
 | Person confirmations | Pass `confirm=` a callable to wait for a person-only write the device token makes (ADR 0047): it gets the 403 `person-confirmation-required` problem, returns the `pcf_` id its person approved in the console, and the client sends the same request again with the same idempotency key and `X-Baton-Confirmation`. |
 | Pages | `iterate(list_operation, **filters)` follows `next_cursor` through every page, and stops with `BatonError` if the server repeats a cursor. |
+| Journal positions | Every read answers its position in the journal; `position` holds the latest one for the calling thread, and `on_position=` a callable hears each one (see [Read at least a state you saw](#read-at-least-a-state-you-saw)). |
 | Safety | Redirects are never followed, so a token never reaches another server; TLS is always verified (set `SSL_CERT_FILE` or `SSL_CERT_DIR` for a private CA); the token is never sent to the public sign-in endpoints. |
+
+## Read at least a state you saw
+
+Every read answers the journal position of the state it read (`Baton-Journal-Position`). The client keeps the latest
+one in `position`, an `AnswerPosition`: `position` is the number, and `as_of` is the commit time a read of a past
+moment resolved to (`Baton-As-Of`), or `None` for a current read. A write answers no position and leaves `position`
+as it was. Each thread sees its own latest answer.
+
+Pass the number to a later read as `min_position`, and baton answers from state at or after it, on any replica; past
+the organization's head it answers 422 `as-of-in-future`:
+
+```python
+with BatonClient("https://baton.example.org", token) as baton:
+    baton.get_plan_work("P-ii8hy6i0cnzb")
+    seen = baton.position  # AnswerPosition(position=1204330, as_of=None)
+    if seen is not None:
+        baton.list_claims(holder="me", min_position=seen.position)
+    baton.get_plan_work("P-ii8hy6i0cnzb", as_of="2026-12-20T17:00:00Z")
+    print(baton.position)  # AnswerPosition(position=1198207, as_of='2026-12-20T16:59:58Z')
+```
+
+To keep every position, for example the highest one across threads, pass `on_position=` a callable: the client calls
+it with each answer's `AnswerPosition`, in the thread that made the call.
 
 ## Regenerate the models and operations
 
