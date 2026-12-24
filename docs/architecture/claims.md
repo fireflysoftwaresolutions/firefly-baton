@@ -437,14 +437,27 @@ SELECT ... FROM claim_patterns cp JOIN claims c ON c.id = cp.claim_id
 ```
 
 For each path: kind test, exempt test, then `covers(pattern_key, path_key)` for each candidate, branch test, holder
-and mode test. The answer per path is one of `ok` (nothing), `held` (the caller holds a covering live claim),
-`conflict` (another holder, incompatible with the requested mode), `listed` (another holder, compatible), `exempt`,
-and `no_claim_required`. The kind test comes first (R8.5): when the project's policy leaves `path` out of
+and mode test. The mode tested is the one the caller names; a check that names none tests each path in its
+automatic mode, `shared` for a path the policy shares by default (R8.7) and the policy's `auto_mode` otherwise. The
+answer per path is one of `ok` (nothing), `held` (the caller holds a covering live claim), `conflict` (another
+holder, incompatible with the tested mode), `listed` (another holder, compatible), `exempt`, `no_claim_required`
+and `not_coordinated`. The kind test comes first (R8.5): when the project's policy leaves `path` out of
 `kinds_needing_claims`, every path answers `no_claim_required` and no candidate is read; a resource whose kind the
 policy leaves out answers the same without reading its scope's claims. A `no_claim_required` answer never conflicts,
 counts as `allow`, and is never claimed by `auto_claim`; `createClaim` still claims it explicitly. Tokens the
 caller sent that are no longer current come back in `lost` with the reason (expired, broken, transferred) and the new
-holder (R4.9, R13.5). With `auto_claim`, paths answered `ok` then go through P1 in one transaction per scope.
+holder (R4.9, R13.5).
+
+With `auto_claim`, these paths then go through P1 in their automatic mode, in one transaction per scope:
+
+- every path answered `ok`;
+- every path answered `listed`: others' compatible claims do not stop it, so two sessions share a shared-by-default
+  file (R8.7) as two intent claims share one (R5.8);
+- every path answered `conflict` whose project advises: P1 step 9 grants it as an intent claim and journals
+  `edit.inside_foreign_claim` (R8.3), so others see the edit on the path.
+
+A path answered `held`, `exempt`, `no_claim_required` or `not_coordinated` is never claimed, nor a `conflict` whose
+project enforces. A viewer's check claims nothing (ADR 0048).
 
 ### P3 Release
 
@@ -830,6 +843,12 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 23. **Adoption keeps the hold (D68):** an adopted claim's `hold_until` equals the parked claim's `lease_end`.
 
 ## Changelog
+
+### 2026-12-24: what the check claims, and each path's own project
+
+- **Changed:** P2's automatic claim takes paths answered `listed` as well as `ok`, and where the project advises,
+  paths answered `conflict` too, which P1 grants as intent claims; a check that names no mode tests a
+  shared-by-default path in shared mode (R8.3, R8.7). The text said only paths answered `ok` were claimed.
 
 ### 2026-12-23: parked claim words, the project of an unplaced claim
 
