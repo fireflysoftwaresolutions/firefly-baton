@@ -35,17 +35,26 @@ from pyfly.observability.metrics import MetricsRegistry
 
 from baton_protocol.ids import encode
 
-Kind = Literal["counter", "gauge"]
+Kind = Literal["counter", "gauge", "histogram"]
 
 
 @dataclass(frozen=True, slots=True)
 class MetricDefinition:
-    """A metric as Prometheus scrapes it: ``name`` is the sample name (a counter's ends in ``_total``)."""
+    """A metric as Prometheus scrapes it: ``name`` is the sample name (a counter's ends in ``_total``), a histogram's
+    the name its ``_bucket``, ``_count`` and ``_sum`` samples extend, with ``buckets`` its upper bounds in seconds."""
 
     name: str
     kind: Kind
     description: str
     labels: tuple[str, ...] = ()
+    buckets: tuple[float, ...] = ()
+
+    @property
+    def samples(self) -> tuple[str, ...]:
+        """The sample names a scrape and an alert rule read."""
+        if self.kind == "histogram":
+            return (f"{self.name}_bucket", f"{self.name}_count", f"{self.name}_sum")
+        return (self.name,)
 
 
 LISTEN_DOWN: Final = MetricDefinition(
@@ -143,6 +152,17 @@ CSP_REPORTS_DROPPED: Final = MetricDefinition(
     "replica had spent its bucket (30 at once then one every 2 seconds per address, 600 a minute per replica)",
 )
 
+CHECK_DURATION: Final = MetricDefinition(
+    "baton_claim_check_duration_seconds",
+    "histogram",
+    "Seconds the claim service took for a claim check or a claim request on this replica, from every surface (the "
+    "REST API, hook events, MCP), by operation (check, claim) and number of paths (1, at most 1000, at most 10000)",
+    ("operation", "paths"),
+    (0.01, 0.025, 0.05, 0.1, 0.2, 0.5, 1.0, 1.5, 3.0, 10.0),
+)
+"""NFR-1's budgets are bounds: 0.05 and 0.2 for one path's p50 and p99, 1.0 for 1,000 paths, 3.0 for 10,000, and 1.5
+is what the git hook waits for a batch."""
+
 METRICS: Final[tuple[MetricDefinition, ...]] = (
     LISTEN_DOWN,
     EXPIRY_LAG,
@@ -159,7 +179,13 @@ METRICS: Final[tuple[MetricDefinition, ...]] = (
     SIGN_IN_ATTEMPTS_HELD,
     CSP_REPORTS,
     CSP_REPORTS_DROPPED,
+    CHECK_DURATION,
 )
+
+CHECK_OPERATIONS: Final = ("check", "claim")
+"""The values of ``operation`` on :data:`CHECK_DURATION`: a check of paths or resources (P2), a claim request (P1)."""
+CHECK_SIZES: Final = ((1, "1"), (1_000, "1000"), (10_000, "10000"))
+"""The values of ``paths`` on :data:`CHECK_DURATION`: the most paths a check of that size names."""
 
 SIGN_IN_ROUTES: Final = frozenset({"/auth/login", "/auth/broker/authorize"})
 """The routes that start a sign-in, each writing a login attempt: the console's and the broker's. They are the only
@@ -187,12 +213,27 @@ class BatonMetrics:
         # Both routes are served from the start at 0, so rate() and increase() count a replica's first refusal.
         for route in sorted(SIGN_IN_ROUTES):
             self._sign_in_refusals().labels(route=route)
+        # So is every check series, so the first check after a replica starts counts in rate().
+        for operation in CHECK_OPERATIONS:
+            for _, size in CHECK_SIZES:
+                self._check_duration().labels(operation=operation, paths=size)
 
     def _collector(self, definition: MetricDefinition) -> object:
         labels = list(definition.labels)
         if definition.kind == "counter":
             return self._registry.counter(definition.name, definition.description, labels)
+        if definition.kind == "histogram":
+            return self._registry.histogram(definition.name, definition.description, labels, definition.buckets)
         return self._registry.gauge(definition.name, definition.description, labels)
+
+    def claim_checked(self, operation: Literal["check", "claim"], paths: int, seconds: float) -> None:
+        """One claim check or claim request of ``paths`` paths (or resources) that took ``seconds``."""
+        size = next((label for most, label in CHECK_SIZES if paths <= most), CHECK_SIZES[-1][1])
+        self._check_duration().labels(operation=operation, paths=size).observe(seconds)
+
+    def _check_duration(self) -> Any:
+        definition = CHECK_DURATION
+        return self._registry.histogram(definition.name, definition.description, list(definition.labels))
 
     def bind(self, definition: MetricDefinition, read: Callable[[], float]) -> None:
         """Compute an unlabelled gauge at each scrape from ``read``."""

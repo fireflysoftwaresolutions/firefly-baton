@@ -5,6 +5,8 @@ import datetime as dt
 import uuid
 
 import pytest
+from prometheus_client import REGISTRY
+from pyfly.observability.metrics import MetricsRegistry
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec, DatasetSpec, HeldToken, PartSpec
@@ -26,6 +28,7 @@ from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
+from baton_server.shared.observability.metrics import BatonMetrics
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
 from packages.server.tests.unit.coordination.fakes import MemoryClaims
 from packages.server.tests.unit.journal.fakes import MemoryJournal
@@ -119,6 +122,36 @@ class World:
             kind=ResourceKind.PATH, mode=mode, source_id=SOURCE, patterns=patterns, wait=wait, reason=reason
         )
         return await self.service.request(who, spec)
+
+
+def checks_counted(operation: str, paths: str) -> float:
+    """How many claim checks of ``operation`` and size ``paths`` the check duration histogram has counted."""
+    labels = {"operation": operation, "paths": paths}
+    return REGISTRY.get_sample_value("baton_claim_check_duration_seconds_count", labels) or 0.0
+
+
+async def test_a_claim_request_and_each_check_count_once_in_the_check_duration_histogram_by_size() -> None:
+    """AC-148 (the metric's part): the check latency metric counts a claim request, and each check by its number of
+    paths, so NFR-1's one-path p99 is read apart from a push's 10,000 paths."""
+    world = World()
+    world.service = ClaimService(
+        world.store,
+        world.store,
+        world.store,
+        world.store,
+        world.journal,
+        world.facts,
+        world.clock,
+        metrics=BatonMetrics(MetricsRegistry()),
+    )
+    before = [checks_counted("claim", "1"), checks_counted("check", "1"), checks_counted("check", "1000")]
+
+    await world.claim(ANA, "src/a.py")
+    await world.service.check(BEN, source_id=SOURCE, branch=None, paths=["src/a.py"])
+    await world.service.check(BEN, source_id=SOURCE, branch=None, paths=[f"docs/{n}.md" for n in range(20)])
+
+    after = [checks_counted("claim", "1"), checks_counted("check", "1"), checks_counted("check", "1000")]
+    assert after == [count + 1 for count in before]
 
 
 async def test_a_grant_draws_a_token_extends_the_session_lease_and_is_journaled_with_its_reason() -> None:

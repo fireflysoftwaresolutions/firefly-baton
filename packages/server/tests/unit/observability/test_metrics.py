@@ -147,3 +147,11 @@ def test_a_job_is_taken_up_only_with_a_finite_interval_above_zero(metrics: Baton
     with pytest.raises(ValueError, match="interval"):
         metrics.job_scheduled("MetricsCheck.unschedulable", interval, 1.0)
     assert metrics.sample(JOB_INTERVAL.name, scheduled_job="MetricsCheck.unschedulable") is None
+
+
+def test_one_path_checks_are_served_with_a_bucket_at_the_200_ms_budget_from_the_start(metrics: BatonMetrics) -> None:
+    """NFR-14's alert reads one-path checks' p99 against NFR-1's 200 ms: the bound is a bucket, never interpolated,
+    and a replica serves the series at 0 before its first check, so rate() counts that check."""
+    served = generate_latest(REGISTRY).decode()
+    assert 'baton_claim_check_duration_seconds_bucket{le="0.2",operation="check",paths="1"}' in served
+    assert 'baton_claim_check_duration_seconds_bucket{le="0.05",operation="check",paths="1"}' in served

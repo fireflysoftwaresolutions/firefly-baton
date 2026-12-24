@@ -15,7 +15,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from pyfly.container import service
 from pyfly.data.transaction import Isolation, TransactionTemplate, after_commit, is_transaction_active
@@ -110,6 +110,7 @@ from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import MAX_LIMIT, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
 from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.observability.metrics import BatonMetrics
 from baton_server.shared.persistence.retryable import SerializationFailure
 
 SESSION_END_BATCH = 50
@@ -451,6 +452,7 @@ class ClaimService:
         journal: Journal,
         facts: FactPublisher,
         clock: DatabaseClock,
+        metrics: BatonMetrics | None = None,
     ) -> None:
         self._scopes = scopes
         self._reader = reader
@@ -459,6 +461,7 @@ class ClaimService:
         self._journal = journal
         self._facts = facts
         self._clock = clock
+        self._metrics = metrics
         self.meetings = MeetingThrottle()
 
     # -- shared steps ----------------------------------------------------------------------------------------------
@@ -997,8 +1000,21 @@ class ClaimService:
         claim.doc_uri = home.provider_id or (claim.doc_uri if spec.document is not None else home.uri_key)
         claim.library_key = home.uri_key
 
+    def _measured(self, operation: Literal["check", "claim"], paths: int, started: float) -> None:
+        """NFR-14's check latency: one claim check or claim request, from every surface that sends it."""
+        if self._metrics is not None:
+            self._metrics.claim_checked(operation, paths, time.perf_counter() - started)
+
     async def request(self, principal: Principal, spec: ClaimSpec) -> ClaimResult:
-        """P1 inside the open unit of work: lock, clear and promote, decide, write, journal."""
+        """P1 inside the open unit of work: lock, clear and promote, decide, write, journal; timed in the check
+        latency metric."""
+        started = time.perf_counter()
+        try:
+            return await self._request(principal, spec)
+        finally:
+            self._measured("claim", len(spec.patterns), started)
+
+    async def _request(self, principal: Principal, spec: ClaimSpec) -> ClaimResult:
         claim, project = await self.build(principal, spec)
         policy = project.policy if project is not None else await self._policy(principal.org_id, claim.project_id)
         scope = await self._open_one(principal.org_id, claim.scope)
@@ -1146,7 +1162,39 @@ class ClaimService:
     ) -> CheckResult:
         """Read-only unless ``auto_claim``: one candidate query, then the per-path test (no scope lock); resources
         that are not paths are checked on their scope's live claims. Another session's claim it meets is journaled
-        after the check's unit, in one of its own (``claim.met``)."""
+        after the check's unit, in one of its own (``claim.met``). Timed in the check latency metric by its number
+        of paths and resources."""
+        started = time.perf_counter()
+        try:
+            return await self._check(
+                principal,
+                source_id=source_id,
+                branch=branch,
+                paths=paths,
+                mode=mode,
+                held_tokens=held_tokens,
+                auto_claim=auto_claim,
+                reason=reason,
+                resources=resources,
+                own_branch=own_branch,
+            )
+        finally:
+            self._measured("check", len(paths) + len(resources), started)
+
+    async def _check(
+        self,
+        principal: Principal,
+        *,
+        source_id: uuid.UUID | None,
+        branch: str | None,
+        paths: Sequence[str],
+        mode: Mode | None,
+        held_tokens: Sequence[HeldToken],
+        auto_claim: bool,
+        reason: str | None,
+        resources: Sequence[ClaimSpec],
+        own_branch: str | None,
+    ) -> CheckResult:
         if len(paths) > MAX_PATHS_PER_CHECK:
             raise ValidationFailed("At most 10,000 paths per check.", slug=ProblemType.TOO_MANY_PATHS)
         if auto_claim and not principal.has_scope(Scope.CLAIMS):
