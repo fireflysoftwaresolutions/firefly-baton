@@ -2,6 +2,7 @@
 
 import datetime as dt
 import hashlib
+import struct
 import unicodedata
 
 import pytest
@@ -9,18 +10,20 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from baton_protocol.canonical import (
+    MAX_DEPTH,
     ZERO_HASH,
     CanonicalValueError,
     canonical_json,
     checkpoint_digest,
     entry_hash,
     format_time,
+    jcs,
+    jcs_loads,
     parse_time,
 )
 
 
 def test_keys_are_sorted_and_separators_are_compact() -> None:
-    """AC-509 (in part: 1.0 and 1 differ): Hashed JSON is canonical."""
     assert canonical_json({"b": 1, "a": [True, None, "x"]}) == b'{"a":[true,null,"x"],"b":1}'
 
 
@@ -105,3 +108,110 @@ def test_the_canonical_form_equals_the_python_formula_of_the_contract(value: obj
         return
     expected = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     assert produced == expected
+
+
+def test_one_body_with_keys_b_a_and_1_0_hashes_as_a_b_and_1() -> None:
+    """AC-509 (R50.4): Hashed JSON is canonical: {"b": 2, "a": 1.0} and {"a": 1, "b": 2} have one RFC 8785 form and
+    one SHA-256."""
+    first, second = jcs(jcs_loads('{"b": 2, "a": 1.0}')), jcs(jcs_loads(b'{"a":1,"b":2}'))
+
+    assert (first, second) == (b'{"a":1,"b":2}', b'{"a":1,"b":2}')
+    assert hashlib.sha256(first).hexdigest() == hashlib.sha256(second).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("bits", "written"),
+    [  # RFC 8785 Appendix B: the IEEE 754 double, then how ECMAScript writes it
+        ("0000000000000000", "0"),
+        ("8000000000000000", "0"),
+        ("0000000000000001", "5e-324"),
+        ("8000000000000001", "-5e-324"),
+        ("7fefffffffffffff", "1.7976931348623157e+308"),
+        ("ffefffffffffffff", "-1.7976931348623157e+308"),
+        ("4340000000000000", "9007199254740992"),
+        ("c340000000000000", "-9007199254740992"),
+        ("4430000000000000", "295147905179352830000"),
+        ("44b52d02c7e14af5", "9.999999999999997e+22"),
+        ("44b52d02c7e14af6", "1e+23"),
+        ("44b52d02c7e14af7", "1.0000000000000001e+23"),
+        ("444b1ae4d6e2ef4e", "999999999999999700000"),
+        ("444b1ae4d6e2ef4f", "999999999999999900000"),
+        ("444b1ae4d6e2ef50", "1e+21"),
+        ("3eb0c6f7a0b5ed8c", "9.999999999999997e-7"),
+        ("3eb0c6f7a0b5ed8d", "0.000001"),
+        ("41b3de4355555553", "333333333.3333332"),
+        ("41b3de4355555554", "333333333.33333325"),
+        ("41b3de4355555555", "333333333.3333333"),
+        ("41b3de4355555556", "333333333.3333334"),
+        ("41b3de4355555557", "333333333.33333343"),
+        ("becbf647612f3696", "-0.0000033333333333333333"),
+        ("43143ff3c1cb0959", "1424953923781206.2"),
+    ],
+)
+def test_numbers_are_written_as_ecmascript_writes_the_double(bits: str, written: str) -> None:
+    (number,) = struct.unpack(">d", bytes.fromhex(bits))
+
+    assert jcs([number]) == f"[{written}]".encode()
+
+
+def test_members_sort_by_their_utf_16_code_units_not_their_code_points() -> None:
+    # U+1F600 is the surrogate pair D83D DE00, so it comes before U+E000 although its code point is larger
+    assert jcs({"\ue000": 1, "\U0001f600": 2, "a": 3}) == '{"a":3,"\U0001f600":2,"\ue000":1}'.encode()
+
+
+def nested(depth: int) -> str:
+    return "[" * depth + "]" * depth
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"a": {"b": 1, "b": 2}}',
+        '{"a": 1e400}',
+        '{"a": NaN}',
+        '{"a": -Infinity}',
+        '{"a": 9007199254740992}',
+        '{"a": "\\ud800"}',
+        nested(MAX_DEPTH + 1),
+        nested(100_000),
+        "not json",
+        b"\xff{}",
+    ],
+    ids=[
+        "nested-duplicate",
+        "1e400",
+        "nan",
+        "infinity",
+        "2-to-53",
+        "lone-surrogate",
+        "65-deep",
+        "100000-deep",
+        "not-json",
+        "not-utf-8",
+    ],
+)
+def test_a_body_without_a_full_rfc_8785_form_is_refused_as_a_canonical_value_error(text: str | bytes) -> None:
+    with pytest.raises(CanonicalValueError):
+        jcs(jcs_loads(text))
+
+
+def test_values_jcs_cannot_write_are_refused() -> None:
+    deep: list[object] = []
+    for _ in range(100_000):
+        deep = [deep]
+    for value in (float("nan"), float("inf"), 2**53, -(2**53), "\ud800", {1: "a"}, {"a"}, deep):
+        with pytest.raises(CanonicalValueError):
+            jcs(value)
+
+
+def test_64_containers_deep_is_written() -> None:
+    assert jcs(jcs_loads(nested(MAX_DEPTH))) == nested(MAX_DEPTH).encode()
+
+
+@given(json_values)
+def test_on_the_restricted_domain_jcs_writes_the_canonical_form(value: object) -> None:
+    try:
+        expected = canonical_json(value)
+    except CanonicalValueError:
+        return  # a lone surrogate, which neither form writes
+    assert jcs(value) == expected
