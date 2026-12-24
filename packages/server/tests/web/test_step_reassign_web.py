@@ -85,6 +85,9 @@ def test_an_unverified_step_goes_to_ben_with_its_last_checkpoint(client: PyFlyTe
     [
         ({"assignee_member": encode("mbr", member("ben"))}, "/reason"),
         ({"assignee_agent": encode("mbr", member("ben")), "reason": REASON}, "/assignee_agent"),
+        ({"assignee_member": encode("mbr", uuid.uuid4()), "reason": REASON}, "/assignee_member"),
+        ({"assignee_team": encode("team", uuid.uuid4()), "reason": REASON}, "/assignee_team"),
+        ({"assignee_agent": encode("agt", uuid.uuid4()), "reason": REASON}, "/assignee_agent"),
     ],
 )
 def test_a_reassignment_without_a_reason_or_with_a_wrong_holder_is_refused(

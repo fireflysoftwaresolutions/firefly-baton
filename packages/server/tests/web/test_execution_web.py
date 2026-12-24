@@ -622,6 +622,31 @@ def test_steps_are_added_noted_carried_and_approved(client: PyFlyTestClient, wor
     assert "run.note_posted" in world.types()
 
 
+@pytest.mark.parametrize(("field", "prefix"), [("assignee_member", "mbr"), ("assignee_agent", "agt")])
+def test_an_added_step_with_an_unknown_holder_is_refused_at_its_own_field(
+    client: PyFlyTestClient, field: str, prefix: str
+) -> None:
+    """``StepCreate`` names the holder in ``assignee_member`` or ``assignee_agent``: the 422 points there."""
+    run = run_of(client, session_of(client))
+    body = {"steps": [{"name": "desk research"}, {"name": "interviews", field: encode(prefix, uuid.uuid4())}]}
+    refused = answer(client.post(f"/v1/runs/{run['id']}/steps", json=body, headers=bearer("ana")), "addSteps", 422)
+    assert [error["pointer"] for error in refused["errors"]] == [f"/steps/1/{field}"]
+
+
+@pytest.mark.parametrize(
+    ("field", "prefix"), [("assignee_member", "mbr"), ("assignee_agent", "agt"), ("assignee_lane", "lan")]
+)
+def test_a_step_update_with_an_unknown_holder_is_refused_at_its_own_field(
+    client: PyFlyTestClient, field: str, prefix: str
+) -> None:
+    run = run_of(client, session_of(client), {"name": "design"})
+    path = f"/v1/runs/{run['id']}/steps/{run['steps'][0]['id']}"
+    changed = client.patch(
+        path, json={field: encode(prefix, uuid.uuid4())}, headers=bearer("ana", **{"If-Match": '"1"'})
+    )
+    assert [error["pointer"] for error in answer(changed, "updateStep", 422)["errors"]] == [f"/{field}"]
+
+
 def test_a_read_token_cannot_write_and_an_unknown_field_is_refused(client: PyFlyTestClient) -> None:
     session = session_of(client)
     refused = client.post(f"/v1/sessions/{session}/status", json={"text": "x"}, headers=bearer("reader"))

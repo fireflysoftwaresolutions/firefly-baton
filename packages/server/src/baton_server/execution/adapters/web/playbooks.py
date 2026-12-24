@@ -162,11 +162,12 @@ class PlaybookRunController:
     async def reassign_step(
         self, request: Request, run_id: PathVar[str], step_id: PathVar[str], body: Valid[Body[StepReassignBody]]
     ) -> Response:
-        to = AssigneeSpec(
-            member_id=body_id(body.assignee_member, "mbr", "/assignee_member"),
-            team_id=body_id(body.assignee_team, "team", "/assignee_team"),
-            agent_id=body_id(body.assignee_agent, "agt", "/assignee_agent"),
-        )
+        member_id = body_id(body.assignee_member, "mbr", "/assignee_member")
+        team_id = body_id(body.assignee_team, "team", "/assignee_team")
+        agent_id = body_id(body.assignee_agent, "agt", "/assignee_agent")
+        # an unknown holder is refused at the field that named it (the spec refuses anything but exactly one)
+        named = "/assignee_member" if member_id else "/assignee_team" if team_id else "/assignee_agent"
+        to = AssigneeSpec(member_id=member_id, team_id=team_id, agent_id=agent_id, pointer=named)
         command = ReassignStep(
             current_principal(),
             path_id(run_id, "run", "run"),

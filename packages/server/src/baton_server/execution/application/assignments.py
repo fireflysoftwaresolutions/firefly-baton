@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pyfly.container import service
 
@@ -49,12 +49,16 @@ from baton_server.shared.kernel.principal import Principal, ProjectRole
 
 @dataclass(frozen=True, slots=True)
 class AssigneeSpec:
-    """Exactly one holder a request names (openapi ``AssigneeWrite``)."""
+    """Exactly one holder a request names (openapi ``AssigneeWrite``). ``pointer``: where the request named it, when
+    its contract names the holder in a field of its own (``StepCreate``'s ``assignee_member``, ``StepReassign``'s
+    ``assignee_team``); otherwise an unknown holder is refused at ``/member``, ``/team``, ``/agent`` or ``/lane``. It
+    is no part of the holder: two specs of one holder are equal."""
 
     member_id: uuid.UUID | None = None
     team_id: uuid.UUID | None = None
     agent_id: uuid.UUID | None = None
     lane_id: uuid.UUID | None = None
+    pointer: str | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if sum(value is not None for value in (self.member_id, self.team_id, self.agent_id, self.lane_id)) != 1:
@@ -237,13 +241,13 @@ class StepAssignments:
             elif spec.agent_id is not None:
                 agent = agents.get(spec.agent_id)
                 if agent is None:
-                    raise ValidationFailed("No such agent.", errors=[("/agent", "unknown agent")])
+                    raise ValidationFailed("No such agent.", errors=[(spec.pointer or "/agent", "unknown agent")])
                 holders[spec] = Holder.agent(agent.id, person=agent.member_id)
             elif spec.lane_id is not None:
                 lane = lanes.get(spec.lane_id)
                 session = lane_sessions.get(lane.session_id) if lane is not None else None
                 if lane is None or session is None or lane.ended_at is not None:
-                    raise ValidationFailed("No such live lane.", errors=[("/lane", "unknown lane")])
+                    raise ValidationFailed("No such live lane.", errors=[(spec.pointer or "/lane", "unknown lane")])
                 holders[spec] = Holder.lane(lane.id, agent=session.agent_id, person=session.member_id)
         return holders
 
@@ -252,9 +256,9 @@ class StepAssignments:
     ) -> dict[AssigneeSpec, Candidate]:
         holders = await self._holders(org_id, specs)
         teams = await self._identity.team_names(org_id, {h.team_id for h in holders.values() if h.team_id})
-        for holder in holders.values():
+        for spec, holder in holders.items():
             if holder.kind is HolderKind.TEAM and holder.team_id not in teams:
-                raise ValidationFailed("No such team.", errors=[("/team", "unknown team")])
+                raise ValidationFailed("No such team.", errors=[(spec.pointer or "/team", "unknown team")])
         people = {h.member_id for h in holders.values() if h.member_id is not None}
         known = await self._identity.members(org_id, people)
         working = await self._may_work(org_id, project_id, people)
@@ -265,7 +269,7 @@ class StepAssignments:
             person = holder.member_id
             summary = known.get(person) if person is not None else None
             if holder.kind is HolderKind.PERSON and summary is None:
-                raise ValidationFailed("No such member.", errors=[("/member", "unknown member")])
+                raise ValidationFailed("No such member.", errors=[(spec.pointer or "/member", "unknown member")])
             agent = agents.get(holder.agent_id) if holder.agent_id is not None else None
             candidates[spec] = Candidate(
                 holder,

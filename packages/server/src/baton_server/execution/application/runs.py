@@ -101,9 +101,10 @@ class StepChanges:
     assignee_lane_id: uuid.UUID | Keep | None = KEEP
     scope_patterns: tuple[str, ...] | Keep = KEEP
 
-    def responsible(self) -> AssigneeSpec | Keep | None:
+    def responsible(self, at: str = "") -> AssigneeSpec | Keep | None:
         """The deprecated assignee fields as one responsible: a lane, else an agent, else a member; fields given
-        only as null hand the step to nobody; none given keeps it."""
+        only as null hand the step to nobody; none given keeps it. An unknown holder is refused at the field that
+        named it, under ``at`` (``/steps/1`` for a ``StepCreate``)."""
         given = [
             value
             for value in (self.assignee_lane_id, self.assignee_agent_id, self.assignee_member_id)
@@ -112,11 +113,11 @@ class StepChanges:
         if not given:
             return KEEP
         if not isinstance(self.assignee_lane_id, Keep) and self.assignee_lane_id is not None:
-            return AssigneeSpec(lane_id=self.assignee_lane_id)
+            return AssigneeSpec(lane_id=self.assignee_lane_id, pointer=f"{at}/assignee_lane")
         if not isinstance(self.assignee_agent_id, Keep) and self.assignee_agent_id is not None:
-            return AssigneeSpec(agent_id=self.assignee_agent_id)
+            return AssigneeSpec(agent_id=self.assignee_agent_id, pointer=f"{at}/assignee_agent")
         if not isinstance(self.assignee_member_id, Keep) and self.assignee_member_id is not None:
-            return AssigneeSpec(member_id=self.assignee_member_id)
+            return AssigneeSpec(member_id=self.assignee_member_id, pointer=f"{at}/assignee_member")
         return None
 
 
@@ -649,13 +650,14 @@ class RunService:
 
     async def _initial_assignees(self, principal: Principal, run: ProgressRun, steps: Sequence[Step]) -> None:
         """A new step's responsible follows the rule too: the holder may work in the run's project, an agent with
-        its person (R54.1); setting one where there was none needs no reason."""
-        for step in steps:
+        its person (R54.1); setting one where there was none needs no reason. An unknown holder is refused at the
+        step's field (``/steps/<index>/assignee_agent``)."""
+        for index, step in enumerate(steps):
             responsible = StepChanges(
                 assignee_member_id=step.assignee_member_id,
                 assignee_agent_id=step.assignee_agent_id,
                 assignee_lane_id=step.assignee_lane_id,
-            ).responsible()
+            ).responsible(f"/steps/{index}")
             if isinstance(responsible, Keep) or responsible is None:
                 continue
             empty = Step(step.id, 0, step.name, accountable_member_id=step.accountable_member_id)
