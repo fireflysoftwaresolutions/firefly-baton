@@ -191,6 +191,13 @@ def no_successor_notice(pseudonym_no: int | None) -> str:
     return f"former member {pseudonym_no} was deactivated again after a restore, with no successor: {work}"
 
 
+def _cited(erased: ErasedEntry | None) -> dict[str, object]:
+    """The log fields of the replaced database's ``member.erased`` entry an erasure applied again: ids and times."""
+    if erased is None:
+        return {}
+    return {"journal_entry": erased.seq, "recorded_at": format_time(erased.recorded_at)}
+
+
 def _json_value(value: object) -> Any:
     if isinstance(value, dt.datetime):
         return format_time(value)
@@ -356,7 +363,7 @@ class DataRequestWork:
             # The deactivation touches no personal data, so it never waits: only the erasure does.
             if outcome is Reapplied.NO_SUCCESSOR:
                 await self._tell_admins(org_id, member_id, no_successor_notice(None))
-            await self._hold_erasure(org_id, member_id)
+            await self._hold_erasure(org_id, member_id, erased)
             return Reapplied.HELD
         cited = TextField("reason", erased.cited()) if erased is not None else None
         request = await self._open_erasure(org_id, member_id)
@@ -367,7 +374,9 @@ class DataRequestWork:
                     request.approve_after_restore(cited or TextField("reason", APPROVED_BEFORE_THE_RESTORE))
                 )
             request.start()
-        pseudonym_no = await self._erase_member(org_id, member_id, "erasure re-applied after a restore", request)
+        pseudonym_no = await self._erase_member(
+            org_id, member_id, "erasure re-applied after a restore", request, erased=erased
+        )
         if request is not None:
             # The approval is journaled after the sweep, with the completion: the sweep erases the texts on the member's
             # data requests (D707), which would take the citation with it.
@@ -451,9 +460,10 @@ class DataRequestWork:
         open_states = (RequestState.REQUESTED, RequestState.APPROVED)
         return request if request is not None and request.state in open_states else None
 
-    async def _hold_erasure(self, org_id: uuid.UUID, member_id: uuid.UUID) -> None:
+    async def _hold_erasure(self, org_id: uuid.UUID, member_id: uuid.UUID, erased: ErasedEntry | None) -> None:
         """A held member's erasure request approved by the system, created first when the restored database holds
-        none: the restore lost its approval, or the request itself."""
+        none: the restore lost its approval, or the request itself. Its reason cites ``erased``, the replaced
+        database's ``member.erased`` entry, when the list names it."""
         request = await self._open_erasure(org_id, member_id)
         if request is not None and request.state is RequestState.APPROVED:
             return
@@ -469,7 +479,8 @@ class DataRequestWork:
             )
             await self._requests.add(request)
             entries.append(created)
-        entries.append(request.approve_after_restore(TextField("reason", HELD_REASON)))
+        reason = f"{HELD_REASON}; {erased.cited()}" if erased is not None else HELD_REASON
+        entries.append(request.approve_after_restore(TextField("reason", reason)))
         await self._requests.save(request)
         await self._record(org_id, entries)
 
@@ -486,26 +497,34 @@ class DataRequestWork:
         return Outcome.ERASED
 
     async def _erase_member(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, message: str, request: DataRequest | None
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        message: str,
+        request: DataRequest | None,
+        *,
+        erased: ErasedEntry | None = None,
     ) -> int:
         """The erasure's steps in the design's order: identity, the journal's texts, the sweep, the stored exports;
-        answers the pseudonym's number."""
-        erased = await self._people.erase_member(org_id, member_id)
+        answers the pseudonym's number. An erasure a restore lost logs the replaced database's ``member.erased`` entry
+        it applied (``erased``), whether or not a request completes with its citation."""
+        erased_member = await self._people.erase_member(org_id, member_id)
         left_over = await self._journal.erase_member_texts(org_id, member_id)
-        swept = await self._sweep.sweep(org_id, member_id, f"former member {erased.pseudonym_no}")
+        swept = await self._sweep.sweep(org_id, member_id, f"former member {erased_member.pseudonym_no}")
         artifacts = await self._requests.drop_artifacts_of(org_id, member_id)
         _log.info(
             message,
             org_id=str(org_id),
             data_request=encode("dsr", request.id) if request is not None else None,
-            texts=erased.texts_erased + left_over,
+            texts=erased_member.texts_erased + left_over,
             others_texts=swept.texts,
             search_documents=swept.search_documents,
             idempotency_keys=swept.idempotency_keys,
             imports=swept.imports,
             artifacts=artifacts,
+            **_cited(erased),
         )
-        return erased.pseudonym_no
+        return erased_member.pseudonym_no
 
     async def _complete_erasure(
         self,

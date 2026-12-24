@@ -46,7 +46,7 @@ from baton_server.privacy.application.restore import (
     parse_erasures,
 )
 from baton_server.privacy.application.work import Reapplied
-from baton_server.shared.jobs_command import Start, server_context
+from baton_server.shared.jobs_command import Start, failure_of, server_context
 
 EXIT_DONE = 0
 EXIT_ATTENTION = 1
@@ -123,7 +123,7 @@ def command(
     try:
         done = asyncio.run(_reapply(start or server_context, erasures))
     except Exception as error:  # the context failed to start or stop: say so and exit 1, as job run does
-        stderr.write(f"baton-server erasures reapply: the server's context failed: {error}\n")
+        stderr.write(f"baton-server erasures reapply: the server's context failed: {failure_of(error)}\n")
         return EXIT_ATTENTION
     for item in done:
         stdout.write(f"{line_of(item)}\n")

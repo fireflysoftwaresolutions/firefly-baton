@@ -55,7 +55,7 @@ from baton_server.identity.application.revocation_reapply import (
     RevokedLine,
     parse_revocations,
 )
-from baton_server.shared.jobs_command import Start, server_context
+from baton_server.shared.jobs_command import Start, failure_of, server_context
 
 EXIT_DONE = 0
 EXIT_ATTENTION = 1
@@ -208,7 +208,7 @@ def command(
             return EXIT_DONE
         report = asyncio.run(_reapply(start or server_context, revocations))
     except Exception as error:  # the context failed to start or stop: say so and exit 1, as job run does
-        stderr.write(f"{PROG}: the server's context failed: {error}\n")
+        stderr.write(f"{PROG}: the server's context failed: {failure_of(error)}\n")
         return EXIT_ATTENTION
     for item in report.lines:
         stdout.write(f"{line_of(item)}\n")

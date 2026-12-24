@@ -42,6 +42,7 @@ from pyfly.logging import get_logger
 from pyfly.scheduling.lock import DistributedLock, LocalLock
 
 from baton_server.shared.observability.cluster_lock import described, in_process
+from baton_server.shared.persistence.retryable import sqlstate
 
 if TYPE_CHECKING:
     from pyfly.core import PyFlyApplication
@@ -164,6 +165,13 @@ def _listing(jobs: list[ScheduledJob]) -> str:
 
 
 # -- the server's application ------------------------------------------------------------------------------------------
+
+
+def failure_of(error: BaseException) -> str:
+    """An error as a command prints it: its class and SQLSTATE only, never its message, which can quote column values
+    (D816)."""
+    code = sqlstate(error)
+    return f"{type(error).__name__} (SQLSTATE {code})" if code is not None else type(error).__name__
 
 
 def server_application() -> PyFlyApplication:

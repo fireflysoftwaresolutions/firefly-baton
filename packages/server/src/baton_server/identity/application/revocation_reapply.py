@@ -102,7 +102,8 @@ HOLD_REASONS = {
     True: "the legal hold was set after the restored moment and is set again after the restore",
     False: "the legal hold was released after the restored moment and is released again after the restore",
 }
-"""The fixed text of a legal hold applied again: the reason the admin gave went with the replaced database."""
+"""The fixed text of a legal hold applied again, followed by the replaced database's entry it applies: the reason the
+admin gave went with that database."""
 RELEASED_NOTICE = (
     "A restore released the organization's legal hold again, as journal entry {seq} of the replaced database, "
     "recorded {recorded}, left it: the erasures applied again next can remove members it kept. If the hold must "
@@ -593,7 +594,8 @@ class RevocationReapplication:
         return Revoked.REVOKED
 
     async def _legal_hold(self, listed: ListedRevocation) -> Revoked:
-        """The organization's legal hold set or released as the later journal last left it, with a fixed reason. A
+        """The organization's legal hold set or released as the later journal last left it, with a fixed reason that
+        cites the replaced database's entry. A
         release applied again tells every active admin (``RELEASED_NOTICE``): the erasures of the runbook's next step
         can then remove members the hold was keeping."""
         org_id, hold = listed.org_id, listed.legal_hold
@@ -603,7 +605,8 @@ class RevocationReapplication:
         if organization is None:
             return Revoked.ABSENT
         previous = organization.version
-        events = organization.change(reason=HOLD_REASONS[hold], legal_hold=hold)
+        cited = f"journal entry {listed.seq} of the replaced database, recorded {format_time(listed.at)}"
+        events = organization.change(reason=f"{HOLD_REASONS[hold]}: {cited}", legal_hold=hold)
         if not events:
             return Revoked.ALREADY_APPLIED
         await self._organizations.save(organization, previous)

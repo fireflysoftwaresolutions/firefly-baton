@@ -870,3 +870,35 @@ def test_the_runbooks_check_finds_each_release_line_as_its_organizations_last_ho
     last = [row for row in rows if row[0] == zed_org.id][-1]
     assert (last[1], last[2]) == (releases[0]["seq"], "org.legal_hold_released")
     assert {row[2] for row in rows if row[0] == restored.org.id} == {"org.legal_hold_set"}
+
+
+def test_a_legal_hold_applied_again_cites_the_replaced_databases_entry_in_its_reason(restored: Restored) -> None:
+    backup, org, zed_org = restored.backup, restored.org, restored.ids.zed_org
+
+    async def reasons() -> dict[tuple[Any, str], str]:
+        async with backup.connect() as connection:
+            rows = await connection.fetch(
+                "SELECT e.org_id, e.type, t.body FROM baton.journal_entries e JOIN baton.texts t "
+                "ON t.org_id = e.org_id AND t.id = (e.text_refs -> 0 ->> 'text_id')::uuid "
+                "WHERE e.org_id = ANY($1::uuid[]) AND e.trust = 'system' "
+                "AND e.type IN ('org.legal_hold_set', 'org.legal_hold_released')",
+                [org.id, zed_org.id],
+            )
+        return {(row["org_id"], row["type"]): row["body"] for row in rows}
+
+    def cited(organization: Any) -> str:
+        found = re.search(
+            rf"^applied again: legal hold of organization {encode('org', organization.id)} \(journal entry (\d+), "
+            r"recorded ([^)]+)\)",
+            restored.first.stdout,
+            re.M,
+        )
+        assert found is not None, restored.first.stdout
+        return f"journal entry {found[1]} of the replaced database, recorded {found[2]}"
+
+    assert backup.run(reasons()) == {
+        (org.id, "org.legal_hold_set"): "the legal hold was set after the restored moment and is set again after the "
+        f"restore: {cited(org)}",
+        (zed_org.id, "org.legal_hold_released"): "the legal hold was released after the restored moment and is "
+        f"released again after the restore: {cited(zed_org)}",
+    }

@@ -28,7 +28,7 @@ from typing import TextIO
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_server.identity.application.people import require_ticket
 from baton_server.identity.application.restore import RestoreAdmins
-from baton_server.shared.jobs_command import Start, server_context
+from baton_server.shared.jobs_command import Start, failure_of, server_context
 from baton_server.shared.kernel.errors import DomainError
 
 EXIT_DONE = 0
@@ -93,7 +93,7 @@ def command(
         stderr.write(f"{PROG}: refused: {error}\n")
         return EXIT_REFUSED
     except Exception as error:  # the context failed to start or stop: say so and exit 1, as job run does
-        stderr.write(f"{PROG}: the server's context failed: {error}\n")
+        stderr.write(f"{PROG}: the server's context failed: {failure_of(error)}\n")
         return EXIT_REFUSED
     outcome = "admin added" if added else "already an admin"
     stdout.write(f"{outcome}: member {encode('mbr', member_id)} of organization {encode('org', org_id)}\n")

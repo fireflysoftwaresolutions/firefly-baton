@@ -125,6 +125,20 @@ async def test_a_request_asked_before_and_done_after_the_restored_moment_complet
     assert texts_of(world, approved) == texts_of(world, completed) == [("reason", CITED, None)]
 
 
+async def test_an_erasure_with_no_request_logs_the_replaced_databases_entry_it_applied(world: World) -> None:
+    world.people.people[member("ana")] = MemberRow("deactivated")
+
+    with structlog.testing.capture_logs() as logs:
+        assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.REAPPLIED
+
+    (logged,) = [log for log in logs if log["event"] == "erasure re-applied after a restore"]
+    assert (logged["data_request"], logged["journal_entry"], logged["recorded_at"]) == (
+        None,
+        1042,
+        "2026-12-22T09:00:00.000000Z",
+    )
+
+
 async def test_an_erased_member_is_left_as_restored(world: World) -> None:
     world.people.people[member("ana")] = MemberRow("erased")
 
@@ -198,7 +212,7 @@ async def test_a_held_erasure_the_restore_lost_is_approved_again_so_the_job_eras
         ("data_request.created", "system"),
         ("data_request.approved", "system"),
     ]
-    assert texts_of(world, approved) == [("reason", HELD_REASON, None)]
+    assert texts_of(world, approved) == [("reason", f"{HELD_REASON}; {CITED}", None)]
     assert HELD_REASON == "approved before the restore; waits for the legal hold"
     assert await work(world).process(ORG, request.id) is Outcome.HELD
     world.people.organization_row.legal_hold = False
@@ -216,7 +230,8 @@ async def test_a_held_member_whose_request_waits_for_an_answer_has_it_approved_b
     assert list(world.requests.rows) == [request.id]
     assert world.requests.rows[request.id].state is RequestState.APPROVED
     approved = request_entries(world, request.id)[-1]
-    assert (approved.type, texts_of(world, approved)) == ("data_request.approved", [("reason", HELD_REASON, None)])
+    held = [("reason", f"{HELD_REASON}; {CITED}", None)]
+    assert (approved.type, texts_of(world, approved)) == ("data_request.approved", held)
 
 
 async def test_a_held_member_whose_erasure_is_approved_already_keeps_that_request(world: World) -> None:

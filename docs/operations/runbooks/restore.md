@@ -92,7 +92,8 @@ Use this runbook when the database host or its data is lost, or the data must go
    4. Exit code `1` lists the ones that wait, and writes stay closed (step 9) while any does:
       - `last admin`: the member is the only active admin of their organization in the restored database, and an
         organization never loses its last admin, so nothing of theirs changed. Agree with the organization who takes
-        the admin role, find that person's id with the organization's UUID the line names, and make them an admin
+        the admin role, list the organization's active people by id and role with the organization's UUID the line
+        names (never by name: the organization's admins name the person by their id), and make that person an admin
         under your incident or change ticket. The command journals the change as `system` with a fixed reason and the
         ticket, never free text, and tells every active admin of the organization; it refuses when the organization
         has another active admin, who can do it in the console. Then run the reapply command again.
@@ -100,8 +101,8 @@ Use this runbook when the database host or its data is lost, or the data must go
         ```bash
         psql "host=db.example.internal dbname=baton user=postgres sslmode=verify-full" -At \
           -v org=<the organization's UUID the line names> <<'SQL'
-        SELECT m.id, m.display_name FROM baton.members m
-         WHERE m.org_id = :'org' AND m.kind = 'person' AND m.status = 'active' ORDER BY m.display_name;
+        SELECT m.id, m.org_role FROM baton.members m
+         WHERE m.org_id = :'org' AND m.kind = 'person' AND m.status = 'active' ORDER BY m.id;
         SQL
         baton-server admins add <the org_… id of that line> <the person's id> --ticket <INC-4711>
         ```
@@ -142,8 +143,9 @@ Use this runbook when the database host or its data is lost, or the data must go
       inbox notice to hand the member's open work to someone, and the member's chat connectors lose their sign-ins.
    4. `held`: the organization is under a legal hold in the restored database, as step 5 left it. The member is
       deactivated already (sign-in, tokens, delegations and console sessions ended), and their erasure request is
-      approved by `system` ("approved before the restore; waits for the legal hold"), created when the restored
-      database lost it, so the data request job erases them once the hold ends. Nothing is run again for it.
+      approved by `system` ("approved before the restore; waits for the legal hold", citing the replaced database's
+      entry the line names), created when the restored database lost it, so the data request job erases them once the
+      hold ends. Nothing is run again for it.
    5. Exit code `1` lists the ones that wait, and writes stay closed while any does: `last admin`, as in step 5.4, then
       run the command again; `failed`, whose error's class and SQLSTATE the server's log names. Running it twice is
       safe.

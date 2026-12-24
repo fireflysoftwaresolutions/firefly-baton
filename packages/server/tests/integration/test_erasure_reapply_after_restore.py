@@ -564,11 +564,17 @@ def test_a_held_erasure_waits_with_a_request_the_system_approved_and_the_job_era
     restored: Restored,
 ) -> None:
     held, hal = restored.held_request, restored.members.hal
+    ((seq, recorded),) = re.findall(
+        rf"^held: member {encode('mbr', hal)} of organization \S+ \(journal entry (\d+), recorded ([^)]+)\)",
+        restored.first.stdout,
+        re.M,
+    )
 
     assert (held["state"], held["requested_by_member_id"], held["approved_by_member_id"]) == ("approved", hal, None)
+    cited = f"erased after the restored moment: journal entry {seq} of the replaced database, recorded {recorded}"
     assert held["entries"] == [
         ("data_request.created", "system", None),
-        ("data_request.approved", "system", "approved before the restore; waits for the legal hold"),
+        ("data_request.approved", "system", f"approved before the restore; waits for the legal hold; {cited}"),
     ]
     assert re.search(
         rf"^held: member {encode('mbr', hal)} .*erases them once the hold ends$", restored.first.stdout, re.M
