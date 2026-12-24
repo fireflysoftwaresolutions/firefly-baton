@@ -14,8 +14,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
-from baton_protocol.canonical import canonical_json
+from baton_protocol.canonical import CanonicalValueError, jcs
 from baton_server.integration.mcp.catalog import ToolSpec
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.idempotency import IdempotencyRequest
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.representation import body_id, body_ids
@@ -30,10 +31,27 @@ def route_of(tool: str) -> str:
 
 
 def arguments_digest(arguments: Mapping[str, Any]) -> bytes:
-    """SHA-256 of the canonical arguments (RFC 8785) without the key itself: a replay with other arguments is a
-    reuse of the key (422 ``idempotency-key-reuse``)."""
+    """SHA-256 of the arguments in full RFC 8785 form (``jcs``, as a REST body's digest, ADR 0055) without the key
+    itself: a replay with other arguments is a reuse of the key (422 ``idempotency-key-reuse``). Arguments with no
+    canonical form (an integer past 2^53-1, a lone surrogate, nesting deeper than 64) answer 422 ``validation``,
+    naming the first argument that has none."""
     kept = {key: value for key, value in arguments.items() if key != IDEMPOTENCY_ARGUMENT}
-    return hashlib.sha256(canonical_json(kept)).digest()
+    try:
+        return hashlib.sha256(jcs(kept)).digest()
+    except CanonicalValueError as error:
+        name = next((key for key, value in kept.items() if not _canonical(value)), None)
+        pointer = "" if name is None else "/" + name.replace("~", "~0").replace("/", "~1")  # RFC 6901
+        raise ValidationFailed(
+            f"The arguments have no canonical JSON form (RFC 8785): {error}.", errors=[(pointer, str(error))]
+        ) from error
+
+
+def _canonical(value: object) -> bool:
+    try:
+        jcs(value)
+    except CanonicalValueError:
+        return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
