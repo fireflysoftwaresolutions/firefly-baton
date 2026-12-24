@@ -16,6 +16,7 @@ from typing import Any
 from pyfly.container import service
 
 from baton_protocol.ids import encode
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.bodies import LedgerBodies, approval_body, mark_body
 from baton_server.ledger.application.commands import RecordResult
@@ -126,9 +127,16 @@ class LedgerApi:
         )
 
     async def results_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[Contribution]:
-        return await self._results.results_since(principal, since, project_ids, member_id)
+        """The results recorded since ``since`` (as of ``moment``, those recorded by then) for the reports."""
+        return await self._results.results_since(principal, since, project_ids, member_id, moment=moment)
 
     async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> list[str]:
         return await self._results.latest_commits(org_id, project_id, limit)

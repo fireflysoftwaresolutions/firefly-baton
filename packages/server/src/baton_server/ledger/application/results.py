@@ -924,9 +924,16 @@ class ResultService:
         return recorded
 
     async def results_since(
-        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None,
+        *,
+        moment: AsOf | None = None,
     ) -> list[Contribution]:
-        """Results recorded since a time in projects the caller may see, oldest page first (R31)."""
+        """Results recorded since a time in projects the caller may see, oldest page first (R31); as of ``moment``,
+        those recorded by then."""
         roles = await self._access.roles(principal)
         query = ResultQuery(
             visible_projects=frozenset(p for p in project_ids if p in roles),
@@ -937,7 +944,7 @@ class ResultService:
         found: list[Contribution] = []
         cursor: str | None = None
         while len(found) < TEAM_VIEW_LIMIT:
-            page = await self._results.list(principal.org_id, query, PageRequest.of(500, cursor))
+            page = await self._results.list(principal.org_id, query, PageRequest.of(500, cursor), moment=moment)
             found.extend(Contribution(r.id, r.member_id, r.project_id) for r in page.items)
             if page.next_cursor is None:
                 break

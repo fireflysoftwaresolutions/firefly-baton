@@ -10,13 +10,19 @@ unmarked and unused, and the second did not exist.
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.journal.application.api import Journal
+from baton_server.ledger.application.api import LedgerApi
+from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.integration.test_execution_services import device_principal
+from packages.server.tests.integration.units import in_unit
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
     Running,
     add_member,
@@ -145,3 +151,42 @@ async def test_results_findings_and_the_walk_read_as_they_stood_at_a_past_positi
     assert (edges[0], link.json()["id"] in edges[1], len(edges[1])) == (set(), True, 2)  # the link and the check's
     assert [answer.status_code for answer in unborn] == [404, 404]
     assert all("did_not_exist_as_of" in answer.json() for answer in unborn)
+
+
+async def test_the_results_a_report_counts_since_a_time_are_those_recorded_by_the_moment(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    """``LedgerApi.results_since``, which the standup report reads: as of a moment, the results recorded by then."""
+    token = await issue(organization)
+    url = application.url
+    async with http(token) as rest:
+        first = await rest.post(
+            f"{url}/v1/findings",
+            json=finding(organization, "Heat pump installers doubled in Poland in 2025."),
+            headers=once("standup first"),
+        )
+        then = int(
+            (await rest.get(f"{url}/v1/findings/{first.json()['result']['id']}")).headers["Baton-Journal-Position"]
+        )
+        second = await rest.post(
+            f"{url}/v1/findings",
+            json=finding(organization, "Heat pump prices fell by a fifth in Poland in 2025."),
+            headers=once("standup second"),
+        )
+    assert (first.status_code, second.status_code) == (201, 201), second.text
+    ledger, journal = application.bean(LedgerApi), application.bean(Journal)
+    reader = device_principal(organization)
+    since = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
+
+    async def read(position: int | None) -> set[str]:
+        moment = await journal.resolve_as_of(organization.id, position) if position is not None else None
+        found = await ledger.results_since(reader, since, [organization.project_id], None, moment=moment)
+        return {encode("res", contribution.id) for contribution in found}
+
+    settings = TransactionSettings(organization.id, organization.member_id, "req-results-since")
+    past = await in_unit(settings, lambda: read(then), snapshot=True)
+    now = await in_unit(settings, lambda: read(None), snapshot=True)
+    ids = (first.json()["result"]["id"], second.json()["result"]["id"])
+    assert (past, now >= set(ids)) == ({ids[0]}, True)
