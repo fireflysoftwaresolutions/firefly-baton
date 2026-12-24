@@ -3649,14 +3649,13 @@ class Operations(Transport):
         project: str | None = None,
         cursor: str | None = None,
         limit: int | None = None,
-        as_of: str | None = None,
         min_position: int | str | None = None,
     ) -> InboxItemPage:
         """The caller's inbox, open items first (``GET /v1/inbox``)."""
         return self.request(
             "GET",
             "/v1/inbox",
-            params={"done": done, "kind": kind, "project": project, "cursor": cursor, "limit": limit, "as_of": as_of},
+            params={"done": done, "kind": kind, "project": project, "cursor": cursor, "limit": limit},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
@@ -3999,45 +3998,36 @@ class Operations(Transport):
             headers={"Baton-Min-Position": text(min_position)},
         ).text
 
-    def report_team(self, *, team: str, as_of: str | None = None, min_position: int | str | None = None) -> TeamView:
+    def report_team(self, *, team: str, min_position: int | str | None = None) -> TeamView:
         """Team view: each person with their agents, availability, capacity, load and work now (R31.6) (``GET /v1/reports/team``)."""
         return self.request(
-            "GET",
-            "/v1/reports/team",
-            params={"team": team, "as_of": as_of},
-            headers={"Baton-Min-Position": text(min_position)},
+            "GET", "/v1/reports/team", params={"team": team}, headers={"Baton-Min-Position": text(min_position)}
         ).json()
 
-    def report_team_markdown(
-        self, *, team: str, as_of: str | None = None, min_position: int | str | None = None
-    ) -> str:
+    def report_team_markdown(self, *, team: str, min_position: int | str | None = None) -> str:
         """Team view: each person with their agents, availability, capacity, load and work now (R31.6), as Markdown for a handoff note (``GET /v1/reports/team``)."""
         return self.request(
             "GET",
             "/v1/reports/team",
-            params={"format": "markdown", "team": team, "as_of": as_of},
+            params={"format": "markdown", "team": team},
             headers={"Baton-Min-Position": text(min_position)},
         ).text
 
-    def report_project_overview(
-        self, *, project: str, as_of: str | None = None, min_position: int | str | None = None
-    ) -> ProjectOverview:
+    def report_project_overview(self, *, project: str, min_position: int | str | None = None) -> ProjectOverview:
         """The project overview a lead reads (R31.7, R58.9) (``GET /v1/reports/project-overview``)."""
         return self.request(
             "GET",
             "/v1/reports/project-overview",
-            params={"project": project, "as_of": as_of},
+            params={"project": project},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
-    def report_project_overview_markdown(
-        self, *, project: str, as_of: str | None = None, min_position: int | str | None = None
-    ) -> str:
+    def report_project_overview_markdown(self, *, project: str, min_position: int | str | None = None) -> str:
         """The project overview a lead reads (R31.7, R58.9), as Markdown for a handoff note (``GET /v1/reports/project-overview``)."""
         return self.request(
             "GET",
             "/v1/reports/project-overview",
-            params={"format": "markdown", "project": project, "as_of": as_of},
+            params={"format": "markdown", "project": project},
             headers={"Baton-Min-Position": text(min_position)},
         ).text
 

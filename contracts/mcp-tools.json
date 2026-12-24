@@ -2003,11 +2003,6 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 100
-     },
-     "as_of": {
-      "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
-      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -2029,6 +2024,10 @@
     ],
     "budget": {
      "text_chars": 6000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "A to-do list kept without history: done_at, waiting_since and ends_at change in place"
     }
    }
   },
@@ -4312,11 +4311,6 @@
      "team": {
       "type": "string",
       "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$"
-     },
-     "as_of": {
-      "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
-      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false,
@@ -4341,6 +4335,10 @@
     ],
     "budget": {
      "text_chars": 6000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "A view of the present: availability, away people, live sessions and work now"
     }
    }
   },
@@ -4361,11 +4359,6 @@
      "project": {
       "type": "string",
       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$"
-     },
-     "as_of": {
-      "type": "string",
-      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
-      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false,
@@ -4390,6 +4383,10 @@
     ],
     "budget": {
      "text_chars": 6000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "A view of the present: availability, away people, live sessions and waiting ages from now"
     }
    }
   }

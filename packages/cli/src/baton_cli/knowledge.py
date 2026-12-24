@@ -187,7 +187,6 @@ def inbox_ls(context: Context, options: argparse.Namespace) -> int:
                 done=None if options.all else False,
                 kind=options.kind,
                 project=project,
-                as_of=options.as_of,
             )
         )
     rows = [[e["id"], e["kind"], render.moment(e["created_at"]), e["summary"]] for e in entries]
@@ -470,7 +469,6 @@ def register(commands: Commands) -> None:
         "inbox",
         "what waits for you: handoffs, requests, decisions, mentions, work your team may take",
         inbox_ls,
-        read=True,
         examples=("baton inbox", "baton inbox take inb_01jfb0q4z6x8n2m4k6h8g0f2d4"),
     )
     inbox.add_argument("--all", action="store_true", help="done entries too")

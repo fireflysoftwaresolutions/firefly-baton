@@ -146,8 +146,9 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
 
 Every read-only tool takes `as_of` (a journal position or an RFC 3339 time, R51), except `baton_check`,
-`baton_lessons_recall`, `baton_briefing` (D645), `search` and `fetch`, which serve the work now and say so in
-`x-baton.as_of`; a call that sends it anyway answers `validation` (`/as_of`, not supported). Every answer's
+`baton_lessons_recall`, `baton_briefing` (D645), `baton_inbox` (D832), `baton_team_view` and
+`baton_project_overview` (D833), `search` and `fetch`, which serve the work now and say so in `x-baton.as_of`; a call
+that sends it anyway answers `validation` (`/as_of`, not supported). Every answer's
 `_meta` carries `io.firefly.baton/journal_position` (and `io.firefly.baton/as_of` when the call named one), so the
 structured content stays equal to the REST body (R11.3) while the position travels as the REST header does. Each
 tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inlines the `$defs` a schema reaches;
@@ -275,6 +276,14 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-24: the inbox and the two reports read the present
+
+- **Removed:** `as_of` from `baton_inbox`, `baton_team_view` and `baton_project_overview`, with `x-baton.as_of`
+  `supported: false`, as their REST operations (`listInbox`, `reportTeam`, `reportProjectOverview`) lost `AsOf`: the
+  inbox keeps no history (`done_at`, `waiting_since` and `ends_at` change in place, D832), and both reports are views
+  of the present (availability, away people, live sessions, waiting ages from now, D833). A call with `as_of`
+  answers `validation`, as it already did.
 
 ### 2026-12-24: lesson anchors on resources wait for a later release
 

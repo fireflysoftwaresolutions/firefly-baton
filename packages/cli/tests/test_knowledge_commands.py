@@ -160,6 +160,17 @@ def test_the_inbox_lists_what_waits(baton: Baton, api: ApiServer) -> None:
     assert "done=false" in api.calls("listInbox")[0].path
 
 
+def test_the_inbox_refuses_as_of_since_it_keeps_no_history(
+    baton: Baton, api: ApiServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = baton("inbox", "--as-of=2026-12-20T17:00:00Z")
+
+    assert code == 2
+    assert out == ""
+    assert "unrecognized arguments: --as-of=2026-12-20T17:00:00Z" in capsys.readouterr().err
+    assert api.calls("listInbox") == []
+
+
 def test_a_lesson_is_recorded_with_its_anchors_for_the_current_project(baton: Baton, api: ApiServer) -> None:
     api.answer("createLesson", {"id": "L-ii8rb5fz6m8w", "title": "Check the survey weighting before charting"})
 

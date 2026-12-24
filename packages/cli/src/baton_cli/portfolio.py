@@ -131,9 +131,9 @@ def project_overview(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         project = resolve.project_id(client, context, options.project)
         if options.markdown and not context.as_json:
-            context.out.write(client.report_project_overview_markdown(project=project, as_of=options.as_of))
+            context.out.write(client.report_project_overview_markdown(project=project))
             return DONE
-        overview = client.report_project_overview(project=project, as_of=options.as_of)
+        overview = client.report_project_overview(project=project)
     milestones = [
         [m.get("name"), m.get("due_date"), f"{m.get('items_done')} of {m.get('items_total')} done"]
         for m in cast(list[Any], overview["milestones"])
@@ -525,9 +525,9 @@ def team_show(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         team = resolve.team_id(client, options.team)
         if options.markdown and not context.as_json:
-            context.out.write(client.report_team_markdown(team=team, as_of=options.as_of))
+            context.out.write(client.report_team_markdown(team=team))
             return DONE
-        view = client.report_team(team=team, as_of=options.as_of)
+        view = client.report_team(team=team)
     rows: list[list[object]] = []
     for row in view["rows"]:
         load = render.fields(row, "load")
@@ -740,7 +740,6 @@ def register(commands: Commands) -> None:
         "overview",
         "a project for its lead: milestones, open work, what waits",
         project_overview,
-        read=True,
         markdown=True,
     )
     overview.add_argument("project", nargs="?", metavar="<key>")
@@ -939,7 +938,6 @@ def register(commands: Commands) -> None:
         "show",
         "a team: each person, their agents, availability, load and work now",
         team_show,
-        read=True,
         markdown=True,
     )
     team_view.add_argument("team")

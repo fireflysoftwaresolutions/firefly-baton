@@ -27,7 +27,7 @@ DESCRIPTION = """\
 baton coordinates people and their AI agents on any shared work: research, documents, data and code. Plan who does
 what, claim a part of the work before anyone collides, hand work over, and keep a ledger of every result and change.
 Hooks for Claude Code, Codex and git call it for you; these commands are for you and your scripts. Every command
-takes --json for the API's fields, and every read takes --as-of to read a past moment.
+takes --json for the API's fields, and every read of a record takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
 (fail open; run it again), 6 denied because baton is unreachable or failed (fail closed), 130 stopped with Ctrl-C

@@ -10584,7 +10584,8 @@ paths:
       summary: The caller's inbox, open items first
       description: 'In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest
         waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id
-        breaks every tie. Items without waiting_since or ends_at sort after those that have one.'
+        breaks every tie. Items without waiting_since or ends_at sort after those that have one. A past moment does
+        not apply: a request with as_of answers 422 validation (/as_of, not supported).'
       parameters:
       - name: done
         in: query
@@ -10604,7 +10605,6 @@ paths:
         description: Filter by project
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -10614,13 +10614,14 @@ paths:
               schema: {$ref: '#/components/schemas/InboxItemPage'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'A to-do list kept without history: done_at, waiting_since and ends_at
+          change in place (D832)'}
       x-baton-sort:
       - {key: waiting_since, order: asc, nulls: last}
       - {key: ends_at, order: asc, nulls: last}
@@ -11701,7 +11702,8 @@ paths:
       tags: [reports]
       summary: 'Team view: each person with their agents, availability, capacity, load and work now (R31.6)'
       description: 'Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only
-        projects the reader may see; availability only to readers who share a team or a project with the person (D152).'
+        projects the reader may see; availability only to readers who share a team or a project with the person (D152).
+        A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).'
       parameters:
       - name: team
         in: query
@@ -11716,7 +11718,6 @@ paths:
           type: string
           enum: [json, markdown]
         description: json (default) or markdown for a handoff note (R31.5)
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -11728,13 +11729,14 @@ paths:
               schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'A view of the present: availability, away people, live sessions and work
+          now (D833)'}
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
@@ -11744,6 +11746,8 @@ paths:
       operationId: reportProjectOverview
       tags: [reports]
       summary: 'The project overview a lead reads (R31.7, R58.9)'
+      description: 'A past moment does not apply: a request with as_of answers 422 validation (/as_of, not
+        supported).'
       parameters:
       - name: project
         in: query
@@ -11758,7 +11762,6 @@ paths:
           type: string
           enum: [json, markdown]
         description: json (default) or markdown for a handoff note (R31.5)
-      - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
         '200':
@@ -11770,13 +11773,14 @@ paths:
               schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
           headers:
             Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
-            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'A view of the present: availability, away people, live sessions and
+          waiting ages from now (D833)'}
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource

@@ -3997,7 +3997,7 @@ export interface paths {
         };
         /**
          * The caller's inbox, open items first
-         * @description In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id breaks every tie. Items without waiting_since or ends_at sort after those that have one.
+         * @description In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id breaks every tie. Items without waiting_since or ends_at sort after those that have one. A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).
          */
         get: operations["listInbox"];
         put?: never;
@@ -4394,7 +4394,7 @@ export interface paths {
         };
         /**
          * Team view: each person with their agents, availability, capacity, load and work now (R31.6)
-         * @description Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only projects the reader may see; availability only to readers who share a team or a project with the person (D152).
+         * @description Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only projects the reader may see; availability only to readers who share a team or a project with the person (D152). A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).
          */
         get: operations["reportTeam"];
         put?: never;
@@ -4412,7 +4412,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The project overview a lead reads (R31.7, R58.9) */
+        /**
+         * The project overview a lead reads (R31.7, R58.9)
+         * @description A past moment does not apply: a request with as_of answers 422 validation (/as_of, not supported).
+         */
         get: operations["reportProjectOverview"];
         put?: never;
         post?: never;
@@ -21630,8 +21633,6 @@ export interface operations {
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet answers 422 validation at /query/as_of before it reads anything, never the present state. */
-                as_of?: components["parameters"]["AsOf"];
             };
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
@@ -21646,7 +21647,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -22542,8 +22542,6 @@ export interface operations {
                 team: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet answers 422 validation at /query/as_of before it reads anything, never the present state. */
-                as_of?: components["parameters"]["AsOf"];
             };
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
@@ -22558,7 +22556,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -22580,8 +22577,6 @@ export interface operations {
                 project: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */
                 format?: "json" | "markdown";
-                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. A time names its moment in UTC; one outside the years 1 to 9999 in UTC answers 422 validation. A read that does not answer a past moment yet answers 422 validation at /query/as_of before it reads anything, never the present state. */
-                as_of?: components["parameters"]["AsOf"];
             };
             header?: {
                 /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
@@ -22596,7 +22591,6 @@ export interface operations {
             200: {
                 headers: {
                     "Baton-Journal-Position": components["headers"]["JournalPosition"];
-                    "Baton-As-Of": components["headers"]["AsOfResolved"];
                     [name: string]: unknown;
                 };
                 content: {

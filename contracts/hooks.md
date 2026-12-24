@@ -484,14 +484,15 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
 | `baton corpus add <corpus name or src_ id> (<uri> \| --result <res_ id>) --title "…" [--retrieved <time>]` | `addCorpusEntry` (`retrieved_at` defaults to the time of the call; the CLI fetches nothing) |
 | `baton corpus remove <corpus name or src_ id> <cpe_ id>`, `baton corpus ls <corpus name or src_ id> [--version <n>]` | `removeCorpusEntry`, `listCorpusEntries` |
 | `baton agent set [--agent <agt_ id>] [--capabilities a,b] [--surfaces x,y] [--label "…"]` | `updateAgent` (the current session's agent; outside a session `--agent` is required; a list replaces the agent's whole list) |
-| `--as-of <position or time>` on every read command | `as_of` |
+| `--as-of <position or time>` on every read command, except the reads of the present: `baton inbox`, `baton project overview` and `baton team show` take none (D832, D833), and argparse refuses it with exit 2 | `as_of` |
 
 ## CLI commands of plans, the board, projects and teams
 
 Each command is a thin call of one operation ([ADR 0044](../docs/adr/0044-plans-decide-who-does-what.md),
 [ADR 0045](../docs/adr/0045-work-board-projects-and-teams.md)). `<unit>` is an item id (`DOC-…`) or a step
 (`stp_…`); `<who>` is a member's email or `mbr_` id, an `agt_` id, a team name or `team_` id, or `me`. Every read
-takes `--json` and `--as-of`; the reads with a Markdown form take `--markdown`.
+takes `--json` and `--as-of`, except `baton project overview` and `baton team show`, which read the present (D833);
+the reads with a Markdown form take `--markdown`.
 
 | Command | Operation |
 | --- | --- |
@@ -576,6 +577,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: three reads of the present take no `--as-of`
+
+- **Changed:** `baton inbox`, `baton project overview` and `baton team show` take no `--as-of`, since `listInbox`,
+  `reportProjectOverview` and `reportTeam` lost `AsOf` (the inbox keeps no history, D832; both reports are views of
+  the present, D833); the flag answers exit 2 from argparse, as on `baton plan distribute`.
 
 ### 2026-12-24: a stored session token past its 12 hours
 

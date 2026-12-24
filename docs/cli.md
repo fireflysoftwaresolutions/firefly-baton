@@ -88,7 +88,7 @@ usage: baton [-h] <command> ...
 baton coordinates people and their AI agents on any shared work: research, documents, data and code. Plan who does
 what, claim a part of the work before anyone collides, hand work over, and keep a ledger of every result and change.
 Hooks for Claude Code, Codex and git call it for you; these commands are for you and your scripts. Every command
-takes --json for the API's fields, and every read takes --as-of to read a past moment.
+takes --json for the API's fields, and every read of a record takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
 (fail open; run it again), 6 denied because baton is unreachable or failed (fail closed), 130 stopped with Ctrl-C
@@ -2453,9 +2453,7 @@ options:
 ### baton project overview
 
 ```text
-usage: baton project overview [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
-                              [--markdown]
-                              [<key>]
+usage: baton project overview [-h] [--json] [--debug] [--no-browser] [--markdown] [<key>]
 
 a project for its lead: milestones, open work, what waits
 
@@ -2463,15 +2461,12 @@ positional arguments:
   <key>
 
 options:
-  -h, --help            show this help message and exit
-  --json                print the API's fields as JSON
-  --debug               debug output on stderr, with tokens redacted
-  --no-browser          when a change needs your confirmation in the console, print its page
-                        without opening the browser
-  --as-of <position or time>
-                        read as of a past moment: a journal position such as 1204330, or a time
-                        such as 2026-12-20T17:00:00Z
-  --markdown            print Markdown for a handoff note
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+  --markdown    print Markdown for a handoff note
 ```
 
 ### baton project members
@@ -3247,9 +3242,7 @@ options:
 ### baton team show
 
 ```text
-usage: baton team show [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
-                       [--markdown]
-                       team
+usage: baton team show [-h] [--json] [--debug] [--no-browser] [--markdown] team
 
 a team: each person, their agents, availability, load and work now
 
@@ -3257,15 +3250,12 @@ positional arguments:
   team
 
 options:
-  -h, --help            show this help message and exit
-  --json                print the API's fields as JSON
-  --debug               debug output on stderr, with tokens redacted
-  --no-browser          when a change needs your confirmation in the console, print its page
-                        without opening the browser
-  --as-of <position or time>
-                        read as of a past moment: a journal position such as 1204330, or a time
-                        such as 2026-12-20T17:00:00Z
-  --markdown            print Markdown for a handoff note
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+  --markdown    print Markdown for a handoff note
 ```
 
 ### baton team create
@@ -3675,27 +3665,24 @@ invitation has that id or email (accepted, revoked or never sent: baton invite l
 ## baton inbox
 
 ```text
-usage: baton inbox [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>] [--all]
-                   [--kind KIND] [--project PROJECT]
+usage: baton inbox [-h] [--json] [--debug] [--no-browser] [--all] [--kind KIND]
+                   [--project PROJECT]
                    <action> ...
 
 what waits for you: handoffs, requests, decisions, mentions, work your team may take
 
 positional arguments:
   <action>
-    done                mark an entry done
-    take                take work offered to your team
+    done             mark an entry done
+    take             take work offered to your team
 
 options:
-  -h, --help            show this help message and exit
-  --json                print the API's fields as JSON
-  --debug               debug output on stderr, with tokens redacted
-  --no-browser          when a change needs your confirmation in the console, print its page
-                        without opening the browser
-  --as-of <position or time>
-                        read as of a past moment: a journal position such as 1204330, or a time
-                        such as 2026-12-20T17:00:00Z
-  --all                 done entries too
+  -h, --help         show this help message and exit
+  --json             print the API's fields as JSON
+  --debug            debug output on stderr, with tokens redacted
+  --no-browser       when a change needs your confirmation in the console, print its page without
+                     opening the browser
+  --all              done entries too
   --kind KIND
   --project PROJECT
 

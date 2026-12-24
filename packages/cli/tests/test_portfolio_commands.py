@@ -222,6 +222,21 @@ def test_the_team_view_prints_each_person_with_load_and_availability(baton: Bato
     golden.check("team-show", out)
 
 
+@pytest.mark.parametrize(
+    ("command", "operation"),
+    [(("project", "overview"), "reportProjectOverview"), (("team", "show", "Research"), "reportTeam")],
+)
+def test_the_reports_of_the_present_refuse_as_of_before_anything_is_sent(
+    command: tuple[str, ...], operation: str, baton: Baton, api: ApiServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = baton(*command, "--as-of=1204330")
+
+    assert code == 2
+    assert out == ""
+    assert "unrecognized arguments: --as-of=1204330" in capsys.readouterr().err  # argparse writes to sys.stderr
+    assert api.calls(operation) == []
+
+
 def test_team_membership_needs_the_admin_token_and_says_how_to_get_it(baton: Baton, api: ApiServer) -> None:
     api.answer("listTeams", {"items": [TEAM]})
 
