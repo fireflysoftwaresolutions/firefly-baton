@@ -91,6 +91,11 @@ def mcp_origin(url: str) -> str | None:
         return None
 
 
+_IDNA_DEVIATIONS = frozenset("\u00df\u03c2\u200c\u200d")
+"""Sharp s, final sigma, zero-width non-joiner and joiner: Python's IDNA 2003 codec maps them away, while browsers
+(UTS 46 nontransitional) keep them, so a host holding one would name two servers: refused."""
+
+
 def _is_host(host: str) -> bool:
     """Whether ``host`` (lower case, an IPv6 literal without its brackets) names one server for every tool that reads
     it: an IPv6 address, or a name whose IDNA form is letters, digits and inner hyphens per label; a name whose last
@@ -104,6 +109,8 @@ def _is_host(host: str) -> bool:
         except ValueError:
             return False
         return "%" not in host  # a zone id names an interface of this computer only
+    if any(character in _IDNA_DEVIATIONS for character in host):
+        return False
     try:
         name = host if host.isascii() else host.encode("idna").decode("ascii")  # the codec only outside ASCII
     except UnicodeError:

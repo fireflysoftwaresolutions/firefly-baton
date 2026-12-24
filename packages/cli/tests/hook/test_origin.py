@@ -64,6 +64,11 @@ def test_anything_but_an_https_or_loopback_origin_is_refused(url: str) -> None:
         "https://baton..acme.dev",
         "https://0x7f.1",  # a browser reads it as 127.0.0.1
         "https://[fe80::1%25en0]",
+        # IDNA 2003 maps these four where a browser keeps them, so baton and a browser would reach two domains.
+        "https://stra\u00dfe.de",
+        "https://\u03bb\u03cc\u03b3\u03bf\u03c2.gr",
+        "https://ab\u200ccd.example",
+        "https://ab\u200dcd.example",
     ],
 )
 def test_a_host_that_is_no_host_name_or_ip_address_is_refused(url: str) -> None:
