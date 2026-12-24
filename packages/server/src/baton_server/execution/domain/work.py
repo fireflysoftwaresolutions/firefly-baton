@@ -1202,7 +1202,6 @@ class Decision(AggregateRoot[uuid.UUID]):
         recommended: str,
         mode: RunMode,
         now: dt.datetime,
-        author_member_id: uuid.UUID | None,
         run_id: uuid.UUID | None = None,
         project_id: uuid.UUID | None = None,
         addressee_member_id: uuid.UUID | None = None,

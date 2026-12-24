@@ -192,7 +192,6 @@ def test_a_device_token_never_outlives_ninety_days_from_its_creation_and_slides_
     token.touch(later)
     assert token.expires_at == START + dt.timedelta(days=90)
     assert token.last_used_at == later
-    assert token.rotation_due(later)
     successor, _ = token.rotate(later, uuid.uuid4(), b"s" * 32)
     assert successor.expires_at == later + dt.timedelta(days=90)
 

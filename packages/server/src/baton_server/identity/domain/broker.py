@@ -33,8 +33,6 @@ ID_TOKEN_LIFETIME = dt.timedelta(minutes=5)
 ACCESS_TOKEN_SECONDS = 60
 JWKS_CACHE_SECONDS = 600
 """What ``getBrokerJwks`` lets Keycloak cache: a new key is published at least this long before it signs."""
-KEY_RETIRE_AFTER = ID_TOKEN_LIFETIME + dt.timedelta(seconds=JWKS_CACHE_SECONDS)
-"""How long a retired key stays published after it last signed: the ID token's lifetime plus the cache time."""
 DISCOVERY_CACHE_SECONDS = 3600
 
 _ASCII_VALUE = re.compile(r"^[\x21-\x7e]{8,500}$")

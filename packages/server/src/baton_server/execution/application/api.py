@@ -1049,12 +1049,6 @@ class ExecutionApi:
         recent.sort(key=lambda decision: (decision.decided_at or since, decision.id), reverse=True)
         return await self._views.decisions(principal.org_id, recent[:limit]), len(recent)
 
-    async def own_live_sessions(self, principal: Principal) -> Sequence[Session]:
-        """The caller's member's live sessions (the git hook's session resolution, R13.4)."""
-        if principal.member_id is None:
-            return []
-        return await self.sessions.presence(principal, project_id=None, member_id=principal.member_id)
-
     # -- knowledge's team views (R31) ----------------------------------------------------------------------------
 
     async def run_steps_of_sessions(

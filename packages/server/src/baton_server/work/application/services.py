@@ -481,14 +481,6 @@ class WorkService:
             )
         return frozenset(label.id for label in found.values())
 
-    async def _check_people(
-        self, org_id: uuid.UUID, member: uuid.UUID | Unset | None, team: uuid.UUID | Unset | None
-    ) -> None:
-        if isinstance(member, uuid.UUID) and member not in await self._d.directory.members(org_id, [member]):
-            raise ValidationFailed("No such member.", errors=[("/assignee_member", "unknown member")])
-        if isinstance(team, uuid.UUID) and team not in await self._d.directory.team_names(org_id, [team]):
-            raise ValidationFailed("No such team.", errors=[("/assignee_team", "unknown team")])
-
     async def _parent_depth(
         self, item_id: uuid.UUID | None, org_id: uuid.UUID, parent_ref: str
     ) -> tuple[WorkItem, int]:

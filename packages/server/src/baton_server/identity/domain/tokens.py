@@ -68,7 +68,6 @@ MAX_LIFETIME: dict[TokenKind, dt.timedelta] = {
 }
 DEVICE_SLIDING = dt.timedelta(days=90)
 ROTATION_GRACE = dt.timedelta(minutes=10)
-ROTATION_MIN_AGE = dt.timedelta(days=1)
 
 AGENT_SCOPES: frozenset[Scope] = frozenset(Scope) - {Scope.ADMIN}
 # Agent-held tokens never carry admin (C-BE-08); connectors also never import or export the journal (C-BE-33).
@@ -234,10 +233,6 @@ class Token(AggregateRoot[uuid.UUID]):
         self.revoked_reason = reason
         self.grace_until = None
         return [EntryDraft("token.revoked", "token", self.id, {"reason": reason.value})]
-
-    def rotation_due(self, now: dt.datetime) -> bool:
-        """Device tokens rotate on use at most daily."""
-        return self.kind is TokenKind.DEVICE and self.revoked_at is None and now - self.created_at >= ROTATION_MIN_AGE
 
     def rotate(
         self, now: dt.datetime, successor_id: uuid.UUID, successor_hash: bytes

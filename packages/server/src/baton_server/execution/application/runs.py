@@ -1119,7 +1119,6 @@ class RunService:
             recommended=recommended,
             mode=chosen_mode,
             now=await self._clock.now(),
-            author_member_id=principal.member_id,
             run_id=run_id,
             project_id=project,
             addressee_member_id=addressee_member_id

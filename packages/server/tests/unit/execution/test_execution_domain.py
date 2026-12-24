@@ -617,7 +617,6 @@ def test_an_auto_decision_takes_the_recommendation_at_once() -> None:
         recommended="A",
         mode=RunMode.AUTO,
         now=START,
-        author_member_id=ANA,
     )
     assert [event.type for event in events] == ["decision.opened", "decision.taken"]
     assert decision.chosen == "A"
@@ -636,7 +635,6 @@ def test_a_decision_keeps_the_deadline_it_was_asked_with_and_journals_it() -> No
         recommended="A",
         mode=RunMode.GUIDED,
         now=START,
-        author_member_id=ANA,
         addressee_member_id=ANA,
         due_at=due,
     )
@@ -659,7 +657,6 @@ def test_a_decision_deadline_is_after_now_and_within_366_days(due: dt.datetime) 
             recommended="A",
             mode=RunMode.AUTO,
             now=START,
-            author_member_id=ANA,
             due_at=due,
         )
     assert [error["pointer"] for error in refused.value.extensions["errors"]] == ["/due_at"]
@@ -674,7 +671,6 @@ def test_an_auto_decision_is_changed_only_by_its_askers_member() -> None:
         recommended="A",
         mode=RunMode.AUTO,
         now=START,
-        author_member_id=ANA,
     )
     with pytest.raises(Forbidden):
         decision.decide(letter="B", by=uuid.uuid4(), as_person=True, now=START)
@@ -691,7 +687,6 @@ def test_a_guided_decision_waits_for_its_person_only() -> None:
         recommended="A",
         mode=RunMode.GUIDED,
         now=START,
-        author_member_id=ANA,
         addressee_member_id=ben,
     )
     assert len(events) == 1
@@ -721,5 +716,4 @@ def test_decisions_need_two_to_four_lettered_options_and_a_valid_recommendation(
             recommended=recommended,
             mode=RunMode.AUTO,
             now=START,
-            author_member_id=ANA,
         )
