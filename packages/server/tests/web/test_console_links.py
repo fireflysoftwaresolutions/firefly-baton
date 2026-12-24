@@ -40,8 +40,9 @@ class Link:
 
 
 def route_patterns() -> list[re.Pattern[str]]:
-    """The console's routes as patterns: ``path: '…'`` (a ``:name`` segment is any one segment) and
-    ``projectMatcher([...])`` (a project key of 2 to 7 segments, then the module's segments); not the catch-all."""
+    """The console's routes as patterns: ``path: '…'`` (a ``:name`` segment is any one segment),
+    ``projectMatcher([...])`` (a project key of 2 to 7 segments, then the module's segments) and ``inboxMatcher``
+    (``/inbox``, or ``/inbox/`` and one item id, as ``core/routes.ts`` matches it); not the catch-all."""
     source = ROUTES.read_text(encoding="utf-8")
     patterns: list[re.Pattern[str]] = []
     for path in re.findall(r"\bpath:\s*'([^']*)'", source):
@@ -49,6 +50,8 @@ def route_patterns() -> list[re.Pattern[str]]:
             continue
         segments = "/".join("[^/]+" if part.startswith(":") else re.escape(part) for part in path.split("/"))
         patterns.append(re.compile(f"^/{segments}$"))
+    if re.search(r"\bmatcher:\s*inboxMatcher\b", source):
+        patterns.append(re.compile(r"^/inbox(?:/[^/]+)?$"))
     for rest in re.findall(r"projectMatcher\(\[([^\]]*)\]\)", source):
         module = "".join(f"/{re.escape(part)}" for part in re.findall(r"'([^']*)'", rest))
         patterns.append(re.compile(f"^/projects(?:/[^/]+){{2,7}}{module}$"))
