@@ -13,11 +13,13 @@
   {"id": "handoffs", "type": "component", "label": "Handoffs", "col": 0, "row": 3.3},
   {"id": "inbox", "type": "component", "label": "Inbox", "col": 1, "row": 3.3},
   {"id": "knowledge", "type": "component", "label": "Knowledge", "sub": "lessons, briefing", "col": 2, "row": 3.3},
-  {"id": "journal", "type": "component", "label": "Journal", "sub": "hash chain, checkpoints", "col": 1, "row": 4.8},
-  {"id": "live", "type": "component", "label": "Live stream", "sub": "LISTEN, SSE", "col": 0, "row": 4.8},
-  {"id": "db", "type": "database", "label": "PostgreSQL 17", "col": 2, "row": 4.8}
+  {"id": "registry", "type": "component", "label": "Registry", "sub": "schemas, playbooks", "col": 0.5, "row": 4.3},
+  {"id": "privacy", "type": "component", "label": "Privacy", "sub": "exports, erasure", "col": 1.5, "row": 4.3},
+  {"id": "journal", "type": "component", "label": "Journal", "sub": "hash chain, checkpoints", "col": 1, "row": 5.8},
+  {"id": "live", "type": "component", "label": "Live stream", "sub": "LISTEN, SSE", "col": 0, "row": 5.8},
+  {"id": "db", "type": "database", "label": "PostgreSQL 17", "col": 2, "row": 5.8}
  ],
- "groups": [{"id": "ctx", "title": "Bounded contexts (domain, application, persistence)", "nodes": ["identity", "portfolio", "work", "execution", "coordination", "ledger", "handoffs", "inbox", "knowledge"]}],
+ "groups": [{"id": "ctx", "title": "Bounded contexts (domain, application, persistence)", "nodes": ["identity", "portfolio", "work", "execution", "coordination", "ledger", "handoffs", "inbox", "knowledge", "registry", "privacy"]}],
  "edges": [
   {"from": "rest", "to": "ctx", "label": "api.py calls", "from_side": "bottom", "to_side": "top"},
   {"from": "hooks", "to": "ctx", "label": "check, claim, record", "from_side": "bottom", "to_side": "top"},

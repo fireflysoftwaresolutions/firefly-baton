@@ -58,7 +58,7 @@ contracts/              REST, MCP, hooks, events contracts; schemas/ and playboo
 ```
 
 Each server context (`identity`, `portfolio`, `registry`, `work`, `execution`, `coordination`, `ledger`, `handoffs`,
-`inbox`, `knowledge`, `journal`) has `domain/`, `application/` and `adapters/{persistence,web}/`.
+`inbox`, `knowledge`, `journal`, `privacy`) has `domain/`, `application/` and `adapters/{persistence,web}/`.
 
 ## Rules that are checked
 

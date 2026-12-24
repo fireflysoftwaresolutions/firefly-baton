@@ -83,6 +83,12 @@ model {
       handoffs = component 'Handoffs'
       inbox = component 'Inbox'
       knowledge = component 'Knowledge'
+      registry = component 'Registry' {
+        description 'Schemas, item types, playbooks; validation by exact version'
+      }
+      privacy = component 'Privacy' {
+        description 'Data protection requests, exports, erasure'
+      }
       journal = component 'Journal and audit' {
         description 'Append, verify, export, checkpoints, retention, erasure'
       }
@@ -138,6 +144,9 @@ model {
   }
   baton.server.coordination -> baton.server.portfolio 'effective policy'
   baton.server.coordination -> baton.server.journal 'append'
+  baton.server.work -> baton.server.registry 'validate by version'
+  baton.server.rest -> baton.server.privacy 'calls api'
+  baton.server.privacy -> baton.server.journal 'erase texts'
   baton.server.work -> baton.server.journal 'append'
   baton.server.ledger -> baton.server.journal 'append'
   baton.server.execution -> baton.server.ledger 'trace edges, intervals'

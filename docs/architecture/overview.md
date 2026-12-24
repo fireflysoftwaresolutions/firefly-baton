@@ -195,6 +195,7 @@ The server is one deployable built from bounded-context modules (a modular monol
 | Inbox | `baton_server.inbox` | Requests (question, review, approval, handoff), notifications, mentions delivery, one inbox per member | Senior engineer (Neo) |
 | Knowledge | `baton_server.knowledge` | Lessons, recall, the briefing composer | Senior engineer (Neo) |
 | Journal and audit | `baton_server.journal` | Chains, entries, journal positions, free-text store, checkpoints, verification, state verification, export, retention, erasure | Backend engineer (Tank) |
+| Privacy | `baton_server.privacy` | A member's data protection requests (export and erasure), the export artifact and its one download, the erasure sweep, the processing notice, erasures applied again after a restore ([ADR 0016](../adr/0016-personal-data-erasure-and-retention.md)) | Backend engineer (Tank) |
 | Integration | `baton_server.integration` | Adapters: REST conventions, MCP, live stream, hook event endpoint, devkit import and backend views | Owners per adapter ([layout.md](layout.md)) |
 
 "Notes" appear twice in the brief: the project handoff note is a portfolio record; knowledge reads its digest for
@@ -216,6 +217,7 @@ in the code those are the **inbox** context, so that "coordination" means claims
 | Execution | coordination, ledger, knowledge, handoffs | Domain events in the same transaction (session ended, went stale, branch observed) | Session lifecycle, activity lifecycle |
 | Work, execution, ledger | ledger (trace) | Published events | Trace edges in PROV terms |
 | Every context | inbox | Domain events | Notification facts; the inbox renders them |
+| Identity, journal, inbox | privacy | Customer and supplier through each `api` module, and identity's domain events | Member lookup and deactivation, text erasure in the journal, notices to admins and the member; privacy reads the other contexts' tables of one member only through its own persistence adapter's export and sweep queries |
 | Every context | knowledge (briefing) | Read-only queries through each `api` module | Digest, Now items, others' locks and claims, live sessions, handoffs, lessons |
 | Host formats (Claude Code, Codex, git) | integration (hooks) | Anticorruption layer: per-host parsers into one canonical hook event | Canonical events only ([hooks.md](../../contracts/hooks.md)) |
 | devkit handoff repository | integration (devkit import) | Anticorruption layer: importer maps files to API batches | Records with original ids, versions, times |
@@ -677,6 +679,12 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | [pyfly-native.md](pyfly-native.md) | pyfly in every layer, and which module serves each need |
 
 ## Changelog
+
+### 2026-12-24: the privacy context
+
+- **Added:** `baton_server.privacy` in [Bounded contexts](#bounded-contexts) and the [context map](#context-map): data
+  protection requests, exports and erasure (ADR 0016), upstream identity, journal and inbox, as the import-linter's
+  context contract already holds it.
 
 ### 2026-12-24: cloud sessions, not cloud runners
 
