@@ -25,7 +25,7 @@ from baton_server.privacy.application.restore import (
     parse_erasures,
 )
 from baton_server.privacy.application.services import DataRequestService
-from baton_server.privacy.application.work import DataRequestWork, Outcome, Reapplied
+from baton_server.privacy.application.work import HELD_REASON, DataRequestWork, ErasedEntry, Outcome, Reapplied
 from baton_server.privacy.domain.requests import RequestKind, RequestState
 from baton_server.shared.kernel.principal import OrgRole
 from packages.server.tests.unit.privacy.fakes import ORG, MemberRow, World, member, person
@@ -35,6 +35,11 @@ ANA = person("ana")
 ADA = person("ada", role=OrgRole.ADMIN, stepped_up=START + dt.timedelta(minutes=10))
 RECORDED = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
 T = "2026-12-22T09:00:00Z"
+ERASED = ErasedEntry(1042, RECORDED)
+CITED = (
+    "erased after the restored moment: journal entry 1042 of the replaced database, recorded "
+    "2026-12-22T09:00:00.000000Z"
+)
 
 
 @pytest.fixture
@@ -73,28 +78,51 @@ async def test_a_deactivated_member_the_restore_brought_back_is_erased_in_the_jo
     assert "data_request.completed" not in world.types(), "no erasure request of hers was restored"
 
 
-async def test_her_approved_erasure_request_the_restore_brought_back_completes(world: World) -> None:
+def texts_of(world: World, entry: Any) -> list[tuple[str, str, uuid.UUID | None]]:
+    return [
+        (text.field, text.body, text.author_member_id)
+        for text in (world.store.texts[stored.id] for stored in entry.texts)
+    ]
+
+
+def request_entries(world: World, request_id: uuid.UUID) -> list[Any]:
+    return [entry for entry in world.entries() if entry.subject_id == str(request_id)]
+
+
+async def test_her_approved_erasure_request_the_restore_brought_back_completes_citing_the_erasure(world: World) -> None:
     request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
     world.people.people[member("ana")] = MemberRow("deactivated")
     await service(world).answer(ADA, request.id, approve=True, reason=None)
 
-    assert await work(world).reapply(ORG, member("ana")) is Reapplied.REAPPLIED
+    assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.REAPPLIED
 
     assert world.people.erased == [member("ana")]
     assert world.requests.rows[request.id].state is RequestState.COMPLETED
-    assert world.types()[-1] == "data_request.completed"
+    completed = request_entries(world, request.id)[-1]
+    assert (completed.type, completed.attribution.trust.value) == ("data_request.completed", "system")
+    assert texts_of(world, completed) == [("reason", CITED, None)]
     assert await work(world).process(ORG, request.id) is Outcome.NOTHING
     assert world.people.erased == [member("ana")], "the job finds her erasure done"
 
 
-async def test_a_request_still_to_be_answered_stays_open_for_the_admin(world: World) -> None:
+async def test_a_request_asked_before_and_done_after_the_restored_moment_completes_citing_the_erasure(
+    world: World,
+) -> None:
+    """Its approval went with the replaced database, whose journal erased her: the system approves and completes it."""
     request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
     world.people.people[member("ana")] = MemberRow("deactivated")
 
-    assert await work(world).reapply(ORG, member("ana")) is Reapplied.REAPPLIED
+    assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.REAPPLIED
 
     assert world.people.erased == [member("ana")]
-    assert world.requests.rows[request.id].state is RequestState.REQUESTED
+    stored = world.requests.rows[request.id]
+    assert (stored.state, stored.approved_by_member_id) == (RequestState.COMPLETED, None)
+    approved, completed = request_entries(world, request.id)[-2:]
+    assert [(entry.type, entry.attribution.trust.value) for entry in (approved, completed)] == [
+        ("data_request.approved", "system"),
+        ("data_request.completed", "system"),
+    ]
+    assert texts_of(world, approved) == texts_of(world, completed) == [("reason", CITED, None)]
 
 
 async def test_an_erased_member_is_left_as_restored(world: World) -> None:
@@ -140,12 +168,69 @@ async def test_a_legal_hold_leaves_the_erasure_to_the_people_who_set_it(world: W
     """A deactivation touches no personal data: she leaves again at once, and only her erasure waits for the hold."""
     world.people.organization_row.legal_hold = True
 
-    assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.HELD
+    assert await work(world).reapply(ORG, member("ana"), member("ada"), ERASED) is Reapplied.HELD
 
     assert world.people.deactivated == [(member("ana"), member("ada"))]
     assert world.people.erased == []
     assert world.sweep.calls == []
     assert world.notices.to_admins == []
+
+
+async def test_a_held_erasure_the_restore_lost_is_approved_again_so_the_job_erases_her_when_the_hold_ends(
+    world: World,
+) -> None:
+    """The restored database holds no request of hers: one is created and approved by the system, so the list of
+    erasures need not wait on the server host for the hold to end."""
+    world.people.organization_row.legal_hold = True
+    world.people.people[member("ana")] = MemberRow("deactivated")
+
+    assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.HELD
+
+    (request,) = world.requests.rows.values()
+    assert (request.kind, request.member_id, request.state) == (
+        RequestKind.ERASURE,
+        member("ana"),
+        RequestState.APPROVED,
+    )
+    assert (request.requested_by_member_id, request.approved_by_member_id) == (member("ana"), None)
+    created, approved = request_entries(world, request.id)
+    assert [(entry.type, entry.attribution.trust.value) for entry in (created, approved)] == [
+        ("data_request.created", "system"),
+        ("data_request.approved", "system"),
+    ]
+    assert texts_of(world, approved) == [("reason", HELD_REASON, None)]
+    assert HELD_REASON == "approved before the restore; waits for the legal hold"
+    assert await work(world).process(ORG, request.id) is Outcome.HELD
+    world.people.organization_row.legal_hold = False
+    assert await work(world).process(ORG, request.id) is Outcome.ERASED
+    assert world.people.erased == [member("ana")]
+
+
+async def test_a_held_member_whose_request_waits_for_an_answer_has_it_approved_by_the_system(world: World) -> None:
+    request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
+    world.people.organization_row.legal_hold = True
+    world.people.people[member("ana")] = MemberRow("deactivated")
+
+    assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.HELD
+
+    assert list(world.requests.rows) == [request.id]
+    assert world.requests.rows[request.id].state is RequestState.APPROVED
+    approved = request_entries(world, request.id)[-1]
+    assert (approved.type, texts_of(world, approved)) == ("data_request.approved", [("reason", HELD_REASON, None)])
+
+
+async def test_a_held_member_whose_erasure_is_approved_already_keeps_that_request(world: World) -> None:
+    request = await service(world).ask(ANA, RequestKind.ERASURE, None, None)
+    world.people.people[member("ana")] = MemberRow("deactivated")
+    await service(world).answer(ADA, request.id, approve=True, reason=None)
+    world.people.organization_row.legal_hold = True
+    before = len(world.entries())
+
+    assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.HELD
+
+    assert list(world.requests.rows) == [request.id]
+    assert world.requests.rows[request.id].approved_by_member_id == member("ada")
+    assert len(world.entries()) == before
 
 
 async def test_a_held_member_with_no_successor_is_deactivated_and_the_admins_are_told_without_a_pseudonym(
@@ -288,17 +373,28 @@ def test_the_command_prints_each_erasure_by_its_ids_and_exits_0_when_nothing_wai
     ]
 
 
-@pytest.mark.parametrize("outcome", [Reapplied.HELD, Reapplied.FAILED])
-def test_the_command_exits_1_and_says_what_to_do_for_a_member_still_waiting(tmp_path: Path, outcome: Reapplied) -> None:
+def test_the_command_exits_1_and_says_what_to_do_for_a_member_still_waiting(tmp_path: Path) -> None:
     lines = [line(ORG, member("ana"), 7), line(ORG, member("ben"), 12)]
 
-    code, out, _, _ = run(tmp_path, lines, {member("ana"): Reapplied.ABSENT, member("ben"): outcome})
+    code, out, _, _ = run(tmp_path, lines, {member("ana"): Reapplied.ABSENT, member("ben"): Reapplied.FAILED})
 
     assert code == 1
     waiting = out.splitlines()[1]
-    assert waiting.startswith(f"{outcome.value}: member {encode('mbr', member('ben'))}")
+    assert waiting.startswith(f"failed: member {encode('mbr', member('ben'))}")
     assert "run this command again" in waiting
-    assert out.splitlines()[-1] == f"2 erasures: 1 absent, 1 {outcome.value}"
+    assert out.splitlines()[-1] == "2 erasures: 1 absent, 1 failed"
+
+
+def test_a_held_erasure_waits_with_its_request_approved_and_needs_no_second_run(tmp_path: Path) -> None:
+    code, out, _, _ = run(tmp_path, [line(ORG, member("ana"), 7)], {member("ana"): Reapplied.HELD})
+
+    assert code == 0
+    waiting = out.splitlines()[0]
+    assert waiting.startswith(f"held: member {encode('mbr', member('ana'))}")
+    assert waiting.endswith(
+        "; the organization is under a legal hold: the member is deactivated and their erasure request is approved, "
+        "so the data request job erases them once the hold ends"
+    )
 
 
 def test_the_command_exits_1_and_names_the_command_that_makes_another_person_admin(tmp_path: Path) -> None:
@@ -308,6 +404,7 @@ def test_the_command_exits_1_and_names_the_command_that_makes_another_person_adm
     waiting = out.splitlines()[0]
     assert waiting.startswith(f"last admin: member {encode('mbr', member('ana'))}")
     assert f"baton-server admins add {encode('org', ORG)} <member> --ticket <ticket>" in waiting
+    assert f"(organization {ORG} in psql)" in waiting, "the name query filters on the organization's UUID"
     assert waiting.endswith("then run this command again")
 
 

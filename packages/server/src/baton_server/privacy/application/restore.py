@@ -29,7 +29,7 @@ from pyfly.container import service
 from pyfly.data import Isolation, transactional
 from pyfly.logging import get_logger
 
-from baton_server.privacy.application.work import DataRequestWork, Reapplied
+from baton_server.privacy.application.work import DataRequestWork, ErasedEntry, Reapplied
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.persistence.retryable import retry_transient, sqlstate
 
@@ -106,7 +106,7 @@ class ErasureReapplication:
         for erasure in erasures:
             with bind_transaction_settings(TransactionSettings.system(erasure.org_id, REQUEST_ID)):
                 try:
-                    outcome = await self._one(erasure.org_id, erasure.member_id, erasure.successor_id)
+                    outcome = await self._one(erasure)
                 except Exception as error:
                     # The class and the SQLSTATE only: a message or a traceback can quote column values (D816).
                     _log.error(
@@ -122,5 +122,6 @@ class ErasureReapplication:
 
     @retry_transient
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def _one(self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None) -> Reapplied:
-        return await self._work.reapply(org_id, member_id, successor_id)
+    async def _one(self, erasure: ListedErasure) -> Reapplied:
+        entry = ErasedEntry(erasure.seq, erasure.recorded_at)
+        return await self._work.reapply(erasure.org_id, erasure.member_id, erasure.successor_id, entry)

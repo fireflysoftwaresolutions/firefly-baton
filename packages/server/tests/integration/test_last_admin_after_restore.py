@@ -126,7 +126,7 @@ def restored(
         assert job.returncode == 0, job.stderr[-3000:]
         assert source.run(personal_data(source, org, ana))["status"] == "erased", "the live database erased her"
         listing = tmp_path_factory.mktemp("restore") / "erasures.jsonl"
-        listing.write_text(source.run(erasure_list(source)), encoding="utf-8")
+        listing.write_text(source.run(erasure_list(source, backup)), encoding="utf-8")
         before = backup.run(personal_data(backup, org, ana))
         first = reapply(backup, listing)
         after_first = backup.run(personal_data(backup, org, ana))

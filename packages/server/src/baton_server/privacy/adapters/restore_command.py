@@ -16,11 +16,14 @@ that successor as an active person, to nobody, and every admin is told. A ``last
 active admin in the restored database, is left as it is: the last-admin rule refuses its deactivation, so the operator
 makes another active person an admin first (``baton-server admins add``, ``identity/adapters/admin_command.py``) and
 runs the command again. A ``held`` one is deactivated all the same, and only its erasure waits for its organization's
-legal hold to end. It prints ids only, never a name or an email.
+legal hold to end, with the member's erasure request approved by the system (created when the restored database lost
+it), so the data request job erases them once the hold ends and the list needs no second run. A request the restored
+database holds for an erased member completes, citing the replaced database's ``member.erased`` entry. It prints ids
+only, never a name or an email.
 
-Exit codes: 0 every listed erasure is applied, or needed nothing (already erased, or a member the restored database does
-not hold); 1 a member is the last admin, under a legal hold or failed, or the server's context failed; 2 the list
-cannot be read or a line of it is not an erasure.
+Exit codes: 0 every listed erasure is applied, needed nothing (already erased, or a member the restored database does
+not hold) or waits for a legal hold with its request approved; 1 a member is the last admin or failed, or the server's
+context failed; 2 the list cannot be read or a line of it is not an erasure.
 """
 
 from __future__ import annotations
@@ -49,14 +52,14 @@ EXIT_DONE = 0
 EXIT_ATTENTION = 1
 EXIT_UNREADABLE = 2
 
-ATTENTION = frozenset({Reapplied.LAST_ADMIN, Reapplied.HELD, Reapplied.FAILED})
+ATTENTION = frozenset({Reapplied.LAST_ADMIN, Reapplied.FAILED})
 WHAT_TO_DO = {
     Reapplied.NO_SUCCESSOR: "every admin was told to hand their open work to another member",
-    Reapplied.LAST_ADMIN: "the member is the organization's only active admin in the restored database: make another "
-    "active person an admin with baton-server admins add {organization} <member> --ticket <ticket>, "
-    "then run this command again",
-    Reapplied.HELD: "the organization is under a legal hold: the member is deactivated, and the erasure waits; "
-    "run this command again once the hold ends",
+    Reapplied.LAST_ADMIN: "the member is the organization's only active admin in the restored database "
+    "(organization {org_uuid} in psql): make another active person an admin with baton-server admins add "
+    "{organization} <member> --ticket <ticket>, then run this command again",
+    Reapplied.HELD: "the organization is under a legal hold: the member is deactivated and their erasure request is "
+    "approved, so the data request job erases them once the hold ends",
     Reapplied.FAILED: "the server's log says why: run this command again once it is fixed",
 }
 
@@ -66,8 +69,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     reapply = actions.add_parser(
         "reapply",
         help="after a restore, apply again the member erasures the restore lost",
-        epilog="exit codes: 0 every erasure applied or needing nothing; 1 a member is the last admin, held or failed, "
-        "or the server did not start; 2 the list cannot be read",
+        epilog="exit codes: 0 every erasure applied, needing nothing or held with its request approved; 1 a member is "
+        "the last admin or failed, or the server did not start; 2 the list cannot be read",
     )
     reapply.add_argument("file", help="the list deploy/postgres/erasures.sql wrote, or - for standard input")
 
@@ -86,7 +89,7 @@ def line_of(done: ReappliedErasure) -> str:
         f" (journal entry {erasure.seq}, recorded {format_time(erasure.recorded_at)})"
     )
     advice = WHAT_TO_DO.get(done.outcome)
-    return f"{line}; {advice.format(organization=organization)}" if advice else line
+    return f"{line}; {advice.format(organization=organization, org_uuid=erasure.org_id)}" if advice else line
 
 
 def total_of(done: Sequence[ReappliedErasure]) -> str:

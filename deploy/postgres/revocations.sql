@@ -7,8 +7,8 @@
 --
 --   since=$(psql "host=new-db… dbname=baton user=postgres sslmode=verify-full" -At \
 --     -c "SELECT max(recorded_at) FROM baton.journal_entries")
---   psql "host=old-db… dbname=baton user=postgres sslmode=verify-full" -At -v ON_ERROR_STOP=1 -v since="$since" \
---     -f deploy/postgres/revocations.sql > revocations.jsonl
+--   (umask 077; psql "host=old-db… dbname=baton user=postgres sslmode=verify-full" -At -v ON_ERROR_STOP=1 \
+--     -v since="$since" -f deploy/postgres/revocations.sql > revocations.jsonl)
 --
 -- It lists what was recorded from an hour before that moment on: an entry's time is its transaction's start, so one
 -- that committed after the restored moment can carry an earlier time, and a revocation the restored database holds

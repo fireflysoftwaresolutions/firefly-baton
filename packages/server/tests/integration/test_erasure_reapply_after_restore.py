@@ -3,20 +3,28 @@
 
 A backup of the organization's database is taken (a file copy of the database, ``CREATE DATABASE … TEMPLATE``) while
 Eve and Zoe still hold their personal data: Eve deactivated, Zoe deactivated with her erasure approved but not yet run,
-Ivy, Kai, Mia and Noa active, Rex deactivated, and Pia a placeholder (an imported identity, such as an agent's). After
-it, Eve asks for her erasure and it is approved; Ivy is deactivated, her work going to Ana, and her erasure approved;
+Uma deactivated with her erasure asked for and not yet answered, Ivy, Kai, Mia and Noa active, Rex deactivated, and
+Pia a placeholder (an imported identity, such as an agent's); and a second organization under a legal hold, with Hal
+deactivated. After it, Eve asks for her erasure and it is approved; Uma's is approved; the hold is released and Hal's
+erasure approved; Ivy is deactivated, her work going to Ana, and her erasure approved;
 Leo joins, Kai is deactivated, his work going to Leo, and his erasure approved; then Leo leaves and is approved too; Rex
 comes back, Mia is deactivated, her work going to Rex, and her erasure approved; Noa is deactivated naming Pia (a list
 the console could not have written, as a successor is a person) and her erasure approved. The data request job erases
-all seven in the live database. ``deploy/postgres/erasures.sql`` lists the live database's erasures with each one's
-successor, and the command applies them to the restored backup:
+all nine in the live database. ``deploy/postgres/erasures.sql`` lists the live database's erasures from the restored
+moment on, with each one's successor, and the command applies them to the restored backup:
 
 - Eve, Zoe, Ivy, Kai, Mia and Noa hold no personal data any more (name, email, sign-in identity, the texts they wrote),
-  Ana keeps hers, and the restored database's journal records their erasures; Zoe's restored request completes;
+  Ana keeps hers, and the restored database's journal records their erasures; Zoe's restored request completes, and
+  Uma's, whose approval went with the replaced database, is approved and completed by the system, citing the replaced
+  database's ``member.erased`` entry;
+- Hal's organization is under a legal hold in the backup: his erasure waits, with an erasure request the system
+  approved, so the data request job erases him once the hold is released there, with no second run;
 - Ivy, Kai, Mia and Noa, active in the backup, are deactivated again first: Ivy's work goes to Ana, whom her
   deactivation named; Kai's successor Leo is not in the backup, Mia's Rex is deactivated there and Noa's Pia is no
   person, so nothing of theirs is handed over and Ana, the admin, is told of each by their pseudonym;
 - Leo, whom the backup does not hold, needs nothing, and the command exits 0;
+- a list from a moment more than an hour after every erasure holds none of them: the list starts an hour before the
+  restored moment;
 - a second run finds every erasure applied already.
 """
 
@@ -54,6 +62,8 @@ class Members:
     leo: uuid.UUID
     mia: uuid.UUID
     noa: uuid.UUID
+    uma: uuid.UUID
+    hal: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,11 @@ class Restored:
     first: subprocess.CompletedProcess[str]
     second: subprocess.CompletedProcess[str]
     zoe_request: uuid.UUID
+    uma_request: uuid.UUID
+    held_org: Any
+    held_request: dict[str, Any]
+    hal_after_the_hold: dict[str, Any]
+    later_list: str
 
 
 async def deactivations(database: Any, org: Any) -> dict[str, str | None]:
@@ -194,11 +209,42 @@ async def drop(cluster: Any, name: str) -> None:
         await connection.close()
 
 
-async def erasure_list(database: Any) -> str:
-    """``psql -At -f deploy/postgres/erasures.sql`` on ``database``, as the superuser."""
+async def erasure_list(database: Any, restored: Any, *, later: str = "0 seconds") -> str:
+    """``psql -At -v since=… -f deploy/postgres/erasures.sql`` on ``database``, as the superuser, ``since`` the newest
+    journal entry of ``restored`` (``later`` after it), as the runbook has the operator run it."""
+    async with restored.connect() as connection:
+        since = await connection.fetchval(
+            "SELECT max(recorded_at) + $1::text::interval FROM baton.journal_entries", later
+        )
+    query = ERASURES_SQL.read_text(encoding="utf-8").replace(":'since'", "$1::text")
     async with database.connect() as connection:
-        rows = await connection.fetch(ERASURES_SQL.read_text(encoding="utf-8"))
+        rows = await connection.fetch(query, since.isoformat())
     return "".join(f"{row[0]}\n" for row in rows)
+
+
+async def ask_erasure(connection: Any, org: Any, member_id: uuid.UUID) -> uuid.UUID:
+    """An erasure the member asked for, not answered yet."""
+    request_id = uuid.uuid4()
+    await connection.execute(
+        "INSERT INTO baton.data_requests (org_id, id, kind, member_id, requested_by_member_id, due_at) "
+        "VALUES ($1, $2, 'erasure', $3, $3, now() + interval '30 days')",
+        org.id,
+        request_id,
+        member_id,
+    )
+    return request_id
+
+
+def run_jobs(database: Any) -> None:
+    job = subprocess.run(
+        [sys.executable, "-m", "baton_server.main", "job", "run", "DataRequestJobs.run"],
+        env=server_environment(database),
+        capture_output=True,
+        text=True,
+        timeout=JOB_SECONDS,
+        check=False,
+    )
+    assert job.returncode == 0, job.stderr[-3000:]
 
 
 async def personal_data(database: Any, org: Any, member_id: uuid.UUID) -> dict[str, Any]:
@@ -246,6 +292,7 @@ def restored(
 ) -> Iterator[Restored]:
     source = database_factory("baton_restore_src")
     org = source.run(make_organization(source))
+    held_org = source.run(make_organization(source))
 
     async def before_the_backup() -> tuple[uuid.UUID, ...]:
         async with source.transaction("baton_app", org.id) as connection:
@@ -258,9 +305,14 @@ def restored(
             rex = await add_person(connection, org, "Rex", "deactivated")
             pia = await add_placeholder(connection, org, "pia@build-host")
             zoe_request = await approve_erasure(connection, org, zoe)
-        return eve, zoe, ivy, kai, mia, noa, rex, pia, zoe_request
+            uma = await add_person(connection, org, "Uma", "deactivated")
+            uma_request = await ask_erasure(connection, org, uma)
+        async with source.transaction("baton_app", held_org.id) as connection:
+            hal = await add_person(connection, held_org, "Hal", "deactivated")
+            await connection.execute("UPDATE baton.organizations SET legal_hold = true WHERE id = $1", held_org.id)
+        return eve, zoe, ivy, kai, mia, noa, rex, pia, zoe_request, uma, uma_request, hal
 
-    eve, zoe, ivy, kai, mia, noa, rex, pia, zoe_request = source.run(before_the_backup())
+    eve, zoe, ivy, kai, mia, noa, rex, pia, zoe_request, uma, uma_request, hal = source.run(before_the_backup())
     backup_name = source.run(back_up(source))
     backup = type(source)(source.cluster, backup_name)
     try:
@@ -291,27 +343,56 @@ def restored(
                 await approve_erasure(connection, org, mia)
                 await deactivate(connection, org, noa, pia)
                 await approve_erasure(connection, org, noa)
+                await connection.execute(
+                    "UPDATE baton.data_requests SET state = 'approved', approved_by_member_id = $3 "
+                    "WHERE org_id = $1 AND id = $2",
+                    org.id,
+                    uma_request,
+                    org.member_id,
+                )
+            async with source.transaction("baton_app", held_org.id) as connection:
+                await connection.execute("UPDATE baton.organizations SET legal_hold = false WHERE id = $1", held_org.id)
+                await approve_erasure(connection, held_org, hal)
             return leo
 
         leo = source.run(after_the_backup())
-        job = subprocess.run(
-            [sys.executable, "-m", "baton_server.main", "job", "run", "DataRequestJobs.run"],
-            env=server_environment(source),
-            capture_output=True,
-            text=True,
-            timeout=JOB_SECONDS,
-            check=False,
-        )
-        assert job.returncode == 0, job.stderr[-3000:]
-        members = Members(eve, zoe, ivy, kai, leo, mia, noa)
-        for erased in (eve, zoe, ivy, kai, leo, mia, noa):
+        run_jobs(source)
+        members = Members(eve, zoe, ivy, kai, leo, mia, noa, uma, hal)
+        for erased in (eve, zoe, ivy, kai, leo, mia, noa, uma):
             assert source.run(personal_data(source, org, erased))["status"] == "erased", "the live database erased her"
+        assert source.run(personal_data(source, held_org, hal))["status"] == "erased", "the hold was released"
         listing = tmp_path_factory.mktemp("restore") / "erasures.jsonl"
-        listing.write_text(source.run(erasure_list(source)), encoding="utf-8")
+        listing.write_text(source.run(erasure_list(source, backup)), encoding="utf-8")
         before = source.run(personal_data(backup, org, eve))
         first = reapply(backup, listing)
         second = reapply(backup, listing)
-        yield Restored(backup, org, members, before, first, second, zoe_request)
+
+        async def held_request() -> dict[str, Any]:
+            async with backup.connect() as connection:
+                request = await connection.fetchrow(
+                    "SELECT id, state, requested_by_member_id, approved_by_member_id FROM baton.data_requests "
+                    "WHERE org_id = $1 AND member_id = $2",
+                    held_org.id,
+                    hal,
+                )
+                entries = await connection.fetch(
+                    "SELECT e.type, e.trust, t.body FROM baton.journal_entries e LEFT JOIN baton.texts t "
+                    "ON t.org_id = e.org_id AND t.id = (e.text_refs -> 0 ->> 'text_id')::uuid "
+                    "WHERE e.org_id = $1 AND e.subject_id = $2 ORDER BY e.seq",
+                    held_org.id,
+                    str(request["id"]),
+                )
+            async with backup.transaction("baton_app", held_org.id) as connection:
+                await connection.execute("UPDATE baton.organizations SET legal_hold = false WHERE id = $1", held_org.id)
+            return {**dict(request), "entries": [tuple(row) for row in entries]}
+
+        later_list = source.run(erasure_list(source, backup, later="2 hours"))
+        held = backup.run(held_request())
+        run_jobs(backup)
+        hal_after = backup.run(personal_data(backup, held_org, hal))
+        yield Restored(
+            backup, org, members, before, first, second, zoe_request, uma_request, held_org, held, hal_after, later_list
+        )
     finally:
         asyncio.run(drop(source.cluster, backup_name))
 
@@ -355,7 +436,9 @@ def test_the_restored_journal_records_each_erasure_and_zoes_restored_request_com
             ("member.erased", str(members.kai)),
             ("member.erased", str(members.mia)),
             ("member.erased", str(members.noa)),
+            ("member.erased", str(members.uma)),
             ("data_request.completed", str(restored.zoe_request)),
+            ("data_request.completed", str(restored.uma_request)),
         ]
     )
     assert state == "completed"
@@ -385,10 +468,12 @@ def test_an_active_member_is_deactivated_again_first_and_the_admins_hear_of_one_
         encode("mbr", members.leo): "absent",
         encode("mbr", members.mia): "deactivated again with no successor and re-applied",
         encode("mbr", members.noa): "deactivated again with no successor and re-applied",
+        encode("mbr", members.uma): "re-applied",
+        encode("mbr", members.hal): "held",
     }
     assert re.search(
-        r"^7 erasures: 2 re-applied, 1 deactivated again and re-applied, "
-        r"3 deactivated again with no successor and re-applied, 1 absent$",
+        r"^9 erasures: 3 re-applied, 1 deactivated again and re-applied, "
+        r"3 deactivated again with no successor and re-applied, 1 absent, 1 held$",
         restored.first.stdout,
         re.M,
     ), restored.first.stdout
@@ -433,4 +518,63 @@ def test_a_second_run_finds_the_erasures_applied_already(restored: Restored) -> 
         encode("mbr", members.leo): "absent",
         encode("mbr", members.mia): "already erased",
         encode("mbr", members.noa): "already erased",
+        encode("mbr", members.uma): "already erased",
+        encode("mbr", members.hal): "held",
     }
+
+
+def test_a_request_asked_before_and_approved_after_the_restored_moment_completes_citing_the_erasure(
+    restored: Restored,
+) -> None:
+    backup, org = restored.backup, restored.org
+
+    async def facts() -> tuple[Any, list[tuple[str, str, str | None]], int]:
+        async with backup.connect() as connection:
+            request = await connection.fetchrow(
+                "SELECT state, approved_by_member_id FROM baton.data_requests WHERE org_id = $1 AND id = $2",
+                org.id,
+                restored.uma_request,
+            )
+            entries = await connection.fetch(
+                "SELECT e.type, e.trust, t.body FROM baton.journal_entries e LEFT JOIN baton.texts t "
+                "ON t.org_id = e.org_id AND t.id = (e.text_refs -> 0 ->> 'text_id')::uuid "
+                "WHERE e.org_id = $1 AND e.subject_id = $2 ORDER BY e.seq",
+                org.id,
+                str(restored.uma_request),
+            )
+        return request, [tuple(row) for row in entries], 0
+
+    request, entries, _ = backup.run(facts())
+    (seq,) = re.findall(
+        rf"^re-applied: member {encode('mbr', restored.members.uma)} of organization \S+ \(journal entry (\d+),",
+        restored.first.stdout,
+        re.M,
+    )
+
+    assert (request["state"], request["approved_by_member_id"]) == ("completed", None)
+    cited = f"erased after the restored moment: journal entry {seq} of the replaced database, recorded "
+    assert [(kind, trust) for kind, trust, _ in entries] == [
+        ("data_request.approved", "system"),
+        ("data_request.completed", "system"),
+    ]
+    assert all(body is not None and body.startswith(cited) for _, _, body in entries), entries
+
+
+def test_a_held_erasure_waits_with_a_request_the_system_approved_and_the_job_erases_once_the_hold_ends(
+    restored: Restored,
+) -> None:
+    held, hal = restored.held_request, restored.members.hal
+
+    assert (held["state"], held["requested_by_member_id"], held["approved_by_member_id"]) == ("approved", hal, None)
+    assert held["entries"] == [
+        ("data_request.created", "system", None),
+        ("data_request.approved", "system", "approved before the restore; waits for the legal hold"),
+    ]
+    assert re.search(
+        rf"^held: member {encode('mbr', hal)} .*erases them once the hold ends$", restored.first.stdout, re.M
+    )
+    assert restored.hal_after_the_hold["status"] == "erased"
+
+
+def test_the_list_starts_an_hour_before_the_restored_moment(restored: Restored) -> None:
+    assert restored.later_list == "", "every erasure was recorded more than an hour before that moment"

@@ -9,7 +9,8 @@ and holds it with a lease (``lease_end``) that outlasts the read, so no other re
 replica that dies during the read has counted its try (D661); after the fifth try, failed or never finished, the
 export ends **failed**, which is not open, so the member may ask again (D647). An **erasure** is due 30
 days after it is asked for: an admin approves it (**approved**) or refuses it with a reason (**refused**); the job
-takes an approved one through **running** to **completed**.
+takes an approved one through **running** to **completed**. After a restore, the system approves one whose approval
+the restore lost (``approve_after_restore``), with a reason that says why, since no member approves it.
 
 It is a pyfly aggregate root. Every transition that is a fact of the journal's catalog returns its entry draft
 (contracts/events.md: ``data_request.created``, ``approved``, ``refused``, ``completed``, ``failed``,
@@ -145,6 +146,15 @@ class DataRequest(AggregateRoot[uuid.UUID]):
         self.refusal_text_id = reason.text_id
         return self._entry("data_request.refused", texts=(reason,))
 
+    def approve_after_restore(self, reason: TextField) -> EntryDraft:
+        """A requested erasure whose approval a restore lost, approved by the system (``erasures reapply``): no
+        member approved it in the restored database, so ``approved_by_member_id`` stays empty and ``reason`` says
+        why."""
+        self._require("approve")
+        self.state = RequestState.APPROVED
+        self.approved_by_member_id = None
+        return self._entry("data_request.approved", texts=(reason,))
+
     # -- the job -------------------------------------------------------------------------------------------------
 
     @property
@@ -187,15 +197,16 @@ class DataRequest(AggregateRoot[uuid.UUID]):
             return None
         return self._end_failed()
 
-    def complete(self, now: dt.datetime) -> EntryDraft:
-        """The job finished: an export's download window opens for 24 hours."""
+    def complete(self, now: dt.datetime, reason: TextField | None = None) -> EntryDraft:
+        """The job finished: an export's download window opens for 24 hours. ``reason`` says why the system
+        completed it, when a restore applied it again."""
         self._require("complete")
         self.state = RequestState.COMPLETED
         self.completed_at = now
         self.lease_end = None
         if self.kind is RequestKind.EXPORT:
             self.download_until = now + DOWNLOAD_WINDOW
-        return self._entry("data_request.completed")
+        return self._entry("data_request.completed", texts=(reason,) if reason is not None else ())
 
     # -- the one download ----------------------------------------------------------------------------------------
 

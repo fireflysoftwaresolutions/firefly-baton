@@ -285,6 +285,7 @@ def test_the_command_exits_1_and_says_what_to_do_for_a_line_still_waiting(
     assert out[1].startswith(f"{outcome.value}: member {encode('mbr', BEN)}")
     assert advice in out[1]
     assert out[1].endswith("run this command again" if outcome is Revoked.LAST_ADMIN else "once it is fixed")
+    assert (f"(organization {ORG} in psql)" in out[1]) is (outcome is Revoked.LAST_ADMIN)
 
 
 def test_all_tokens_revokes_everything_without_a_list_and_exits_0() -> None:

@@ -61,9 +61,9 @@ PROG = "baton-server revocations reapply"
 ATTENTION = frozenset({Revoked.LAST_ADMIN, Revoked.FAILED})
 WHAT_TO_DO = {
     Revoked.NO_SUCCESSOR: "every admin was told to hand their open work to another member",
-    Revoked.LAST_ADMIN: "the member is the organization's only active admin in the restored database: make another "
-    "active person an admin with baton-server admins add {organization} <member> --ticket <ticket>, "
-    "then run this command again",
+    Revoked.LAST_ADMIN: "the member is the organization's only active admin in the restored database "
+    "(organization {org_uuid} in psql): make another active person an admin with baton-server admins add "
+    "{organization} <member> --ticket <ticket>, then run this command again",
     Revoked.REQUIRED: "the organization requires it in the restored database, so it stays on: every admin was told to "
     "check the sign-in settings; tell the organization before writes open",
     Revoked.FAILED: "the server's log says why: run this command again once it is fixed",
@@ -126,7 +126,7 @@ def line_of(done: RevokedLine) -> str:
         )
     advice = WHAT_TO_DO.get(done.outcome)
     line = f"{done.outcome.value}: {what}"
-    return f"{line}; {advice.format(organization=organization)}" if advice else line
+    return f"{line}; {advice.format(organization=organization, org_uuid=listed.org_id)}" if advice else line
 
 
 def counted(number: int, noun: str) -> str:

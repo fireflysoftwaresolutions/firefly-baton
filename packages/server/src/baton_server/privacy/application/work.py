@@ -23,9 +23,11 @@
 - **An erasure a restore lost** (``reapply``, which ``baton-server erasures reapply`` runs after a restore, one unit
   per erasure) runs the same steps for a member whose ``member.erased`` entry the replaced database held, after
   identity deactivates again a member the restored database holds active (to the successor the original deactivation
-  named, or to nobody, and then every admin is told), and completes their approved erasure request if the restored
-  database holds one, so the job finds it done. A legal hold makes only the erasure wait: the deactivation is applied
-  again at once.
+  named, or to nobody, and then every admin is told), and completes their erasure request if the restored database
+  holds one, approved or still waiting for its answer, citing the replaced database's ``member.erased`` entry, so the
+  job finds it done. A legal hold makes only the erasure wait: the deactivation is applied again at once, and the
+  member's erasure request, created if the restored database lost it, is approved by the system, so the job erases them
+  once the hold ends.
 
 Every fact is attributed to ``system``.
 """
@@ -55,14 +57,19 @@ from baton_server.privacy.application.ports import (
     PersonalDataSource,
 )
 from baton_server.privacy.domain.processing import CATEGORIES, ProcessingFacts, processing_section
-from baton_server.privacy.domain.requests import DataRequest, RequestKind
+from baton_server.privacy.domain.requests import DataRequest, RequestKind, RequestState
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.events import ChainRef, EntryDraft
+from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
+from baton_server.shared.kernel.ids import uuid7
 
 EXPORT_FORMAT = "baton-member-export"
 READY = "Your copy of your data is ready: download it from Your data within 24 hours."
 NOT_PREPARED = "Your copy of your data could not be prepared: ask for a new one from Your data."
+APPROVED_BEFORE_THE_RESTORE = "approved before the restore"
+HELD_REASON = "approved before the restore; waits for the legal hold"
+"""Why the system approved a held member's erasure request after a restore: the approval was made in the replaced
+database, and the job erases the member once the hold ends."""
 
 _log = get_logger(__name__)
 
@@ -74,6 +81,21 @@ class ExportDue:
 
     member_id: uuid.UUID
     lease_end: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ErasedEntry:
+    """The replaced database's ``member.erased`` entry an erasure applied again cites: its place in the organization's
+    chain and when it was recorded."""
+
+    seq: int
+    recorded_at: dt.datetime
+
+    def cited(self) -> str:
+        return (
+            f"erased after the restored moment: journal entry {self.seq} of the replaced database, recorded "
+            f"{format_time(self.recorded_at)}"
+        )
 
 
 class Outcome(StrEnum):
@@ -105,7 +127,8 @@ class Reapplied(StrEnum):
     add``) and runs the command again."""
     HELD = "held"
     """Their organization is under a legal hold in the restored database: a member it holds active is deactivated
-    again all the same (a deactivation touches no personal data), and only the erasure waits for the hold to end."""
+    again all the same (a deactivation touches no personal data), and only the erasure waits for the hold to end,
+    with the member's erasure request approved, so the job runs it then."""
     FAILED = "failed"
 
 
@@ -252,7 +275,11 @@ class DataRequestWork:
         await self._notices.notify(request.org_id, request.member_id, request.id, NOT_PREPARED)
 
     async def reapply(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        successor_id: uuid.UUID | None = None,
+        erased: ErasedEntry | None = None,
     ) -> Reapplied:
         """Apply again an erasure a restore lost: the member's erasure was journaled in the database the restore
         replaced, after the restored recovery point. The member's row is locked first, as the job's approval and a
@@ -263,9 +290,11 @@ class DataRequestWork:
         is told; when they are the organization's only active admin there, the last-admin rule would refuse it, so
         nothing changes and the answer is ``LAST_ADMIN``. A legal hold leaves the erasure to the people who set it,
         but not the deactivation, which touches no personal data: a held member never signs in again while the hold
-        lasts. Then the member is erased in the
-        job's order, and their approved erasure request, if the restored database holds one, completes as the job
-        would complete it."""
+        lasts, and their erasure request is approved by the system (``HELD_REASON``), created first when the restored
+        database holds none, so the job erases them once the hold ends and no list has to wait for it. Otherwise the
+        member is erased in the job's order, and their erasure request, if the restored database holds one approved
+        or waiting for its answer (the approval went with the replaced database), completes as the job would complete
+        it, its text citing ``erased``, the replaced database's ``member.erased`` entry."""
         found = await self._people.lock_member(org_id, member_id)
         if found is None:
             return Reapplied.ABSENT
@@ -281,13 +310,22 @@ class DataRequestWork:
             # The deactivation touches no personal data, so it never waits: only the erasure does.
             if outcome is Reapplied.NO_SUCCESSOR:
                 await self._tell_admins(org_id, member_id, no_successor_notice(None))
+            await self._hold_erasure(org_id, member_id)
             return Reapplied.HELD
-        request = await self._approved_erasure(org_id, member_id)
+        cited = TextField("reason", erased.cited()) if erased is not None else None
+        request = await self._open_erasure(org_id, member_id)
+        approved: list[EntryDraft] = []
         if request is not None:
+            if request.state is RequestState.REQUESTED:
+                approved.append(
+                    request.approve_after_restore(cited or TextField("reason", APPROVED_BEFORE_THE_RESTORE))
+                )
             request.start()
         pseudonym_no = await self._erase_member(org_id, member_id, "erasure re-applied after a restore", request)
         if request is not None:
-            await self._complete_erasure(request)
+            # The approval is journaled after the sweep, with the completion: the sweep erases the texts on the member's
+            # data requests (D707), which would take the citation with it.
+            await self._complete_erasure(request, reason=cited, before=approved)
         if outcome is Reapplied.NO_SUCCESSOR:
             await self._tell_admins(org_id, member_id, no_successor_notice(pseudonym_no))
         return outcome
@@ -296,13 +334,36 @@ class DataRequestWork:
         admins = [admin for admin in await self._people.active_admin_ids(org_id) if admin != member_id]
         await self._notices.tell_admins(org_id, admins, member_id, summary)
 
-    async def _approved_erasure(self, org_id: uuid.UUID, member_id: uuid.UUID) -> DataRequest | None:
-        """The member's approved erasure request, its row locked, or None."""
+    async def _open_erasure(self, org_id: uuid.UUID, member_id: uuid.UUID) -> DataRequest | None:
+        """The member's open erasure request, approved or waiting for its answer, its row locked, or None."""
         found = await self._requests.open_of(org_id, member_id, RequestKind.ERASURE)
-        if found is None or not found.due_for_work:
+        if found is None:
             return None
         request = await self._requests.lock(org_id, found.id)
-        return request if request is not None and request.due_for_work else None
+        open_states = (RequestState.REQUESTED, RequestState.APPROVED)
+        return request if request is not None and request.state in open_states else None
+
+    async def _hold_erasure(self, org_id: uuid.UUID, member_id: uuid.UUID) -> None:
+        """A held member's erasure request approved by the system, created first when the restored database holds
+        none: the restore lost its approval, or the request itself."""
+        request = await self._open_erasure(org_id, member_id)
+        if request is not None and request.state is RequestState.APPROVED:
+            return
+        entries: list[EntryDraft] = []
+        if request is None:
+            request, created = DataRequest.ask(
+                id=uuid7(),
+                org_id=org_id,
+                kind=RequestKind.ERASURE,
+                member_id=member_id,
+                requested_by_member_id=member_id,
+                now=await self._clock.now(),
+            )
+            await self._requests.add(request)
+            entries.append(created)
+        entries.append(request.approve_after_restore(TextField("reason", HELD_REASON)))
+        await self._requests.save(request)
+        await self._record(org_id, entries)
 
     async def _erase(self, request: DataRequest, now: dt.datetime) -> Outcome:
         org_id, member_id = request.org_id, request.member_id
@@ -338,10 +399,17 @@ class DataRequestWork:
         )
         return erased.pseudonym_no
 
-    async def _complete_erasure(self, request: DataRequest, now: dt.datetime | None = None) -> None:
-        entry = request.complete(now if now is not None else await self._clock.now())
+    async def _complete_erasure(
+        self,
+        request: DataRequest,
+        now: dt.datetime | None = None,
+        *,
+        reason: TextField | None = None,
+        before: Sequence[EntryDraft] = (),
+    ) -> None:
+        entry = request.complete(now if now is not None else await self._clock.now(), reason)
         await self._requests.save(request)
-        await self._record(request.org_id, [entry])
+        await self._record(request.org_id, [*before, entry])
 
     async def _record(self, org_id: uuid.UUID, entries: Sequence[EntryDraft]) -> None:
         await self._journal.record(org_id, ChainRef.organization(org_id), entries, Attribution.system(org_id))
