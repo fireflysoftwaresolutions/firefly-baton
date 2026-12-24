@@ -888,6 +888,50 @@ async def test_the_latest_status_block_of_each_session_and_each_project_is_retur
     assert by_project == {organization.project_id: made[2]}  # projects without a block are left out
 
 
+async def test_the_latest_status_block_as_of_a_moment_is_the_newest_posted_by_then(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    """Two blocks posted before the moment and one after: as of the moment, the session and the project show the
+    second one, the newest of those that existed then."""
+    survey = session_of(organization)
+    blocks = SqlStatusBlocks()
+
+    async def post(*minutes: int) -> list[StatusBlock]:
+        made = [
+            StatusBlock(
+                organization.id,
+                uuid.uuid4(),
+                survey.id,
+                organization.project_id,
+                await stored(organization, "status", f"coded {n} interviews"),
+                T0 + dt.timedelta(minutes=n),
+            )
+            for n in minutes
+        ]
+        for block in made:
+            await blocks.add(block)
+        return made
+
+    async def first_two() -> list[StatusBlock]:
+        await sessions.add(survey)
+        return await post(1, 2)
+
+    _, second = await in_unit(settings(organization), first_two)
+    moment = await position_now(baton, organization)
+    (third,) = await in_unit(settings(organization), lambda: post(3))
+
+    async def newest(moment: Any) -> tuple[Any, Any]:
+        return (
+            await blocks.latest(organization.id, [survey.id], moment=moment),
+            await blocks.latest_of_projects(organization.id, [organization.project_id], moment=moment),
+        )
+
+    then = await as_of(baton, organization, newest, position=moment)
+    now = await as_of(baton, organization, newest)
+    assert then == ({survey.id: second}, {organization.project_id: second})
+    assert now == ({survey.id: third}, {organization.project_id: third})
+
+
 async def test_the_session_log_lists_a_project_newest_first(execution: Any, organization: Any) -> None:
     log = SqlSessionLog()
 

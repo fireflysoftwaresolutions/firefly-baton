@@ -20,6 +20,7 @@ from pyfly.context import ApplicationContext
 from baton_protocol.paths import parse_pattern
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
 from baton_server.shared.kernel.transactions import TransactionSettings
+from packages.server.tests.integration.test_coordination_reads import as_of, last_position
 from packages.server.tests.integration.test_inbox_order_pages import captured
 from packages.server.tests.integration.units import in_unit, slice_of
 
@@ -251,6 +252,24 @@ async def test_the_projects_live_claims_are_counted_without_reading_them(
     await path_claim(baton, organization, ben, "x/**", hold=dt.timedelta(minutes=-1))
     count = await in_unit(settings(organization), lambda: claims.live_count(organization.id, organization.project_id))
     assert count == 7
+
+
+async def test_the_projects_live_claims_as_of_a_moment_are_those_live_at_its_commit_time(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    """Two granted claims before the moment, one of them past its hold by then though no sweep ended it yet, and a
+    third granted after the moment: as of the moment the project held one live claim."""
+    ben = await session_in(baton, organization)
+    await path_claim(baton, organization, ben, "interviews/**")
+    await path_claim(baton, organization, ben, "transcripts/**", hold=dt.timedelta(minutes=-1))  # still granted
+    moment = await last_position(baton, organization)
+    await path_claim(baton, organization, ben, "codebook/**")
+
+    def count(moment: Any) -> Any:
+        return claims.live_count(organization.id, organization.project_id, moment=moment)
+
+    assert await as_of(organization, moment, count) == 1
+    assert await as_of(organization, await last_position(baton, organization), count) == 2
 
 
 async def test_the_live_claims_of_many_sessions_come_in_one_read_by_session_newest_first(

@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 import pytest
@@ -253,6 +253,34 @@ async def test_board_rows_and_milestone_counts_read_the_items_of_the_moment(
     rows_now, counts_now = await as_of(organization, await position_now(baton, organization), read)
     assert [row.id for row in rows_now] == [made[1].id, made[0].id]
     assert (counts_now[milestone].total, counts_now[milestone].done) == (2, 1)
+
+
+async def test_the_open_branches_as_of_a_moment_are_those_of_the_items_open_then(
+    baton: Any, work: Any, organization: Any
+) -> None:
+    """An item done before the moment and one open at it, each on its branch: as of the moment only the open one's
+    branch is listed, though that item is done now and a later item opened another branch."""
+    me = organization.member_id
+    coded = item_of(
+        organization, 1, linked_branch="survey/coding", state=ItemState.DONE, closed_at=T0, closed_by_member_id=me
+    )
+    codebook = item_of(organization, 2, linked_branch="survey/codebook", state=ItemState.IN_PROGRESS)
+
+    async def add() -> None:
+        await items.add(coded)
+        await items.add(codebook)
+
+    await run(organization, add)
+    then = await position_now(baton, organization)
+    codebook.state, codebook.closed_at, codebook.closed_by_member_id, codebook.version = ItemState.DONE, T0, me, 2
+    await run(organization, lambda: items.save(codebook, based_on=1))
+    await run(organization, lambda: items.add(item_of(organization, 3, linked_branch="survey/maps")))
+
+    def branches(moment: Moment) -> Awaitable[Sequence[str]]:
+        return items.open_branches(organization.id, organization.project_id, moment=moment)
+
+    assert await as_of(organization, then, branches) == ["survey/codebook"]
+    assert await as_of(organization, await position_now(baton, organization), branches) == ["survey/maps"]
 
 
 async def test_a_plan_reads_as_it_stood_with_the_body_of_its_version_then(
