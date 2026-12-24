@@ -24,6 +24,7 @@ from baton_server.identity.application.history import HistoryAccess
 from baton_server.identity.application.imports import IdentityMapping, ImportIdentities, ImportIdentity
 from baton_server.identity.application.organization import MemberSummary, OrganizationService, handle_of
 from baton_server.identity.application.outbound import ConsoleSessionStarter
+from baton_server.identity.application.people import MemberService
 from baton_server.identity.application.ports import (
     AgentRepository,
     DeviceRepository,
@@ -133,9 +134,11 @@ class IdentityApi:
         profiles: WorkProfileService,
         erasure: MemberErasure,
         providers: IdentityProviderRepository | None = None,
+        people: MemberService | None = None,
     ) -> None:
         """``providers`` is the application's (always registered); a slice without it names no organization
-        provider on the signed-out pages."""
+        provider on the signed-out pages. ``people`` is the application's member service too, which a slice without
+        it needs only to apply a deactivation again after a restore."""
         self._providers = providers
         self.authenticator = authenticator
         self._organizations = organizations
@@ -149,6 +152,7 @@ class IdentityApi:
         self._imports = imports
         self._profiles = profiles
         self._erasure = erasure
+        self._people = people
 
     async def resolve_import_identities(
         self, principal: Principal, identities: Sequence[str], identity_map: Mapping[str, IdentityMapping]
@@ -328,6 +332,19 @@ class IdentityApi:
     async def erase_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> ErasedMember:
         """An approved erasure's identity part, in the caller's unit (ADR 0016): see ``MemberErasure``."""
         return await self._erasure.erase(org_id, member_id)
+
+    async def deactivate_after_restore(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """A deactivation a restore lost, applied again by the system in the caller's unit: see
+        ``MemberService.deactivate_after_restore``. Answers the successor the member's work went to, or None."""
+        if self._people is None:
+            raise RuntimeError("identity was built without its member service")
+        return await self._people.deactivate_after_restore(org_id, member_id, successor_id)
+
+    async def active_admin_ids(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """The organization's active admins."""
+        return await self._members.active_admin_ids(org_id)
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, TeamRole]:
         return await self._organizations.teams_of(org_id, member_id)

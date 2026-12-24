@@ -147,6 +147,14 @@ class People(Protocol):
         ...
 
     async def erase_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> ErasedFacts: ...
+    async def deactivate_after_restore(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """A deactivation a restore lost, applied again by the system; answers the successor the work went to, or
+        None when the restored database holds no such active person."""
+        ...
+
+    async def active_admin_ids(self, org_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
 
 
 class Notices(Protocol):
@@ -161,6 +169,12 @@ class Notices(Protocol):
         reason_author_member_id: uuid.UUID | None = None,
     ) -> None:
         """One inbox notice about a data request for its member."""
+        ...
+
+    async def tell_admins(
+        self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], member_id: uuid.UUID, summary: str
+    ) -> None:
+        """One inbox notice about a member for each of ``admin_ids``."""
         ...
 
 

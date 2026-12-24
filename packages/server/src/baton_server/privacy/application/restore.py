@@ -4,9 +4,11 @@ restore re-applies every erasure).
 A restore to a moment before the end of the WAL archive, or of a backup without its archive, brings back the personal
 data of every member erased after that moment: their ``member.erased`` entry and the erasure itself are gone with the
 rest of the later changes. The database the restore replaced, or a copy of it restored to the end of the archive, still
-holds those entries. ``deploy/postgres/erasures.sql`` lists them as JSON lines, one per erasure, with ids only::
+holds those entries. ``deploy/postgres/erasures.sql`` lists them as JSON lines, one per erasure, with ids only, and
+the successor the member's last deactivation before it named (null when the list has none)::
 
-    {"org": "<organization uuid>", "member": "<member uuid>", "seq": 1042, "recorded_at": "2026-12-22T09:00:00Z"}
+    {"org": "<organization uuid>", "member": "<member uuid>", "seq": 1042, "recorded_at": "2026-12-22T09:00:00Z",
+     "successor": "<member uuid>"}
 
 and ``baton-server erasures reapply <file>`` (``privacy/adapters/restore_command.py``) hands them to
 ``ErasureReapplication``, which applies each one in a unit of its own, in each organization's journal order, as its
@@ -20,7 +22,7 @@ import datetime as dt
 import json
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pyfly.container import service
 from pyfly.data import Isolation, transactional
@@ -37,12 +39,14 @@ _log = get_logger(__name__)
 @dataclass(frozen=True, slots=True, order=True)
 class ListedErasure:
     """One ``member.erased`` entry of the replaced database: its organization, its member, its place in the
-    organization's chain and when it was recorded."""
+    organization's chain and when it was recorded; and the successor the member's last deactivation before it named,
+    for a member the restored database still holds active."""
 
     org_id: uuid.UUID
     seq: int
     member_id: uuid.UUID
     recorded_at: dt.datetime
+    successor_id: uuid.UUID | None = field(default=None, compare=False)
 
 
 class ErasureListError(ValueError):
@@ -52,7 +56,8 @@ class ErasureListError(ValueError):
 def parse_erasures(lines: Iterable[str]) -> list[ListedErasure]:
     """The erasures of a list ``erasures.sql`` wrote, in each organization's journal order; blank lines are skipped
     and the same erasure listed twice counts once. Raises ``ErasureListError`` for the first line that is not an
-    object with an organization and a member id, a sequence number of at least 1 and an ISO 8601 time."""
+    object with an organization and a member id, a sequence number of at least 1, an ISO 8601 time and, when it has
+    one, a successor's id or null."""
     found: set[ListedErasure] = set()
     for number, line in enumerate(lines, start=1):
         if not line.strip():
@@ -68,7 +73,16 @@ def parse_erasures(lines: Iterable[str]) -> list[ListedErasure]:
             recorded_at = dt.datetime.fromisoformat(str(fields["recorded_at"]))
             if recorded_at.tzinfo is None:
                 raise ValueError("recorded_at has no time zone")
-            found.add(ListedErasure(uuid.UUID(str(fields["org"])), seq, uuid.UUID(str(fields["member"])), recorded_at))
+            successor = fields.get("successor")
+            found.add(
+                ListedErasure(
+                    uuid.UUID(str(fields["org"])),
+                    seq,
+                    uuid.UUID(str(fields["member"])),
+                    recorded_at,
+                    uuid.UUID(str(successor)) if successor is not None else None,
+                )
+            )
         except (KeyError, TypeError, ValueError) as error:
             raise ErasureListError(f"line {number} is not an erasure ({error})") from None
     return sorted(found)
@@ -91,7 +105,7 @@ class ErasureReapplication:
         for erasure in erasures:
             with bind_transaction_settings(TransactionSettings.system(erasure.org_id, REQUEST_ID)):
                 try:
-                    outcome = await self._one(erasure.org_id, erasure.member_id)
+                    outcome = await self._one(erasure.org_id, erasure.member_id, erasure.successor_id)
                 except Exception:
                     _log.exception(
                         "erasure re-application failed", org_id=str(erasure.org_id), member_id=str(erasure.member_id)
@@ -102,5 +116,5 @@ class ErasureReapplication:
 
     @retry_transient
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def _one(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Reapplied:
-        return await self._work.reapply(org_id, member_id)
+    async def _one(self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None) -> Reapplied:
+        return await self._work.reapply(org_id, member_id, successor_id)

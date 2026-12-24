@@ -146,6 +146,11 @@ class FakePeople:
     erased: list[uuid.UUID] = field(default_factory=list[uuid.UUID])
     locked: list[uuid.UUID] = field(default_factory=list[uuid.UUID])
     """The members whose rows were locked, in order."""
+    deactivated: list[tuple[uuid.UUID, uuid.UUID | None]] = field(
+        default_factory=list[tuple[uuid.UUID, uuid.UUID | None]]
+    )
+    """The deactivations applied again after a restore: the member and the successor asked for."""
+    admins: list[uuid.UUID] = field(default_factory=list[uuid.UUID])
     journal: MemoryJournal | None = None
 
     async def organization(self, org_id: uuid.UUID) -> Organization:
@@ -160,6 +165,21 @@ class FakePeople:
     async def lock_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> MemberRow | None:
         self.locked.append(member_id)
         return self.people.get(member_id)
+
+    async def deactivate_after_restore(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """As identity does: the member is deactivated; the work goes to the successor only when it is another
+        active member here."""
+        self.deactivated.append((member_id, successor_id))
+        self.people[member_id] = MemberRow("deactivated")
+        successor = self.people.get(successor_id) if successor_id is not None else None
+        if successor is None or successor.status != "active" or successor_id == member_id:
+            return None
+        return successor_id
+
+    async def active_admin_ids(self, org_id: uuid.UUID) -> list[uuid.UUID]:
+        return list(self.admins)
 
     async def erase_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Erased:
         """As identity does: the member's texts go with it (through the journal's retention gateway)."""
@@ -181,6 +201,13 @@ class Notice:
 class MemoryNotices:
     def __init__(self) -> None:
         self.sent: list[Notice] = []
+        self.to_admins: list[tuple[tuple[uuid.UUID, ...], uuid.UUID, str]] = []
+        """Each notice about a member to the admins: whom, the member, the summary."""
+
+    async def tell_admins(
+        self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], member_id: uuid.UUID, summary: str
+    ) -> None:
+        self.to_admins.append((tuple(admin_ids), member_id, summary))
 
     async def notify(
         self,

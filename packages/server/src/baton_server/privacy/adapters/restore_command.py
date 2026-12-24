@@ -10,11 +10,13 @@ prints one line per erasure, then a total::
     re-applied: member mbr_… of organization org_… (journal entry 1042, recorded 2026-12-22T09:00:00.000000Z)
     5 erasures: 2 re-applied, 3 already erased
 
-An ``active`` member was deactivated after the recovery point: an admin deactivates them, then the command runs again.
-A ``held`` one waits for its organization's legal hold to end. It prints ids only, never a name or an email.
+A member the restored database holds active was deactivated after the restored moment too: it is deactivated again
+first, its work handed to the successor the original deactivation named, or, when the restored database does not hold
+that successor as an active person, to nobody, and every admin is told. A ``held`` one waits for its organization's
+legal hold to end. It prints ids only, never a name or an email.
 
 Exit codes: 0 every listed erasure is applied, or needed nothing (already erased, or a member the restored database does
-not hold); 1 a member is active, under a legal hold or failed, or the server's context failed; 2 the list
+not hold); 1 a member is under a legal hold or failed, or the server's context failed; 2 the list
 cannot be read or a line of it is not an erasure.
 """
 
@@ -44,9 +46,9 @@ EXIT_DONE = 0
 EXIT_ATTENTION = 1
 EXIT_UNREADABLE = 2
 
-ATTENTION = frozenset({Reapplied.ACTIVE, Reapplied.HELD, Reapplied.FAILED})
+ATTENTION = frozenset({Reapplied.HELD, Reapplied.FAILED})
 WHAT_TO_DO = {
-    Reapplied.ACTIVE: "an admin deactivates them, then run this command again",
+    Reapplied.NO_SUCCESSOR: "every admin was told to hand their open work to another member",
     Reapplied.HELD: "the organization is under a legal hold: run this command again once it ends",
     Reapplied.FAILED: "the server's log says why: run this command again once it is fixed",
 }
@@ -57,8 +59,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     reapply = actions.add_parser(
         "reapply",
         help="after a restore, apply again the member erasures the restore lost",
-        epilog="exit codes: 0 every erasure applied or needing nothing; 1 a member is active, held or failed, or the "
-        "server did not start; 2 the list cannot be read",
+        epilog="exit codes: 0 every erasure applied or needing nothing; 1 a member is held or failed, or the server "
+        "did not start; 2 the list cannot be read",
     )
     reapply.add_argument("file", help="the list deploy/postgres/erasures.sql wrote, or - for standard input")
 

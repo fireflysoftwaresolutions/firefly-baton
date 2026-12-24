@@ -4,6 +4,7 @@ inbox carries the notices about a member's data requests (``InboxNotices``)."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 from pyfly.container import bean, component, configuration
 
@@ -47,4 +48,19 @@ class InboxNotices(Notices):
             project_id=None,
             reason=reason,
             reason_author_member_id=reason_author_member_id,
+        )
+
+    async def tell_admins(
+        self, org_id: uuid.UUID, admin_ids: Collection[uuid.UUID], member_id: uuid.UUID, summary: str
+    ) -> None:
+        if not admin_ids:
+            return
+        await self._inbox.notify(
+            org_id,
+            member_ids=list(admin_ids),
+            kind=InboxKind.NOTICE.value,
+            ref_type="member",
+            ref_id=encode("mbr", member_id),
+            summary=summary,
+            project_id=None,
         )

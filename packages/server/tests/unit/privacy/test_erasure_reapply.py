@@ -33,6 +33,7 @@ from packages.server.tests.unit.shared.clock import START
 ANA = person("ana")
 ADA = person("ada", role=OrgRole.ADMIN, stepped_up=START + dt.timedelta(minutes=10))
 RECORDED = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
+T = "2026-12-22T09:00:00Z"
 
 
 @pytest.fixture
@@ -95,17 +96,38 @@ async def test_a_request_still_to_be_answered_stays_open_for_the_admin(world: Wo
     assert world.requests.rows[request.id].state is RequestState.REQUESTED
 
 
-@pytest.mark.parametrize(
-    ("status", "outcome"),
-    [("erased", Reapplied.ALREADY_ERASED), ("active", Reapplied.ACTIVE)],
-)
-async def test_an_erased_or_active_member_is_left_as_restored(world: World, status: str, outcome: Reapplied) -> None:
-    world.people.people[member("ana")] = MemberRow(status)
+async def test_an_erased_member_is_left_as_restored(world: World) -> None:
+    world.people.people[member("ana")] = MemberRow("erased")
 
-    assert await work(world).reapply(ORG, member("ana")) is outcome
+    assert await work(world).reapply(ORG, member("ana")) is Reapplied.ALREADY_ERASED
 
     assert world.people.erased == []
+    assert world.people.deactivated == []
     assert world.sweep.calls == []
+
+
+async def test_an_active_member_is_deactivated_again_to_the_recorded_successor_then_erased(world: World) -> None:
+    """She was deactivated after the restored moment too: her work goes to Ada, whom her deactivation named."""
+    assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.DEACTIVATED
+
+    assert world.people.deactivated == [(member("ana"), member("ada"))]
+    assert world.people.erased == [member("ana")]
+    assert world.notices.to_admins == []
+
+
+async def test_an_active_member_whose_successor_the_restore_lacks_is_erased_and_the_admins_are_told(
+    world: World,
+) -> None:
+    world.people.admins = [member("ada"), member("ana")]
+
+    assert await work(world).reapply(ORG, member("ana"), member("zoe")) is Reapplied.NO_SUCCESSOR
+
+    assert world.people.deactivated == [(member("ana"), member("zoe"))]
+    assert world.people.erased == [member("ana")]
+    ((admins, about, summary),) = world.notices.to_admins
+    assert (admins, about) == ((member("ada"),), member("ana"))
+    assert summary.startswith("former member 1 was deactivated again after a restore, with no successor")
+    assert "Ana" not in summary
 
 
 async def test_a_member_the_restored_database_does_not_hold_needs_nothing(world: World) -> None:
@@ -114,16 +136,23 @@ async def test_a_member_the_restored_database_does_not_hold_needs_nothing(world:
 
 
 async def test_a_legal_hold_leaves_the_erasure_to_the_people_who_set_it(world: World) -> None:
-    world.people.people[member("ana")] = MemberRow("deactivated")
     world.people.organization_row.legal_hold = True
 
-    assert await work(world).reapply(ORG, member("ana")) is Reapplied.HELD
+    assert await work(world).reapply(ORG, member("ana"), member("ada")) is Reapplied.HELD
 
     assert world.people.erased == []
+    assert world.people.deactivated == []
 
 
-def line(org: uuid.UUID, member_id: uuid.UUID, seq: int, recorded_at: str = "2026-12-22T09:00:00.000000Z") -> str:
-    return json.dumps({"org": str(org), "member": str(member_id), "seq": seq, "recorded_at": recorded_at})
+def line(
+    org: uuid.UUID,
+    member_id: uuid.UUID,
+    seq: int,
+    recorded_at: str = "2026-12-22T09:00:00.000000Z",
+    successor: uuid.UUID | None = None,
+) -> str:
+    fields = {"org": str(org), "member": str(member_id), "seq": seq, "recorded_at": recorded_at}
+    return json.dumps({**fields, "successor": str(successor) if successor is not None else None})
 
 
 def test_the_list_is_read_in_each_organizations_journal_order_once_per_erasure() -> None:
@@ -138,6 +167,15 @@ def test_the_list_is_read_in_each_organizations_journal_order_once_per_erasure()
     assert listed[0].recorded_at == RECORDED
 
 
+def test_the_list_carries_the_successor_of_each_members_last_deactivation() -> None:
+    listed = parse_erasures([line(ORG, member("ana"), 7, successor=member("ada")), line(ORG, member("ben"), 8)])
+
+    assert [(item.member_id, item.successor_id) for item in listed] == [
+        (member("ana"), member("ada")),
+        (member("ben"), None),
+    ]
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -148,6 +186,7 @@ def test_the_list_is_read_in_each_organizations_journal_order_once_per_erasure()
         json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": 0, "recorded_at": "2026-12-22T09:00:00Z"}),
         json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": True, "recorded_at": "2026-12-22T09:00:00Z"}),
         json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": 1, "recorded_at": "2026-12-22T09:00:00"}),
+        json.dumps({"org": str(ORG), "member": str(member("ana")), "seq": 1, "recorded_at": T, "successor": "Ada"}),
     ],
 )
 def test_a_line_that_is_not_an_erasure_is_refused_by_its_number(bad: str) -> None:
@@ -206,7 +245,7 @@ def test_the_command_prints_each_erasure_by_its_ids_and_exits_0_when_nothing_wai
     ]
 
 
-@pytest.mark.parametrize("outcome", [Reapplied.ACTIVE, Reapplied.HELD, Reapplied.FAILED])
+@pytest.mark.parametrize("outcome", [Reapplied.HELD, Reapplied.FAILED])
 def test_the_command_exits_1_and_says_what_to_do_for_a_member_still_waiting(tmp_path: Path, outcome: Reapplied) -> None:
     lines = [line(ORG, member("ana"), 7), line(ORG, member("ben"), 12)]
 
@@ -217,6 +256,13 @@ def test_the_command_exits_1_and_says_what_to_do_for_a_member_still_waiting(tmp_
     assert waiting.startswith(f"{outcome.value}: member {encode('mbr', member('ben'))}")
     assert "run this command again" in waiting
     assert out.splitlines()[-1] == f"2 erasures: 1 absent, 1 {outcome.value}"
+
+
+def test_the_command_says_the_admins_were_told_of_a_member_with_no_successor_and_exits_0(tmp_path: Path) -> None:
+    code, out, _, _ = run(tmp_path, [line(ORG, member("ana"), 7)], {member("ana"): Reapplied.NO_SUCCESSOR})
+
+    assert code == 0
+    assert out.splitlines()[0].endswith("; every admin was told to hand their open work to another member")
 
 
 def test_the_command_refuses_a_list_it_cannot_read_and_starts_nothing(tmp_path: Path) -> None:

@@ -361,22 +361,32 @@ class Member(AggregateRoot[uuid.UUID]):
         return [EntryDraft("member.role_changed", "member", self.id, {"org_role": role.value})]
 
     def deactivate(
-        self, *, now: dt.datetime, successor_id: uuid.UUID, handoff_id: uuid.UUID, active_admins: int
+        self,
+        *,
+        now: dt.datetime,
+        successor_id: uuid.UUID | None,
+        handoff_id: uuid.UUID | None,
+        active_admins: int,
     ) -> list[EntryDraft]:
+        """The member leaves, their work going to ``successor_id`` as the handoff ``handoff_id``. Both are None only
+        for a deactivation applied again after a restore whose successor the restored database does not hold: then
+        nothing is handed over."""
         if self.status is not MemberStatus.ACTIVE:
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "Only an active member can be deactivated.")
         if self.org_role is OrgRole.ADMIN and active_admins <= 1:
             raise Forbidden("The last active admin cannot be removed.")
         if successor_id == self.id:
             raise ValidationFailed("A successor is another member.", errors=[("/successor", "self")])
+        if (successor_id is None) != (handoff_id is None):
+            raise ValueError("a deactivation names a successor and its handoff, or neither")
         self.status = MemberStatus.DEACTIVATED
         self.deactivated_at = now
         self.version += 1
-        return [
-            EntryDraft(
-                "member.deactivated", "member", self.id, {"successor": str(successor_id), "handoff": str(handoff_id)}
-            )
-        ]
+        payload = {
+            "successor": str(successor_id) if successor_id is not None else None,
+            "handoff": str(handoff_id) if handoff_id is not None else None,
+        }
+        return [EntryDraft("member.deactivated", "member", self.id, payload)]
 
     def reactivate(self) -> list[EntryDraft]:
         if self.status is not MemberStatus.DEACTIVATED:

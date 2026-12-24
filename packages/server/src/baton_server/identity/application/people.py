@@ -37,6 +37,7 @@ from baton_server.identity.domain.organization import Member, MemberKind, Member
 from baton_server.identity.domain.teams import Invitation, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import RevocationReason, TokenKind
 from baton_server.journal.application.api import AsOf, Journal
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
@@ -249,6 +250,52 @@ class MemberService:
             )
         )
         return member
+
+    async def deactivate_after_restore(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, successor_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """A deactivation a restore lost, applied again by the system before the member's erasure is (ADR 0037;
+        ``baton-server erasures reapply``): as ``deactivate`` does, the member's delegations, tokens and console
+        sessions end, and their work goes as one handoff to ``successor_id``, the successor the original
+        deactivation named, when the restored database holds that member as another active person. Otherwise nothing
+        is handed over and ``member.deactivated`` names no successor; the caller tells the admins. Attributed to
+        ``system``, with no reason text: the reason the admin gave went with the replaced database. Answers the
+        successor the work went to, or None."""
+        now = await self._clock.now()
+        member = await self._members.lock(org_id, member_id)
+        if member is None:
+            raise NotFound("member")
+        successor = await self._members.get(org_id, successor_id) if successor_id is not None else None
+        if successor is not None and (
+            not successor.active or successor.kind is not MemberKind.PERSON or successor.id == member.id
+        ):
+            successor = None
+        handoff_id = uuid7() if successor is not None else None
+        previous = member.version
+        events = member.deactivate(
+            now=now,
+            successor_id=successor.id if successor is not None else None,
+            handoff_id=handoff_id,
+            active_admins=await self._members.count_active_admins(org_id),
+        )
+        await self._members.save(member, previous)
+        await self._delegations.revoke_for_member(org_id, member.id, now)
+        revoked = await self._tokens.revoke_where(org_id, now, RevocationReason.MEMBER_REMOVED, member_id=member.id)
+        if revoked:
+            await self._notifier.token_revoked(org_id, [token.id for token in revoked])
+            events += [
+                EntryDraft("token.revoked", "token", token.id, {"reason": RevocationReason.MEMBER_REMOVED.value})
+                for token in revoked
+            ]
+        await self._console_sessions.end_for_member(org_id, member.id, now)
+        await self._journal.record(org_id, ChainRef.organization(org_id), events, Attribution.system(org_id))
+        self._authenticator.evict_member(org_id, member.id)
+        if successor is None or handoff_id is None:
+            return None
+        await self._facts.publish(
+            MemberDeactivated(org_id=org_id, member_id=member.id, successor_id=successor.id, handoff_id=handoff_id)
+        )
+        return successor.id
 
     async def _successor(self, principal: Principal, member: Member, successor_id: uuid.UUID | None) -> Member:
         if successor_id is not None:

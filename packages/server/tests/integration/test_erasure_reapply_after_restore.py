@@ -2,23 +2,25 @@
 17, as an operator runs it (ADR 0037, the backups threat; docs/operations/runbooks/restore.md).
 
 A backup of the organization's database is taken (a file copy of the database, ``CREATE DATABASE … TEMPLATE``) while
-Eve and Zoe still hold their personal data: Eve deactivated, Zoe deactivated with her erasure approved but not yet run.
-After it, Eve asks for her erasure and it is approved, Ivy (active when the backup was taken) is deactivated and her
-erasure approved, and Leo joins, leaves and is approved too; the data request job then erases all four in the live
-database. ``deploy/postgres/erasures.sql`` lists the live database's erasures, and the command applies them to the
-restored backup:
+Eve and Zoe still hold their personal data: Eve deactivated, Zoe deactivated with her erasure approved but not yet run,
+Ivy and Kai active. After it, Eve asks for her erasure and it is approved; Ivy is deactivated, her work going to Ana,
+and her erasure approved; Leo joins, Kai is deactivated, his work going to Leo, and his erasure approved; then Leo
+leaves and is approved too. The data request job erases all five in the live database. ``deploy/postgres/erasures.sql``
+lists the live database's erasures with each one's successor, and the command applies them to the restored backup:
 
-- Eve and Zoe hold no personal data any more (name, email, sign-in identity, the texts they wrote), Ana keeps hers,
-  and the restored database's journal records their erasures; Zoe's restored request completes;
-- Ivy, active in the backup, is left for an admin to deactivate first and Leo, whom the backup does not hold, needs
-  nothing; the command exits 1 because Ivy waits;
-- a second run finds Eve and Zoe erased already.
+- Eve, Zoe, Ivy and Kai hold no personal data any more (name, email, sign-in identity, the texts they wrote), Ana keeps
+  hers, and the restored database's journal records their erasures; Zoe's restored request completes;
+- Ivy and Kai, active in the backup, are deactivated again first: Ivy's work goes to Ana, whom her deactivation named;
+  Kai's successor Leo is not in the backup, so nothing is handed over and Ana, the admin, is told by his pseudonym;
+- Leo, whom the backup does not hold, needs nothing, and the command exits 0;
+- a second run finds every erasure applied already.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -44,6 +46,7 @@ class Members:
     eve: uuid.UUID
     zoe: uuid.UUID
     ivy: uuid.UUID
+    kai: uuid.UUID
     leo: uuid.UUID
 
 
@@ -56,6 +59,17 @@ class Restored:
     first: subprocess.CompletedProcess[str]
     second: subprocess.CompletedProcess[str]
     zoe_request: uuid.UUID
+
+
+async def deactivations(database: Any, org: Any) -> dict[str, str | None]:
+    """The successor each ``member.deactivated`` entry of ``database`` names, by member id."""
+    async with database.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT subject_id, payload ->> 'successor' AS successor FROM baton.journal_entries "
+            "WHERE org_id = $1 AND type = 'member.deactivated' ORDER BY seq",
+            org.id,
+        )
+    return {row["subject_id"]: row["successor"] for row in rows}
 
 
 async def add_person(connection: Any, org: Any, name: str, status: str) -> uuid.UUID:
@@ -106,6 +120,33 @@ async def approve_erasure(connection: Any, org: Any, member_id: uuid.UUID) -> uu
         org.member_id,
     )
     return request_id
+
+
+async def deactivate(connection: Any, org: Any, member_id: uuid.UUID, successor: uuid.UUID) -> None:
+    """The member's deactivation as the live database recorded it: the status, and ``member.deactivated`` naming the
+    successor, on the organization's chain."""
+    await connection.execute(
+        "UPDATE baton.members SET status = 'deactivated', deactivated_at = now() WHERE org_id = $1 AND id = $2",
+        org.id,
+        member_id,
+    )
+    chain = await connection.fetchval(
+        "SELECT id FROM baton.journal_chains WHERE org_id = $1 AND kind = 'organization'", org.id
+    )
+    head = await connection.fetchrow("SELECT seq, hash FROM baton.baton_journal_lock_head($1)", chain)
+    await connection.execute(
+        "INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, subject_id, "
+        "trust, payload, prev_hash, hash) VALUES ($1, $2, $3, now(), $4, 'member.deactivated', 'member', $5, "
+        "'console', $6::jsonb, $7, $8)",
+        org.id,
+        chain,
+        int(head["seq"]) + 1,
+        uuid.uuid4(),
+        str(member_id),
+        json.dumps({"successor": str(successor), "handoff": str(uuid.uuid4())}),
+        head["hash"],
+        hashlib.sha256(f"deactivated:{member_id}".encode()).digest(),
+    )
 
 
 async def back_up(source: Any) -> str:
@@ -187,15 +228,16 @@ def restored(
     source = database_factory("baton_restore_src")
     org = source.run(make_organization(source))
 
-    async def before_the_backup() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
+    async def before_the_backup() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
         async with source.transaction("baton_app", org.id) as connection:
             eve = await add_person(connection, org, "Eve", "deactivated")
             zoe = await add_person(connection, org, "Zoe", "deactivated")
             ivy = await add_person(connection, org, "Ivy", "active")
+            kai = await add_person(connection, org, "Kai", "active")
             zoe_request = await approve_erasure(connection, org, zoe)
-        return eve, zoe, ivy, zoe_request
+        return eve, zoe, ivy, kai, zoe_request
 
-    eve, zoe, ivy, zoe_request = source.run(before_the_backup())
+    eve, zoe, ivy, kai, zoe_request = source.run(before_the_backup())
     backup_name = source.run(back_up(source))
     backup = type(source)(source.cluster, backup_name)
     try:
@@ -203,14 +245,18 @@ def restored(
         async def after_the_backup() -> uuid.UUID:
             async with source.transaction("baton_app", org.id) as connection:
                 await approve_erasure(connection, org, eve)
+                await deactivate(connection, org, ivy, org.member_id)
+                await approve_erasure(connection, org, ivy)
+                leo = await add_person(connection, org, "Leo", "active")
+                await deactivate(connection, org, kai, leo)
+                await approve_erasure(connection, org, kai)
+            async with source.transaction("baton_app", org.id) as connection:
                 await connection.execute(
                     "UPDATE baton.members SET status = 'deactivated', deactivated_at = now() "
                     "WHERE org_id = $1 AND id = $2",
                     org.id,
-                    ivy,
+                    leo,
                 )
-                await approve_erasure(connection, org, ivy)
-                leo = await add_person(connection, org, "Leo", "deactivated")
                 await approve_erasure(connection, org, leo)
             return leo
 
@@ -224,8 +270,8 @@ def restored(
             check=False,
         )
         assert job.returncode == 0, job.stderr[-3000:]
-        members = Members(eve, zoe, ivy, leo)
-        for erased in (eve, zoe, ivy, leo):
+        members = Members(eve, zoe, ivy, kai, leo)
+        for erased in (eve, zoe, ivy, kai, leo):
             assert source.run(personal_data(source, org, erased))["status"] == "erased", "the live database erased her"
         listing = tmp_path_factory.mktemp("restore") / "erasures.jsonl"
         listing.write_text(source.run(erasure_list(source)), encoding="utf-8")
@@ -241,7 +287,7 @@ def test_the_restored_backup_holds_no_personal_data_of_the_members_erased_after_
     assert restored.before["email"] == "eve@acme.test", "the backup was taken before Eve's erasure"
     backup, org, members = restored.backup, restored.org, restored.members
 
-    for erased in (members.eve, members.zoe):
+    for erased in (members.eve, members.zoe, members.ivy, members.kai):
         data = backup.run(personal_data(backup, org, erased))
         assert data["name"].startswith("former member "), data
         assert (data["email"], data["status"]) == (None, "erased")
@@ -272,34 +318,58 @@ def test_the_restored_journal_records_each_erasure_and_zoes_restored_request_com
         [
             ("member.erased", str(members.eve)),
             ("member.erased", str(members.zoe)),
+            ("member.erased", str(members.ivy)),
+            ("member.erased", str(members.kai)),
             ("data_request.completed", str(restored.zoe_request)),
         ]
     )
     assert state == "completed"
 
 
-def test_an_active_member_waits_for_an_admin_and_a_member_the_backup_lacks_needs_nothing(restored: Restored) -> None:
-    members = restored.members
+def test_an_active_member_is_deactivated_again_first_and_the_admins_hear_of_one_with_no_successor(
+    restored: Restored,
+) -> None:
+    backup, org, members = restored.backup, restored.org, restored.members
 
-    assert restored.first.returncode == 1, restored.first.stderr[-3000:]
+    async def notices() -> list[tuple[str, str]]:
+        async with backup.connect() as connection:
+            rows = await connection.fetch(
+                "SELECT ref_id, summary FROM baton.inbox_items WHERE org_id = $1 AND member_id = $2 "
+                "AND ref_type = 'member'",
+                org.id,
+                org.member_id,
+            )
+        return [(row["ref_id"], row["summary"]) for row in rows]
+
+    assert restored.first.returncode == 0, restored.first.stderr[-3000:]
     assert outcomes(restored.first) == {
         encode("mbr", members.eve): "re-applied",
         encode("mbr", members.zoe): "re-applied",
-        encode("mbr", members.ivy): "active",
+        encode("mbr", members.ivy): "deactivated again and re-applied",
+        encode("mbr", members.kai): "deactivated again with no successor and re-applied",
         encode("mbr", members.leo): "absent",
     }
-    assert re.search(r"^4 erasures: 2 re-applied, 1 absent, 1 active$", restored.first.stdout, re.M)
-    ivy = restored.backup.run(personal_data(restored.backup, restored.org, members.ivy))
-    assert (ivy["name"], ivy["status"]) == ("Ivy", "active")
+    assert re.search(
+        r"^5 erasures: 2 re-applied, 1 deactivated again and re-applied, "
+        r"1 deactivated again with no successor and re-applied, 1 absent$",
+        restored.first.stdout,
+        re.M,
+    ), restored.first.stdout
+    named = backup.run(deactivations(backup, org))
+    assert (named[str(members.ivy)], named[str(members.kai)]) == (str(org.member_id), None)
+    ((about, summary),) = backup.run(notices())
+    assert about == encode("mbr", members.kai)
+    assert re.match(r"^former member \d+ was deactivated again after a restore, with no successor", summary), summary
 
 
 def test_a_second_run_finds_the_erasures_applied_already(restored: Restored) -> None:
     members = restored.members
 
-    assert restored.second.returncode == 1, restored.second.stderr[-3000:]
+    assert restored.second.returncode == 0, restored.second.stderr[-3000:]
     assert outcomes(restored.second) == {
         encode("mbr", members.eve): "already erased",
         encode("mbr", members.zoe): "already erased",
-        encode("mbr", members.ivy): "active",
+        encode("mbr", members.ivy): "already erased",
+        encode("mbr", members.kai): "already erased",
         encode("mbr", members.leo): "absent",
     }

@@ -38,11 +38,13 @@ Use this runbook when the database host or its data is lost, or the data must go
    2. On a host with the server's configuration and database credentials, apply them to the restored database:
       `baton-server erasures reapply erasures.jsonl`. It prints one line per erasure: `re-applied`, `already erased`,
       or `absent` (the member joined after the restored moment), and exits with code `0` when none waits.
-   3. Exit code `1` lists the ones that wait. An `active` member was deactivated after the restored moment: once
-      writes open, an admin deactivates them again (their erasure was approved), and you run the command again; until
-      then their personal data is visible to the organization, so do it first. A `held` one waits for its
-      organization's legal hold to end; a `failed` one names its cause in the server's log. Running the command again
-      is safe.
+   3. A member the restored database holds as active was deactivated after the restored moment too, so the command
+      deactivates them again before it erases them: `deactivated again and re-applied` when their work went to the
+      successor their deactivation named, or `deactivated again with no successor and re-applied` when the restored
+      database does not hold that successor as an active person. Then nothing was handed over, and every admin has
+      an inbox notice to hand the member's open work to someone.
+   4. Exit code `1` lists the ones that wait: a `held` one waits for its organization's legal hold to end; a
+      `failed` one names its cause in the server's log. Running the command again is safe.
 6. Start one replica and verify each project's journal with `baton journal verify --project <key>`.
 7. Verify the state against the journal as an admin or auditor: `baton verify state` exits with code 0 when every
    state table agrees with its journal's fold, and 3 with the first difference and its position. One call walks for
