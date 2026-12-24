@@ -160,6 +160,44 @@ def test_a_hook_gives_up_on_a_silent_server_within_its_budget_from_process_start
     )
 
 
+ANSWER_DELAY = 0.100
+PAST_THE_ANSWER_STARTS = 14.3
+"""What a hook may spend beyond baton's answer time, in starts of this machine's own Python: 200 ms (NFR-4) where
+Python starts in 14 ms, as on an idle Mac."""
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="the hook resolves the repository with git")
+def test_a_hook_whose_server_answers_in_100_ms_ends_within_200_ms_more(
+    server: FakeServer, sandbox: dict[str, str], tmp_path: Path
+) -> None:
+    """NFR-4: a hook call ends within its network time plus 200 ms, counted from process start to exit as the host
+    times it; the 200 ms are counted in starts of this machine's own Python, so a busy machine slows both alike."""
+    environment, payload = _prepared(server, sandbox, tmp_path)
+    server.routes[("POST", f"/v1/sessions/{SESSION}/events")] = Reply(200, ANSWER, delay=ANSWER_DELAY)
+    command = [*_launcher(), "hook", "claude-code", "pre-tool"]
+    subprocess.run(command, input=payload, env=environment, capture_output=True, timeout=20, check=True)  # warm caches
+
+    hook: list[float] = []
+    bare: list[float] = []
+    for attempt in range(5):
+        started = time.monotonic()
+        subprocess.run([sys.executable, "-c", "pass"], env=environment, capture_output=True, timeout=20, check=True)
+        bare.append(time.monotonic() - started)
+        started = time.monotonic()
+        run = subprocess.run(
+            command, input=_fresh(payload, attempt), env=environment, capture_output=True, timeout=20, check=True
+        )
+        hook.append(time.monotonic() - started)
+        assert json.loads(run.stdout) == {}, "the answer is baton's allow, not an outage's"
+
+    starts = (statistics.median(hook) - ANSWER_DELAY) / statistics.median(bare)
+    assert starts < PAST_THE_ANSWER_STARTS, (
+        f"the hook ran {(statistics.median(hook) - ANSWER_DELAY) * 1000:.0f} ms ({starts:.1f} Python starts) past "
+        f"baton's answer time: hook {[round(t * 1000) for t in hook]} ms, "
+        f"python -c pass {[round(t * 1000) for t in bare]} ms"
+    )
+
+
 def _outage(server: FakeServer, sandbox: dict[str, str], tmp_path: Path) -> tuple[dict[str, str], bytes]:
     """A live session and an outage of a moment ago: the next calls skip the network for 30 seconds."""
     environment, payload = _prepared(server, sandbox, tmp_path)

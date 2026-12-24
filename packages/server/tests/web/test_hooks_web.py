@@ -243,6 +243,28 @@ def test_a_free_path_is_claimed_automatically_and_the_event_counts_once(client: 
     assert len(world.claims_store.rows) == 1
 
 
+def test_a_sub_agents_hook_calls_are_a_lane_of_its_host_session_and_start_no_session(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    sub_agent = fixture_event(
+        "SubagentStart", client={"seq": 2, "time": "2026-12-21T10:00:00Z", "idempotency_key": "a"}
+    )
+    sub_agent["host"] |= {"session_id": "ana-host", "agent_type": "test writer"}
+    headers = bearer("ana", **{"Idempotency-Key": "agent:1"})
+    answer(client.post(f"/v1/sessions/{ana}/events", json=sub_agent, headers=headers), "postSessionEvent", 200)
+    edit = fixture_event("PreToolUse.Edit.subagent")
+    edit["host"]["session_id"] = "ana-host"
+    headers = bearer("ana", **{"Idempotency-Key": "agent-edit:1"})
+    answer(client.post(f"/v1/sessions/{ana}/events", json=edit, headers=headers), "postSessionEvent", 200)
+    assert [(lane.label, encode("ses", lane.session_id)) for lane in world.state.lanes.values()] == [
+        ("test writer", ana)
+    ]
+    assert [encode("ses", session.id) for session in world.state.sessions.values()] == [ana]
+    read = answer(client.get(f"/v1/sessions/{ana}", headers=bearer("ana")), "getSession", 200)
+    assert [lane["label"] for lane in read["lanes"]] == ["test writer"]
+
+
 def test_another_devices_session_is_unknown_to_its_events(client: PyFlyTestClient) -> None:
     ana = answer(start(client), "startSession", 201)["session"]["id"]
     refused = client.post(f"/v1/sessions/{ana}/events", json=fixture_event("PreToolUse.Edit"), headers=bearer("ben"))

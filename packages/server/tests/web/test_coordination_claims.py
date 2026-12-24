@@ -26,6 +26,7 @@ from baton_server.coordination.application.handlers import (
 from baton_server.coordination.application.ports import ClaimReader, Items, Projects
 from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import ClaimState
+from baton_server.coordination.domain.policy import MAX_WAITERS
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.principal import Scope
 from baton_server.shared.web.as_of import StateReads
@@ -151,6 +152,18 @@ async def test_a_queue_lists_the_overlapping_waiters_in_order(web: Web) -> None:
         ]
         == 1
     )
+
+
+async def test_the_fifty_first_waiter_is_answered_409_queue_full_and_the_fifty_keep_their_places(web: Web) -> None:
+    answer(web.client.post("/v1/claims", json=path_claim("src/a.py"), headers=bearer("ben")), "createClaim")
+    for number in range(MAX_WAITERS):
+        await web.world.claim(principal(f"waiter-{number}"), "src/a.py", wait=True)
+    waiting = sorted(claim.id for claim in web.world.store.rows.values() if claim.state is ClaimState.WAITING)
+    refused = web.client.post("/v1/claims", json=path_claim("src/a.py", wait=True), headers=bearer("ana"))
+    problem = answer(refused, "createClaim", 409)
+    assert (problem["slug"], problem["detail"]) == ("queue-full", "The queue of this resource is full.")
+    still = sorted(claim.id for claim in web.world.store.rows.values() if claim.state is ClaimState.WAITING)
+    assert (len(still), still) == (MAX_WAITERS, waiting)
 
 
 async def test_a_check_answers_each_path_and_auto_claim_needs_the_claims_scope(web: Web) -> None:

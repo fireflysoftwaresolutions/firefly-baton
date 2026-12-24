@@ -17,7 +17,7 @@ import pytest
 from baton_protocol.ids import encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
-from packages.server.tests.mcp.support import HOSTILE, VERSIONS, connected, path_claim, problem, text_of
+from packages.server.tests.mcp.support import HOSTILE, LEGACY, VERSIONS, connected, path_claim, problem, text_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -135,6 +135,29 @@ async def test_without_a_session_the_tool_says_to_start_one(
         result = await client.call_tool("baton_claim", path_claim(organization, "a/**"))
     assert problem(result)["slug"] == "session-required"
     assert text_of(result).splitlines()[0] == "Start a baton session first: call baton_session."
+
+
+async def test_the_baton_session_is_the_handle_and_never_the_protocol_session(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """R11.7: a session started over MCP 2025-11-25 in one protocol session claims from another protocol session by
+    its handle, and the protocol session it started in never stands for it: with two live sessions, a call there
+    without the handle claims nothing and says how to start a session."""
+    token = await issue(organization)
+    async with connected(application.url, token, LEGACY) as first:
+        opened = await first.call_tool("baton_session", {"agent_label": "research"})
+        handle = (opened.structured_content or {})["session"]["id"]
+        async with connected(application.url, token, LEGACY) as second:
+            await second.call_tool("baton_session", {"agent_label": "review"})
+            held = await second.call_tool("baton_claim", {**path_claim(organization, "src/a.py"), "session": handle})
+        bare = await first.call_tool("baton_claim", path_claim(organization, "src/b.py"))
+    assert not held.is_error, text_of(held)
+    assert (held.structured_content or {})["claim"]["holder"]["session"]["id"] == handle
+    assert problem(bare)["slug"] == "session-required"
+    assert text_of(bare).splitlines()[0] == "Start a baton session first: call baton_session."
+    async with baton.transaction("baton_app", organization.id) as connection:
+        claims = await connection.fetchval("SELECT count(*) FROM claims WHERE org_id = $1", organization.id)
+    assert claims == 1, "the call without the handle claimed nothing"
 
 
 @pytest.mark.parametrize("version", VERSIONS)

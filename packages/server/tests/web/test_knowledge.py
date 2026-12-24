@@ -129,6 +129,15 @@ def test_a_lesson_answers_201_with_its_anchors_and_its_framed_prevention(web: We
     assert (created["recorded_trust"], created["shared"]) == ("device_cli", True)
 
 
+def test_a_lesson_on_files_and_commands_is_stored_open_and_one_anchored_on_a_dataset_is_refused(web: Web) -> None:
+    anchors = {"files": ["**/migrations/*.py"], "commands": ["alembic upgrade"]}
+    created = answer(record(web, anchors=anchors), "createLesson", 201)
+    assert (created["status"], created["occurrences"]) == ("open", 1)
+    assert (created["anchors"]["files"], created["anchors"]["commands"]) == (anchors["files"], anchors["commands"])
+    refused = record(web, anchors={"resources": [{"kind": "dataset", "name": "sales.orders"}]})
+    assert answer(refused, "createLesson", 422)["slug"] == "validation"
+
+
 def test_a_change_needs_the_version_it_was_based_on(web: Web) -> None:
     created = answer(record(web), "createLesson", 201)
     path = f"/v1/lessons/{created['id']}"

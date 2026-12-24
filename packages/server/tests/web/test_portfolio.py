@@ -142,7 +142,11 @@ def test_sources_bind_once_per_prefix_and_unbind(web: Web) -> None:
     bound = answer(web.client.post(path, headers=bearer("ana"), json=sent), "bindSource", 201)
     assert (bound["path_prefix"], bound["source"]["kind"]) == ("services", "git")
     overlapping = web.client.post(path, headers=bearer("ana"), json={**sent, "path_prefix": "services/pay"})
-    assert answer(overlapping, "bindSource", 409)["slug"] == "binding-overlap"
+    refused = answer(overlapping, "bindSource", 409)
+    assert (refused["slug"], refused["detail"]) == (
+        "binding-overlap",
+        "The source already has a binding whose path prefix overlaps this one; prefixes of one source are disjoint.",
+    )
     folder = web.client.post(path, headers=bearer("ana"), json={**sent, "kind": "folder"})
     assert answer(folder, "bindSource", 422)["errors"] == [
         {"pointer": "/url", "message": "not a urn:baton:folder name"}

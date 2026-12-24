@@ -416,6 +416,36 @@ async def test_a_pre_commit_check_denies_paths_others_hold_in_enforce() -> None:
     assert "is held by Ben" in wire["text"]
 
 
+async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_when() -> None:
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    ana = await world.session_of("ana")
+    held = await world.coordination.claims.request(
+        ana, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/a.py",), mode=Mode.EXCLUSIVE)
+    )
+    lea = await world.session_of("lea")
+    world.claims_store.roles[lea.member_id] = ProjectRole.MAINTAINER  # type: ignore[index]
+    await world.coordination.claims.break_claim(
+        lea, held.claim.id, reason="the refund release cannot wait", confirm_active=True
+    )  # 10:00
+    world.clock.advance(minutes=5)
+    commit = {
+        "v": 1,
+        "event": "commit.intent",
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "session_hint": {"session": encode("ses", ana.session_id), "host_kind": "claude-code"},  # type: ignore[arg-type]
+        "paths": [{"path": "src/a.py", "op": "modify"}],
+        "held_tokens": [{"claim": encode("clm", held.claim.id), "fencing_token": held.claim.fencing_token}],
+        "batch": {"index": 0, "count": 1},
+        "client": {"idempotency_key": "git:2:0"},
+    }
+    wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
+    validate(wire, schema_named("HookAnswer"))
+    assert [(item["claim"], item["reason"], item["at"]) for item in wire["lost"]] == [
+        (encode("clm", held.claim.id), "broken", format_time(START))
+    ]
+    assert f"you no longer hold {encode('clm', held.claim.id)}" in wire["text"]
+
+
 async def test_a_commit_hook_records_the_commit_with_its_author_and_never_the_email_hash() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
