@@ -96,6 +96,7 @@ async def web() -> AsyncIterator[Web]:
         DeviceLoginService: world.device_login,
         IdentityApi: Directory(),
         IdempotencyGate: gate,
+        StateReads: StateReads(Journal(world.journal_store, world.clock, positions=Positions())),
     }
     async with web_client(*beans, callers={"ana": console}, overrides=overrides) as client:
         yield Web(client, world, console, gate)

@@ -40,7 +40,7 @@ from baton_server.identity.domain.tokens import (
     generate_token,
     new_token,
 )
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import (
@@ -417,15 +417,18 @@ class TokenService:
         *,
         device_id: uuid.UUID | None = None,
         kind: TokenKind | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Token]:
-        """Own tokens; admins see all. Never with secrets."""
+        """Own tokens; admins see all. Never with secrets. As of ``moment``, the tokens then."""
         if principal.org_role is OrgRole.ADMIN:
             member = None
         elif principal.member_id is not None:
             member = principal.member_id
         else:
             raise Forbidden("Only members list tokens.")
-        return await self._tokens.list(principal.org_id, page, member_id=member, kind=kind, device_id=device_id)
+        return await self._tokens.list(
+            principal.org_id, page, member_id=member, kind=kind, device_id=device_id, moment=moment
+        )
 
     async def revoke_for_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         """When a session ends its token ends with it (published to execution through the api)."""

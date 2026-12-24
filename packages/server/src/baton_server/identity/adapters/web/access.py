@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 
 from pyfly.container import rest_controller
-from pyfly.cqrs import CommandBus, QueryBus
+from pyfly.cqrs import CommandBus, Query, QueryBus
 from pyfly.cqrs.exceptions import CommandProcessingException
 from pyfly.security import pre_authorize
 from pyfly.web import (
@@ -79,10 +79,12 @@ from baton_server.identity.application.messages import (
 )
 from baton_server.identity.application.tokens import TokenSecret
 from baton_server.identity.domain.tokens import TokenKind
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.versions import parse_if_match
+from baton_server.shared.web.as_of import ReadAt, StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.problems import unwrap
@@ -112,19 +114,34 @@ def _reissue(commands: CommandBus, principal: Principal) -> Callable[[Answer], A
 @rest_controller
 @request_mapping("/v1")
 class AccountController:
-    def __init__(self, commands: CommandGateway, buses: CommandBus, queries: QueryBus, identity: IdentityApi) -> None:
+    def __init__(
+        self, commands: CommandGateway, buses: CommandBus, queries: QueryBus, identity: IdentityApi, reads: StateReads
+    ) -> None:
         self._commands = commands
         self._buses = buses
         self._queries = queries
         self._identity = identity
+        self._reads = reads
+
+    async def _past_or_now[T](
+        self, principal: Principal, as_of: str | None, query: Callable[[AsOf | None], Query[T]]
+    ) -> tuple[T, ReadAt]:
+        """The query in one ``REPEATABLE READ READ ONLY`` unit, now or as of ``as_of``, and where it stands."""
+        return await self._reads.read(principal, parse_as_of(as_of), lambda moment: ask(self._queries, query(moment)))
 
     @get_mapping("/service-accounts")
     @pre_authorize(ADMIN)
     async def list_service_accounts(
-        self, cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> JSONResponse:
-        page = await ask(self._queries, ListServiceAccounts(current_principal(), PageRequest.of(limit, cursor)))
-        return JSONResponse(page_body(page, service_account_body))
+        principal, wanted = current_principal(), PageRequest.of(limit, cursor)
+        page, at = await self._past_or_now(
+            principal, as_of, lambda moment: ListServiceAccounts(principal, wanted, moment)
+        )
+        return JSONResponse(page_body(page, service_account_body), headers=at.headers())
 
     @post_mapping("/service-accounts")
     @pre_authorize(ADMIN)
@@ -179,12 +196,16 @@ class AccountController:
     @get_mapping("/delegations")
     @pre_authorize(READ)
     async def list_delegations(
-        self, cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+        self,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> JSONResponse:
-        principal = current_principal()
-        page = await ask(self._queries, ListDelegations(principal, PageRequest.of(limit, cursor)))
+        principal, wanted = current_principal(), PageRequest.of(limit, cursor)
+        page, at = await self._past_or_now(principal, as_of, lambda moment: ListDelegations(principal, wanted, moment))
         members = (await self._identity.references(principal.org_id, members=[d.member_id for d in page.items])).members
-        return JSONResponse(page_body(page, lambda delegation: delegation_body(delegation, dict(members))))
+        body = page_body(page, lambda delegation: delegation_body(delegation, dict(members)))
+        return JSONResponse(body, headers=at.headers())
 
     @post_mapping("/delegations")
     @pre_authorize(READ)
@@ -223,11 +244,20 @@ class AccountController:
 @rest_controller
 @request_mapping("/v1")
 class DeviceController:
-    def __init__(self, commands: CommandGateway, buses: CommandBus, queries: QueryBus, identity: IdentityApi) -> None:
+    def __init__(
+        self, commands: CommandGateway, buses: CommandBus, queries: QueryBus, identity: IdentityApi, reads: StateReads
+    ) -> None:
         self._commands = commands
         self._buses = buses
         self._queries = queries
         self._identity = identity
+        self._reads = reads
+
+    async def _past_or_now[T](
+        self, principal: Principal, as_of: str | None, query: Callable[[AsOf | None], Query[T]]
+    ) -> tuple[T, ReadAt]:
+        """The query in one ``REPEATABLE READ READ ONLY`` unit, now or as of ``as_of``, and where it stands."""
+        return await self._reads.read(principal, parse_as_of(as_of), lambda moment: ask(self._queries, query(moment)))
 
     @get_mapping("/agents")
     @pre_authorize(READ)
@@ -236,12 +266,18 @@ class DeviceController:
         member: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> JSONResponse:
-        principal = current_principal()
-        query = ListAgents(principal, PageRequest.of(limit, cursor), member_id=query_id(member, "mbr", "member"))
-        page = await ask(self._queries, query)
+        principal, wanted, member_id = (
+            current_principal(),
+            PageRequest.of(limit, cursor),
+            query_id(member, "mbr", "member"),
+        )
+        page, at = await self._past_or_now(
+            principal, as_of, lambda moment: ListAgents(principal, wanted, member_id=member_id, moment=moment)
+        )
         known = await self._identity.references(principal.org_id, agents=[agent.id for agent in page.items])
-        return JSONResponse(page_body(page, lambda agent: agent_body(agent, known)))
+        return JSONResponse(page_body(page, lambda agent: agent_body(agent, known)), headers=at.headers())
 
     @patch_mapping("/agents/{agent_id:typeid}")
     @pre_authorize(WORK)
@@ -279,26 +315,34 @@ class DeviceController:
         status: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> JSONResponse:
         if status is not None and status not in _DEVICE_STATUSES:
             raise ValidationFailed("status is active, lost or revoked.", errors=[("/status", "unknown")])
-        principal = current_principal()
-        query = ListDevices(
-            principal, PageRequest.of(limit, cursor), member_id=query_id(member, "mbr", "member"), status=status
+        principal, wanted, member_id = (
+            current_principal(),
+            PageRequest.of(limit, cursor),
+            query_id(member, "mbr", "member"),
         )
-        page = await ask(self._queries, query)
+        page, at = await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: ListDevices(principal, wanted, member_id=member_id, status=status, moment=moment),
+        )
         owners = [device.member_id for device in page.items if device.member_id is not None]
         members = dict((await self._identity.references(principal.org_id, members=owners)).members)
-        return JSONResponse(page_body(page, lambda device: device_body(device, members)))
+        return JSONResponse(page_body(page, lambda device: device_body(device, members)), headers=at.headers())
 
     @get_mapping("/devices/{device_id:typeid}")
     @pre_authorize(READ)
-    async def get_device(self, device_id: PathVar[str]) -> JSONResponse:
-        principal = current_principal()
-        device = await ask(self._queries, GetDevice(principal, path_id(device_id, "dev", "device")))
+    async def get_device(self, device_id: PathVar[str], as_of: QueryParam[str | None] = None) -> JSONResponse:
+        principal, wanted = current_principal(), path_id(device_id, "dev", "device")
+        device, at = await self._past_or_now(principal, as_of, lambda moment: GetDevice(principal, wanted, moment))
         owners = [device.member_id] if device.member_id is not None else []
         members = dict((await self._identity.references(principal.org_id, members=owners)).members)
-        return json_answer(versioned(device_body(device, members), device.version))
+        answer = json_answer(versioned(device_body(device, members), device.version))
+        answer.headers.update(at.headers())
+        return answer
 
     @patch_mapping("/devices/{device_id:typeid}")
     @pre_authorize(READ)
@@ -334,18 +378,23 @@ class DeviceController:
         kind: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> JSONResponse:
         try:
             token_kind = TokenKind(kind) if kind is not None else None
         except ValueError:
             raise ValidationFailed("kind is a token kind.", errors=[("/kind", "unknown")]) from None
-        query = ListTokens(
+        principal, wanted, device_id = (
             current_principal(),
             PageRequest.of(limit, cursor),
-            device_id=query_id(device, "dev", "device"),
-            kind=token_kind,
+            query_id(device, "dev", "device"),
         )
-        return JSONResponse(page_body(await ask(self._queries, query), token_body))
+        page, at = await self._past_or_now(
+            principal,
+            as_of,
+            lambda moment: ListTokens(principal, wanted, device_id=device_id, kind=token_kind, moment=moment),
+        )
+        return JSONResponse(page_body(page, token_body), headers=at.headers())
 
     @post_mapping("/tokens/{token_id:typeid}:revoke")
     @pre_authorize(READ)

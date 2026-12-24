@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from pyfly.container import repository
@@ -123,7 +123,7 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
 from baton_server.shared.persistence.notify import Channel, notify_on
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
-from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
+from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of, page_as_of
 from baton_server.shared.persistence.records import write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
@@ -146,6 +146,13 @@ def _table(model: type[Any]) -> Table:
 
 def _changes(values: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {name: value for name, value in values.items() if name not in keys}
+
+
+def _equal_then(org_id: uuid.UUID, **equal: Any) -> Callable[[Any], ColumnElement[bool]]:
+    """:func:`_org_scoped`'s filter over a tracked table's columns, for a page as of a moment."""
+    return lambda t: and_(
+        t.c.org_id == org_id, *[t.c[name] == value for name, value in equal.items() if value is not None]
+    )
 
 
 def _org_scoped(org_id: uuid.UUID, **equal: Any) -> Specification[Any]:
@@ -1066,16 +1073,26 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
     capabilities in one more query per batch, and a save replaces them by their difference, so a capability it keeps
     keeps its version."""
 
-    async def _agents(self, org_id: uuid.UUID, rows: Sequence[AgentModel]) -> list[Agent]:
+    async def _agents(self, org_id: uuid.UUID, rows: Sequence[AgentModel], moment: Moment | None = None) -> list[Agent]:
+        """Agents of rows with their capabilities; as of ``moment``, the capabilities they had then."""
         if not rows:
             return []
         capabilities: dict[uuid.UUID, list[str]] = {row.id: [] for row in rows}
-        for agent_id, capability in await self._require_session().execute(
-            select(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
-            .where(AgentCapabilityModel.org_id == org_id, AgentCapabilityModel.agent_id.in_(list(capabilities)))
-            .order_by(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
-        ):
-            capabilities[agent_id].append(capability)
+        if moment is not None:
+            for row in await AsOfReader(self._require_session()).models(
+                AgentCapabilityModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.agent_id.in_(list(capabilities))),
+                order_by=lambda c: [c.agent_id, c.capability],
+            ):
+                capabilities[row.agent_id].append(row.capability)
+        else:
+            for agent_id, capability in await self._require_session().execute(
+                select(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
+                .where(AgentCapabilityModel.org_id == org_id, AgentCapabilityModel.agent_id.in_(list(capabilities)))
+                .order_by(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
+            ):
+                capabilities[agent_id].append(capability)
         agents = []
         for row in rows:
             agent = _mapper.project(row, Agent)
@@ -1220,9 +1237,24 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
                 found.setdefault(member_id, []).append(agent_id)
         return found
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
+    async def list(
+        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None, moment: Moment | None = None
+    ) -> Page[Agent]:
         """Oldest first (``listAgents``), never a person's direct record (``_an_agent``), so its pages and cursors
-        skip it."""
+        skip it. As of ``moment``, the agents then, with their capabilities then."""
+        if moment is not None:
+            session = self._require_session()
+            listed = _equal_then(org_id, member_id=member_id)
+            rows, cursor = await keyset_as_of(
+                session,
+                AgentModel,
+                moment,
+                lambda t: and_(listed(t), t.c.host_kind != DIRECT_HOST),
+                page,
+                org_id=org_id,
+                keys=[AsOfKey("created_at")],
+            )
+            return Page(await self._agents(org_id, rows, moment), cursor)
         order = sort("created_at", descending=False)
         after = position(page, AgentModel, org_id=org_id, sort_property="created_at")
         window = await self.scroll(
@@ -1258,7 +1290,13 @@ def _device_values(device: Device) -> dict[str, Any]:
 
 @repository
 class SqlDevices(Repository[DeviceModel, tuple[uuid.UUID, uuid.UUID]], DeviceRepository):
-    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
+    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID, *, moment: Moment | None = None) -> Device | None:
+        """The device; as of ``moment``, as it stood then (None when it did not exist then)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                DeviceModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == device_id)
+            )
+            return _mapper.project(past, Device) if past is not None else None
         row = await self._require_session().get(DeviceModel, (org_id, device_id), populate_existing=True)
         return _mapper.project(row, Device) if row is not None else None
 
@@ -1337,8 +1375,21 @@ class SqlDevices(Repository[DeviceModel, tuple[uuid.UUID, uuid.UUID]], DeviceRep
         *,
         member_id: uuid.UUID | None = None,
         status: str | None = None,
+        moment: Moment | None = None,
     ) -> Page[Device]:
-        """Newest first (``listDevices``)."""
+        """Newest first (``listDevices``); as of ``moment``, the devices then, as they stood."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                DeviceModel,
+                moment,
+                _equal_then(org_id, member_id=member_id, status=status),
+                page,
+                org_id=org_id,
+                sort_property="created_at",
+                item=lambda row: _mapper.project(row, Device),
+                descending=True,
+            )
         order = sort("created_at")
         after = position(page, DeviceModel, org_id=org_id, sort_property="created_at")
         spec = _org_scoped(org_id, member_id=member_id, status=status)
@@ -1545,8 +1596,27 @@ class SqlTokens(Repository[TokenModel, tuple[uuid.UUID, uuid.UUID]], TokenStore,
         member_id: uuid.UUID | None = None,
         kind: TokenKind | None = None,
         device_id: uuid.UUID | None = None,
+        moment: Moment | None = None,
     ) -> Page[Token]:
-        """Newest first (``listTokens``)."""
+        """Newest first (``listTokens``); as of ``moment``, the tokens then, as they stood (their last use, which
+        history does not keep, as of the version then)."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                TokenModel,
+                moment,
+                _equal_then(
+                    org_id,
+                    subject_member_id=member_id,
+                    kind=kind.value if kind is not None else None,
+                    device_id=device_id,
+                ),
+                page,
+                org_id=org_id,
+                sort_property="created_at",
+                item=lambda row: _mapper.project(row, Token),
+                descending=True,
+            )
         order = sort("created_at")
         after = position(page, TokenModel, org_id=org_id, sort_property="created_at")
         spec = _org_scoped(
@@ -1642,8 +1712,21 @@ class SqlDelegations(Repository[DelegationModel, tuple[uuid.UUID, uuid.UUID]], D
         *,
         member_id: uuid.UUID | None = None,
         service_account_id: uuid.UUID | None = None,
+        moment: Moment | None = None,
     ) -> Page[Delegation]:
-        """Newest first (``listDelegations``)."""
+        """Newest first (``listDelegations``); as of ``moment``, the delegations then, as they stood."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                DelegationModel,
+                moment,
+                _equal_then(org_id, member_id=member_id, service_account_id=service_account_id),
+                page,
+                org_id=org_id,
+                sort_property="created_at",
+                item=lambda row: _mapper.project(row, Delegation),
+                descending=True,
+            )
         order = sort("created_at")
         after = position(page, DelegationModel, org_id=org_id, sort_property="created_at")
         spec = _org_scoped(org_id, member_id=member_id, service_account_id=service_account_id)
@@ -1694,8 +1777,19 @@ class SqlServiceAccounts(Repository[ServiceAccountModel, tuple[uuid.UUID, uuid.U
             based_on=based_on,
         )
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[ServiceAccount]:
-        """By name, then id."""
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None) -> Page[ServiceAccount]:
+        """By name, then id; as of ``moment``, the service accounts then, as they stood."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                ServiceAccountModel,
+                moment,
+                _equal_then(org_id),
+                page,
+                org_id=org_id,
+                sort_property="name",
+                item=lambda row: _mapper.project(row, ServiceAccount),
+            )
         order = sort("name", descending=False)
         after = position(page, ServiceAccountModel, org_id=org_id, sort_property="name")
         window = await self.scroll(order, after, size=page.limit, spec=bound(_org_scoped(org_id), after, order))

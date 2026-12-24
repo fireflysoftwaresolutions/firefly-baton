@@ -625,7 +625,7 @@ class ListServiceAccountsHandler(QueryHandler[ListServiceAccounts, Page[ServiceA
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListServiceAccounts) -> Page[ServiceAccount]:
-        return await self._accounts.list(query.principal, query.page)
+        return await self._accounts.list(query.principal, query.page, moment=query.moment)
 
 
 @command_handler
@@ -685,7 +685,7 @@ class ListDelegationsHandler(QueryHandler[ListDelegations, Page[Delegation]]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListDelegations) -> Page[Delegation]:
-        return await self._delegations.list(query.principal, query.page)
+        return await self._delegations.list(query.principal, query.page, moment=query.moment)
 
 
 @command_handler
@@ -742,7 +742,9 @@ class ListAgentsHandler(QueryHandler[ListAgents, Page[Agent]]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListAgents) -> Page[Agent]:
-        return await self._devices.list_agents(query.principal, query.page, member_id=query.member_id)
+        return await self._devices.list_agents(
+            query.principal, query.page, member_id=query.member_id, moment=query.moment
+        )
 
 
 @command_handler
@@ -774,7 +776,9 @@ class ListDevicesHandler(QueryHandler[ListDevices, Page[Device]]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListDevices) -> Page[Device]:
-        return await self._devices.list(query.principal, query.page, member_id=query.member_id, status=query.status)
+        return await self._devices.list(
+            query.principal, query.page, member_id=query.member_id, status=query.status, moment=query.moment
+        )
 
 
 @query_handler
@@ -786,7 +790,7 @@ class GetDeviceHandler(QueryHandler[GetDevice, Device]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetDevice) -> Device:
-        return await self._devices.get(query.principal, query.device_id)
+        return await self._devices.get(query.principal, query.device_id, moment=query.moment)
 
 
 @command_handler
@@ -826,7 +830,9 @@ class ListTokensHandler(QueryHandler[ListTokens, Page[Token]]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListTokens) -> Page[Token]:
-        return await self._tokens.list_tokens(query.principal, query.page, device_id=query.device_id, kind=query.kind)
+        return await self._tokens.list_tokens(
+            query.principal, query.page, device_id=query.device_id, kind=query.kind, moment=query.moment
+        )
 
 
 @command_handler

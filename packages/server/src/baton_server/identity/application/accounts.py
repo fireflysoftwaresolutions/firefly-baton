@@ -26,7 +26,7 @@ from baton_server.identity.application.ports import (
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.organization import Member, require_reason
 from baton_server.identity.domain.tokens import RevocationReason, Token
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound
 from baton_server.shared.kernel.events import EntryDraft, TextField
@@ -56,9 +56,12 @@ class ServiceAccountService:
         self._journal = journal
         self._clock = clock
 
-    async def list(self, principal: Principal, page: PageRequest) -> Page[ServiceAccount]:
+    async def list(
+        self, principal: Principal, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[ServiceAccount]:
+        """The service accounts, for an admin; as of ``moment``, those then."""
         require_admin(principal)
-        return await self._accounts.list(principal.org_id, page)
+        return await self._accounts.list(principal.org_id, page, moment=moment)
 
     async def create(self, principal: Principal, *, name: str) -> ServiceAccount:
         require_admin(principal)
@@ -129,14 +132,17 @@ class DelegationService:
         self._journal = journal
         self._clock = clock
 
-    async def list(self, principal: Principal, page: PageRequest) -> Page[Delegation]:
-        """A member's own delegations; an admin or auditor sees all; a service account its own."""
+    async def list(self, principal: Principal, page: PageRequest, *, moment: AsOf | None = None) -> Page[Delegation]:
+        """A member's own delegations; an admin or auditor sees all; a service account its own. As of ``moment``,
+        those then."""
+        org_id = principal.org_id
         if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
-            return await self._delegations.list(principal.org_id, page)
+            return await self._delegations.list(org_id, page, moment=moment)
         if principal.member_id is not None:
-            return await self._delegations.list(principal.org_id, page, member_id=principal.member_id)
+            return await self._delegations.list(org_id, page, member_id=principal.member_id, moment=moment)
         if principal.service_account_id is not None:
-            return await self._delegations.list(principal.org_id, page, service_account_id=principal.service_account_id)
+            account = principal.service_account_id
+            return await self._delegations.list(org_id, page, service_account_id=account, moment=moment)
         raise Forbidden("Only members list delegations.")
 
     async def create(

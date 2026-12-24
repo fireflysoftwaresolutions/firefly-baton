@@ -7,7 +7,7 @@ import datetime as dt
 import secrets
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
 from baton_server.identity.application.ports import (
     Delegation,
@@ -297,7 +297,7 @@ class Devices:
         self.locked: list[tuple[uuid.UUID, bool]] = []
         """Each device row lock, in order: the device and whether it was shared."""
 
-    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
+    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID, *, moment: Any = None) -> Device | None:
         return self.state.devices.get(device_id)
 
     async def lock(self, org_id: uuid.UUID, device_id: uuid.UUID, *, shared: bool = False) -> Device | None:
@@ -344,6 +344,7 @@ class Devices:
         *,
         member_id: uuid.UUID | None = None,
         status: str | None = None,
+        moment: Any = None,
     ) -> Page[Device]:
         rows = [
             d
@@ -435,6 +436,7 @@ class Tokens:
         member_id: uuid.UUID | None = None,
         kind: TokenKind | None = None,
         device_id: uuid.UUID | None = None,
+        moment: Any = None,
     ) -> Page[Token]:
         rows = [
             t
@@ -479,7 +481,7 @@ class ServiceAccounts:
     async def save(self, account: ServiceAccount, based_on: int) -> None:
         self.state.service_accounts[account.id] = account
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[ServiceAccount]:
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: Any = None) -> Page[ServiceAccount]:
         return Page(list(self.state.service_accounts.values()), None)
 
 
@@ -624,6 +626,7 @@ class Delegations:
         *,
         member_id: uuid.UUID | None = None,
         service_account_id: uuid.UUID | None = None,
+        moment: Any = None,
     ) -> Page[Delegation]:
         rows = [
             d
@@ -867,7 +870,9 @@ class Agents:
     async def save(self, agent: Agent, based_on: int) -> None:
         self.state.agents[agent.id] = agent
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
+    async def list(
+        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None, moment: Any = None
+    ) -> Page[Agent]:
         """Never a person's direct record, as the port says."""
         listed = [a for a in self.state.agents.values() if a.host_kind != DIRECT_HOST]
         return Page([a for a in listed if member_id is None or a.member_id == member_id], None)

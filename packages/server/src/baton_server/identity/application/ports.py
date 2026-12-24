@@ -313,7 +313,9 @@ class AgentRepository(Protocol):
         ...
 
     async def save(self, agent: Agent, based_on: int) -> None: ...
-    async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
+    async def list(
+        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None, moment: AsOf | None = None
+    ) -> Page[Agent]:
         """The organization's agents, or one member's, oldest first; never a person's direct record (host kind
         ``direct``), which is the person herself (D726), so its pages and cursors skip it."""
         ...
@@ -327,7 +329,7 @@ class AgentRepository(Protocol):
 
 
 class DeviceRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None: ...
+    async def get(self, org_id: uuid.UUID, device_id: uuid.UUID, *, moment: AsOf | None = None) -> Device | None: ...
     async def lock(self, org_id: uuid.UUID, device_id: uuid.UUID, *, shared: bool = False) -> Device | None:
         """The device, its row locked until the unit ends: ``FOR UPDATE``, or ``FOR SHARE`` when ``shared``. A
         revocation locks it first; a session start reads it shared, so the two run one after the other."""
@@ -348,6 +350,7 @@ class DeviceRepository(Protocol):
         *,
         member_id: uuid.UUID | None = None,
         status: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Device]: ...
     async def touch(self, org_id: uuid.UUID, device_id: uuid.UUID, at: dt.datetime) -> None: ...
     async def pseudonymize_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
@@ -409,6 +412,7 @@ class TokenStore(Protocol):
         member_id: uuid.UUID | None = None,
         kind: TokenKind | None = None,
         device_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Token]: ...
     async def record_use(
         self, org_id: uuid.UUID, token_id: uuid.UUID, at: dt.datetime, expires_at: dt.datetime
@@ -442,6 +446,7 @@ class DelegationRepository(Protocol):
         *,
         member_id: uuid.UUID | None = None,
         service_account_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Delegation]: ...
 
 
@@ -452,7 +457,9 @@ class ServiceAccountRepository(Protocol):
     ) -> dict[uuid.UUID, ServiceAccount]: ...
     async def add(self, account: ServiceAccount) -> None: ...
     async def save(self, account: ServiceAccount, based_on: int) -> None: ...
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[ServiceAccount]: ...
+    async def list(
+        self, org_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
+    ) -> Page[ServiceAccount]: ...
 
 
 class DeviceAuthorizationStore(Protocol):

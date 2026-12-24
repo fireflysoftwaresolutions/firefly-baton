@@ -24,18 +24,9 @@ _PARAMETER = re.compile(r"\{[^}]+\}")
 
 WAITING: frozenset[str] = frozenset(
     {
-        "getDevice",
-        "getImport",
         "getNote",
         "getPresence",
-        "listAgents",
-        "listDelegations",
-        "listDevices",
-        "listImports",
         "listInbox",
-        "listInvitations",
-        "listServiceAccounts",
-        "listTokens",
         "reportOverview",
         "reportProject",
         "reportStandup",

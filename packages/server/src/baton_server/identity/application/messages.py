@@ -283,6 +283,8 @@ class DeleteInvitation(Command[None]):
 class ListServiceAccounts(Query[Page[ServiceAccount]]):
     principal: Principal
     page: PageRequest
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -313,6 +315,8 @@ class CreateServiceAccountToken(Command[TokenSecret]):
 class ListDelegations(Query[Page[Delegation]]):
     principal: Principal
     page: PageRequest
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -344,6 +348,8 @@ class ListAgents(Query[Page[Agent]]):
     principal: Principal
     page: PageRequest
     member_id: uuid.UUID | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -363,12 +369,16 @@ class ListDevices(Query[Page[Device]]):
     page: PageRequest
     member_id: uuid.UUID | None = None
     status: str | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
 class GetDevice(Query[Device]):
     principal: Principal
     device_id: uuid.UUID
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)
@@ -393,6 +403,8 @@ class ListTokens(Query[Page[Token]]):
     page: PageRequest
     device_id: uuid.UUID | None = None
     kind: TokenKind | None = None
+    moment: AsOf | None = None
+    """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 
 
 @dataclass(frozen=True)

@@ -26,7 +26,7 @@ from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, D
 from baton_server.identity.domain.events import DeviceRevoked
 from baton_server.identity.domain.organization import require_reason
 from baton_server.identity.domain.tokens import RevocationReason
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import DIRECT_HOST, Channel, channel_of
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired
@@ -75,18 +75,31 @@ class DeviceService:
         self._clock = clock
 
     async def list(
-        self, principal: Principal, page: PageRequest, *, member_id: uuid.UUID | None, status: str | None
+        self,
+        principal: Principal,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None,
+        status: str | None,
+        moment: AsOf | None = None,
     ) -> Page[Device]:
+        """The devices the reader may list; as of ``moment``, those then, as they stood."""
         return await self._devices.list(
-            principal.org_id, page, member_id=_member_scope(principal, member_id), status=status
+            principal.org_id, page, member_id=_member_scope(principal, member_id), status=status, moment=moment
         )
 
-    async def get(self, principal: Principal, device_id: uuid.UUID) -> Device:
-        """Another member's device answers 404 to a member (R1.5)."""
+    async def get(self, principal: Principal, device_id: uuid.UUID, *, moment: AsOf | None = None) -> Device:
+        """Another member's device answers 404 to a member (R1.5); as of ``moment``, the device as it stood then
+        (404 ``did_not_exist_as_of`` when it was registered after it)."""
         device = await self._devices.get(principal.org_id, device_id)
         if device is None or not (principal.org_role in OVERSEERS or device.member_id == principal.member_id):
             raise NotFound("device")
-        return device
+        if moment is None:
+            return device
+        past = await self._devices.get(principal.org_id, device_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("device", moment.committed_at)
+        return past
 
     async def rename(self, principal: Principal, device_id: uuid.UUID, *, based_on: int | None, name: str) -> Device:
         device = await self.get(principal, device_id)
@@ -148,8 +161,12 @@ class DeviceService:
         await record(self._journal, principal, [*revoked_events(revoked, tokens_reason), *events])
         return device
 
-    async def list_agents(self, principal: Principal, page: PageRequest, *, member_id: uuid.UUID | None) -> Page[Agent]:
-        return await self._agents.list(principal.org_id, page, member_id=_member_scope(principal, member_id))
+    async def list_agents(
+        self, principal: Principal, page: PageRequest, *, member_id: uuid.UUID | None, moment: AsOf | None = None
+    ) -> Page[Agent]:
+        """The agents the reader may list; as of ``moment``, those then, with their capabilities then."""
+        scope = _member_scope(principal, member_id)
+        return await self._agents.list(principal.org_id, page, member_id=scope, moment=moment)
 
     async def update_agent(
         self,
