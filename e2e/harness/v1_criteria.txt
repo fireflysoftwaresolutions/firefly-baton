@@ -90,7 +90,7 @@ AC-87	named	An archived project accepts no claims
 AC-88	named	Only members change an initiative
 AC-89	named	A change of scope needs a reason
 AC-90	named	Done checks the done-when criteria
-AC-91	open	A closed item keeps its state
+AC-91	named	A closed item keeps its state
 AC-92	named	[e2e] Starting an item takes a lock linked to the branch
 AC-93	named	The lock lives while someone works on its branch
 AC-94	named	Delegating moves the item to a teammate's inbox

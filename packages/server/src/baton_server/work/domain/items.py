@@ -927,6 +927,9 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         if not isinstance(changes.fields, Unset):
             updates["fields"] = dict(changes.fields)
         changed = sorted(name for name, value in updates.items() if getattr(self, name) != value)
+        if "bucket" in changed and updates["bucket"] is Bucket.NOW and not self.state.open:
+            # A closed item keeps the state it was closed in (R23.6): only reopen, with a reason, brings it to Now.
+            raise TransitionNotAllowed("item", self.state.value, "move to now", ["reopen"])
         scope = {"title", "description", "bucket", "initiative_id"} & set(changed)
         if "criteria" in changed and [c.text.text for c in updates["criteria"]] != [c.text.text for c in self.criteria]:
             scope.add("criteria")
