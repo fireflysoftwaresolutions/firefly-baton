@@ -57,6 +57,22 @@ test.describe('Work board, teams and choosing an organization', () => {
     await expect(lane.locator('.wb-lane-head')).toBeInViewport({ratio: 1});
   });
 
+  test('keeps a scroll over the card’s sheet inside the sheet', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'A phone’s sheet covers the board; nothing scrolls behind it.');
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    await page.locator('.wcard .wlink').first().click();
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet.getByRole('link', {name: 'Open the item'})).toBeVisible();
+    // A wheel over the sheet beside the board scrolls the sheet, never the board behind it.
+    const before = await page.evaluate(() => window.scrollY);
+    const box = (await sheet.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 600);
+    await page.waitForFunction(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  });
+
   test('moves a card with the keyboard and confirms it with Undo', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/work');
