@@ -13,7 +13,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
-from baton_server.execution.application.assignments import RoleChange
+from baton_server.execution.application.assignments import AssigneeSpec, RoleChange
 from baton_server.execution.application.playbooks import PlaybookStart
 from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.application.sessions import SessionQuery
@@ -383,6 +383,18 @@ class ResumeStep(Command[Body]):
     run_id: uuid.UUID
     step_id: uuid.UUID
     session_id: uuid.UUID
+    base_version: int | None = None
+
+
+@dataclass(frozen=True)
+class ReassignStep(Command[Body]):
+    """``reassignStep``: answers the ``Step``."""
+
+    principal: Principal
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    to: AssigneeSpec
+    reason: str
     base_version: int | None = None
 
 

@@ -80,6 +80,10 @@ class Services:
     ledger: Ledger
     sessions: SessionService
     runs: RunService
+    assignments: StepAssignments
+    projects: Projects
+    journal: Journal
+    clock: PostgresDatabaseClock
 
     def settings(self) -> TransactionSettings:
         return TransactionSettings(self.org.id, self.org.member_id, "execution-services")
@@ -137,7 +141,7 @@ def services_for(org: Any) -> Services:
         assignments,
         projects,
     )
-    return Services(org, identity, ledger, sessions, runs)
+    return Services(org, identity, ledger, sessions, runs, assignments, projects, journal, clock)
 
 
 def device_principal(org: Any, session_id: uuid.UUID | None = None) -> Principal:

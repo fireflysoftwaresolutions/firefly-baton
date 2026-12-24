@@ -568,6 +568,37 @@ class PlaybookRuns:
         await self._record(principal.org_id, principal.attribution(), run.project_id, events)
         return run, step
 
+    async def reassign(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        *,
+        to: AssigneeSpec,
+        reason: str,
+        base_version: int | None = None,
+    ) -> tuple[ProgressRun, Step]:
+        """``reassignStep`` (R52.8, D807): someone who answers for the step (the run's owner, the plan's owner, its
+        accountable, a maintainer of the run's project, an admin) gives a pending, blocked or unverified step to
+        another member, team or agent with a reason, through the assignment rule: an agent as R46.7 says (403
+        ``person-required``), a step a live session runs never (409 ``work-in-progress``). The state stays: an
+        unverified step keeps its last checkpoint, which its new responsible's session resumes."""
+        run = await self._runs.writable_run(principal, run_id)
+        step = run.step(step_id)
+        if base_version is not None:
+            require_version(step.version, base_version)
+        plan = await self._items.plan_facts(run.org_id, run.plan_id) if run.plan_id is not None else None
+        change = RoleChange(responsible=to, reason=reason)
+        assignment = await self._assignments.decide(principal, run, step, change, plan=plan)
+        if not assignment.changed:
+            return run, step
+        latest = None
+        if step.state is StepState.UNVERIFIED:
+            latest = (await self.latest_checkpoints(principal.org_id, [step.id])).get(step.id)
+        checkpoint_id = latest.id if latest is not None else None
+        await self._runs.apply_reassignment(principal, run, step, assignment, checkpoint_id=checkpoint_id)
+        return run, step
+
     async def stop_steps_of_session(
         self, session: Session, *, attribution: Attribution, claim_ids: Sequence[uuid.UUID] = ()
     ) -> None:

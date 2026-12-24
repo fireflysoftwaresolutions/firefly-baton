@@ -1,5 +1,5 @@
 """Playbook runs over HTTP (contracts/openapi.yaml): ``startPlaybookRun``, ``postCheckpoint``,
-``postActivityCheckpoint``, ``listStepCheckpoints`` and ``resumeStep``.
+``postActivityCheckpoint``, ``listStepCheckpoints``, ``resumeStep`` and ``reassignStep``.
 
 Each operation sends its command or query on pyfly's buses; the writes go through the command gateway (one unit with
 the idempotency key). ``listStepCheckpoints`` reads now or ``as_of`` a past moment in one read-only unit
@@ -16,12 +16,18 @@ from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mappin
 from starlette.requests import Request
 from starlette.responses import Response
 
-from baton_server.execution.adapters.web.models import CheckpointCreateBody, PlaybookStartBody, StepResumeBody
+from baton_server.execution.adapters.web.models import (
+    CheckpointCreateBody,
+    PlaybookStartBody,
+    StepReassignBody,
+    StepResumeBody,
+)
 from baton_server.execution.application.assignments import AssigneeSpec
 from baton_server.execution.application.commands import (
     ListStepCheckpoints,
     PostActivityCheckpoint,
     PostCheckpoint,
+    ReassignStep,
     ResumeStep,
     StartPlaybookRun,
 )
@@ -147,6 +153,26 @@ class PlaybookRunController:
             path_id(run_id, "run", "run"),
             path_id(step_id, "stp", "step"),
             session_id,
+            base_version=body.base_version,
+        )
+        return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/runs/{run_id}/steps/{step_id}:reassign")
+    @pre_authorize(WORK)
+    async def reassign_step(
+        self, request: Request, run_id: PathVar[str], step_id: PathVar[str], body: Valid[Body[StepReassignBody]]
+    ) -> Response:
+        to = AssigneeSpec(
+            member_id=body_id(body.assignee_member, "mbr", "/assignee_member"),
+            team_id=body_id(body.assignee_team, "team", "/assignee_team"),
+            agent_id=body_id(body.assignee_agent, "agt", "/assignee_agent"),
+        )
+        command = ReassignStep(
+            current_principal(),
+            path_id(run_id, "run", "run"),
+            path_id(step_id, "stp", "step"),
+            to,
+            body.reason,
             base_version=body.base_version,
         )
         return await self._gateway.send(request, command, Answer)

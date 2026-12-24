@@ -48,6 +48,7 @@ from baton_server.execution.application.commands import (
     PostCheckpoint,
     PostRunNote,
     PostStatusBlock,
+    ReassignStep,
     ResolveSession,
     ResumeStep,
     SendRunMessage,
@@ -836,6 +837,26 @@ class ResumeStepHandler(CommandHandler[ResumeStep, Body]):
             command.run_id,
             command.step_id,
             session_id=command.session_id,
+            base_version=command.base_version,
+        )
+        return (await self._views.steps(command.principal, run, [step]))[0]
+
+
+@command_handler
+@service
+class ReassignStepHandler(CommandHandler[ReassignStep, Body]):
+    def __init__(self, playbooks: PlaybookRuns, views: RunViews) -> None:
+        super().__init__()
+        self._playbooks, self._views = playbooks, views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ReassignStep) -> Body:
+        run, step = await self._playbooks.reassign(
+            command.principal,
+            command.run_id,
+            command.step_id,
+            to=command.to,
+            reason=command.reason,
             base_version=command.base_version,
         )
         return (await self._views.steps(command.principal, run, [step]))[0]

@@ -620,6 +620,27 @@ class RunService:
         await self._record(principal, run.project_id, events)
         await self._tell(principal, run, step, assignment)
 
+    async def apply_reassignment(
+        self,
+        principal: Principal,
+        run: ProgressRun,
+        step: Step,
+        assignment: Assignment,
+        *,
+        checkpoint_id: uuid.UUID | None,
+    ) -> None:
+        """``reassignStep``'s change of one step, as the assignment rule decided it (R52.8): ``step.reassigned`` with
+        the reason and the checkpoint the new responsible starts from, journaled as ``principal``; the people
+        concerned are told (R54.6)."""
+        based_on = run.revision
+        reason = await self._reason(principal, assignment)
+        events = run.reassign_step(step.id, assignment, reason=reason, checkpoint_id=checkpoint_id)
+        if not events:
+            return
+        await self._runs.save(run, based_on)
+        await self._record(principal, run.project_id, events)
+        await self._tell(principal, run, step, assignment)
+
     async def _reason(self, principal: Principal, assignment: Assignment) -> TextField | None:
         if assignment.reason is None:
             return None

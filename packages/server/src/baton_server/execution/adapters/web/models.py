@@ -264,6 +264,16 @@ class StepResumeBody(Strict):
     base_version: Annotated[int, Field(ge=1)] | None = None
 
 
+class StepReassignBody(Strict):
+    """openapi ``StepReassign``: exactly one holder (the command checks it) and the reason."""
+
+    assignee_team: str | None = None
+    assignee_member: str | None = None
+    assignee_agent: str | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+    reason: Annotated[str, Field(min_length=10, max_length=500)]
+
+
 class TakeRequestBody(Strict):
     """openapi ``TakeRequestCreate``: for an agent, itself (the default) or its person; the note for the decider."""
 

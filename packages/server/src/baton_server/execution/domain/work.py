@@ -389,6 +389,8 @@ _STEP_EVENTS: dict[str, tuple[tuple[StepState, ...], StepState]] = {
     "skip": ((StepState.PENDING, StepState.RUNNING, StepState.BLOCKED), StepState.SKIPPED),
     "reopen": ((StepState.DONE, StepState.SKIPPED, StepState.UNVERIFIED), StepState.RUNNING),
 }
+_REASSIGNABLE: Final = (StepState.PENDING, StepState.BLOCKED, StepState.UNVERIFIED)
+"""The states ``reassignStep`` takes a step in (R52.8, R54.4); it keeps the state (D807)."""
 
 
 class RunState(StrEnum):
@@ -1041,6 +1043,38 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         events = [self._step_event(step, "step.resumed", {"session": session_id, "checkpoint": checkpoint_id})]
         events.extend(self._refresh_state())
         return events
+
+    def reassign_step(
+        self,
+        step_id: uuid.UUID,
+        assignment: Assignment,
+        *,
+        reason: TextField | None,
+        checkpoint_id: uuid.UUID | None,
+    ) -> list[EntryDraft]:
+        """``reassignStep`` (R52.8, D807): a pending, blocked or unverified step goes to the responsible the
+        assignment rule decided, in ``step.reassigned`` with the reason in ``texts``. Its state stays: an unverified
+        step keeps its last checkpoint, ``checkpoint_id``, from which the new responsible's session resumes it. A
+        running or closed step is refused; the rule refused a step a live session runs before (R54.7)."""
+        self._require_live("reassign")
+        step = self.step(step_id)
+        if step.state not in _REASSIGNABLE:
+            allowed = [name for name, (froms, _) in _STEP_EVENTS.items() if step.state in froms]
+            raise TransitionNotAllowed("step", step.state.value, "reassign", allowed)
+        if not assignment.responsible_changed:
+            return []
+        before, after = assignment.previous_responsible, assignment.responsible
+        step.hold(after)
+        step.version += 1
+        payload = {
+            "from_member": before.member_id if before is not None else None,
+            "from_agent": before.agent_id if before is not None else None,
+            "to_member": after.member_id if after is not None else None,
+            "to_agent": after.agent_id if after is not None else None,
+            "to_team": after.team_id if after is not None else None,
+            "checkpoint": checkpoint_id if step.state is StepState.UNVERIFIED else None,
+        }
+        return [self._step_event(step, "step.reassigned", payload, (reason,) if reason is not None else ())]
 
     def _live_state(self) -> RunState:
         """Blocked while one of its steps is, running otherwise."""
