@@ -328,7 +328,11 @@ describe('a board baton refused', () => {
     });
     expect(boardProblem(problem('forbidden'), {host: 'Claude', project: 'acme/ledger'})?.title).toBe('You cannot see acme/ledger');
     expect(boardProblem(problem('surface-disabled'), {host: 'ChatGPT', project: null})?.title).toBe('ChatGPT is turned off for your organization');
-    expect(boardProblem(problem('token-expired', 401, {detail: 'The connector token ended on 2027-01-19.'}), {host: 'Claude', project: null})?.title).toBe('Your baton connector token ended');
+    // The token ended: where to make a new one, by the names the console shows today.
+    expect(boardProblem(problem('token-expired', 401, {detail: 'The connector token ended on 2027-01-19.'}), {host: 'Claude', project: null})).toMatchObject({
+      title: 'Your baton connector token ended',
+      body: 'Make a new one in baton under My agents, Connect in your chats, and paste it into Claude’s connector settings. Your Claude Code and Codex sessions keep working.',
+    });
     expect(boardProblem(problem('rate-limited', 429), {host: 'Claude', project: null})).toBeNull();
   });
 

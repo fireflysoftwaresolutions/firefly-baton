@@ -486,7 +486,7 @@ export function boardProblem(problem: Problem, context: {host: string; project: 
         icon: 'key-round',
         tone: 'warning',
         title: 'Your baton connector token ended',
-        body: `Make a new one in baton’s Devices page and paste it into ${context.host}’s connector settings. Your Claude Code and Codex sessions keep working.`,
+        body: `Make a new one in baton under My agents, Connect in your chats, and paste it into ${context.host}’s connector settings. Your Claude Code and Codex sessions keep working.`,
       };
     }
     return {icon: 'log-in', tone: 'info', title: 'Your baton sign-in ended', body: 'Open baton in your chat app’s connector settings and connect again. Your records in baton are kept.'};
