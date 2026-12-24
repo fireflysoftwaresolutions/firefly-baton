@@ -187,6 +187,8 @@ export class DevicesPage {
   /** The reader's agents under where each runs, chats first (console.md, My agents). */
   protected readonly groups = computed(() => agentGroups(this.own(), this.agents(), this.sessionsFailed() ? null : this.sessions(), this.readerId(), this.clock.now(), this.zone));
   protected readonly hasAgent = computed(() => this.groups().some((group) => group.agents.length));
+  /** My agents, read, with no agent of the reader's: the state table's No agent yet. */
+  protected readonly noAgentYet = computed(() => !this.everyone() && !!this.devices() && !this.agentsFailed() && !this.hasAgent());
   /** The reader's connector and how it signed in, for its row and the ending-soon banner. */
   protected readonly connector = computed(() => {
     const device = this.ownConnectors()[0];

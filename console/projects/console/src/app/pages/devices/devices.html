@@ -1,7 +1,8 @@
 <header bt-page-header [heading]="everyone() ? 'Agents and devices' : 'My agents'" [trail]="trail()" [context]="context()" [busy]="!closed() && !devices() && !failure()">
   @if (!everyone()) {
-    <!-- Two equal choices, chats first (D262): both secondary, their labels shown at every width. -->
-    <button type="button" class="btn" (click)="openConnect(false, 'chats')"><bt-icon name="message-square" />Connect in your chats</button>
+    <!-- Two choices, chats first (D262), their labels shown at every width: both secondary while an agent acts for the
+         reader; with none, the chats path is the view's one primary (console.md, My agents, No agent yet). -->
+    <button type="button" class="btn" [class.primary]="noAgentYet()" (click)="openConnect(false, 'chats')"><bt-icon name="message-square" />Connect in your chats</button>
     <button type="button" class="btn" (click)="openConnect(false, 'computer')"><bt-icon name="laptop" />Connect on a computer</button>
   }
 </header>
@@ -128,48 +129,51 @@
     }
   } @else if (agentsFailed()) {
     <!-- Not known, not empty: no place says it has no agent until the agents load. -->
-  } @else if (own().length || hasAgent()) {
-    <!-- The agents under where each runs, chats first; a computer with no agent keeps its group (console.md, My agents).
-         An agent whose place the page does not list shows under Place not known yet, even with no device listed (D616). -->
-    <section class="card list devices-list agents-by-place" aria-label="Your agents">
-      <div class="row-head" aria-hidden="true"><span>Agent</span><span>Can do</span><span>Now</span><span></span></div>
-      @for (group of groups(); track group.key) {
-        <h2 class="group-head" [id]="'grp-' + group.key">
-          <bt-icon [name]="group.chats ? 'message-square' : group.devices[0] ? icon(group.devices[0]) : 'circle-dashed'" />
-          <span class="trunc">{{ group.heading }}@if (group.chats && !tokenState()) { · {{ signIn() }}}</span>
-          @if (group.chats && tokenState(); as state) {
-            <span class="chip warn"><bt-icon name="triangle-alert" [size]="14" class="inherit" /><span>{{ state === 'expired' ? 'Token ended ' : 'Token ends ' }}{{ connectorEnds() ? day(connectorEnds()!) : '' }}</span></span>
-          }
-        </h2>
-        <div class="row-list lined" role="list" [attr.aria-labelledby]="'grp-' + group.key" btRows>
-          @for (row of group.agents; track row.agent.id) {
-            <div class="row-item" role="listitem" [class.is-selected]="!!group.devices[0] && sheetDevice()?.id === group.devices[0].id">
-              <span class="cell"><bt-agent-mark [person]="readerName()" [agent]="row.name" /><span class="trunc strong">{{ row.name }}</span></span>
-              <span class="cell quiet" data-label="Can do"><span class="trunc">{{ row.canDo }}</span></span>
-              <span class="cell" data-label="Now" [class.quiet]="!row.now.working">
-                @if (row.now.working) {
-                  <bt-session-mark state="active" />
-                }
-                <span class="trunc">{{ row.now.text }}</span>
-              </span>
-              <span class="cell end">
-                <!-- An agent with no known place has no computer or connector to manage yet. -->
-                @if (group.devices[0]; as place) {
-                  <button type="button" class="btn quiet" (click)="manage(place)">Manage<span class="vh"> {{ row.name }}</span></button>
-                }
-              </span>
-            </div>
-          } @empty {
-            <div class="row-item" role="listitem">
-              <span class="cell quiet empty-line"><span>{{ group.empty }}</span></span>
-              <span class="cell end"><button type="button" class="btn quiet" (click)="manage(group.devices[0])">Manage<span class="vh"> {{ group.chats ? 'your chats' : group.devices[0].name }}</span></button></span>
-            </div>
-          }
-        </div>
-      }
-    </section>
-    @if (!hasAgent()) {
-      <!-- No agent yet, though the reader's computers ran their own CLI (console.md, My agents, the states). -->
+  } @else {
+    @if (own().length || hasAgent()) {
+      <!-- The agents under where each runs, chats first; a computer with no agent keeps its group (console.md, My agents).
+           An agent whose place the page does not list shows under Place not known yet, even with no device listed (D616). -->
+      <section class="card list devices-list agents-by-place" aria-label="Your agents">
+        <div class="row-head" aria-hidden="true"><span>Agent</span><span>Can do</span><span>Now</span><span></span></div>
+        @for (group of groups(); track group.key) {
+          <h2 class="group-head" [id]="'grp-' + group.key">
+            <bt-icon [name]="group.chats ? 'message-square' : group.devices[0] ? icon(group.devices[0]) : 'circle-dashed'" />
+            <span class="trunc">{{ group.heading }}@if (group.chats && !tokenState()) { · {{ signIn() }}}</span>
+            @if (group.chats && tokenState(); as state) {
+              <span class="chip warn"><bt-icon name="triangle-alert" [size]="14" class="inherit" /><span>{{ state === 'expired' ? 'Token ended ' : 'Token ends ' }}{{ connectorEnds() ? day(connectorEnds()!) : '' }}</span></span>
+            }
+          </h2>
+          <div class="row-list lined" role="list" [attr.aria-labelledby]="'grp-' + group.key" btRows>
+            @for (row of group.agents; track row.agent.id) {
+              <div class="row-item" role="listitem" [class.is-selected]="!!group.devices[0] && sheetDevice()?.id === group.devices[0].id">
+                <span class="cell"><bt-agent-mark [person]="readerName()" [agent]="row.name" /><span class="trunc strong">{{ row.name }}</span></span>
+                <span class="cell quiet" data-label="Can do"><span class="trunc">{{ row.canDo }}</span></span>
+                <span class="cell" data-label="Now" [class.quiet]="!row.now.working">
+                  @if (row.now.working) {
+                    <bt-session-mark state="active" />
+                  }
+                  <span class="trunc">{{ row.now.text }}</span>
+                </span>
+                <span class="cell end">
+                  <!-- An agent with no known place has no computer or connector to manage yet. -->
+                  @if (group.devices[0]; as place) {
+                    <button type="button" class="btn quiet" (click)="manage(place)">Manage<span class="vh"> {{ row.name }}</span></button>
+                  }
+                </span>
+              </div>
+            } @empty {
+              <div class="row-item" role="listitem">
+                <span class="cell quiet empty-line"><span>{{ group.empty }}</span></span>
+                <span class="cell end"><button type="button" class="btn quiet" (click)="manage(group.devices[0])">Manage<span class="vh"> {{ group.chats ? 'your chats' : group.devices[0].name }}</span></button></span>
+              </div>
+            }
+          </div>
+        }
+      </section>
+    }
+    @if (noAgentYet()) {
+      <!-- No agent yet, with or without computers that ran only their own CLI (console.md, My agents, the states): the
+           chats path that needs no install, the computer line last; the context line is never repeated as the title. -->
       <section class="empty" aria-labelledby="claude-t">
         <h2 id="claude-t">Work with your team from Claude</h2>
         <p>Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.</p>
@@ -177,15 +181,6 @@
         <p class="muted">For coding agents on a computer, sign in from its terminal with <code>baton login</code>.</p>
       </section>
     }
-  } @else {
-    <section class="empty" aria-labelledby="none-t">
-      <h2 id="none-t">No agent acts for you yet</h2>
-      <p>Connect Claude in your chats, or Claude Code or Codex on a computer, and its work shows under your name.</p>
-      <div class="page-actions">
-        <button type="button" class="btn" (click)="openConnect(false, 'chats')"><bt-icon name="message-square" />Connect in your chats</button>
-        <button type="button" class="btn" (click)="openConnect(false, 'computer')"><bt-icon name="laptop" />Connect on a computer</button>
-      </div>
-    </section>
   }
   <!-- Surfaces in Acme, at the foot of My agents while a surface is off (D571). -->
   @if (!everyone() && anySurfaceOff()) {

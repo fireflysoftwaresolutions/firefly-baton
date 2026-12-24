@@ -152,12 +152,25 @@ describe('DevicesPage', () => {
     expect(element.querySelector('.page-head .btn.primary')).toBeNull();
   });
 
-  it('leads a reader with no agent to the same two choices', async () => {
+  it('leads a reader with no agent to the chats path that needs no install, the computer last and muted, and never repeats the context as the title', async () => {
     const element = await render('member', true, [], undefined, undefined, []);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('No agent acts for you yet');
-    expect(visibleText(element.querySelector('.empty h2'))).toBe('No agent acts for you yet');
-    expect(visibleText(element.querySelector('.empty p'))).toBe('Connect Claude in your chats, or Claude Code or Codex on a computer, and its work shows under your name.');
-    expect([...element.querySelectorAll('.empty .page-actions .btn')].map((button) => visibleText(button))).toEqual(['Connect in your chats', 'Connect on a computer']);
+    expect([...element.querySelectorAll('.page-head .page-actions .btn')].map((button) => visibleText(button))).toEqual(['Connect in your chats', 'Connect on a computer']);
+    // The one amber action of the view is the header's chats path (console.md, My agents, No agent yet).
+    expect([...element.querySelectorAll('.btn.primary')].map((button) => visibleText(button))).toEqual(['Connect in your chats']);
+    const empty = element.querySelector('.empty')!;
+    expect(visibleText(empty.querySelector('h2'))).toBe('Work with your team from Claude');
+    expect([...empty.querySelectorAll('p')].map((line) => visibleText(line))).toEqual([
+      'Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.',
+      'For coding agents on a computer, sign in from its terminal with baton login.',
+    ]);
+    expect(empty.querySelector('p:last-of-type')!.classList).toContain('muted');
+    expect([...empty.querySelectorAll('.btn')].map((button) => visibleText(button))).toEqual(['See the steps']);
+    expect(element.textContent).not.toContain('Connect Claude in your chats, or Claude Code or Codex on a computer');
+    (empty.querySelector('.btn') as HTMLButtonElement).click();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(visibleText(element.querySelector('bt-sheet [sheet-title]'))).toBe('Connect an agent');
+    await expectNoAxeViolations(element);
   });
 
   it('opens Connect an agent on its computer steps, with baton login to copy', async () => {

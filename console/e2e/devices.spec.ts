@@ -46,8 +46,9 @@ test.describe('My agents, and the organization’s Agents and devices', () => {
     await world('empty', 'ana');
     await signIn(page, '/my-agents');
     await expect(page.locator('.page-head .context')).toHaveText('No agent acts for you yet');
-    await expect(page.getByRole('heading', {name: 'No agent acts for you yet'})).toBeVisible();
-    await page.locator('.empty').getByRole('button', {name: 'Connect in your chats'}).click();
+    await expect(page.getByRole('heading', {name: 'Work with your team from Claude'})).toBeVisible();
+    await expect(page.getByRole('heading', {name: 'No agent acts for you yet'})).toHaveCount(0);
+    await page.locator('.empty').getByRole('button', {name: 'See the steps'}).click();
     const sheet = page.getByRole('dialog', {name: 'Connect an agent'});
     await expect(sheet).toContainText('Open Customize, then Connectors, then Add custom connector.');
     await expect(sheet).toContainText('On Claude’s Free plan you can add one custom connector.');
