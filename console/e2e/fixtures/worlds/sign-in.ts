@@ -58,7 +58,7 @@ function provider(status: IdentityProvider['status'], extra: Partial<IdentityPro
   };
 }
 
-const domain = (id: string, name: string, status: VerifiedDomain['status'], join: boolean, extra: Partial<VerifiedDomain> = {}): VerifiedDomain => ({
+const domain = (id: string, name: string, status: VerifiedDomain['status'], join: boolean): VerifiedDomain => ({
   id,
   domain: name,
   status,

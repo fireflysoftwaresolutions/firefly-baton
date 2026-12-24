@@ -45,6 +45,14 @@ module.exports = defineConfig([
     rules: {'no-restricted-syntax': 'off'},
   },
   {
+    // The end-to-end flows and their fixture server: a route handler keeps the arguments every handler is given,
+    // and names the ones it does not read with a leading underscore.
+    files: ['e2e/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', {argsIgnorePattern: '^_', varsIgnorePattern: '^_'}],
+    },
+  },
+  {
     files: ['**/*.html'],
     extends: [angular.configs.templateRecommended, angular.configs.templateAccessibility],
     rules: {

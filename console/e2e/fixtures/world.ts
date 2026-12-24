@@ -340,7 +340,7 @@ function directSessions(reader: Person, launch: Project, held: (id: string) => n
   ];
 }
 
-export function holderOf(session: Session, reader: Person): HolderSummary {
+export function holderOf(session: Session): HolderSummary {
   return {
     member: session.member ?? null,
     your_other_session: false,
@@ -413,7 +413,6 @@ export function buildWorld(reader: Person = 'lea'): World {
   const launch = visible.find((one) => one.id === 'prj_eu_fee_launch')!;
   const study = visible.find((one) => one.id === 'prj_fee_study')!;
   const payments = visible.find((one) => one.id === 'prj_payments')!;
-  const ledger = visible.find((one) => one.id === 'prj_ledger')!;
   const place = (id: string, kind: 'git' | 'documents' | 'folder' | 'dataset' | 'corpus', name: string, part?: {kind: 'folder' | 'document' | 'section' | 'dataset' | 'branch'; label: string}): Session['place'] => ({
     source: {id, kind, name},
     part: part ?? null,
@@ -645,7 +644,7 @@ export function buildWorld(reader: Person = 'lea'): World {
       mode: seed.mode,
       state: seed.state ?? 'granted',
       lease_class: seed.connector ? 'connector' : 'session',
-      holder: holderOf(session, reader),
+      holder: holderOf(session),
       reason: seed.reason ? {text: seed.reason, author: session.member ?? null} : null,
       fencing_token: waiting || seed.state === 'denied' ? null : seed.token ?? null,
       granted_at: waiting || seed.state === 'denied' ? null : at(-(seed.grantedMinutesAgo ?? 10)),

@@ -3,7 +3,7 @@ import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 test.describe('Inbox', () => {
   test.skip(realServer, 'Runs on the fixture world until the server seeds the same inbox.');
 
-  test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world, isMobile}) => {
+  test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world}) => {
     await world('full', 'ben');
     await signIn(page, '/inbox/inb_study');
     const detail = page.locator('dialog.sheet');
@@ -47,7 +47,7 @@ test.describe('Inbox', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('accepts a handoff, giving the claims to the latest coding session', async ({page, world, isMobile}) => {
+  test('accepts a handoff, giving the claims to the latest coding session', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -73,7 +73,7 @@ test.describe('Inbox', () => {
     await expect(detail.locator('#detail-title')).toBeFocused();
   });
 
-  test('declines a handoff with a reason and says where the claims go', async ({page, world, isMobile}) => {
+  test('declines a handoff with a reason and says where the claims go', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -89,7 +89,7 @@ test.describe('Inbox', () => {
     await expect(page.getByRole('status').filter({hasText: 'Declined.'})).toHaveText('Declined. The claims went back to Ana Ruiz’s session.');
   });
 
-  test('decides with the recommended option preselected', async ({page, world, isMobile}) => {
+  test('decides with the recommended option preselected', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_decision');
     const detail = page.locator('dialog.sheet');

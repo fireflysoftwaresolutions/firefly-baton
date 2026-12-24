@@ -8,7 +8,7 @@
     "build:board": "ng build live-board && node projects/live-board/build/inline.mjs",
     "watch": "ng build --watch --configuration development",
     "test": "ng test baton-ui --watch=false && ng test console --watch=false && ng test live-board --watch=false",
-    "lint": "ng lint",
+    "lint": "ng lint && eslint e2e",
     "test:e2e": "playwright test",
     "sync:brand": "node scripts/sync-brand.mjs",
     "generate:api": "node scripts/generate-api.mjs",
