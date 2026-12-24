@@ -33,6 +33,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.persistence.notify import Channel, notify_on
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
 from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
@@ -227,21 +228,28 @@ class SqlLessons(Repository[LessonModel, tuple[uuid.UUID, uuid.UUID]], LessonRep
         return found[0] if found else None
 
     async def add(self, lesson: Lesson) -> None:
-        await self._require_session().execute(insert(LessonModel).values(**_values(lesson), version=lesson.version))
+        """Insert the lesson; every replica's lesson cache empties for its organization once this commits."""
+        session = self._require_session()
+        await session.execute(insert(LessonModel).values(**_values(lesson), version=lesson.version))
+        await notify_on(session, Channel.LESSONS_CHANGED, str(lesson.org_id))
 
     async def save(self, lesson: Lesson, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Update the lesson from ``based_on``; every replica's lesson cache empties for its organization once this
+        commits."""
         values = {
             name: value
             for name, value in _values(lesson).items()
             if name not in ("org_id", "id", "human_id", "created_at")
         }
+        session = self._require_session()
         await write_versioned(
-            self._require_session(),
+            session,
             LessonModel,
             {"org_id": lesson.org_id, "id": lesson.id},
             {**values, "version": lesson.version},
             based_on=based_on,
         )
+        await notify_on(session, Channel.LESSONS_CHANGED, str(lesson.org_id))
 
     async def list(
         self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest, *, moment: Moment | None = None

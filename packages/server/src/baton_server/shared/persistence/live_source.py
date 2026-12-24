@@ -40,18 +40,19 @@ def asyncpg_dsn(url: str) -> str:
     raise ValueError("the live source needs a PostgreSQL URL")
 
 
-class PostgresLiveSource:
+class NotificationListener:
+    """A dedicated LISTEN connection on ``dsn`` that yields every notification of its channels and reconnects when
+    it is lost: the live stream's, and the one each replica's caches are emptied through."""
+
     def __init__(
         self,
         dsn: str,
-        events: LiveEventRepository,
         *,
         connect_args: dict[str, Any] | None = None,
         reconnect_delays: Sequence[float] = (0.1, 0.5, 1.0),
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._dsn = asyncpg_dsn(dsn)
-        self._events = events
         self._connect_args = dict(connect_args or {})
         self._reconnect_delays = tuple(reconnect_delays)
         self._clock = clock
@@ -95,6 +96,22 @@ class PostgresLiveSource:
                 if not connection.is_closed():
                     await connection.close()
             reconnected = True
+
+
+class PostgresLiveSource(NotificationListener):
+    """The live stream's listener, which also reads ``live_events``."""
+
+    def __init__(
+        self,
+        dsn: str,
+        events: LiveEventRepository,
+        *,
+        connect_args: dict[str, Any] | None = None,
+        reconnect_delays: Sequence[float] = (0.1, 0.5, 1.0),
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__(dsn, connect_args=connect_args, reconnect_delays=reconnect_delays, clock=clock)
+        self._events = events
 
     async def oldest_id(self, org_id: uuid.UUID) -> int | None:
         """The id of the organization's oldest kept event (None when it has none), read like ``events_after``."""

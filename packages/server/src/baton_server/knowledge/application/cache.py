@@ -41,3 +41,6 @@ class ReplicaLessonCache(LessonCache):
 
     async def evict(self, org_id: uuid.UUID) -> None:
         self._entries.pop(org_id, None)
+
+    async def clear(self) -> None:
+        self._entries.clear()
