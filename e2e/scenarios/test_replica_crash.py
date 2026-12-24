@@ -96,6 +96,8 @@ async def test_a_replica_killed_before_its_commit_leaves_one_grant_after_the_ret
             request = asyncio.create_task(asyncio.to_thread(claim_once, on_replica_one, body, key))
 
             async def in_flight() -> int | None:
+                # A module constant; the organization and the scope go in as bind parameters $1 and $2.
+                # nosemgrep: python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli
                 return await connection.fetchval(_IN_FLIGHT, organization, scope)
 
             deadline = asyncio.get_running_loop().time() + IN_FLIGHT_SECONDS
@@ -117,6 +119,8 @@ async def test_a_replica_killed_before_its_commit_leaves_one_grant_after_the_ret
         while await gone() is None:
             assert asyncio.get_running_loop().time() < deadline, "the killed replica's transaction outlived it"
             await asyncio.sleep(0.05)
+        # A literal; the key goes in as the bind parameter $1.
+        # nosemgrep: python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli
         left = await connection.fetchval("SELECT count(*) FROM baton.idempotency_keys WHERE key = $1", key)
         assert left == 0, "nothing of the killed transaction remains, its idempotency key neither"
     finally:
