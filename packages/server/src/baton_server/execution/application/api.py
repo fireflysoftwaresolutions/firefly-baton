@@ -752,6 +752,14 @@ class ExecutionApi:
 
     # -- the ledger's reads --------------------------------------------------------------------------------------
 
+    async def refuse_direct_at_mcp(self, principal: Principal, session_id: uuid.UUID) -> None:
+        """403 when an MCP call with a device token names its person's direct session for another context's write
+        (a handoff's ``claims_session``), as ``SessionService.refuse_direct_at_mcp`` refuses it for a session
+        argument (contracts/mcp.md "Sessions"); any other session, an unknown one included, passes."""
+        session = await self._session_rows.get(principal.org_id, session_id)
+        if session is not None:
+            SessionService.refuse_direct_at_mcp(principal, session)
+
     async def own_session(self, principal: Principal, session_id: uuid.UUID) -> OwnSession | None:
         """The session a write of another context acts for (a handoff's sending session, a result's producing
         session): the caller's member's, and one the caller may act in (``SessionService.binds``, D613); None for any

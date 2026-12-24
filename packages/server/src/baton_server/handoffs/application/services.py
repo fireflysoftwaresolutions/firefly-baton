@@ -718,6 +718,8 @@ class HandoffService:
         require_scope(principal, Scope.HANDOFFS)
         handoff, member = await self._receiving(principal, handoff_id, "accepts")
         await self._require(handoff, "accept")
+        if named_session_id is not None:  # an agent at /mcp never moves claims into the person's own session
+            await self._sessions.refuse_direct_at_mcp(principal, named_session_id)
         if (
             named_session_id is not None
             and principal.service_account_id is not None

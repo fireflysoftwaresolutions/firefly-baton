@@ -274,6 +274,9 @@ class MemorySessions:
         )
         return found if mine else None
 
+    async def refuse_direct_at_mcp(self, principal: Principal, session_id: uuid.UUID) -> None:
+        return None
+
     async def visible(
         self, principal: Principal, session_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, SessionFacts]:

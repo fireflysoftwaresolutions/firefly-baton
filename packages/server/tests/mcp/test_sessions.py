@@ -12,7 +12,7 @@ import pytest
 from mcp import types
 from mcp.shared.exceptions import MCPError
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
@@ -332,3 +332,48 @@ async def test_a_status_posted_at_mcp_in_a_session_the_cli_started_is_journaled_
         )
     assert started != "mcp_device"
     assert [row["trust"] for row in trusts] == ["mcp_device"]
+
+
+async def test_a_device_token_naming_its_direct_session_to_receive_a_handoffs_claims_is_refused(
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    baton: Any,
+) -> None:
+    """An agent with the device token accepts a handoff into the person's own terminal session: 403 forbidden with
+    the direct session's detail, as any tool naming that session answers, and the handoff stays offered."""
+    ana = await issue(organization)
+    direct = encode(
+        "ses", await start_session(ana, organization, host_kind="direct", project_id=organization.project_id)
+    )
+    ben_member = await add_member(baton, organization, "Ben")
+    ben = await issue(organization, member=ben_member)
+    ben_session = encode("ses", await start_session(ben, organization))
+    async with connected(application.url, ben, MODERN) as client:
+        held = await client.call_tool(
+            "baton_claim", {**path_claim(organization, "study/market/**"), "session": ben_session}
+        )
+        claim = (held.structured_content or {})["claim"]
+        handed = await client.call_tool(
+            "baton_handoff",
+            {
+                "session": ben_session,
+                "receiver": {"kind": "member", "member": encode("mbr", organization.member_id)},
+                "claims": [{"claim": claim["id"], "fencing_token": claim["fencing_token"]}],
+                "context": {"current_state": "Drafted the sizing.", "next_steps": "Check the 2025 survey figures."},
+            },
+        )
+    handoff = (handed.structured_content or {})["id"]
+    async with connected(application.url, ana, MODERN) as client:
+        refused = await client.call_tool(
+            "baton_handoff_respond", {"handoff": handoff, "action": "accept", "claims_session": direct}
+        )
+    answer = problem(refused)
+    assert (answer["slug"], answer["status"]) == ("forbidden", 403)
+    assert answer["detail"].startswith("A direct session is the person's own, not an agent's")
+    async with baton.transaction("baton_app", organization.id) as connection:
+        state = await connection.fetchval(
+            "SELECT state FROM handoffs WHERE org_id = $1 AND id = $2", organization.id, decode(handoff, "hof")
+        )
+    assert state == "proposed"

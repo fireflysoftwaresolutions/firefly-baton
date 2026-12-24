@@ -52,6 +52,9 @@ class HandoffSessions(Sessions):
         found = await self._execution.own_session(principal, session_id)
         return SessionFacts(found.session_id, found.member_id, found.project_id) if found is not None else None
 
+    async def refuse_direct_at_mcp(self, principal: Principal, session_id: uuid.UUID) -> None:
+        await self._execution.refuse_direct_at_mcp(principal, session_id)
+
     async def visible(
         self, principal: Principal, session_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, SessionFacts]:

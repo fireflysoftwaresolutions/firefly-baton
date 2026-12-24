@@ -187,6 +187,11 @@ class Sessions(Protocol):
         """The caller's own session (its member's, from outside a session); None for any other."""
         ...
 
+    async def refuse_direct_at_mcp(self, principal: Principal, session_id: uuid.UUID) -> None:
+        """403 ``forbidden`` when an MCP call with a device token names its person's direct session: the person's
+        own session never receives what an agent accepts (contracts/mcp.md "Sessions")."""
+        ...
+
     async def visible(
         self, principal: Principal, session_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, SessionFacts]:
