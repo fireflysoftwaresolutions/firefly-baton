@@ -53,11 +53,14 @@ from datetime import timedelta
 
 from pyfly.container import service
 from pyfly.data.transaction import TransactionTemplate
+from pyfly.logging import get_logger
 from pyfly.scheduling import scheduled
 from sqlalchemy import text
 
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.persistence.statements import unit_session
+
+_log = get_logger(__name__)
 
 JOURNAL_RETENTION = None
 """The retention of a cleanup that follows the organization's journal retention (``retention_months``)."""
@@ -250,19 +253,21 @@ class MaintenanceJobs:
 
             if await _in_unit(settings, held, read_only=True):
                 continue
-            while True:
 
-                async def batch(org_id: uuid.UUID = org_id) -> int:
-                    async with unit_session() as session:
-                        result = await session.execute(
-                            _HISTORY_RETENTION, {"org_id": org_id, "batch_size": self._batch_size}
-                        )
-                        return int(result.scalar_one())
+            async def batch(org_id: uuid.UUID = org_id) -> int:
+                async with unit_session() as session:
+                    result = await session.execute(
+                        _HISTORY_RETENTION, {"org_id": org_id, "batch_size": self._batch_size}
+                    )
+                    return int(result.scalar_one())
 
-                deleted = await _in_unit(settings, batch)
-                removed += deleted
-                if deleted == 0:
-                    break
+            try:
+                while (deleted := await _in_unit(settings, batch)) > 0:
+                    removed += deleted
+            except Exception:
+                # one organization's refusal (a legal hold set after the read above) or failure keeps its history
+                # for the next night; the organizations after it still run, as the session retention does
+                _log.exception("history retention failed", org_id=str(org_id))
         return removed
 
     async def _clean(self, cleanups: list[Cleanup]) -> int:

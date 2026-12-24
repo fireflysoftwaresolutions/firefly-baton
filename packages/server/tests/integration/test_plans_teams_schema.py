@@ -13,7 +13,9 @@ from typing import Any
 
 import asyncpg
 import pytest
+from sqlalchemy import text
 
+from baton_server.shared.persistence import maintenance
 from baton_server.shared.persistence.maintenance import MaintenanceJobs
 from packages.server.tests.integration.units import slice_of
 
@@ -111,6 +113,30 @@ async def test_each_organization_keeps_its_history_for_its_own_retention_and_all
     assert await kept(baton, short) == (1, 0)
     assert await kept(baton, long) == before[long.id]
     assert await kept(baton, held) == before[held.id]
+
+
+async def test_one_organizations_refused_retention_leaves_the_others_to_run(
+    baton: Any, jobs: MaintenanceJobs, old_month: dt.date, make_organization: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legal hold set between the job's read of it and the batch makes the definer function refuse that
+    organization; the organizations after it in the night's order still lose their expired history."""
+    first, second = sorted([await make_organization(baton) for _ in range(2)], key=lambda org: org.id)
+    await set_organization(baton, first, retention_months=3, legal_hold=True)
+    await set_organization(baton, second, retention_months=3)
+    async with baton.connect() as connection:  # a moment inside the old partition's month
+        five_months = await connection.fetchval(
+            "SELECT now() - (date_trunc('month', now()) - interval '5 months' + interval '1 day')"
+        )
+    for org in (first, second):
+        await ended_versions(baton, org, ago=five_months, count=3)
+    held = await kept(baton, first)
+    # the hold lands after the job read it: every organization reads as free
+    monkeypatch.setattr(maintenance, "_LEGAL_HOLD", text("SELECT false WHERE CAST(:org_id AS uuid) IS NOT NULL"))
+
+    await jobs.remove_expired_history()
+
+    assert await kept(baton, second) == (0, 0)
+    assert await kept(baton, first) == held
 
 
 async def test_history_retention_runs_only_for_the_organization_the_transaction_set_and_never_under_a_hold(
