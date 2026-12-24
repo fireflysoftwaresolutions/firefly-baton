@@ -131,7 +131,9 @@ def create_application(application: PyFlyApplication | None = None) -> FastAPI:
     permanent generation, so a full collection no longer walks it (measured: full collections stay under 14 ms, and
     the 1-path check's p99 fell from 106 to 44 ms). The gain is shorter full collections, not memory shared between
     workers: Uvicorn spawns each worker, which builds this app and freezes its own heap. Readiness waits for the
-    freeze, which runs before the lifespan yields. Shutdown thaws the collector, so a process that stops a server
+    freeze, which runs before the lifespan yields. A frozen object that becomes garbage later is not collected while
+    the server runs: what startup builds lives as long as the server, and the collection before the freeze leaves
+    no startup garbage behind, so this holds little. Shutdown thaws the collector, so a process that stops a server
     collects what it built."""
     pyfly = application or PyFlyApplication(BatonApplication, config_path=configuration_path())
 

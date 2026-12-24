@@ -68,24 +68,6 @@ def at(**delta: float) -> dt.datetime:
     return START + dt.timedelta(**delta)
 
 
-def test_a_session_born_offline_never_counts_its_outage_from_after_its_own_start() -> None:
-    """A device clock ahead of baton's buffers a start later than the session's start in database time, which
-    ``sessions_outage_from_ck`` refuses: the outage then counts from the session's start."""
-    born, _ = Session.start(
-        org_id=ORG,
-        session_id=uuid.uuid4(),
-        agent_id=uuid.uuid4(),
-        host_kind="claude-code",
-        liveness=Liveness.HEARTBEAT,
-        trust=TrustLevel.DEVICE_HOOK,
-        now=START,
-        lease_time=TIMERS.lease_time,
-        member_id=ANA,
-        outage_from=at(minutes=3),
-    )
-    assert born.outage_from == born.started_at
-
-
 def born_offline(buffered_start: dt.datetime) -> Session:
     """A session a replay creates at ``START`` from the start its device buffered at ``buffered_start``."""
     born, _ = Session.start(
@@ -101,6 +83,13 @@ def born_offline(buffered_start: dt.datetime) -> Session:
         outage_from=buffered_start,
     )
     return born
+
+
+def test_a_session_born_offline_never_counts_its_outage_from_after_its_own_start() -> None:
+    """A device clock ahead of baton's buffers a start later than the session's start in database time, which
+    ``sessions_outage_from_ck`` refuses: the outage then counts from the session's start."""
+    born = born_offline(at(minutes=3))
+    assert born.outage_from == born.started_at
 
 
 def test_a_session_born_offline_counts_its_outage_from_no_earlier_than_the_buffers_seven_days() -> None:

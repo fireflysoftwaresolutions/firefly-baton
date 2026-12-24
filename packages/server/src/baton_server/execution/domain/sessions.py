@@ -25,7 +25,10 @@ from baton_server.shared.kernel.text import is_removed, sanitize_inline
 STALE_AFTER_HEARTBEAT = dt.timedelta(seconds=90)
 REPLAY_WINDOW = dt.timedelta(days=7)
 """How far back an outage replay reaches: a device's outage buffer keeps 7 days of events (contracts/hooks.md,
-"Outage buffer"; the CLI's ``MAX_AGE_SECONDS``), so a session born offline counts its outage from no earlier."""
+"Outage buffer"; the CLI's ``MAX_AGE_SECONDS``), so a session born offline counts its outage from no earlier. The
+CLI drops a buffer segment only once its newest event is older than that, so a start buffered more than 7 days
+before the replay can still arrive with newer events in its segment: its outage then counts from this floor, and a
+claim granted between that start and the floor is not reported as ``conflict.after_outage``."""
 STATUS_LIMIT = 2000
 LOG_OUTCOME_LIMIT = 500
 PART_LABEL_LIMIT = 300
@@ -231,8 +234,10 @@ class Session(AggregateRoot[uuid.UUID]):
         """``place`` is where the session works; a git session that names only its branch works in that branch of
         its source, and a place whose part is a branch sets the branch the git rules read. ``outage_from`` is the
         start a device buffered for a session born offline, which its replay creates: kept, never after the session's
-        own start (a device clock ahead of baton's) and never more than :data:`REPLAY_WINDOW` before it (a start no
-        buffered event can follow, which would count every claim granted since as granted during the outage)."""
+        own start (a device clock ahead of baton's) and never more than :data:`REPLAY_WINDOW` before it (a start older
+        than the buffer's 7 days, which would count every claim granted since as granted during the outage; such a
+        start still replays when its buffer segment holds newer events, and the claims granted before the floor are
+        then not reported, as :data:`REPLAY_WINDOW` says)."""
         if member_id is None and service_account_id is None:
             raise ValueError("a session acts for a member or a service account")
         if place is not None and place.empty:
