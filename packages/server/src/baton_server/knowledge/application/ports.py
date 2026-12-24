@@ -275,6 +275,11 @@ class BriefingSources(Protocol):
     """What the briefing lists besides items, notes and lessons (R29.4, R29.5, R35.8, R35.14, R52.8)."""
 
     async def pending_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing: ...
+    async def acknowledge_handoffs(self, principal: Principal, handles: Sequence[str]) -> None:
+        """A session start's briefing showed these pending handoffs (their ``hof_`` handles) to their receiver: each
+        proposed one becomes acknowledged, in the start's unit."""
+        ...
+
     async def accepted_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing: ...
     async def live_sessions(
         self, principal: Principal, project_id: uuid.UUID, exclude_session_id: uuid.UUID, limit: int

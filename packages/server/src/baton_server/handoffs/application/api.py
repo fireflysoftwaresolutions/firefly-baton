@@ -23,7 +23,7 @@ from baton_server.handoffs.domain.handoffs import Handoff
 from baton_server.identity.domain.events import MemberDeactivated, TeamMemberLowered, TeamMemberRemoved
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.domain.events import ProjectTeamChanged, ProjectWorkRightLost
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import Principal, Scope
 
 __all__ = ["Handoff", "HandoffAccepted", "HandoffsApi"]
 
@@ -60,7 +60,10 @@ class HandoffsApi:
         return await self._handoffs.since(principal, since, project_ids, member_id, moment=moment)
 
     async def acknowledge_shown(self, principal: Principal, handoff_ids: Sequence[uuid.UUID]) -> None:
-        """A briefing showed these pending handoffs to their receiver: each proposed one becomes acknowledged."""
+        """A briefing showed these pending handoffs to their receiver: each proposed one becomes acknowledged. A token
+        that may not act on handoffs (no ``handoffs`` scope) acknowledges none, so its session start goes on."""
+        if not principal.has_scope(Scope.HANDOFFS):
+            return
         for handoff_id in dict.fromkeys(handoff_ids):
             await self._handoffs.acknowledge(principal, handoff_id)
 

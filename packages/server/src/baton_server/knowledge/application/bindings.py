@@ -15,6 +15,7 @@ from typing import Any, Final
 
 from pyfly.container import Provider, bean, component, configuration
 
+from baton_protocol.ids import decode
 from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.handoffs.application.api import HandoffsApi
@@ -114,6 +115,9 @@ class ContextBriefingSources(BriefingSources):
     async def pending_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         found, more = await self._handoffs.get().pending(principal, project_id, limit=max(limit, COUNTED))
         return Listing(found[:limit], len(found) + (1 if more else 0))
+
+    async def acknowledge_handoffs(self, principal: Principal, handles: Sequence[str]) -> None:
+        await self._handoffs.get().acknowledge_shown(principal, [decode(handle, "hof") for handle in handles])
 
     async def accepted_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         if project_id is None:

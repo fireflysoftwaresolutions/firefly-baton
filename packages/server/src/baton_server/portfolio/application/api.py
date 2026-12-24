@@ -139,7 +139,7 @@ class PortfolioApi:
         moves: ProjectMoves | None = None,
     ) -> None:
         self._service = service
-        self._imports = PortfolioImports(service)
+        self._imports = PortfolioImports(service, milestones)
         self._milestones = milestones
         self._sources = sources
         self._bodies = bodies
