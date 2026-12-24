@@ -112,6 +112,8 @@ class TurnedOffAfterRestore(StrEnum):
 TESTS_PER_HOUR = 10
 FETCHES_PER_MINUTE = 1
 TEST_LIFETIME = dt.timedelta(minutes=10)
+EXPIRED_PER_RUN = 500
+"""The waiting tests one run of the hourly job expires in an organization; ten tests an hour keep it far below."""
 SECRET_NOTICE = dt.timedelta(days=30)
 PREVIEW_NAMED = 20
 NOTICE_LOOKBACK = dt.timedelta(days=7)
@@ -864,6 +866,21 @@ class SignInSettingsService:
             return ProviderTestView(test)
         added = await self._tests.get(principal.org_id, test_id)
         return ProviderTestView(added or test, url, browser)
+
+    async def expire_tests(self, org_id: uuid.UUID) -> int:
+        """In the organization's system unit (the hourly sign-in job): each test whose sign-in did not come back
+        within ``TEST_LIFETIME`` of its start ends expired, journaled ``identity_provider.tested`` by the system; a
+        test its callback ended meanwhile is left as the callback ended it. Answers how many expired."""
+        before = await self._clock.now() - TEST_LIFETIME
+        expired = 0
+        for test in await self._tests.waiting_since(org_id, before, EXPIRED_PER_RUN):
+            if await self._tests.finish(org_id, test.id, state=ProviderTestState.EXPIRED, steps=test.steps) is None:
+                continue
+            payload = {"test": str(test.id), "of": test.of.value, "outcome": "expired", "applied": False}
+            entry = EntryDraft("identity_provider.tested", "identity_provider", test.provider_id, payload)
+            await self._journal.record(org_id, ChainRef.organization(org_id), [entry], Attribution.system(org_id))
+            expired += 1
+        return expired
 
     async def get_test(self, principal: Principal, provider_id: uuid.UUID, test_id: uuid.UUID) -> ProviderTest:
         """The admin who started it only (404 for anyone else): its claims are that admin's personal data."""

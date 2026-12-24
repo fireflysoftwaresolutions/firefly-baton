@@ -18,6 +18,7 @@ from baton_server.app import BatonApplication, configuration_path
 from baton_server.identity.adapters.persistence.sign_in_notices import SqlSignInNoticeMarks
 from baton_server.identity.application.org_sign_in import ProviderSignIn
 from baton_server.identity.application.sign_in_jobs import SignInHourly
+from baton_server.identity.application.sign_in_settings import SignInSettingsService
 from packages.server.tests.integration.test_job_locks import environment, server_environment
 
 
@@ -38,3 +39,4 @@ async def test_the_sign_in_and_its_hourly_job_hold_the_notice_marks_in_postgresq
 
     assert isinstance(signs._notice_marks, SqlSignInNoticeMarks)
     assert hourly._notice_marks is signs._notice_marks
+    assert isinstance(hourly._tests, SignInSettingsService), "the hourly job expires the provider tests"

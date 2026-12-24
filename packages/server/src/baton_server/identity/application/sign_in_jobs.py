@@ -12,6 +12,8 @@ window of time consecutive runs do not overlap, so each notice and entry is writ
   ``member.sign_in_suspended`` with ``since``, once per suspension. A policy change that shortens the window, or a
   turn-on, warns and journals at once those it brings within 2 days or past the end (``WindowNotices.changed``).
 - **Identity links** (hourly): the open links past their 7 days become expired (``identity_link.expired``).
+- **Provider tests** (hourly): a test whose sign-in did not come back within 10 minutes ends expired
+  (``identity_provider.tested``, outcome expired, by the system).
 - **Once-a-day notice marks** (hourly): the marks of the admins' sign-in notices older than yesterday go
   (``sign_in_notices_sent``, revision 0053).
 - **Client secrets** (daily): 30 days before the secret's end date and on it, ``identity_provider.secret_ending``
@@ -47,6 +49,7 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     OrganizationRepository,
 )
+from baton_server.identity.application.sign_in_settings import SignInSettingsService
 from baton_server.identity.application.window_notices import WindowNotices
 from baton_server.identity.domain.sign_in_policy import SealedSecret, SecretUnreadable
 from baton_server.journal.application.api import Journal
@@ -147,7 +150,7 @@ class SignInRefusalsCounted:
 
 @service
 class SignInHourly:
-    """The suspension window's notices and the expiry of identity links, every hour."""
+    """The suspension window's notices, the expiry of identity links and of provider tests, every hour."""
 
     def __init__(
         self,
@@ -156,12 +159,15 @@ class SignInHourly:
         links: IdentityLinkService,
         clock: DatabaseClock,
         notice_marks: SignInNoticeMarks | None = None,
+        tests: SignInSettingsService | None = None,
     ) -> None:
+        """``tests`` expires the provider tests whose sign-in did not come back; a slice without it leaves them."""
         self._organizations = organizations
         self._windows = windows
         self._links = links
         self._clock = clock
         self._notice_marks = notice_marks
+        self._tests = tests
 
     @scheduled(cron="10 * * * *", lock="baton.sign-in-hourly", lock_ttl=dt.timedelta(minutes=50))
     async def run(self) -> int:
@@ -179,6 +185,8 @@ class SignInHourly:
     async def once(self, org_id: uuid.UUID) -> int:
         async def work() -> int:
             written = await self._windows.hourly(org_id) + await self._links.expire(org_id)
+            if self._tests is not None:
+                written += await self._tests.expire_tests(org_id)
             if self._notice_marks is not None:
                 # Marks are kept per UTC day, so only today's decides a notice; yesterday's stays for a unit whose
                 # database time (its transaction's start) is still yesterday's when it commits after this delete.

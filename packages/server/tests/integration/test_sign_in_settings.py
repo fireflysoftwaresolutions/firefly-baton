@@ -15,9 +15,10 @@ sign-in brings back. Everything else is the real repositories, the secret store 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pyfly.context import ApplicationContext
@@ -28,6 +29,7 @@ from baton_server.identity.adapters.persistence.identity import (
     SqlInvitations,
     SqlLoginAttempts,
     SqlMembers,
+    SqlOrganizations,
     SqlTeams,
 )
 from baton_server.identity.adapters.persistence.sign_in import (
@@ -40,10 +42,13 @@ from baton_server.identity.adapters.persistence.sign_in import (
     SqlVerifiedDomains,
 )
 from baton_server.identity.adapters.secrets.store import SecretStore
+from baton_server.identity.application.identity_links import IdentityLinkService
 from baton_server.identity.application.outbound import ProviderStep, ProviderStepFailed, RefusedBy
 from baton_server.identity.application.ports import ProviderTestState
 from baton_server.identity.application.provider_tests import ProviderTestCallbacks
+from baton_server.identity.application.sign_in_jobs import SignInHourly
 from baton_server.identity.application.sign_in_settings import ProviderFields, SignInSettingsService
+from baton_server.identity.application.window_notices import WindowNotices
 from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.providers import ProviderKind, ProviderSettings
 from baton_server.identity.domain.sign_in_policy import ProviderStatus, SecretField
@@ -468,6 +473,71 @@ async def test_a_failed_discovery_ends_the_test_at_its_step_without_an_attempt(
     tested = [payload for kind, payload in await journaled(baton, organization) if kind == "identity_provider.tested"]
     assert len(tested) == 1
     assert '"failed_step": "discovery"' in tested[0]
+
+
+class NothingDue:
+    """The hourly job's other work, with nothing due: its window notices and identity links."""
+
+    async def hourly(self, org_id: uuid.UUID) -> int:
+        return 0
+
+    async def expire(self, org_id: uuid.UUID) -> int:
+        return 0
+
+
+async def test_the_hourly_job_expires_a_test_whose_sign_in_did_not_come_back_within_10_minutes_once(
+    baton: Any, context: Any, world: World, organization: Any
+) -> None:
+    """``IdentityProviderTest.state`` expired (``TEST_LIFETIME``): the hourly sign-in job ends a test that waited 10
+    minutes for its sign-in, journaled ``identity_provider.tested`` by the system with outcome expired; a test that
+    still has time keeps waiting, and the next run expires nothing again."""
+    principal = await console_admin(baton, organization)
+    view = await add_provider(world, organization, principal)
+
+    async def waiting_test() -> uuid.UUID:
+        prepared = await world.settings_service.prepare_test(principal, view.provider.id)
+        return (await world.settings_service.start_test(principal, prepared, None)).test.id
+
+    old = await in_unit(unit(organization), waiting_test)
+    fresh = await in_unit(unit(organization), waiting_test)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE baton.identity_provider_tests SET started_at = now() - interval '10 minutes 1 second' "
+            "WHERE org_id = $1 AND id = $2",
+            organization.id,
+            old,
+        )
+    hourly = SignInHourly(
+        SqlOrganizations(),
+        cast("WindowNotices", NothingDue()),
+        cast("IdentityLinkService", NothingDue()),
+        PostgresDatabaseClock(),
+        tests=world.settings_service,
+    )
+
+    assert await hourly.once(organization.id) == 1
+    assert await hourly.once(organization.id) == 0
+
+    states = {
+        test_id: await in_unit(
+            unit(organization), lambda test_id=test_id: SqlProviderTests().get(organization.id, test_id)
+        )
+        for test_id in (old, fresh)
+    }
+    expired, waiting = states[old], states[fresh]
+    assert expired is not None
+    assert waiting is not None
+    assert (expired.state, expired.ended_at is not None) == (ProviderTestState.EXPIRED, True)
+    assert (waiting.state, waiting.ended_at) == (ProviderTestState.WAITING_FOR_SIGN_IN, None)
+    async with baton.transaction("baton_app", organization.id, journaled=False) as connection:
+        rows = await connection.fetch(
+            "SELECT payload, trust, member_id FROM baton.journal_entries "
+            "WHERE org_id = $1 AND type = 'identity_provider.tested'",
+            organization.id,
+        )
+    assert [(json.loads(row["payload"]), row["trust"], row["member_id"]) for row in rows] == [
+        ({"test": str(old), "of": "live", "outcome": "expired", "applied": False}, "system", None)
+    ]
 
 
 # -- the sign-in policy ----------------------------------------------------------------------------------------------

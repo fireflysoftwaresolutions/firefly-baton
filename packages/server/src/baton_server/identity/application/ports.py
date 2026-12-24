@@ -751,6 +751,11 @@ class ProviderTestStore(Protocol):
         """The provider's newest test (``IdentityProvider.last_test``), by ``started_at`` then id."""
         ...
 
+    async def waiting_since(self, org_id: uuid.UUID, before: dt.datetime, limit: int) -> list[ProviderTest]:
+        """The tests still waiting for their sign-in that started at or before ``before``, oldest first, at most
+        ``limit``: the hourly sign-in job expires them."""
+        ...
+
     async def finish(
         self,
         org_id: uuid.UUID,

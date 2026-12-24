@@ -452,6 +452,20 @@ class SqlProviderTests(Repository[IdentityProviderTestModel, tuple[uuid.UUID, uu
         )
         return _test(row) if row is not None else None
 
+    async def waiting_since(self, org_id: uuid.UUID, before: dt.datetime, limit: int) -> list[ProviderTest]:
+        rows = await self._require_session().scalars(
+            select(IdentityProviderTestModel)
+            .where(
+                IdentityProviderTestModel.org_id == org_id,
+                IdentityProviderTestModel.state == ProviderTestState.WAITING_FOR_SIGN_IN.value,
+                IdentityProviderTestModel.started_at <= before,
+            )
+            .order_by(IdentityProviderTestModel.started_at, IdentityProviderTestModel.id)
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return [_test(row) for row in rows]
+
     async def finish(
         self,
         org_id: uuid.UUID,
