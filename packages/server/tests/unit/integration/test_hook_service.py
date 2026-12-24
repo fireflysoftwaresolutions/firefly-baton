@@ -726,6 +726,44 @@ async def test_a_replay_of_five_files_inside_one_claim_journals_each_and_tells_i
     assert world.claims_store.rows[held.claim.id].state.value == "granted"  # Lea still holds it
 
 
+async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_that_calls_files() -> None:
+    """AC-406 (D354): the CLI sends at most 500 events a call; each call that carries edits inside the holder's claim
+    is one notice naming that call's files, the first three then how many more, and one entry per file."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=5)
+    lea = await world.session_of("ben")
+    held = await world.coordination.claims.request(
+        lea, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
+    )
+    calls = [
+        [f"interviews/de-0{n}.md" for n in range(1, 6)],
+        [f"interviews/fr-0{n}.md" for n in range(1, 5)],
+        ["interviews/it-01.md"],
+    ]
+    seq = 9
+    for paths in calls:
+        world.clock.advance(minutes=1)
+        buffered = []
+        for path in paths:
+            buffered += offline_edit(path, seq)
+            seq += 2
+        await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    tail = " inside your claim while it was offline"
+    assert world.inbox.told == [
+        (member("ben"), held.claim.id, PROJECT, "baton: a session edited " + listed + tail)
+        for listed in (
+            "interviews/de-01.md, interviews/de-02.md, interviews/de-03.md and 2 more",
+            "interviews/fr-01.md, interviews/fr-02.md, interviews/fr-03.md and 1 more",
+            "interviews/it-01.md",
+        )
+    ]
+    assert len(world.entries("conflict.after_outage")) == 10
+    assert world.claims_store.rows[held.claim.id].state.value == "granted"
+
+
 async def test_the_outage_starts_at_the_last_event_before_the_buffered_ones_whatever_reached_baton_since() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
