@@ -111,6 +111,9 @@ class ConsoleStarter:
     async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
         return uuid.uuid4()
 
+    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> None:
+        return None
+
 
 class World:
     def __init__(self, clock: FixedClock | None = None, attempts: LoginAttemptStore | None = None) -> None:

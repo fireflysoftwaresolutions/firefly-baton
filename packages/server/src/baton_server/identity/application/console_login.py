@@ -611,8 +611,10 @@ class ConsoleLoginService:
         return SignedIn(session, session_cookie, csrf, DEFAULT_RETURN, joined=False)
 
     async def logout(self, session: ConsoleSession) -> None:
+        """The console session ends, and with it the work session its sign-in opened (``console_logout``)."""
         session.end(await self._clock.now())
         await self._sessions.save(session)
+        await self._sessions_starter.end_console_session(session.org_id, session.baton_session_id)
 
 
 _CHECK_REASONS = {

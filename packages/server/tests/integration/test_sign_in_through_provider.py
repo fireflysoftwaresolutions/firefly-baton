@@ -83,6 +83,9 @@ class WorkSessions:
     async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
         return self.ready.pop(0)
 
+    async def end_console_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> None:
+        return None
+
 
 def signs(world: World, notices: Notices, sessions: WorkSessions) -> ProviderSignIn:
     return ProviderSignIn(
