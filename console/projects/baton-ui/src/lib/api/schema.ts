@@ -5309,7 +5309,7 @@ export interface components {
             /** @example lan_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             lane?: string;
         };
-        /** @description A change of the RACI roles of one item or step (R54.2 to R54.6). Lanes are never consulted or informed; at most 20 consulted and 50 informed after the change (422 validation) */
+        /** @description A change of the RACI roles of one item or step (R54.2 to R54.6). Lanes are never consulted or informed; at most 20 consulted and 50 informed after the change (422 validation). devkit's crew roles map as R28.13 and ADR 0044 say: the lane of the crew member who works on a step is its responsible, and the lane of the crew member devkit makes accountable for a kind of work is the responsible of that work's review step, which devkit sets here once it starts that lane (startLane with step); a step's accountable stays one person, the run's owner by default, and a lane or an agent as accountable answers 422 validation. baton keeps no crew roster and no field for devkit's accountable (D14) */
         AssignmentChange: {
             /** @description The new responsible; null hands the work back to unassigned (D159), with a reason */
             responsible?: components["schemas"]["AssigneeWrite"] | null;
