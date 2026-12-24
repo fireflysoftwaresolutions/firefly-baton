@@ -570,3 +570,44 @@ async def test_the_clis_pre_edit_hook_sends_nothing_for_paths_git_ignores_and_no
     assert written == [{}, {}]
     assert bridge.paths[sent:] == []
     assert world.claims_store.rows == {}
+
+
+def staged_move(root: Path, source: str, target: str) -> Path:
+    """Ben commits ``source``, then stages its move to ``target`` with git mv."""
+    (root / source).parent.mkdir(parents=True, exist_ok=True)
+    (root / source).write_text("users\n", encoding="utf-8")
+    (root / target).parent.mkdir(parents=True, exist_ok=True)
+    ben = ["git", "-c", "user.name=Ben", "-c", "user.email=ben@acme.example"]
+    for command in ([*ben, "add", "."], [*ben, "commit", "-q", "-m", "initial"], ["git", "mv", source, target]):
+        subprocess.run(command, cwd=root, check=True, capture_output=True)
+    return root
+
+
+async def test_the_clis_pre_commit_of_a_move_out_of_anothers_claim_is_stopped_naming_the_source_path(
+    client: PyFlyTestClient,
+    world: Slice,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """AC-58: Ana holds src/api/** exclusively in an enforce project; Ben stages git mv src/api/users.py
+    lib/users.py and commits, and the CLI's pre-commit hook stops the commit naming Ana's claim on the source path."""
+    from baton_cli.hook import git_hook
+
+    ana = decode(answer(start(client), "startSession", 201)["session"]["id"], "ses")
+    await world.coordination.claims.request(
+        session_caller("ana", ana), ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("src/api/**",))
+    )
+    monkeypatch.setattr(git_hook, "call", Bridge(client))
+    root = staged_move(repository(tmp_path / "payments"), "src/api/users.py", "lib/users.py")
+    environment = {
+        "BATON_URL": "http://127.0.0.1:8080",
+        "BATON_TOKEN": "ben",
+        "BATON_DATA_DIR": str(tmp_path / "data"),
+        "HOME": str(tmp_path),
+    }
+
+    code = git_hook.run("pre-commit", [], environment, cwd=str(root))
+
+    assert code == 1, "a commit moving a file out of Ana's claim is stopped"
+    assert "src/api/users.py is held by Ana" in capsys.readouterr().err

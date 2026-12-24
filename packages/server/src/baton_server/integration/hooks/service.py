@@ -115,8 +115,10 @@ def held_tokens(tokens: Sequence[Mapping[str, Any]]) -> list[HeldToken]:
     return held
 
 
-def wire_paths(event: Mapping[str, Any]) -> list[str]:
-    """The event's paths, validated as wire paths, each once; a move's source is not edited."""
+def wire_paths(event: Mapping[str, Any], *, move_sources: bool = True) -> list[str]:
+    """The event's paths, validated as wire paths, each once. A move is an edit of both its paths, so a check takes
+    its source too (EC-7); the record of a done edit leaves the source out (``move_sources=False``): its moves name
+    it."""
     entries: list[Mapping[str, Any]] = event.get("paths") or []
     if len(entries) > MAX_PATHS:
         raise ValidationFailed("At most 10,000 paths per event.", slug=ProblemType.TOO_MANY_PATHS)
@@ -129,7 +131,7 @@ def wire_paths(event: Mapping[str, Any]) -> list[str]:
             raise ValidationFailed(
                 error.detail, errors=[(f"/paths/{index}/path", error.reason)], slug=ProblemType.INVALID_PATH
             ) from error
-        if path not in paths and entry.get("op") != "move_from":
+        if path not in paths and (move_sources or entry.get("op") != "move_from"):
             paths.append(path)
     return paths
 
@@ -547,7 +549,7 @@ class HookService:
         inside the holder's own claim extends it (P11), a replayed one never does (P15)."""
         if session.source_id is None or session.project_id is None:
             return []
-        paths = wire_paths(event)
+        paths = wire_paths(event, move_sources=False)
         done = event.get("done") or {}
         moves: list[tuple[str, str]] = []
         for index, move in enumerate(done.get("moves") or []):
