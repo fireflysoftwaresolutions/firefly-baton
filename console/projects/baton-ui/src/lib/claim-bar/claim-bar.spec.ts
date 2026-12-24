@@ -52,6 +52,15 @@ describe('ClaimBar', () => {
     expect(code).not.toBe(plain);
   });
 
+  it('sets the pill in the scale’s sizes: a key in the code style, words in the label style, on the spacing scale', async () => {
+    const path = await render(claim());
+    const key = getComputedStyle(path.fixture.nativeElement.querySelector('.baton'));
+    // DESIGN.md's five sizes: a key is code (13 px), words are a label (12 px); gap and padding are --space-* steps.
+    expect([key.fontSize, key.columnGap, key.padding]).toEqual(['13px', '8px', '0px 12px 0px 8px']);
+    const question = await render(claim({resource: {kind: 'named', branches: '**', named: 'question:eu-fees-de'}}));
+    expect(getComputedStyle(question.fixture.nativeElement.querySelector('.baton')).fontSize).toBe('12px');
+  });
+
   it('reads the whole line to screen readers with the holder, keeping the visible words in the name', async () => {
     const {button} = await render(claim());
     expect(spokenText(button)).toBe('src/api/**, held by Ana Ruiz, Exclusive, until 10:52 (in 10 min), 1 waiting');
