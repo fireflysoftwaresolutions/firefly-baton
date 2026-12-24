@@ -53,6 +53,10 @@ The first release of firefly baton. To move a deployment of an earlier build to 
 - **Claude Code and Codex.** Hooks that start a baton session, brief the agent, and check each edit against live claims
   before it happens, plus git hooks for commits and pushes. If baton is unreachable, work continues and the events
   replay later.
+- **Agents hear of others' new claims at their next turn.** When a teammate claims a section of the report your
+  agent is working on, or paths on its branch of a repository, the agent's next answer says so: "since your last
+  turn: Ben claimed EU fee report.docx › 3 Fees by country". In a chat app the next tool answer carries it; baton
+  sends nothing in between.
 - **Agents act in their own sessions over MCP.** What Claude Code and Codex do through baton's MCP server is
   recorded as the agent's, never as the person's. `baton mcp-headers` gives the host the session its hooks started,
   or starts the host's own session when they started none; when it cannot tell which host runs it, it prints `{}`

@@ -2462,9 +2462,11 @@ CREATE TABLE session_notices (
   org_id       uuid NOT NULL,
   id           uuid NOT NULL,
   session_id   uuid NOT NULL,
-  kind         text NOT NULL CHECK (kind IN ('granted_from_queue', 'claim_lost', 'broken', 'lease_warning', 'max_hold_warning', 'handoff', 'request', 'decision', 'lesson', 'conflict_after_outage', 'policy_changed', 'message', 'conflict_observed')),
+  kind         text NOT NULL CHECK (kind IN ('granted_from_queue', 'claim_lost', 'broken', 'lease_warning', 'max_hold_warning', 'handoff', 'request', 'decision', 'lesson', 'conflict_after_outage', 'policy_changed', 'message', 'conflict_observed', 'claim_overlap')),
                                                  -- the domain's NOTICE_KINDS; conflict_observed: baton watch saw
-                                                 -- another member save inside the session's claim (D446, 0053)
+                                                 -- another member save inside the session's claim (D446, 0053);
+                                                 -- claim_overlap: another member's claim was granted on the
+                                                 -- session's place since its last turn (R10.3, D777)
   payload      jsonb NOT NULL,                   -- ids only; the text is rendered at delivery
   created_at   timestamptz NOT NULL DEFAULT now(),
   delivered_at timestamptz,
@@ -3843,6 +3845,19 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: a session hears of others' claims on its place
+
+- **Changed:** `session_notices.kind` accepts `claim_overlap` (R10.3, AC-140, D777): the next revision drops and adds
+  `session_notices_kind_check` again `NOT VALID` and validates it after the commit, as revision 0053 did for
+  `conflict_observed`, with `NOTICE_KINDS` in the domain. A grant writes the notices of every overlapping live
+  session in its own unit of work, as one `INSERT … SELECT` over the project's live sessions, never one statement per
+  session.
+- **Ids only:** a `claim_overlap` row's `payload` keeps the claim, the holder's member id and the scope as a person
+  reads it, never the holder's name, which is rendered at delivery, so an erased holder reads as their pseudonym and
+  erasure needs nothing here, as the erasure section says. The read that delivers the notices skips the rows of a
+  project where the session's member no longer holds a role. No index: the rows are read through
+  `session_notices_pending_ix` and cleaned through `session_notices_age_ix`.
 
 ### 2026-12-24: the runner tables as v1 has them
 

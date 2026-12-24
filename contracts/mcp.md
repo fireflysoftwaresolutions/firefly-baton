@@ -177,8 +177,10 @@ through any other tool answers 403 `person-required` with `how` the person does 
   [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3, OQ-6,
   C-AI-03). The renderer never concatenates person-written text itself. The structured content carries texts as
   `AuthoredText` (`text`, `author`, `framed`), where `framed` is the output of `frame()`.
-- `notices` for the session (grants from the queue, breaks, lease warnings, handoffs, requests) are added to the text
-  part's first line and to `structuredContent.notices` when the tool's schema has it; each notice is delivered once.
+- `notices` for the session (grants from the queue, breaks, lease warnings, handoffs, requests, and others' claims
+  granted since its last call that overlap its place, `claim_overlap`, as `Notice.kind` defines it) are added to the
+  text part's first line and to `structuredContent.notices` when the tool's schema has it; each notice is delivered
+  once. MCP pushes none of them (R10.3).
 - Errors that are about the call's content (a conflict, a stale token, a forbidden action) are tool results with
   `isError: true` and a `problem` object in `structuredContent` (the REST problem details), never protocol errors;
   protocol errors are reserved for malformed requests. The `problem` is the REST answer's `Problem`

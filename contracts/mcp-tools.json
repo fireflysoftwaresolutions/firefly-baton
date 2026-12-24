@@ -7509,8 +7509,10 @@
       "consulted",
       "informed",
       "lock_expiring",
-      "conflict_observed"
-     ]
+      "conflict_observed",
+      "claim_overlap"
+     ],
+     "description": "claim_overlap (R10.3, AC-140): since the session's last turn, another member's claim was granted (at once, from the queue or on an outage replay) in the session's project on the session's source, and in a git source its branch scope covers the session's branch. One notice per claim per session live at the grant, never to the holder's own sessions and never across projects that share the source (D185); a session started later sees the claim in its briefing instead. Delivered only while the session's member still holds a role in the claim's project. summary \"since your last turn: <holder> claimed <scope>\", baton's words with the holder's name and the scope through sanitize_inline() and never the claim's reason; ref the claim (clm_\u2026), whatever state it is in by then."
     },
     "summary": {
      "type": "string",

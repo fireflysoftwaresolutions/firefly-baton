@@ -250,6 +250,7 @@ class Approval(TypedDict):
     reason: NotRequired[AuthoredText | None]
     approver: Attribution
     self_approved_single_member: bool
+    approver_wrote: NotRequired[ApproverWrote | None]
     created_at: str
 
 
@@ -260,6 +261,28 @@ class ApprovalCreate(TypedDict):
     reason: NotRequired[str]
     covers_version: NotRequired[int]
     session: NotRequired[str]
+
+
+class ApproverInputs(TypedDict):
+    """For the member a step approval request is addressed to (ADR 0032 decision 5); the request shows it between th..."""
+
+    member: MemberRef
+    inputs: int
+    wrote_count: int
+    wrote: list[ResultRef]
+    produced: list[ResultRef]
+
+
+class ApproverWroteInputsItem(TypedDict):
+    result: ResultRef
+    version: int
+
+
+class ApproverWrote(TypedDict):
+    """The inputs the approver wrote, as recorded with the approval (ADR 0032 decision 5); the inputs are those of A..."""
+
+    count: int
+    inputs: list[ApproverWroteInputsItem]
 
 
 class ArchiveReason(TypedDict):
@@ -963,6 +986,13 @@ class ConflictParkedProject(TypedDict):
     name: str
 
 
+class ConflictCarriedBy(TypedDict):
+    """A claim a pending handoff carries: it waits for the handoff's receiver until the handoff is answered or expir..."""
+
+    handoff: str
+    receiver: str | None
+
+
 class Conflict(TypedDict):
     """One conflicting or listed claim (R6.1)"""
 
@@ -977,6 +1007,7 @@ class Conflict(TypedDict):
     queue_length: int
     parked_project: NotRequired[ConflictParkedProject | None]
     overlap: NotRequired[Literal["certain", "possible"]]
+    carried_by: NotRequired[ConflictCarriedBy | None]
 
 
 class ConnectorTokenCreate(TypedDict):
@@ -1022,6 +1053,25 @@ class Criterion(TypedDict):
 class CriterionWrite(TypedDict):
     text: str
     checked: NotRequired[bool]
+
+
+CspReportCspReport = TypedDict(
+    "CspReportCspReport",
+    {
+        "document-uri": NotRequired["str"],
+        "effective-directive": NotRequired["str"],
+        "violated-directive": NotRequired["str"],
+        "disposition": NotRequired["Literal['enforce', 'report']"],
+        "blocked-uri": NotRequired["str"],
+        "source-file": NotRequired["str"],
+        "line-number": NotRequired["int"],
+        "column-number": NotRequired["int"],
+        "status-code": NotRequired["int"],
+    },
+)
+
+
+CspReport = TypedDict("CspReport", {"csp-report": "CspReportCspReport"})
 
 
 class DataRequest(TypedDict):
@@ -1095,6 +1145,7 @@ class Decision(TypedDict):
     decided_by: NotRequired[MemberRef | None]
     decided_at: NotRequired[str | None]
     approves_steps: NotRequired[list[str]]
+    due_at: str | None
     created_at: str
     version: int
 
@@ -1115,6 +1166,7 @@ class DecisionCreate(TypedDict):
     mode: NotRequired[Literal["auto", "guided"]]
     addressee: NotRequired[str]
     approves_steps: NotRequired[list[str]]
+    due_at: NotRequired[str]
 
 
 class DecisionPage(TypedDict):
@@ -1851,14 +1903,18 @@ class IdentityProviderUpdate(TypedDict):
 
 
 class Import(TypedDict):
+    """An import, answered only to the member who started it and to admins (listImports lists a member's own, getImp..."""
+
     id: str
     source_system: Literal["devkit"]
     source_commit: NotRequired[str | None]
     dry_run: bool
     state: Literal["open", "completed", "failed", "abandoned"]
     report: ImportReport
+    identity_map: ImportIdentityMap
     created_at: str
     completed_at: NotRequired[str | None]
+    version: int
 
 
 class ImportBatch(TypedDict):
@@ -1879,6 +1935,10 @@ class ImportCreate(TypedDict):
     identity_map: NotRequired[dict[str, object]]
     chain_breaks: NotRequired[list[ImportCreateChainBreaksItem]]
     refuse_unverified: NotRequired[bool]
+
+
+class ImportIdentityMap(TypedDict):
+    """'user@machine' → {member, device_name}, as the import holds it now: the map createImport opened it with, or t..."""
 
 
 class ImportPage(TypedDict):
@@ -1955,6 +2015,13 @@ class ImportReport(TypedDict):
     unverified_audit_records: int
     problems: list[ImportReportProblemsItem]
     lessons: NotRequired[ImportReportLessons]
+
+
+class ImportUpdate(TypedDict):
+    """The whole new map; base_version, or If-Match, is the version read (updateImport)"""
+
+    identity_map: ImportIdentityMap
+    base_version: NotRequired[int]
 
 
 class InboxItemProject(TypedDict):
@@ -2370,6 +2437,7 @@ class LessonAnchors(TypedDict):
     errors: NotRequired[list[str]]
     activities: NotRequired[list[str]]
     stack: NotRequired[list[str]]
+    resources: NotRequired[list[str]]
 
 
 class LessonCreateScope(TypedDict):
@@ -2949,6 +3017,7 @@ class Notice(TypedDict):
         "informed",
         "lock_expiring",
         "conflict_observed",
+        "claim_overlap",
     ]
     summary: str
     ref: NotRequired[str | None]
@@ -3824,6 +3893,7 @@ Request = TypedDict(
         "project": NotRequired["str | None"],
         "subject": NotRequired["str | None"],
         "run": NotRequired["str | None"],
+        "approver_inputs": NotRequired["ApproverInputs | None"],
         "from": "Attribution",
         "to": "RequestTo",
         "text": "AuthoredText",
@@ -4123,6 +4193,7 @@ class Run(TypedDict):
     end_reason: AuthoredText | None
     version: int
     playbook: NotRequired[SchemaRef | None]
+    playbook_withdrawn_by: NotRequired[SchemaRef | None]
     playbook_digest: NotRequired[str | None]
     item: NotRequired[str | None]
     inputs: NotRequired[dict[str, object]]
@@ -4738,6 +4809,7 @@ class Step(TypedDict):
     version: int
     definition_key: NotRequired[str | None]
     instance: NotRequired[int | None]
+    part: NotRequired[str | None]
     performer: NotRequired[StepPerformer | None]
     outcomes: NotRequired[list[str]]
     outcome: NotRequired[str | None]
@@ -4809,6 +4881,7 @@ class StepTransition(TypedDict):
     reason: NotRequired[str]
     base_version: NotRequired[int]
     outcome: NotRequired[str]
+    parts: NotRequired[list[str]]
 
 
 class StepUpdate(TypedDict):

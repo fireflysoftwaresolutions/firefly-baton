@@ -59,6 +59,7 @@ from baton_sdk.models import (
     CorpusEntry,
     CorpusEntryCreate,
     CorpusEntryPage,
+    CspReport,
     DataRequest,
     DataRequestCreate,
     DataRequestLink,
@@ -118,6 +119,7 @@ from baton_sdk.models import (
     ImportCreate,
     ImportPage,
     ImportReport,
+    ImportUpdate,
     InboxItem,
     InboxItemPage,
     Initiative,
@@ -337,6 +339,17 @@ class Operations(Transport):
         """Service information, limits and authentication endpoints (``GET /v1/meta``)."""
         return self.request("GET", "/v1/meta", authenticated=False, params={"organization": organization}).json()
 
+    def report_csp_violation(self, body: CspReport, *, idempotency_key: str | None = None) -> None:
+        """Take a browser's report of a console style the stricter trial policy would block (D237) (``POST /v1/csp-reports``)."""
+        self.request(
+            "POST",
+            "/v1/csp-reports",
+            json=body,
+            idempotency_key=idempotency_key,
+            authenticated=False,
+        )
+        return None
+
     def get_protected_resource_metadata(self) -> ProtectedResourceMetadata:
         """OAuth protected resource metadata of the MCP server (RFC 9728), at the root well-known path (``GET /.well-known/oauth-protected-resource``)."""
         return self.request("GET", "/.well-known/oauth-protected-resource", authenticated=False).json()
@@ -471,7 +484,7 @@ class Operations(Transport):
     def exchange_token(
         self, body: TokenExchangeRequest, *, idempotency_key: str | None = None
     ) -> TokenExchangeResponse:
-        """Next release: Exchange a platform workload token for a runner token (RFC 8693) (``POST /v1/auth/token``)."""
+        """Later: Exchange a platform workload token for a runner token (RFC 8693) (``POST /v1/auth/token``)."""
         return self.request(
             "POST",
             "/v1/auth/token",
@@ -1035,18 +1048,13 @@ class Operations(Transport):
         return None
 
     def list_invitations(
-        self,
-        *,
-        cursor: str | None = None,
-        limit: int | None = None,
-        as_of: str | None = None,
-        min_position: int | str | None = None,
+        self, *, cursor: str | None = None, limit: int | None = None, min_position: int | str | None = None
     ) -> InvitationPage:
         """List open invitations (``GET /v1/invitations``)."""
         return self.request(
             "GET",
             "/v1/invitations",
-            params={"cursor": cursor, "limit": limit, "as_of": as_of},
+            params={"cursor": cursor, "limit": limit},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
@@ -1293,7 +1301,7 @@ class Operations(Transport):
         as_of: str | None = None,
         min_position: int | str | None = None,
     ) -> RunnerEnvironmentPage:
-        """Next release: List mapped cloud runner environments (``GET /v1/runner-environments``)."""
+        """Later: List mapped cloud runner environments (``GET /v1/runner-environments``)."""
         return self.request(
             "GET",
             "/v1/runner-environments",
@@ -1304,7 +1312,7 @@ class Operations(Transport):
     def create_runner_environment(
         self, body: RunnerEnvironmentCreate, *, idempotency_key: str | None = None
     ) -> RunnerEnvironment:
-        """Next release: Map a cloud runner environment to the organization (R38.8) (``POST /v1/runner-environments``)."""
+        """Later: Map a cloud runner environment to the organization (R38.8) (``POST /v1/runner-environments``)."""
         return self.request(
             "POST",
             "/v1/runner-environments",
@@ -1320,7 +1328,7 @@ class Operations(Transport):
         version: int | None = None,
         idempotency_key: str | None = None,
     ) -> RunnerEnvironment:
-        """Next release: Enable, disable or rename a runner environment (``PATCH /v1/runner-environments/{environmentId}``)."""
+        """Later: Enable, disable or rename a runner environment (``PATCH /v1/runner-environments/{environmentId}``)."""
         return self.request(
             "PATCH",
             f"/v1/runner-environments/{segment(environment_id)}",
@@ -2612,19 +2620,13 @@ class Operations(Transport):
         ).json()
 
     def preview_distribution(
-        self,
-        plan_id: str,
-        *,
-        by: str,
-        reassign_not_started: bool | None = None,
-        as_of: str | None = None,
-        min_position: int | str | None = None,
+        self, plan_id: str, *, by: str, reassign_not_started: bool | None = None, min_position: int | str | None = None
     ) -> DistributionPreview:
         """Preview a distribution of a plan's work; changes nothing (R55.1 to R55.3) (``GET /v1/plans/{planId}/distribution``)."""
         return self.request(
             "GET",
             f"/v1/plans/{segment(plan_id)}/distribution",
-            params={"by": by, "reassign_not_started": reassign_not_started, "as_of": as_of},
+            params={"by": by, "reassign_not_started": reassign_not_started},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
@@ -4132,18 +4134,13 @@ class Operations(Transport):
         ).text
 
     def list_imports(
-        self,
-        *,
-        cursor: str | None = None,
-        limit: int | None = None,
-        as_of: str | None = None,
-        min_position: int | str | None = None,
+        self, *, cursor: str | None = None, limit: int | None = None, min_position: int | str | None = None
     ) -> ImportPage:
         """List imports (``GET /v1/imports``)."""
         return self.request(
             "GET",
             "/v1/imports",
-            params={"cursor": cursor, "limit": limit, "as_of": as_of},
+            params={"cursor": cursor, "limit": limit},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
@@ -4156,13 +4153,22 @@ class Operations(Transport):
             idempotency_key=idempotency_key,
         ).json()
 
-    def get_import(self, import_id: str, *, as_of: str | None = None, min_position: int | str | None = None) -> Import:
+    def get_import(self, import_id: str, *, min_position: int | str | None = None) -> Import:
         """Read an import and its report (``GET /v1/imports/{importId}``)."""
         return self.request(
-            "GET",
+            "GET", f"/v1/imports/{segment(import_id)}", headers={"Baton-Min-Position": text(min_position)}
+        ).json()
+
+    def update_import(
+        self, import_id: str, body: ImportUpdate, *, version: int | None = None, idempotency_key: str | None = None
+    ) -> Import:
+        """Change an open import's identity map, so a resumed import maps the machines it found since (``PATCH /v1/imports/{importId}``)."""
+        return self.request(
+            "PATCH",
             f"/v1/imports/{segment(import_id)}",
-            params={"as_of": as_of},
-            headers={"Baton-Min-Position": text(min_position)},
+            json=body,
+            idempotency_key=idempotency_key,
+            headers={"If-Match": etag(version)},
         ).json()
 
     def import_batch(self, import_id: str, body: ImportBatch, *, idempotency_key: str | None = None) -> ImportReport:
@@ -4198,7 +4204,7 @@ class Operations(Transport):
         as_of: str | None = None,
         min_position: int | str | None = None,
     ) -> DataRequestPage:
-        """List data requests (own; admins: all) (``GET /v1/data-requests``)."""
+        """List data requests (own; admins and auditors, as the person: all) (``GET /v1/data-requests``)."""
         return self.request(
             "GET",
             "/v1/data-requests",
