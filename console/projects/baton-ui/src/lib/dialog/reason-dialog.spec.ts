@@ -12,6 +12,7 @@ import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
       heading="Break Ana Ruiz’s claim on src/api/**?"
       warning="Ana’s session is active now (last seen 20 s ago). She may be editing these files."
       reasonLabel="Reason (shown to Ana and kept in the journal)"
+      [reasonHint]="reasonHint()"
       shortMessage="Write at least 10 characters, so Ana knows why."
       [confirmLabel]="confirmLabel()"
       safeLabel="Keep claim"
@@ -37,6 +38,7 @@ class Host {
   readonly error = signal<string | null>(null);
   readonly needsStepUp = signal(false);
   readonly notice = signal<string | null>(null);
+  readonly reasonHint = signal<string | undefined>(undefined);
   readonly stepUpWhy = signal('actions that affect other people');
   readonly stepUpKept = signal('Your reason is kept');
   readonly results: ReasonDialogResult[] = [];
@@ -65,6 +67,19 @@ describe('ReasonDialog', () => {
     expect(dialog.getAttribute('aria-labelledby')).toBe(title.id);
     expect(document.activeElement).toBe(dialog.querySelector('textarea'));
     expect(visibleText(dialog.querySelector('.consequences'))).toBe('Ben Okafor, 1st waiting, gets src/api/users.py.');
+  });
+
+  it('shows a hint in words under the label, never as a placeholder, and describes the field with it', async () => {
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.reasonHint.set('For example: Sold it in December');
+    await fixture.whenStable();
+    fixture.componentInstance.dialog().open();
+    await fixture.whenStable();
+    const field: HTMLTextAreaElement = fixture.nativeElement.querySelector('textarea');
+    const hint = fixture.nativeElement.querySelector('.field .hint') as HTMLElement;
+    expect(visibleText(hint)).toBe('For example: Sold it in December');
+    expect(field.getAttribute('placeholder')).toBeNull();
+    expect(field.getAttribute('aria-describedby')!.split(' ')).toContain(hint.id);
   });
 
   it('enables the action only with a 10-character reason and the box checked, counting as you type', async () => {

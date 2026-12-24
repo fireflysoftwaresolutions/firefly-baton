@@ -362,7 +362,8 @@
 <bt-reason-dialog
   #revokeDialog
   [heading]="revokeHeading()"
-  [reasonLabel]="revoking()?.own ? 'Note for the journal' : 'Why, shown to ' + firstOf(revoking()?.device?.member?.display_name) + ' and kept in the journal'"
+  [reasonLabel]="revoking()?.own ? 'Reason (at least 10 characters, kept in the journal)' : 'Why, shown to ' + firstOf(revoking()?.device?.member?.display_name) + ' and kept in the journal'"
+  [reasonHint]="revoking()?.own ? 'For example: Sold it in December' : undefined"
   [reasonMax]="2000"
   safeLabel="Keep the device"
   [actionLabel]="'Revoke ' + (revoking()?.device?.name ?? 'the device')"
@@ -400,7 +401,7 @@
 <bt-reason-dialog
   #tokenDialog
   [heading]="'Revoke the ' + (revokingToken() ? tokenKind(revokingToken()!.token).toLowerCase() : '') + ' token of ' + (revokingToken()?.own ? '' : possessiveOf(revokingToken()?.device?.member?.display_name) + ' ') + (revokingToken()?.device?.name ?? '') + '?'"
-  reasonLabel="Note for the journal"
+  reasonLabel="Reason (at least 10 characters, kept in the journal)"
   [reasonMax]="2000"
   safeLabel="Keep the token"
   actionLabel="Revoke the token"

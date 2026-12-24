@@ -30,12 +30,15 @@ export interface ReasonDialogResult {
         @if (reasonLabel(); as label) {
           <div class="field">
             <label [for]="fieldId">{{ label }}</label>
+            @if (reasonHint(); as hint) {
+              <span class="hint" [id]="hintId">{{ hint }}</span>
+            }
             <textarea
               #reasonField
               autofocus
               [id]="fieldId"
               [formField]="model.reason"
-              [attr.aria-describedby]="counterId + (showShort() ? ' ' + shortId : '')"
+              [attr.aria-describedby]="(reasonHint() ? hintId + ' ' : '') + counterId + (showShort() ? ' ' + shortId : '')"
               [attr.aria-invalid]="showShort()"
               (blur)="touched.set(true)"
             ></textarea>
@@ -146,6 +149,8 @@ export class ReasonDialog {
   readonly lead = input<string | undefined>(undefined);
   readonly warning = input<string | undefined>(undefined);
   readonly reasonLabel = input<string | undefined>(undefined);
+  /** A line under the label, in words, never a placeholder: "For example: Sold it in December". */
+  readonly reasonHint = input<string | undefined>(undefined);
   /** 0 makes the reason optional. */
   readonly reasonMin = input(10);
   readonly reasonMax = input(500);
@@ -177,6 +182,7 @@ export class ReasonDialog {
   private readonly id = ReasonDialog.next++;
   protected readonly headingId = `bt-dlg-${this.id}-title`;
   protected readonly fieldId = `bt-dlg-${this.id}-reason`;
+  protected readonly hintId = `bt-dlg-${this.id}-hint`;
   protected readonly counterId = `bt-dlg-${this.id}-count`;
   protected readonly shortId = `bt-dlg-${this.id}-short`;
   protected readonly touched = signal(false);

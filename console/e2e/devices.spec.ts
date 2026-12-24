@@ -23,7 +23,12 @@ test.describe('My agents, and the organization’s Agents and devices', () => {
     const dialog = page.getByRole('dialog', {name: 'Revoke lea-studio?'});
     await expect(dialog.locator('.consequences')).toContainText('No session runs on it now, so no claim is released.');
     await dialog.getByLabel('I no longer use it').check();
-    await dialog.getByLabel('Note for the journal').fill('Sold the studio machine');
+    // The note is required, and its label says so before the reader types; an example sits under it, never inside.
+    const note = dialog.getByLabel('Reason (at least 10 characters, kept in the journal)');
+    await expect(note).toHaveAccessibleDescription(/^For example: Sold it in December 10 more characters$/);
+    await expect(note).not.toHaveAttribute('placeholder');
+    await expect(dialog.getByRole('button', {name: 'Revoke lea-studio'})).toBeDisabled();
+    await note.fill('Sold the studio machine');
     await dialog.getByRole('button', {name: 'Revoke lea-studio'}).click();
     await expect(page.getByRole('status').filter({hasText: 'lea-studio revoked.'})).toHaveText('lea-studio revoked. Its tokens stop working within 5 seconds.');
     await expect(page.locator('.agents-by-place .group-head')).toHaveText(['In your chats · signed in through Claude', 'lea-mbp · macOS 15']);
