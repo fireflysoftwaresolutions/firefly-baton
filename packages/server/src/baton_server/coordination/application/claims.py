@@ -1291,7 +1291,9 @@ class ClaimService:
             if claim.live(now):
                 continue
             successor = (
-                await self._reader.get(principal.org_id, claim.successor_claim_id) if claim.successor_claim_id else None
+                await self._reader.get(principal.org_id, claim.successor_claim_id)
+                if claim.successor_claim_id
+                else await self._held_now(principal.org_id, claim, caller, now)
             )
             reason = {
                 ClaimState.TRANSFERRED: "transferred",
@@ -1300,6 +1302,17 @@ class ClaimService:
             }.get(claim.state, "expired")
             lost.append(LostToken(claim.id, reason, successor, claim.ended_at or now))
         return tuple(lost)
+
+    async def _held_now(self, org_id: uuid.UUID, claim: Claim, caller: Holder, now: dt.datetime) -> Claim | None:
+        """Who holds an ended claim's resource now when no claim succeeded it: the live claim of another holder that
+        overlaps it, granted first (UC-6 1b). The caller's own claim, an automatic claim that took the resource back,
+        leaves it free."""
+        others = [
+            other
+            for other in await self._reader.scope_claims(org_id, claim.scope, claim)
+            if other.id != claim.id and other.live(now) and not other.same_holder(caller) and other.overlaps(claim)
+        ]
+        return min(others, key=lambda other: (other.granted_at or now, other.id), default=None)
 
     # -- P3, P4, P5, P9 --------------------------------------------------------------------------------------------
     def _owns(self, principal: Principal, claim: Claim) -> bool:

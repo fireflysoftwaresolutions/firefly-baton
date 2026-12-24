@@ -187,9 +187,9 @@ async def test_a_session_back_from_stale_is_denied_and_told_its_claim_expired_an
 async def test_a_session_waking_from_sleep_hears_which_lost_claim_ben_holds_and_claims_the_free_file_again(
     client: PyFlyTestClient, world: Slice
 ) -> None:
-    """AC-15 (in part: the lost claim of src/a.py names no new holder): Ana's session held src/a.py and src/b.py and
-    was stale for 20 minutes while Ben claimed src/a.py; at its next heartbeat and edit of src/b.py the session is
-    active, the answer lists both claims as expired, and src/b.py is claimed again with a new token."""
+    """AC-15: Ana's session held src/a.py and src/b.py and was stale for 20 minutes while Ben claimed src/a.py; at its
+    next heartbeat and edit of src/b.py the session is active, the answer lists both claims as expired, src/a.py's as
+    held by Ben and src/b.py's as free, and src/b.py is claimed again with a new token."""
     wire, ana = started(client, "ana")
     (first,) = edit(client, world, "ana", wire, "src/a.py", seq=2)["granted"]
     (second,) = edit(client, world, "ana", wire, "src/b.py", seq=3)["granted"]
@@ -197,9 +197,12 @@ async def test_a_session_waking_from_sleep_hears_which_lost_claim_ben_holds_and_
     stale(world, ana)
     world.clock.advance(minutes=10)
     await sweep(world)
-    _, ben = started(client, "ben")
+    bens_wire, ben = started(client, "ben")
     bens = await claim(world, "ben", ben, "src/a.py")
-    world.clock.advance(minutes=10)
+    world.clock.advance(minutes=5)
+    heartbeat(client, "ben", bens_wire)
+    as_the_database_reads_it(world, ben)
+    world.clock.advance(minutes=5)
 
     heartbeat(client, "ana", wire)
     woke = edit(client, world, "ana", wire, "src/b.py", seq=4, held=[first, second])
@@ -208,6 +211,11 @@ async def test_a_session_waking_from_sleep_hears_which_lost_claim_ben_holds_and_
     assert sorted((item["claim"], item["reason"]) for item in woke["lost"]) == sorted(
         [(first["claim"], "expired"), (second["claim"], "expired")]
     )
+    lost = {item["claim"]: item for item in woke["lost"]}
+    assert lost[first["claim"]]["new_holder"] is not None, "src/a.py's lost claim names who holds it now"
+    assert lost[first["claim"]]["new_holder"]["member"]["display_name"] == "Ben"
+    assert lost[first["claim"]]["free"] is False
+    assert (lost[second["claim"]]["new_holder"], lost[second["claim"]]["free"]) == (None, True)
     assert world.claims_store.rows[bens.claim.id].state is ClaimState.GRANTED
     (again,) = woke["granted"]
     assert again["path"] == "src/b.py"
