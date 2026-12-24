@@ -66,14 +66,19 @@ export interface WorkMove {
 /** Why a move is refused before it is sent, or null. The page may add its own rules on top. */
 export type MoveRule = (card: WorkCard, to: CardPlace) => string | null;
 
-/** The rules every board keeps: the item's state machine, and work someone is doing now never changes hands. */
+/**
+ * The rules every board keeps: the item's state machine, and work someone is doing now never changes hands. A move
+ * the state machine refuses names the columns of this board the card can go to instead.
+ */
 export function defaultRefusal(columns: readonly WorkColumn[]): MoveRule {
   return (card, to) => {
     if (to.lane !== card.lane && card.lockedBy) return `${card.lockedBy} is working on it: ask for a handoff instead.`;
     if (to.column !== card.column && card.moves && !card.moves.includes(to.column)) {
       const from = columns.find((one) => one.key === card.column)?.label ?? card.column;
       const into = columns.find((one) => one.key === to.column)?.label ?? to.column;
-      return `${card.title} cannot go from ${from} to ${into}.`;
+      const allowed = columns.filter((one) => one.key !== card.column && card.moves!.includes(one.key)).map((one) => one.label);
+      const instead = allowed.length ? `It can go to ${new Intl.ListFormat('en-US', {type: 'disjunction'}).format(allowed)}.` : 'It has no move to a column on this board.';
+      return `${card.title} cannot go from ${from} to ${into}. ${instead}`;
     }
     return null;
   };

@@ -139,13 +139,13 @@ async function render(board: Board, reader: typeof ben = lea, address: {responsi
 const moves = () => http().match((request) => request.url.endsWith(':move'));
 
 describe('WorkPage moves', () => {
-  it('refuses a drag the item’s state machine forbids and blocks it from Move to with a reason, as the API would (AC-312 (in part: the refusal does not name the allowed moves))', async () => {
+  it('refuses a drag the item’s state machine forbids, naming the moves it allows, and blocks it from Move to with a reason, as the API would (AC-312)', async () => {
     const {fixture, element, cardEl, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), ben);
-    // Ready to Done is no transition of the item: the card springs back to Ready and nothing is sent.
+    // Ready to Done is no transition of the item: the card springs back to Ready, says where it can go, and nothing is sent.
     await drag('DOC-3', 'Done, Ben Okafor (you)');
     expect(moves()).toEqual([]);
     expect(placeOf('DOC-3')).toBe('Ready, Ben Okafor (you)');
-    expect(cardEl('DOC-3').querySelector('.refused')?.textContent?.trim()).toBe('Fee table summary cannot go from Ready to Done.');
+    expect(cardEl('DOC-3').querySelector('.refused')?.textContent?.trim()).toBe('Fee table summary cannot go from Ready to Done. It can go to In progress or Blocked.');
 
     // The Move to menu, from the card's sheet, offers only the moves its state machine allows; the keyboard picks one.
     cardEl('DOC-3').querySelector<HTMLButtonElement>('.wlink')!.click();

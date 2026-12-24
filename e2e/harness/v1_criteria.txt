@@ -307,7 +307,7 @@ AC-308	named	What an agent may ask for on its own
 AC-309	named	[e2e] The board shows a plan's items by state, with a lane per person
 AC-310	open	Filters are part of the board's address
 AC-311	named	[e2e] A WIP limit warns and never blocks
-AC-312	open	A move is the item's transition, by drag or by the menu
+AC-312	named	A move is the item's transition, by drag or by the menu
 AC-313	open	Moving a card to another lane reassigns it, or asks to take it
 AC-314	open	A stale move is refused
 AC-315	named	The order in a column is shared and journaled
