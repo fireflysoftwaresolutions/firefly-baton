@@ -105,3 +105,26 @@ async def test_an_erasure_rewrites_her_name_where_a_notice_cut_it_to_fit(
 
     after = [summary for member, summary in await summaries(baton, organization) if member == ben.member_id]
     assert after == [lost.replace(cut, gone)]
+
+
+async def test_an_erasure_leaves_another_members_name_that_starts_with_hers(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """Ana, one word, is erased while Ana Ruiz is another member. Ben's inbox reads "Ana Ruiz broke your claim on …"
+    and "DOC-3 is no longer yours, changed by Ana": the first is about Ana Ruiz and stays as it is, the second reads
+    Ana's pseudonym."""
+    ana = await add_member(baton, organization, "Ana")
+    await add_member(baton, organization, "Ana Ruiz")
+    ben = await add_member(baton, organization, "Ben Okafor")
+    broke = "Ana Ruiz broke your claim on report/market-sizing/germany.md"
+    await notice(baton, organization, ben.member_id, broke)
+    await notice(baton, organization, ben.member_id, "DOC-3 is no longer yours, changed by Ana")
+
+    gone = await erase(application, baton, organization, ana.member_id)
+
+    assert [summary for member, summary in await summaries(baton, organization) if member == ben.member_id] == [
+        broke,
+        f"DOC-3 is no longer yours, changed by {gone}",
+    ]

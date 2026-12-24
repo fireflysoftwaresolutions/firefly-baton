@@ -127,6 +127,11 @@ WORDED: Final = text(
     "AND EXISTS (SELECT 1 FROM unnest(CAST(:names AS text[])) AS n (name) WHERE strpos(i.summary, n.name) > 0) "
     "ORDER BY i.id FOR UPDATE"
 )
+# The other members' names, as they are now, on the organization's range of members_pkey: a summary that words one of
+# them is about that member, though a name of hers stands inside it.
+OTHERS: Final = text(
+    "SELECT m.display_name FROM baton.members m WHERE m.org_id = :org_id AND m.id <> :member_id ORDER BY m.id"
+)
 REWORD: Final = "UPDATE baton.inbox_items SET summary = :summary WHERE org_id = :org_id AND id = :id"
 SUMMARY_LIMIT: Final = 300
 """``inbox_items.summary``'s length check: a pseudonym longer than the name it replaces cuts the end."""
@@ -148,11 +153,12 @@ def replaced(value: Any, identities: Collection[str], pseudonym: str) -> Any:
     ``ana@mbp.local``."""
     if not identities:
         return value
-    whole = re.compile(
-        rf"(?<![\w.@-])(?:{'|'.join(re.escape(identity) for identity in identities)})"
-        r"(?![\w@-]|\.[\w-])"
-    )
-    return _rewritten(value, whole, pseudonym)
+    return _rewritten(value, _whole(identities), pseudonym)
+
+
+def _whole(spelled: Collection[str]) -> re.Pattern[str]:
+    """Any of ``spelled`` where it stands whole: not inside a longer word, identity or host name."""
+    return re.compile(rf"(?<![\w.@-])(?:{'|'.join(re.escape(form) for form in spelled)})(?![\w@-]|\.[\w-])")
 
 
 def _rewritten(value: Any, whole: re.Pattern[str], pseudonym: str) -> Any:
@@ -176,6 +182,35 @@ def spellings(names: Collection[str]) -> list[str]:
         if form.strip()
     }
     return sorted(forms, key=lambda form: (-len(form), form))
+
+
+def reworded(summary: str, names: Collection[str], pseudonym: str, others: Collection[str] = ()) -> str:
+    """``summary`` with each spelling of ``names`` (``spellings``) replaced by ``pseudonym`` wherever it stands
+    whole, except where it is part of a longer spelling of ``others``, the other members' names, that stands there:
+    with Ana erased, "Ana" stays in "Ana Ruiz broke your claim" and in "Lucia Ana's handoff" while Ana Ruiz and Lucia
+    Ana are other members. A name of hers that another member has whole is rewritten: the summary cannot say which of
+    them it meant."""
+    spelled = spellings(names)
+    if not spelled:
+        return summary
+    longer = [other for other in spellings(others) if any(len(other) > len(form) and form in other for form in spelled)]
+    theirs = [(start, start + len(other)) for other in longer for start in _starts(summary, other)]
+
+    def pseudonymized(found: re.Match[str]) -> str:
+        start, end = found.span()
+        inside = any(begin <= start and end <= stop and stop - begin > end - start for begin, stop in theirs)
+        return found.group(0) if inside else pseudonym
+
+    return _whole(spelled).sub(pseudonymized, summary)
+
+
+def _starts(text: str, part: str) -> list[int]:
+    """Every place ``part`` starts in ``text``, overlapping ones included."""
+    starts, at = [], text.find(part)
+    while at >= 0:
+        starts.append(at)
+        at = text.find(part, at + 1)
+    return starts
 
 
 def mapped_to(identity_map: Mapping[str, Any], member: str) -> set[str]:
@@ -218,19 +253,25 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
                     "report": replaced(row["report"], identities, pseudonym),
                 },
             )
-        return Swept(int(documents), int(keys), len(rows), int(texts), await self._reworded(org_id, names, pseudonym))
+        summaries = await self._reworded(org_id, member_id, names, pseudonym)
+        return Swept(int(documents), int(keys), len(rows), int(texts), summaries)
 
-    async def _reworded(self, org_id: uuid.UUID, names: Collection[str], pseudonym: str) -> int:
-        """The inbox summaries that word one of ``names``, as written or as a template's slot cleaned it, with the
-        pseudonym in its place; answers how many changed."""
+    async def _reworded(self, org_id: uuid.UUID, member_id: uuid.UUID, names: Collection[str], pseudonym: str) -> int:
+        """The inbox summaries that word one of ``names``, as written or as a template's slot cleaned and cut it,
+        with the pseudonym in its place unless it is part of another member's name there; answers how many
+        changed."""
         spelled = spellings(names)
         if not spelled:
             return 0
         session = self._require_session()
         found = (await session.execute(WORDED, {"org_id": org_id, "names": spelled})).mappings().all()
+        if not found:
+            return 0
+        params = {"org_id": org_id, "member_id": member_id}
+        others = [row["display_name"] for row in (await session.execute(OTHERS, params)).mappings().all()]
         changed = 0
         for row in found:
-            summary = replaced(row["summary"], spelled, pseudonym)[:SUMMARY_LIMIT]
+            summary = reworded(row["summary"], names, pseudonym, others)[:SUMMARY_LIMIT]
             if summary != row["summary"]:
                 await session.execute(text(REWORD), {"org_id": org_id, "id": row["id"], "summary": summary})
                 changed += 1

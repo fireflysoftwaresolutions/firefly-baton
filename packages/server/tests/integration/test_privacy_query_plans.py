@@ -50,7 +50,7 @@ from baton_server.privacy.adapters.persistence.sources import (
     TextRecords,
     TokenRecords,
 )
-from baton_server.privacy.adapters.persistence.sweep import OTHERS_TEXTS, SqlErasureSweep
+from baton_server.privacy.adapters.persistence.sweep import OTHERS, OTHERS_TEXTS, SqlErasureSweep
 from packages.server.tests.integration.conftest import BatonDatabase, Organization, create_organization
 from packages.server.tests.integration.test_board_query_plans import walk
 
@@ -475,6 +475,11 @@ async def first_sent(repository: type[Any], call: Callable[[Any], Awaitable[Any]
     return statement
 
 
+async def of_ana(statement: TextClause, org: Organization) -> Any:
+    """A statement an adapter sends only past a read this data set answers with no rows, with Ana's values."""
+    return statement.bindparams(org_id=org.id, member_id=org.member_id)
+
+
 def capabilities(org: Organization) -> Any:
     return text(CAPABILITIES).bindparams(org_id=org.id, member_id=org.member_id)
 
@@ -654,6 +659,11 @@ PLANNED = [
             "DELETE",
         ),
         frozenset({"invitations_pkey"}),
+    ),
+    Planned(
+        "erasure sweep: the other members' names, which a name of hers may stand inside",
+        lambda org: of_ana(OTHERS, org),
+        frozenset({"members_pkey"}),
     ),
     Planned(
         "erasure sweep: what others wrote on her data requests, notices, grants and entries about her",
