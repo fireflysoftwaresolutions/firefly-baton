@@ -140,6 +140,7 @@ class Baton:
     sessions: SessionService
     claims: ClaimService
     hooks: HookService
+    notes: HolderNotes
 
     async def unit[T](self, work: Callable[[], Awaitable[T]]) -> T:
         return await in_unit(TransactionSettings(self.org.id, self.org.member_id, "replay-after-outage"), work)
@@ -244,6 +245,7 @@ async def baton_for(baton: Any, org: Any) -> Baton:
     claims = ClaimService(
         repository, repository, SqlSessions(), OneProject(org.project_id, org.source_id), journal, FactBus(), clock
     )
+    notes = HolderNotes()
     hooks = HookService(
         sessions,
         CoordinationApi(claims, repository, clock),
@@ -254,10 +256,10 @@ async def baton_for(baton: Any, org: Any) -> Baton:
         Knowledge(),
         HookRecords(),
         Authors(),
-        HolderNotes(),
+        notes,
         clock,
     )
-    return Baton(org, await another_members_session(baton, org), sessions, claims, hooks)
+    return Baton(org, await another_members_session(baton, org), sessions, claims, hooks, notes)
 
 
 async def test_the_call_that_ended_the_outage_hides_no_claim_granted_meanwhile_and_its_conflict_is_found_by_path(
@@ -417,3 +419,42 @@ async def test_a_session_born_offline_whose_start_time_is_in_whole_seconds_finds
             decode(result["sessions"][0]["session"], "ses"),
         )
     assert kept == born
+
+
+async def test_a_start_buffered_thirteen_days_ago_counts_the_outage_from_seven_days_before_the_replay(
+    context: ApplicationContext, baton: Any, organization: Any
+) -> None:
+    """AC-462 (R8.12, D643, EC-179): a replay creates the session whose buffered start says 13 days ago, with an edit
+    inside Cara's claim, granted 5 days ago, and one inside Ben's, granted 9 days ago; both are still held, as their
+    sessions keep beating. The outage counts from 7 days before the replay: Cara's claim is met after the outage and
+    she is told once, and Ben's is not reported. The grants are moved back by hand, since the database's clock runs
+    on; the unit fakes cannot keep a claim live for days."""
+    world = await baton_for(baton, organization)
+    cara = await another_members_session(baton, organization)
+    device = principal_of(organization, organization.member_id)
+
+    async def claim(holder: Principal, pattern: str) -> uuid.UUID:
+        spec = ClaimSpec(kind=ResourceKind.PATH, source_id=organization.source_id, patterns=(pattern,))
+        return (await world.unit(lambda: world.claims.request(holder, spec))).claim.id
+
+    french, german = await claim(cara, "interviews/fr-01.md"), await claim(world.ben, "interviews/de-01.md")
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now = await connection.fetchval("SELECT now()")
+        for claim_id, days in ((french, 5), (german, 9)):
+            await connection.execute(
+                "UPDATE baton.claims SET requested_at = now() - make_interval(days => $3), "
+                "granted_at = now() - make_interval(days => $3) WHERE org_id = $1 AND id = $2",
+                organization.id,
+                claim_id,
+                days,
+            )
+    start = born_offline_start(now - dt.timedelta(days=13), remote=f"github.com/{organization.slug}/repo")
+    edits = [*offline_session_edit("interviews/fr-01.md", 2, now), *offline_session_edit("interviews/de-01.md", 4, now)]
+
+    result = (
+        await world.unit(lambda: world.hooks.replay(device, offline_batch(edits, start=start, install=INSTALL)))
+    ).wire()
+
+    assert result["conflicts_after_outage"] == [{"path": "interviews/fr-01.md", "claims": [encode("clm", french)]}]
+    assert [(member, claim_id) for member, claim_id, _, _ in world.notes.told] == [(cara.member_id, french)]
+    assert await world.found_by_path("interviews/de-01.md") == []
