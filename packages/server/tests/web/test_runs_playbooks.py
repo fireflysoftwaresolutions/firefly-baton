@@ -27,6 +27,7 @@ __all__ = ["catalog", "web"]  # the registry over HTTP, with this release's buil
 
 CALLERS = {name: device_caller(name) for name in ("ana", "ben", "cara", "lea")}
 QUESTION = "How do small merchants react to a fee on instant payouts?"
+DELIVERABLE = "DL-ihu5cyodam52"
 
 
 @pytest.fixture
@@ -443,11 +444,14 @@ def test_a_step_the_run_never_reached_says_so_without_an_author(world: Slice, cl
 def test_a_maintainer_whose_approval_ends_the_run_is_named_as_who_ended_it(
     world: Slice, client: PyFlyTestClient
 ) -> None:
-    """R28.4 (D432): Lea maintains the project but neither owns Ana's market study nor holds its review; her approval
-    of the review, the step whose outcome follows end, ends the run done, and the run names her as who ended it."""
+    """R28.4 (D432): Lea maintains the project but neither owns Ana's market study nor holds its review. The study
+    serves a deliverable, whose template asks a maintainer's approval beside the requester's (D848): Ana approves
+    first, then Lea's approval of the review, the step whose outcome follows end, ends the run done, and the run
+    names her as who ended it."""
     lea = person(world, "lea")
     world.projects.maintainers.add(member("lea"))
-    run = answer(start(client, session_of(client)), "startPlaybookRun", 201)
+    world.items.add(DELIVERABLE, PROJECT, template="baton:item-type/deliverable@1")
+    run = answer(start(client, session_of(client), item=DELIVERABLE), "startPlaybookRun", 201)
     review = step(run, "review")
     assert run["owner"]["id"] != lea
     assert (
@@ -463,11 +467,19 @@ def test_a_maintainer_whose_approval_ends_the_run_is_named_as_who_ended_it(
     held = answer(move(client, run, "review", "close", glyph="✓", text="Read against the brief"), "transitionStep", 200)
     assert held["state"] == "running"
 
-    given = EvidenceApproval(uuid.uuid4(), "approved", member("lea"), START)
-    world.approvals.evidence[decode_step(review)] = StepEvidence(
-        results=(report,), checks=(checked,), approvals=(given,)
-    )
     approve = f"/v1/runs/{run['id']}/steps/{review['id']}:approve"
+    by_ana = EvidenceApproval(uuid.uuid4(), "approved", member("ana"), START)
+    world.approvals.evidence[decode_step(review)] = StepEvidence(
+        results=(report,), checks=(checked,), approvals=(by_ana,)
+    )
+    answer(client.post(approve, json={"reason": "answers my question"}, headers=bearer("ana")), "approveStep", 201)
+    waiting = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)
+    assert (waiting["state"], step(waiting, "review")["state"]) == ("running", "running")
+
+    by_lea = EvidenceApproval(uuid.uuid4(), "approved", member("lea"), START)
+    world.approvals.evidence[decode_step(review)] = StepEvidence(
+        results=(report,), checks=(checked,), approvals=(by_lea, by_ana)
+    )
     answer(client.post(approve, json={"reason": "answers the question"}, headers=bearer("lea")), "approveStep", 201)
 
     read = answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)

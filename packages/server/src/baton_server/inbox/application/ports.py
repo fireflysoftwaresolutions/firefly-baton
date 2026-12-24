@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -271,10 +271,20 @@ class Directory(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class RoleApprovals:
+    """One role a step's approvals name (``requester`` or a project role) and how many approvals by its holders are
+    still missing: 0 once they are given (D848)."""
+
+    role: str
+    missing: int
+
+
+@dataclass(frozen=True, slots=True)
 class StepApprovalState:
     """What the inbox needs of a run step that waits for its approvals, as the execution context's playbook runs
-    know it: who may approve (a project role, or ``requester`` for the member who started the run), what counts as
-    evidence (checks, or the step's results where it requires no check, D124) and how many approvals are missing."""
+    know it: who may approve (each role its approvals name: a project role, or ``requester`` for the member who
+    started the run), what counts as evidence (checks, or the step's results where it requires no check, D124) and
+    how many approvals by each role's holders are missing (D848)."""
 
     step_id: uuid.UUID
     run_id: uuid.UUID
@@ -283,14 +293,29 @@ class StepApprovalState:
     """The run's owner: the ``from`` of the requests baton opens, with trust system, and who gets their notices."""
     label: str
     """The step as the run names it (``6. Review and approve``), sanitized into fixed words."""
-    role: str
-    """``requester`` or a project role (``maintainer``, ``contributor``)."""
+    roles: tuple[RoleApprovals, ...]
+    """Each role the step's approvals name, in its order, with what is still missing of it."""
     requester_member_id: uuid.UUID | None
     kind_of_work: str | None
     requires_checks: bool
-    approvals_needed: int
-    """Approvals still missing; 0 once the step has them."""
     running: bool
+
+    @property
+    def approvals_needed(self) -> int:
+        """Approvals still missing, every role's together; 0 once the step has them."""
+        return sum(need.missing for need in self.roles)
+
+    @property
+    def missing_roles(self) -> tuple[str, ...]:
+        """The roles whose approvals the step still needs."""
+        return tuple(need.role for need in self.roles if need.missing > 0)
+
+    def approved_by(self, holds: Collection[str]) -> StepApprovalState:
+        """The state once a member who holds the roles ``holds`` approved: one approval fewer of each (D856)."""
+        roles = tuple(
+            RoleApprovals(need.role, max(0, need.missing - 1)) if need.role in holds else need for need in self.roles
+        )
+        return replace(self, roles=roles)
 
 
 class StepApprovalFacts(Protocol):

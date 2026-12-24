@@ -33,6 +33,7 @@ from baton_server.execution.application.sessions import SessionService, sees, se
 from baton_server.execution.domain.calibration import Calibration, calibrate
 from baton_server.execution.domain.procedures import (
     StepDefinition,
+    approval_needs,
     entry_needs,
     exit_needs,
     first_criterion,
@@ -928,7 +929,7 @@ class RunService:
         now = await self._clock.now()
         based_on = run.revision
         outcome = definition.approved if approved else definition.rejected
-        if approved and (await self._procedures.facts(run, step, definition)).approvals < definition.approvals_needed:
+        if approved and approval_needs(definition, await self._procedures.facts(run, step, definition)):
             return
         if outcome is None:
             events = run.release_hold(step.id)

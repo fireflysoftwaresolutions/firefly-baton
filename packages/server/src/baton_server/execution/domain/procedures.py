@@ -218,14 +218,6 @@ class StepDefinition(ValueObject):
         return next((to for on, to in self.transitions if on == outcome), None)
 
     @property
-    def approvals_needed(self) -> int:
-        return sum(approval.count for approval in self.approvals)
-
-    @property
-    def approval_role(self) -> str | None:
-        return self.approvals[0].role if self.approvals else None
-
-    @property
     def ends(self) -> bool:
         """One of its outcomes leads to ``end``: the step that finishes the work."""
         return any(to == END for _, to in self.transitions)
@@ -359,11 +351,13 @@ class CheckFact(ValueObject):
 class StepFacts(ValueObject):
     """The stored data a step's criteria are decided from: its live results and the checks on them, the approvals
     given since it last started, the resource kinds of the claims its session still holds and how many of its
-    findings lack a citation whose latest fact check passed; ``earlier`` holds other steps' results by key."""
+    findings lack a citation whose latest fact check passed; ``earlier`` holds other steps' results by key.
+    ``approvals``: for each role the step's approvals name, how many of the members who approved hold it (D848);
+    one approval counts toward every role its member holds (D856)."""
 
     results: tuple[ResultFact, ...] = ()
     checks: tuple[CheckFact, ...] = ()
-    approvals: int = 0
+    approvals: tuple[tuple[str, int], ...] = ()
     open_claim_kinds: frozenset[str] = field(default_factory=frozenset[str])
     uncited_findings: int = 0
     earlier: tuple[tuple[str, tuple[ResultFact, ...]], ...] = ()
@@ -375,6 +369,9 @@ class StepFacts(ValueObject):
 
     def of_step(self, key: str) -> tuple[ResultFact, ...]:
         return next((results for name, results in self.earlier if name == key), ())
+
+    def approvals_by(self, role: str) -> int:
+        return next((count for name, count in self.approvals if name == role), 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -504,22 +501,36 @@ def _required_needs(definition: StepDefinition, facts: StepFacts) -> list[Need]:
 NO_APPROVER: Final = "no member can give it now"
 
 
-def without_approvers(needs: Sequence[Need]) -> list[Need]:
-    """``Step.needs`` when no member may approve the step now: its approval need names the role and says that no
-    member can give it (D121)."""
+def without_approvers(needs: Sequence[Need], roles: Collection[str]) -> list[Need]:
+    """``Step.needs`` when no member may give the approvals of ``roles`` now: each of their approval needs names the
+    role and says that no member can give it (D121)."""
     return [
-        replace(need, detail=f"{need.detail}: {NO_APPROVER}") if need.type == "approval" else need for need in needs
+        replace(need, detail=f"{need.detail}: {NO_APPROVER}")
+        if need.type == "approval" and dict(need.criterion).get("role") in roles
+        else need
+        for need in needs
     ]
 
 
-def approval_need(definition: StepDefinition, facts: StepFacts) -> Need | None:
-    missing = definition.approvals_needed - facts.approvals
-    if missing <= 0:
-        return None
-    role = definition.approval_role
-    return Need(
-        "approval", f"{missing} approval{'s' if missing > 1 else ''} by {role}", (("role", role), ("type", "approval"))
+def approvals_missing(definition: StepDefinition, facts: StepFacts) -> tuple[tuple[str, int], ...]:
+    """For each role the step's approvals name, in its order, how many approvals by its holders are still missing:
+    0 once they are given (D848)."""
+    return tuple(
+        (approval.role, max(0, approval.count - facts.approvals_by(approval.role))) for approval in definition.approvals
     )
+
+
+def approval_needs(definition: StepDefinition, facts: StepFacts) -> list[Need]:
+    """One need per role whose approvals are still missing, in the step's order (D848)."""
+    return [
+        Need(
+            "approval",
+            f"{missing} approval{'s' if missing > 1 else ''} by {role}",
+            (("role", role), ("type", "approval")),
+        )
+        for role, missing in approvals_missing(definition, facts)
+        if missing > 0
+    ]
 
 
 def exit_needs(run: ProgressRun, definition: StepDefinition, facts: StepFacts, *, attested: bool) -> list[Need]:
@@ -527,9 +538,7 @@ def exit_needs(run: ProgressRun, definition: StepDefinition, facts: StepFacts, *
     then its other exit criteria, in the playbook's order. ``attested``: the person closing it states that each
     ``criterion`` holds (a close names the evidence), so those no longer count as missing."""
     needs = _required_needs(definition, facts)
-    approval = approval_need(definition, facts)
-    if approval is not None:
-        needs.append(approval)
+    needs.extend(approval_needs(definition, facts))
     for criterion in definition.exit:
         if criterion.type in (RESULTS_VALID, CHECKS_PASSED, APPROVALS_GIVEN):
             continue

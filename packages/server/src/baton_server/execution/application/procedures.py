@@ -21,9 +21,11 @@ from baton_server.execution.application.ports import (
     ItemDirectory,
     LedgerGateway,
     PlaybookRegistry,
+    ProjectResolver,
 )
 from baton_server.execution.domain.procedures import (
     NO_OPEN_CLAIMS,
+    REQUESTER,
     RESULTS_PRESENT,
     CheckFact,
     Procedure,
@@ -34,25 +36,25 @@ from baton_server.execution.domain.procedures import (
 )
 from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.ledger.application.api import EvidenceApproval
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import Principal, ProjectRole
 
 CACHED_VERSIONS: Final = 256
 APPROVED: Final = "approved"
 REJECTED: Final = "rejected"
 
 
-def approvals_given(approvals: Sequence[EvidenceApproval], since: dt.datetime | None) -> int:
-    """The approvals that count now: by distinct members, given since the step last started, after its newest
-    rejection (approvals come newest first)."""
+def approvals_given(approvals: Sequence[EvidenceApproval], since: dt.datetime | None) -> frozenset[uuid.UUID]:
+    """The members whose approvals count now: given since the step last started, after its newest rejection
+    (approvals come newest first). An approval no member gave holds no role, so it counts toward none (D848)."""
     members: set[uuid.UUID] = set()
     for approval in approvals:
         if since is not None and approval.at < since:
             break
         if approval.verdict == REJECTED:
             break
-        if approval.verdict == APPROVED:
-            members.add(approval.member_id or approval.id)
-    return len(members)
+        if approval.verdict == APPROVED and approval.member_id is not None:
+            members.add(approval.member_id)
+    return frozenset(members)
 
 
 @service
@@ -63,11 +65,13 @@ class Procedures:
         ledger: LedgerGateway,
         coordination: CoordinationGateway,
         items: ItemDirectory,
+        projects: ProjectResolver,
     ) -> None:
         self._registry = registry
         self._ledger = ledger
         self._coordination = coordination
         self._items = items
+        self._projects = projects
         self._versions: dict[tuple[uuid.UUID, str], Procedure] = {}
         self._templates: dict[tuple[uuid.UUID, str], TemplateRequirements] = {}
         self._joined: dict[tuple[uuid.UUID, str, str], Procedure] = {}
@@ -140,8 +144,31 @@ class Procedures:
         return StepFacts(
             results=tuple(ResultFact(r.id, r.kind, r.state) for r in evidence.results),
             checks=tuple(CheckFact(c.id, c.kind, c.result_id, c.passed, c.independent) for c in evidence.checks),
-            approvals=approvals_given(evidence.approvals, step.started_at),
+            approvals=await self._approvals_by_role(
+                run, definition, approvals_given(evidence.approvals, step.started_at)
+            ),
             open_claim_kinds=kinds,
             uncited_findings=evidence.uncited_findings,
             earlier=tuple(earlier),
         )
+
+    async def _approvals_by_role(
+        self, run: ProgressRun, definition: StepDefinition, approvers: frozenset[uuid.UUID]
+    ) -> tuple[tuple[str, int], ...]:
+        """For each role the step's approvals name, how many of ``approvers`` hold it now: the run's starter for
+        ``requester``, else the members with at least that project role on the run's project, as the inbox asks
+        them (D848, D856)."""
+        counted: list[tuple[str, int]] = []
+        for approval in definition.approvals:
+            if not approvers:
+                holders: frozenset[uuid.UUID] = frozenset()
+            elif approval.role == REQUESTER:
+                holders = approvers & {run.owner_member_id}
+            elif run.project_id is None:
+                holders = frozenset()
+            else:
+                holders = await self._projects.members_with_role(
+                    run.org_id, run.project_id, ProjectRole(approval.role), among=approvers
+                )
+            counted.append((approval.role, len(holders)))
+        return tuple(counted)

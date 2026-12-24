@@ -17,6 +17,7 @@ from baton_server.execution.application.procedures import approvals_given
 from baton_server.execution.domain.sessions import EndReason
 from baton_server.execution.domain.work import ProgressRun, RunState, StepState
 from baton_server.identity.application.api import Agent
+from baton_server.inbox.application.api import RoleApprovals
 from baton_server.ledger.application.api import EvidenceApproval, EvidenceCheck, EvidenceResult, StepEvidence
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Conflict, DomainError, Forbidden, ValidationFailed
@@ -286,9 +287,8 @@ async def test_a_step_that_needs_an_approval_waits_for_it_and_closes_on_it() -> 
     assert world.inbox.opened == [frame.id]
     state = await world.playbooks.approval_state(ORG, frame.id)
     assert state is not None
-    assert (state.role, state.approvals_needed, state.running, state.label) == (
-        "maintainer",
-        1,
+    assert (state.roles, state.running, state.label) == (
+        (RoleApprovals("maintainer", 1),),
         True,
         "1. Frame the question",
     )
@@ -481,16 +481,17 @@ async def test_a_run_reads_its_playbook_once_per_version() -> None:
 
 
 def test_approvals_count_by_member_since_the_step_started_and_after_the_newest_rejection() -> None:
-    def given(*approvals: tuple[str, uuid.UUID, int]) -> int:
+    def given(*approvals: tuple[str, uuid.UUID | None, int]) -> frozenset[uuid.UUID]:
         found = tuple(
             EvidenceApproval(uuid.uuid4(), verdict, member, START + dt.timedelta(minutes=minute))
             for verdict, member, minute in approvals
         )
         return approvals_given(found, START + dt.timedelta(minutes=10))
 
-    assert given(("approved", BEN, 30), ("approved", BEN, 20), ("approved", ANA, 15)) == 2
-    assert given(("approved", BEN, 30), ("rejected", ANA, 20), ("approved", ANA, 15)) == 1
-    assert given(("approved", BEN, 30), ("approved", ANA, 5)) == 1
+    assert given(("approved", BEN, 30), ("approved", BEN, 20), ("approved", ANA, 15)) == {BEN, ANA}
+    assert given(("approved", BEN, 30), ("rejected", ANA, 20), ("approved", ANA, 15)) == {BEN}
+    assert given(("approved", BEN, 30), ("approved", ANA, 5)) == {BEN}
+    assert given(("approved", None, 30), ("approved", ANA, 15)) == {ANA}  # no member gave it: it holds no role
 
 
 # -- the item template's requirements, one instance per part, an approval nobody can give ------------------------------
@@ -546,6 +547,44 @@ async def test_a_run_of_an_item_holds_its_step_to_the_item_templates_requirement
     assert (await world.runs.run(principal, run.id)).state is RunState.DONE
 
 
+DELIVERABLE_ITEM = "DL-ihu5cyodam51"
+CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000ca71")
+
+
+async def test_a_step_whose_playbook_and_item_template_name_two_roles_closes_on_an_approval_by_each() -> None:
+    """A data analysis for a deliverable: its playbook's last step asks the requester, the deliverable's template a
+    maintainer (D848). Each role is a need of its own, and an approval counts toward the roles its member holds."""
+    world = World()
+    world.projects.maintainers.add(BEN)
+    world.items.add(DELIVERABLE_ITEM, PROJECT.project_id, template="baton:item-type/deliverable@1")
+    inputs = {"question": QUESTION, "success_criterion": "Churn of merchants who pay the fee, by size"}
+    principal, run = await started(world, "data-analysis", item=DELIVERABLE_ITEM, inputs=inputs)
+    for step in run.steps[:-1]:
+        step.state, step.outcome = StepState.DONE, "done"
+    approve = await close(world, principal, run, "approve", text="The report is final")
+    assert approve.awaiting_approvals
+    needs = (await world.playbooks.step_details(principal, run, [approve]))[approve.id].needs
+    assert [need for need in needs if need["type"] == "approval"] == [
+        {"type": "approval", "detail": "1 approval by requester"},
+        {"type": "approval", "detail": "1 approval by maintainer"},
+    ]
+
+    async def approved_by(member: uuid.UUID) -> tuple[int, ...]:
+        await world.runs.approve_step(
+            device_principal(member), run.id, approve.id, evidence=(), reason=None, covers_version=None, session_id=None
+        )
+        state = await world.playbooks.approval_state(ORG, approve.id)
+        assert state is not None
+        return tuple(need.missing for need in state.roles)
+
+    assert await approved_by(CARL) == (1, 1)  # a contributor holds neither role
+    assert await approved_by(BEN) == (1, 0)
+    assert (await world.runs.run(principal, run.id)).step(approve.id).awaiting_approvals
+    assert await approved_by(ANA) == (0, 0)
+    closed = (await world.runs.run(principal, run.id)).step(approve.id)
+    assert (closed.state, closed.outcome) == (StepState.DONE, "approved")
+
+
 async def test_a_step_started_with_parts_runs_one_instance_per_part_and_the_run_ends_after_the_last() -> None:
     world = World()
     principal, run = await by_chapter(world, "Market size", "Pricing")
@@ -595,9 +634,9 @@ async def test_an_approval_no_member_can_give_now_says_so_in_the_steps_needs() -
     principal, run = await started(world)
     frame = step_of(run, "frame")
     await world.runs.transition_step(principal, run.id, frame.id, "start")
-    world.inbox.approvers[frame.id] = frozenset({BEN})
+    world.inbox.approvers[frame.id] = {"maintainer": frozenset({BEN})}
     asked = (await world.playbooks.step_details(principal, run, [frame]))[frame.id]
     assert {"type": "approval", "detail": "1 approval by maintainer"} in asked.needs
-    world.inbox.approvers[frame.id] = frozenset()
+    world.inbox.approvers[frame.id] = {"maintainer": frozenset()}
     nobody = (await world.playbooks.step_details(principal, run, [frame]))[frame.id]
     assert {"type": "approval", "detail": "1 approval by maintainer: no member can give it now"} in nobody.needs

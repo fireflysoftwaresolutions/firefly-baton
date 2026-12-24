@@ -53,7 +53,7 @@ def playbooks_for(services: Services) -> PlaybookRuns:
         SqlRuns(),
         SqlDecisions(),
         registry,
-        Procedures(registry, services.ledger, coordination, items),
+        Procedures(registry, services.ledger, coordination, items, services.projects),
         services.assignments,
         services.identity,
         services.projects,

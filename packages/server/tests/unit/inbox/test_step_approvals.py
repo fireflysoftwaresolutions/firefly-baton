@@ -13,7 +13,7 @@ from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.inbox.application.commands import AnswerRequest
 from baton_server.inbox.application.handlers import AnswerRequestHandler
-from baton_server.inbox.application.ports import StepApprovalState
+from baton_server.inbox.application.ports import RoleApprovals, StepApprovalState
 from baton_server.inbox.domain.events import StepApprovalAnswered
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import Request, RequestState
@@ -56,14 +56,17 @@ def state(harness: Harness, **changes: object) -> StepApprovalState:
         project_id=harness.project,
         owner_member_id=BEN,
         label="6. Review and approve",
-        role="contributor",
+        roles=needing("contributor"),
         requester_member_id=BEN,
         kind_of_work="research",
         requires_checks=True,
-        approvals_needed=1,
         running=True,
     )
     return dataclasses.replace(found, **changes)
+
+
+def needing(*roles: str, missing: int = 1) -> tuple[RoleApprovals, ...]:
+    return tuple(RoleApprovals(role, missing) for role in roles)
 
 
 def console(member: uuid.UUID) -> Principal:
@@ -101,13 +104,13 @@ async def test_each_member_who_may_approve_gets_one_request_from_the_runs_owner_
 async def test_the_member_who_started_the_run_approves_a_requester_step_even_as_its_assignee(
     harness: Harness,
 ) -> None:
-    harness.facts.steps[STEP] = state(harness, role="requester", requester_member_id=CARL)
+    harness.facts.steps[STEP] = state(harness, roles=needing("requester"), requester_member_id=CARL)
     opening = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
     assert opening.approvers == {CARL}
 
 
 async def test_when_nobody_may_approve_no_request_opens_and_the_owner_is_told_once(harness: Harness) -> None:
-    harness.facts.steps[STEP] = state(harness, role="maintainer")
+    harness.facts.steps[STEP] = state(harness, roles=needing("maintainer"))
     harness.ledger.producers[STEP] = {ANA}  # the only maintainer produced the report
     first = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
     await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
@@ -121,12 +124,66 @@ async def test_who_may_approve_a_step_is_read_without_asking_anyone_and_is_nobod
 ) -> None:
     """The step's needs read who may approve it (D121): the members its requests would go to, and none opened."""
     org_id = principal(ANA).org_id
-    assert await harness.api.step_approvers(org_id, STEP) == {ANA}
-    harness.facts.steps[STEP] = state(harness, role="maintainer")
+    assert await harness.api.step_approvers(org_id, STEP) == {"contributor": {ANA}}
+    harness.facts.steps[STEP] = state(harness, roles=needing("maintainer"))
     harness.ledger.producers[STEP] = {ANA}  # the only maintainer produced the report
-    assert await harness.api.step_approvers(org_id, STEP) == frozenset()
-    assert await harness.api.step_approvers(org_id, uuid.uuid4()) == frozenset()  # a step that takes no approvals
+    assert await harness.api.step_approvers(org_id, STEP) == {"maintainer": frozenset()}
+    assert await harness.api.step_approvers(org_id, uuid.uuid4()) == {}  # a step that takes no approvals
     assert (harness.requests.rows, [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]) == ({}, [])
+
+
+# -- a step whose approvals name two roles (D848) ------------------------------------------------------------------
+
+
+async def test_a_step_whose_approvals_name_two_roles_asks_the_holders_of_each_and_accepts_either(
+    harness: Harness,
+) -> None:
+    """The playbook asks the requester and the item's template a maintainer: Carl started the run, Ana leads the
+    team; Ben, a contributor who wrote the report, holds neither role."""
+    harness.facts.steps[STEP] = state(harness, roles=needing("requester", "maintainer"), requester_member_id=CARL)
+    opening = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    assert opening.approvers == {ANA, CARL}
+    ana, carl = requests(harness)
+    assert (ana.to.member_id, carl.to.member_id) == (ANA, CARL)
+    await harness.steps.answer(console(CARL), carl.id, text=None, approve=True, evidence=[CHECK])
+    assert harness.requests.rows[ana.id].state is RequestState.OPEN  # the maintainer's approval is still missing
+    (fact,) = harness.answered  # type: ignore[attr-defined]
+    assert fact.approvals_needed == 2
+    harness.facts.steps[STEP] = state(
+        harness, roles=(RoleApprovals("requester", 0), RoleApprovals("maintainer", 1)), requester_member_id=CARL
+    )
+    await harness.steps.answer(console(ANA), ana.id, text=None, approve=True, evidence=[CHECK])
+    assert [approval["verdict"] for approval in harness.ledger.approvals] == [Verdict.APPROVED, Verdict.APPROVED]
+
+
+async def test_once_a_role_has_its_approval_its_other_holders_are_no_longer_asked(harness: Harness) -> None:
+    """A contributor's and the requester's approvals: Ben's approval gives the contributor's, so Ana, who holds no
+    other role the step needs, is no longer asked; Carl, the requester, still is."""
+    harness.ledger.producers[STEP] = set()
+    harness.facts.steps[STEP] = state(harness, roles=needing("contributor", "requester"), requester_member_id=CARL)
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    ana, ben, carl = requests(harness)
+    await harness.steps.answer(console(BEN), ben.id, text=None, approve=True, evidence=[CHECK])
+    assert [harness.requests.rows[r.id].state for r in (ana, carl)] == [RequestState.WITHDRAWN, RequestState.OPEN]
+    (entry,) = harness.entries("request.withdrawn")
+    assert (entry.subject_id, entry.payload["reason"]) == (str(ana.id), "approver_ineligible")
+
+
+async def test_a_role_nobody_may_give_tells_the_owner_once_and_the_other_roles_are_still_asked(
+    harness: Harness,
+) -> None:
+    harness.facts.steps[STEP] = state(harness, roles=needing("requester", "maintainer"), requester_member_id=CARL)
+    harness.ledger.producers[STEP] = {ANA}  # the only maintainer produced the report
+    opening = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    assert (opening.nobody, opening.approvers) == (True, {CARL})
+    assert [r.to.member_id for r in requests(harness)] == [CARL]
+    notices = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert [(n.member_id, n.ref_id) for n in notices] == [(BEN, encode("stp", STEP))]
+    assert await harness.api.step_approvers(principal(ANA).org_id, STEP) == {
+        "requester": {CARL},
+        "maintainer": frozenset(),
+    }
 
 
 # -- answers -----------------------------------------------------------------------------------------------------
@@ -270,7 +327,7 @@ async def test_an_approver_who_loses_the_role_has_the_request_withdrawn(harness:
     harness.ledger.producers[STEP] = set()
     await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
     _, ben = requests(harness)
-    harness.facts.steps[STEP] = state(harness, role="maintainer")  # only Ana, the team's lead, holds it
+    harness.facts.steps[STEP] = state(harness, roles=needing("maintainer"))  # only Ana, the team's lead, holds it
     await harness.api.on_project_access_changed(ProjectAccessChanged(principal(ANA).org_id, harness.project))
     assert harness.requests.rows[ben.id].state is RequestState.WITHDRAWN
     (entry,) = harness.entries("request.withdrawn")

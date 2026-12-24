@@ -1026,17 +1026,15 @@ class Ledger:
         return self.commits.get(session_id, [])[:limit]
 
 
-ONE_APPROVER = frozenset({uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000a9900")})
-
-
 class Inbox:
     def __init__(self) -> None:
         self.waiting: list[tuple[uuid.UUID | None, uuid.UUID]] = []
         self.told: list[tuple[uuid.UUID, str, str, str]] = []
         self.opened: list[uuid.UUID] = []
         """Steps whose approval requests were opened, in order."""
-        self.approvers: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
-        """Who may approve each step now (``step_approvers``); a step not named has one approver."""
+        self.approvers: dict[uuid.UUID, dict[str, frozenset[uuid.UUID]]] = {}
+        """Who may give each role's approvals of a step now (``step_approvers``); a step not named has someone for
+        each role."""
         self.withdrawn: list[tuple[uuid.UUID, str]] = []
         self.reasons: list[tuple[uuid.UUID, str | None, uuid.UUID | None]] = []
         """Each entry's reason and its author, in the order ``told`` holds them."""
@@ -1052,8 +1050,8 @@ class Inbox:
         self.withdrawn.append((step_id, reason))
         return 0
 
-    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        return self.approvers.get(step_id, ONE_APPROVER)
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, frozenset[uuid.UUID]]:
+        return self.approvers.get(step_id, {})
 
     async def notify(
         self,

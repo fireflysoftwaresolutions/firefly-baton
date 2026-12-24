@@ -2,16 +2,18 @@
 
 When every exit criterion of a running step is met except its approvals, the execution context's playbook runs call
 ``open_step_approval_requests``: baton opens one request of kind approval, subject ``step:<stp_ id>``, to each member
-who may approve it (the holders of the project role its approvals name, or the member who started the run for
-``requester``; never a producer of the step's results or checks; the step's own assignee may), from the run's owner
-with trust system. When nobody may, it opens none and tells the run's owner once (D121).
+who may give an approval it still needs (the holders of each project role its approvals name, or the member who
+started the run for ``requester``, D848; never a producer of the step's results or checks; the step's own assignee
+may), from the run's owner with trust system. When nobody may give a role's approvals, it opens none for that role and
+tells the run's owner once (D121).
 
 The approver answers in the console inbox, or from their own chat or Cowork session through the host-confirmed
 ``baton_step_approve``; any other caller answers 409 ``session-not-eligible``. The ledger records the approval exactly
 as ``approveStep`` does, against checks or, where the step requires none, the step's results (D124); a producer answers
 409 ``self-approval``. Once the step has its approvals, or a rejection closes it, the step's other open requests are
 withdrawn; the fact ``StepApprovalAnswered`` lets the playbook runs close the step in the same unit. A request whose
-approver loses the role is withdrawn; a step approval request never expires while its step runs (D123).
+approver loses the role, or holds only roles whose approvals were given, is withdrawn; a step approval request never
+expires while its step runs (D123).
 """
 
 from __future__ import annotations
@@ -62,8 +64,8 @@ APPROVER_INELIGIBLE = "approver_ineligible"
 
 @dataclass(frozen=True, slots=True)
 class StepApprovalOpening:
-    """What ``open_step_approval_requests`` did: the requests it opened now, every member who may approve the step,
-    and whether nobody may (then the run's owner was told, D121)."""
+    """What ``open_step_approval_requests`` did: the requests it opened now, every member who may give an approval
+    the step still needs, and whether nobody may give a role's approvals (then the run's owner was told, D121)."""
 
     opened: tuple[uuid.UUID, ...] = ()
     approvers: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
@@ -100,20 +102,25 @@ class StepApprovalService:
         self._facts = facts
         self._ledger = ledger
 
-    async def holders(self, org_id: uuid.UUID, state: StepApprovalState) -> frozenset[uuid.UUID]:
-        """Who holds what the step's approvals name: the role's holders on the run's project, or the run's starter for
-        ``requester`` (an approval step's own assignee included, D127)."""
-        if state.role == REQUESTER:
-            return frozenset({state.requester_member_id}) if state.requester_member_id is not None else frozenset()
-        if state.project_id is None:
-            return frozenset()
-        return await self._d.portfolio.members_with_role(org_id, state.project_id, ProjectRole(state.role))
+    async def holders(self, org_id: uuid.UUID, state: StepApprovalState) -> dict[str, frozenset[uuid.UUID]]:
+        """Who holds each role whose approvals the step still needs (D848): the role's holders on the run's project,
+        or the run's starter for ``requester`` (an approval step's own assignee included, D127)."""
+        found: dict[str, frozenset[uuid.UUID]] = {}
+        for role in state.missing_roles:
+            if role == REQUESTER:
+                held = {state.requester_member_id} if state.requester_member_id is not None else set[uuid.UUID]()
+                found[role] = frozenset(held)
+            elif state.project_id is None:
+                found[role] = frozenset()
+            else:
+                found[role] = await self._d.portfolio.members_with_role(org_id, state.project_id, ProjectRole(role))
+        return found
 
-    async def eligible(self, org_id: uuid.UUID, state: StepApprovalState) -> frozenset[uuid.UUID]:
-        """Who is asked to approve the step: its holders without the members who produced its results or the checks
-        on them (R33.6, D127)."""
+    async def eligible(self, org_id: uuid.UUID, state: StepApprovalState) -> dict[str, frozenset[uuid.UUID]]:
+        """Who is asked for each role the step still needs: its holders without the members who produced its results
+        or the checks on them (R33.6, D127)."""
         producers, _ = await self._ledger.step_producers(org_id, state.step_id, state.project_id)
-        return await self.holders(org_id, state) - producers
+        return {role: held - producers for role, held in (await self.holders(org_id, state)).items()}
 
     async def _notice_once(
         self,
@@ -140,20 +147,22 @@ class StepApprovalService:
 
     # -- the trigger the playbook runs call --------------------------------------------------------------------------
 
-    async def approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        """The members ``open_requests`` would ask: the eligible holders of what the step's approvals name; none for
+    async def approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> dict[str, frozenset[uuid.UUID]]:
+        """The members ``open_requests`` would ask for each role the step still needs: its eligible holders; none for
         a step that takes no approvals."""
         state = await self._facts.get().step_approval(org_id, step_id)
-        return await self.eligible(org_id, state) if state is not None else frozenset()
+        return await self.eligible(org_id, state) if state is not None else {}
 
     async def open_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
         state = await self._facts.get().step_approval(org_id, step_id)
         if state is None or not state.running or state.approvals_needed <= 0:
             return StepApprovalOpening()
-        approvers = await self.eligible(org_id, state)
+        by_role = await self.eligible(org_id, state)
+        approvers = frozenset[uuid.UUID]().union(*by_role.values())
+        nobody = any(not members for members in by_role.values())
         label = sanitize_inline(state.label, 120)
         step_ref = encode("stp", step_id)
-        if not approvers:
+        if nobody:
             await self._notice_once(
                 org_id,
                 state.owner_member_id,
@@ -162,6 +171,7 @@ class StepApprovalService:
                 f"No member can approve step {label} now; a role holder of the project must approve it.",
                 state.project_id,
             )
+        if not approvers:
             return StepApprovalOpening(nobody=True)
         subject = subject_of(step_id)
         asked = {r.to.member_id for r in await self._d.requests.open_about(org_id, subject)}
@@ -198,7 +208,7 @@ class StepApprovalService:
                 ends_at=request.due_at,
             )
             opened.append(request.id)
-        return StepApprovalOpening(tuple(opened), approvers)
+        return StepApprovalOpening(tuple(opened), approvers, nobody)
 
     async def withdraw_requests(
         self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str, *, keep: uuid.UUID | None = None
@@ -212,6 +222,14 @@ class StepApprovalService:
             await self._withdraw(request, reason)
             withdrawn += 1
         return withdrawn
+
+    async def _withdraw_unneeded(self, org_id: uuid.UUID, state: StepApprovalState, *, keep: uuid.UUID) -> None:
+        """After an approval that leaves the step waiting: withdraw each open request whose member may give none of
+        the approvals it still needs (``approver_ineligible``, D848)."""
+        eligible = frozenset[uuid.UUID]().union(*(await self.eligible(org_id, state)).values())
+        for request in await self._d.requests.open_about(org_id, subject_of(state.step_id)):
+            if request.id != keep and request.to.member_id not in eligible:
+                await self._withdraw(request, APPROVER_INELIGIBLE)
 
     async def _withdraw(self, request: Request, reason: str) -> None:
         stored = request.version
@@ -270,7 +288,8 @@ class StepApprovalService:
         state = await self._facts.get().step_approval(org_id, step_id)
         if state is None or not state.running:
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "The step no longer waits for approvals.")
-        if principal.member_id not in await self.holders(org_id, state):
+        holds = {role for role, held in (await self.holders(org_id, state)).items() if principal.member_id in held}
+        if not holds:
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "You no longer hold what this step's approval needs.")
         approval = await self._ledger.approve_step(
             principal,
@@ -292,9 +311,12 @@ class StepApprovalService:
         await self._d.requests.save(request, based_on=stored)
         await self._inbox.record_request(request, events, attribution)
         await self._inbox.close_copies(request, now)
-        if not approve or state.approvals_needed <= 1:
+        left = state.approved_by(holds)
+        if not approve or left.approvals_needed == 0:
             reason = STEP_APPROVED if approve else STEP_LEFT_RUNNING
             await self.withdraw_requests(org_id, step_id, reason, keep=request.id)
+        else:
+            await self._withdraw_unneeded(org_id, left, keep=request.id)
         await self._d.bus.publish(
             StepApprovalAnswered(
                 org_id=org_id,
@@ -320,7 +342,11 @@ class StepApprovalService:
             step_id = step_of(request)
             if step_id not in states:
                 state = await self._facts.get().step_approval(org_id, step_id)
-                states[step_id] = await self.eligible(org_id, state) if state is not None and state.running else None
+                states[step_id] = (
+                    frozenset[uuid.UUID]().union(*(await self.eligible(org_id, state)).values())
+                    if state is not None and state.running
+                    else None
+                )
             eligible = states[step_id]
             if eligible is None:
                 await self._withdraw(request, STEP_LEFT_RUNNING)

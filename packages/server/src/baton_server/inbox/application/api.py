@@ -28,7 +28,7 @@ from baton_server.coordination.domain.events import ItemLockRenewed
 from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered, MemberDeactivated
 from baton_server.inbox.application.asks import StandingAsks
 from baton_server.inbox.application.bodies import InboxBodies
-from baton_server.inbox.application.ports import MentionTarget, StepApprovalFacts, StepApprovalState
+from baton_server.inbox.application.ports import MentionTarget, RoleApprovals, StepApprovalFacts, StepApprovalState
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import STEP_LEFT_RUNNING, StepApprovalOpening, StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
@@ -58,6 +58,7 @@ __all__ = [
     "PassReason",
     "PassedOver",
     "Request",
+    "RoleApprovals",
     "StepApprovalAnswered",
     "StepApprovalFacts",
     "StepApprovalOpening",
@@ -174,9 +175,9 @@ class InboxApi:
         owner, when nobody may (D121). Idempotent: call it again whenever who may approve can have changed."""
         return await self.steps.open_requests(org_id, step_id)
 
-    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        """Who may approve the step now, as its approval requests would go to them; none when nobody may, so its
-        needs say so (D121)."""
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, frozenset[uuid.UUID]]:
+        """For each role whose approvals the step still needs, who may give them now, as its approval requests would
+        go to them; an empty set for a role nobody may give, so its needs say so (D121, D848)."""
         return await self.steps.approvers(org_id, step_id)
 
     async def withdraw_step_approval_requests(

@@ -836,9 +836,9 @@ class InboxGateway(Protocol):
         """Withdraw the step's open approval requests with ``reason`` (``step_left_running``, ``step_approved``)."""
         ...
 
-    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        """The members who may approve the step now, as its approval requests go to them; none when nobody may
-        (D121)."""
+    async def step_approvers(self, org_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, frozenset[uuid.UUID]]:
+        """For each role whose approvals the step still needs, the members who may give them now, as its approval
+        requests go to them; an empty set for a role nobody may give now (D121, D848)."""
         ...
 
     async def notify(

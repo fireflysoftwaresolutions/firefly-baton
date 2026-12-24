@@ -194,7 +194,7 @@ def test_closing_needs_the_required_results_approvals_and_the_criteria_a_person_
     assert [need.body() for need in exit_needs(run, frame, StepFacts(), attested=True)] == [
         {"type": "approval", "detail": "1 approval by maintainer"}
     ]
-    assert exit_needs(run, frame, StepFacts(approvals=1), attested=True) == []
+    assert exit_needs(run, frame, StepFacts(approvals=(("maintainer", 1),)), attested=True) == []
 
 
 def test_a_step_cannot_close_while_its_session_holds_claims_of_the_kinds_it_names() -> None:

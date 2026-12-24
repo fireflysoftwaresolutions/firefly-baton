@@ -44,6 +44,7 @@ from baton_server.execution.domain.procedures import (
     Procedure,
     StepDefinition,
     StepFacts,
+    approvals_missing,
     input_values,
     landings,
     needs_of,
@@ -61,7 +62,7 @@ from baton_server.execution.domain.work import (
     StepCheckpoint,
     StepState,
 )
-from baton_server.inbox.application.api import StepApprovalFacts, StepApprovalState
+from baton_server.inbox.application.api import RoleApprovals, StepApprovalFacts, StepApprovalState
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import Actor, Channel, HolderKind, channel_of, may_work_on
 from baton_server.shared.kernel.attribution import Attribution
@@ -691,10 +692,9 @@ class PlaybookRuns:
                 else []
             )
             needs = needs_of(run, step, definition, facts)
-            if any(need.type == "approval" for need in needs) and not await self._inbox.step_approvers(
-                run.org_id, step.id
-            ):
-                needs = without_approvers(needs)
+            if any(need.type == "approval" for need in needs):
+                approvers = await self._inbox.step_approvers(run.org_id, step.id)
+                needs = without_approvers(needs, {role for role, members in approvers.items() if not members})
             found[step.id] = StepDetail(
                 outcomes=definition.outcomes,
                 needs=tuple(need.body() for need in needs),
@@ -718,7 +718,7 @@ class PlaybookRuns:
             return None
         step = run.step(step_id)
         definition = await self._procedures.definition(run, step)
-        if definition is None or definition.approval_role is None:
+        if definition is None or not definition.approvals:
             return None
         facts = await self._procedures.facts(run, step, definition)
         return StepApprovalState(
@@ -727,11 +727,10 @@ class PlaybookRuns:
             project_id=run.project_id,
             owner_member_id=run.owner_member_id,
             label=_label(step),
-            role=definition.approval_role,
+            roles=tuple(RoleApprovals(role, missing) for role, missing in approvals_missing(definition, facts)),
             requester_member_id=run.owner_member_id,
             kind_of_work=step.kind_of_work or run.kind_of_work,
             requires_checks=bool(definition.checks),
-            approvals_needed=max(0, definition.approvals_needed - facts.approvals),
             running=step.awaiting_approvals and run.live,
         )
 

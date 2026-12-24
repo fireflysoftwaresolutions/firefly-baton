@@ -146,7 +146,7 @@ class World:
         self.projects = Projects(PROJECT)
         self.playbooks_registry = Playbooks()
         self.ledger.now = lambda: self.clock.current
-        self.procedures = Procedures(self.playbooks_registry, self.ledger, self.coordination, self.items)
+        self.procedures = Procedures(self.playbooks_registry, self.ledger, self.coordination, self.items, self.projects)
         self.stops = _Stops()
         self.sessions = SessionService(
             Sessions(self.state),

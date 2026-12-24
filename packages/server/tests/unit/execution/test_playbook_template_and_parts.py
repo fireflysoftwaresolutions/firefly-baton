@@ -14,6 +14,7 @@ from baton_server.execution.domain.procedures import (
     RequiredApproval,
     RequiredCheck,
     ResultFact,
+    StepDefinition,
     StepFacts,
     TemplateRequirements,
     exit_needs,
@@ -223,6 +224,38 @@ def test_the_union_keeps_the_stricter_of_a_requirement_both_name_and_never_drops
     assert criteria_texts(found.joined(weaker), "extract") == ["Every claim is sourced."]
     assert raised.checks == (RequiredCheck("fact_check", "finding", 3),)
     assert raised.approvals == (RequiredApproval(2, "maintainer"), RequiredApproval(1, "requester"))
+    # each role is approved on its own: two by maintainers and one by the requester, never three by either
+    run = run_of(found.joined(stricter))
+    assert approval_details(run, raised, StepFacts()) == ["2 approvals by maintainer", "1 approval by requester"]
+    by_maintainers = StepFacts(approvals=(("maintainer", 2),))
+    assert approval_details(run, raised, by_maintainers) == ["1 approval by requester"]
+
+
+def approval_details(run: ProgressRun, definition: StepDefinition, facts: StepFacts) -> list[str]:
+    return [need.detail for need in exit_needs(run, definition, facts, attested=True) if need.type == "approval"]
+
+
+@pytest.mark.parametrize(
+    ("playbook", "item_type", "roles"),
+    [
+        ("data-analysis", "deliverable", ("requester", "maintainer")),
+        ("data-analysis", "document", ("requester", "contributor")),
+        ("document-analysis", "document", ("maintainer", "contributor")),
+        ("market-research", "deliverable", ("requester", "maintainer")),
+        ("market-research", "document", ("requester", "contributor")),
+    ],
+)
+def test_a_built_in_pair_whose_roles_differ_needs_an_approval_by_each_role_and_closes_on_both(
+    playbook: str, item_type: str, roles: tuple[str, str]
+) -> None:
+    """The playbook's last step names one role and the item's template another (D848): one need per role."""
+    found = procedure(playbook).joined(template(item_type))
+    last = next(step for step in found.steps if step.ends)
+    run = run_of(found)
+    first, second = roles
+    assert approval_details(run, last, StepFacts()) == [f"1 approval by {first}", f"1 approval by {second}"]
+    assert approval_details(run, last, StepFacts(approvals=((first, 1),))) == [f"1 approval by {second}"]
+    assert approval_details(run, last, StepFacts(approvals=((first, 1), (second, 1)))) == []
 
 
 # -- one instance per part ------------------------------------------------------------------------------------------
