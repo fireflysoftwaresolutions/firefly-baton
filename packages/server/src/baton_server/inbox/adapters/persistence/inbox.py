@@ -604,8 +604,17 @@ class SqlMentions(Repository[MentionModel, tuple[uuid.UUID, uuid.UUID]], Mention
     async def replace(
         self, org_id: uuid.UUID, source_type: str, source_id: uuid.UUID, targets: Sequence[MentionTarget]
     ) -> None:
-        """Delete the source's mentions and insert ``targets`` once each, in the given order."""
+        """Delete the source's mentions and insert ``targets`` once each, in the given order. The source's
+        transaction-scoped lock comes first, so two saves of one source at once (two sections of one note) run one
+        after the other: the second deletes the first's rows, and the source keeps the last save's mentions only."""
         session = self._require_session()
+        await session.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtextextended(f"baton:mentions:{org_id}:{source_type}:{source_id}", 0)
+                )
+            )
+        )
         await session.execute(
             delete(MentionModel).where(
                 MentionModel.org_id == org_id,
