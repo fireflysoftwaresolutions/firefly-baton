@@ -119,10 +119,40 @@ describe('StepApproval', () => {
       expect(line(element)).toBe('You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.');
       const buttons = [...element.querySelectorAll('.actions .btn')].map((one) => visibleText(one));
       expect(buttons).toEqual(['Reject…']);
-      // Nothing to approve against: no evidence to choose, and no hint to choose it.
+      // Nothing to approve against: no evidence to choose.
       expect(element.querySelector('fieldset.evidence')).toBeNull();
-      expect(element.querySelector('#evidence-hint')).toBeNull();
       await expectNoAxeViolations(element);
+    });
+
+    it('drops the hint to choose evidence once the approver cannot approve', async () => {
+      const {fixture, element, host} = await render((one) => one.request.set(withInputs({})));
+      // With nothing chosen the hint shows…
+      (element.querySelector('fieldset.evidence input[type="checkbox"]') as HTMLInputElement).click();
+      await fixture.whenStable();
+      expect(element.querySelector('#evidence-hint')).not.toBeNull();
+      // …and goes with the evidence when the request says the approver produced what the step approves.
+      host.request.set(withInputs({produced: [{id: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'report', title: 'EU fee report'}]}));
+      await fixture.whenStable();
+      expect(element.querySelector('#evidence-hint')).toBeNull();
+    });
+
+    it('says wrote when the approver both wrote the result and ran its check', async () => {
+      const both = (): Result => {
+        const one = report() as unknown as {attribution: {member: unknown}; checks: {ran_by: {member: unknown}}[]};
+        return {...report(), attribution: {...one.attribution, member: lea}, checks: one.checks.map((check) => ({...check, ran_by: {...check.ran_by, member: lea}}))} as unknown as Result;
+      };
+      const {element} = await render((host) => {
+        host.results.set([both()]);
+        host.request.set(withInputs({produced: [{id: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'report', title: 'EU fee report'}]}));
+      });
+      expect(line(element)).toBe('You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.');
+    });
+
+    it('counts what the approver wrote or checked when the step approves more than one of their results', async () => {
+      const {element} = await render((host) =>
+        host.request.set(withInputs({produced: [{id: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'report', title: 'EU fee report'}, {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2n1', kind: 'finding', title: 'NL fees'}]})),
+      );
+      expect(line(element)).toBe('You wrote or checked 2 of the results this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.');
     });
 
     it('says the approver ran the check of what the step approves when that is why they cannot approve it', async () => {
