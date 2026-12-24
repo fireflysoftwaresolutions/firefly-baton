@@ -245,8 +245,23 @@ sign in to your server:
 baton login --url https://baton.example.org
 ```
 
+Then check the computer's setup:
+
+```bash
+baton doctor
+```
+
+Its first line, `installed by`, says how the command was installed and how to upgrade it. After the install
+script, it reads `ok    installed by: the GitHub release, baton VERSION in FOLDER: upgrade with PASTE`, where
+`PASTE` is the install command you ran. A command installed by name from a package index fails the check with
+`FAIL  installed by: baton was installed from a package index, where anyone can publish its name: remove it with
+REMOVAL, then install it with PASTE`: run the removal command it names, then the install command. In this
+tutorial's clone, `uv run baton doctor` reads `ok    installed by: a development checkout (editable): FOLDER`, with
+your clone's `packages/cli` folder.
+
 To move to the next release, run the same install command again. [Install the clients](how-to/install-the-clients.md)
-says what the script checks, where it puts the command, and how to remove it.
+says what the script checks, every form of the `installed by` line, where it puts the command, and how to remove
+it.
 
 ## Stop and clean up
 

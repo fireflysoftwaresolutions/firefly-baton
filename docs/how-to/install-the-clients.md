@@ -74,6 +74,35 @@ fix:
 baton doctor
 ```
 
+Its first line, `installed by`, says how the `baton` command was installed. After the install script on a Mac, it
+reads:
+
+```text
+ok    installed by: the GitHub release, baton 26.12.0 in /Users/lea/.local/share/firefly-baton/cli/26.12.0: upgrade with curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
+```
+
+[What `baton doctor` says about the install](#what-baton-doctor-says-about-the-install) lists every form of that
+line.
+
+## What `baton doctor` says about the install
+
+The `installed by` line reads where the installed `firefly-baton-cli` package came from. In the lines below,
+`VERSION` is the installed release, `FOLDER` is where it is installed, and `PASTE` is the install command of step 1
+for your system: the `curl … | sh` command on macOS and Linux, the `irm … | iex` command on Windows.
+
+| What `baton doctor` prints | How the command was installed | What to do |
+| --- | --- | --- |
+| `ok    installed by: the GitHub release, baton VERSION in FOLDER: upgrade with PASTE` | The install script, from the files of baton's GitHub release | Nothing. To upgrade, run `PASTE` |
+| `ok    installed by: Homebrew, baton VERSION from the GitHub release: upgrade with brew upgrade firefly-baton-cli` | A Homebrew formula, from the files of baton's GitHub release | Nothing. To upgrade, run `brew upgrade firefly-baton-cli` |
+| `ok    installed by: a development checkout (editable): FOLDER` | A clone of the repository, with `uv sync`, as in [Getting started](../getting-started.md) | Nothing. To update, pull and run `uv sync` again |
+| `FAIL  installed by: baton was installed from a package index, where anyone can publish its name: remove it with REMOVAL, then install it with PASTE` | By name from a package index, with pip, pipx, or `uv tool install` | Run the removal command, then `PASTE` |
+| `FAIL  installed by: baton was installed from URL, which is no file of baton's GitHub release: remove it with REMOVAL, then install it with PASTE` | From a file that is not one of the installed release's files on GitHub | Run the removal command, then `PASTE` |
+| `warn  installed by: no installed metadata of firefly-baton-cli: it runs from files` | Not installed as a package at all | Install it with `PASTE` |
+
+`REMOVAL` is the command that removes that install, chosen by where it is installed:
+`uv tool uninstall firefly-baton-cli` for `uv tool`, `pipx uninstall firefly-baton-cli` for pipx, and
+`pip uninstall firefly-baton-cli` otherwise. A `FAIL` line makes `baton doctor` end with exit code 2.
+
 ## Upgrade to the next release
 
 Run the install command of step 1 again. The script installs the new release beside the one you have, checks that
@@ -81,7 +110,8 @@ it runs, and only then switches the `baton` command to it. When the newest relea
 and changes nothing.
 
 The hooks keep working through an upgrade: they run `baton` by a path that every upgrade keeps, so no hook
-changes. `baton doctor` names how the command was installed and prints the upgrade command for that way.
+changes. The `installed by` line of `baton doctor` prints the upgrade command for the way the command was installed
+([What `baton doctor` says about the install](#what-baton-doctor-says-about-the-install)).
 
 ## What the install script checks
 
@@ -176,8 +206,10 @@ command that removes that one, such as `uv tool uninstall firefly-baton-cli` or 
 Run it, then run the install command again.
 
 Never install baton by name from a package index, with pip, pipx, or `uv tool install`. baton is not on any index,
-so whoever registers its names there would get their package installed in its place. `baton doctor` reports a
-command that did not come from a release, with the command that removes it.
+so whoever registers its names there would get their package installed in its place. `baton doctor` fails such a
+command with `baton was installed from a package index, where anyone can publish its name`, followed by the command
+that removes it and the install command
+([What `baton doctor` says about the install](#what-baton-doctor-says-about-the-install)).
 
 ## If the install stops
 
