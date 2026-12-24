@@ -9,7 +9,7 @@ AC-4	named	Remote URLs that name one repository resolve to one source
 AC-5	named	An unbound repository is not coordinated
 AC-6	named	Starting an activity starts its work item
 AC-7	named	A transition the state machine forbids is refused
-AC-8	open	Named resources conflict like files
+AC-8	named	Named resources conflict like files
 AC-9	named	Paths are normalized before comparison
 AC-10	named	The default branch scope covers every branch
 AC-11	named	Heartbeats renew a lease without changing its token

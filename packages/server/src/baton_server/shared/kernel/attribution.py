@@ -98,3 +98,28 @@ class Attribution:
             "activity": _uuid(self.activity_id),
             "item": _uuid(self.item_id),
         }
+
+
+PRODUCT_NAMES = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "claude-agent-sdk": "Claude Agent SDK",
+    "openai-agents-sdk": "OpenAI Agents SDK",
+    "mcp:claude-ai": "Claude",
+    "mcp:claude-desktop": "Claude Desktop",
+    "mcp:chatgpt": "ChatGPT",
+    "mcp:claude-code": "Claude Code",
+    "mcp:codex": "Codex",
+    "mcp:vscode": "VS Code",
+}
+"""The product an agent runs in, by its host kind, as people know it (R46.5, D963)."""
+
+
+def agent_name(host_kind: str | None, label: str | None) -> str:
+    """The name people know an agent by: its label, else its host's product name ("claude-code" reads "Claude Code"),
+    else its host kind as it is. Whoever places it in a text cleans it there."""
+    if label:
+        return label
+    if not host_kind:
+        return "an agent"
+    return PRODUCT_NAMES.get(host_kind, host_kind)

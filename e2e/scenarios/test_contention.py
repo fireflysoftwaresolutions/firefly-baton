@@ -11,7 +11,6 @@ from typing import Any
 
 import pytest
 
-from e2e.harness.errors import FeatureMissingError
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import claim, get_claim, journal, names_the_holder, only, release, session_handle
@@ -126,7 +125,7 @@ def claim_if(seat: Seat, claim_id: str, state: str) -> dict[str, Any] | None:
     return current if current["state"] == state else None
 
 
-@pytest.mark.waits_for("B-iiejkez9rtin")
+@pytest.mark.criteria("AC-8")
 def test_a_named_resource_conflicts_like_a_file_and_the_refusal_names_its_holder(
     acme: Acme, ana: Seat, ben: Seat
 ) -> None:
@@ -145,8 +144,6 @@ def test_a_named_resource_conflicts_like_a_file_and_the_refusal_names_its_holder
 
     assert (refused.status, refused.problem) == (409, "claim-conflict")
     text = refused.json()["detail"]
-    if "(claude-code on " in text:
-        raise FeatureMissingError("the conflict text names the holder's agent by its host code, not its name")
     assert names_the_holder(text, display_name=ANA, host="Claude Code", device="ana-mbp"), text
     assert "staging migration" in text, text
     assert _time(held["lease_end"]["at"]).strftime("%H:%M") in text, text

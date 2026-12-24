@@ -32,7 +32,7 @@ from baton_server.coordination.domain.policy import Enforcement
 from baton_server.coordination.domain.resources import Overlap
 from baton_server.coordination.domain.scope import Outcome, PathAnswer
 from baton_server.journal.application.api import AsOf
-from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel, agent_name
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import OrgRole, Principal
@@ -554,7 +554,7 @@ class ClaimViews:
         device = view.holder.get("device") or {}
         where = ""
         if agent or device:
-            host = sanitize_inline(str(agent.get("host_kind", "an agent")), 40)
+            host = sanitize_inline(agent_name(agent.get("host_kind"), agent.get("label")), 40)
             on = sanitize_inline(str(device.get("name", "")), 40)
             where = f" ({host}{f' on {on}' if on else ''})"
         reason = ""
