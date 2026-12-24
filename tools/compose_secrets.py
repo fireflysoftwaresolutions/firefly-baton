@@ -88,7 +88,8 @@ def _password() -> str:
 def _broker_key() -> str:
     """One key of the broker's ring: a P-256 private key in PKCS#8 DER, unpadded base64url (ES256)."""
     # The broker signs ES256 only: baton.broker.signing-keys refuses any curve but P-256, and the contract fixes it
-    # (contracts/openapi.yaml, getBrokerJwks; ADR 0049 decision 13). Another curve is a contract change first.
+    # (contracts/openapi.yaml, getBrokerJwks; ADR 0049 decision 13). ADR 0053 keeps P-256 until a post-quantum
+    # signature works end to end; another curve is a contract change first.
     key = ec.generate_private_key(
         ec.SECP256R1()  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     )
