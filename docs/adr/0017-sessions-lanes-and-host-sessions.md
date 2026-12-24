@@ -63,3 +63,9 @@ no hooks. Every record carries a session (R1.2).
 > D65, D66).
 >
 > **Amended by [ADR 0037](0037-resilience-and-recovery.md)** (2026-12-21): a session that has not ended resumes on its next call; a stopped step resumes from its checkpoint.
+>
+> **Amended** (2026-12-24, D726; spec P-iid3qjbauje6): decision 4's `direct` record is the person working herself,
+> never an agent. listAgents never answers it, updateAgent answers 404 for it, no role write takes it as a holder
+> (422 `validation`), distribution never proposes it, and a team's page counts no agent for it. getPresence and
+> reportWho list a direct session only while it holds a claim or runs a step. The record itself stays, so every
+> session keeps its attribution (R1.2).

@@ -4558,7 +4558,8 @@
      ]
     },
     "host_kind": {
-     "type": "string"
+     "type": "string",
+     "description": "direct names the person herself, not an agent (ADR 0017 decision 4, D726): her console sign-in or her CLI outside an agent, which a session's attribution still carries (R1.2, \"agent or direct\"). A client names it by the person and where she works (\"Lea Park in the console\", \"Lea Park in a terminal on lea-mbp\"), never as an agent, and counts no agent for it"
     },
     "label": {
      "type": "string"
@@ -4572,7 +4573,7 @@
        "type": "null"
       }
      ],
-     "description": "The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents"
+     "description": "The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device and for the direct record of a console sign-in. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents"
     }
    },
    "required": [
@@ -11528,7 +11529,7 @@
     "version"
    ],
    "additionalProperties": false,
-   "description": "One host acting for one person, or for an integrating system, on one device or connector (R46.9, D528). It is working now while it has a live session (Session.state active or idle)"
+   "description": "One host acting for one person, or for an integrating system, on one device or connector (R46.9, D528). It is working now while it has a live session (Session.state active or idle). Its host_kind is never direct: the direct record of a console sign-in or of the CLI outside an agent is the person herself (ADR 0017 decision 4, D726), so no answer lists it as an Agent, no write takes it as a holder, and distribution never proposes it"
   },
   "DistributionPreview": {
    "type": "object",
@@ -11691,7 +11692,7 @@
          ],
          "additionalProperties": false
         },
-        "description": "Only the member's agents that ran a session in, or are responsible for open work in, the team's projects (R46.9, D530); agents, never devices or sessions, so the team's line counts these (\"4 people and 7 agents in its 3 projects\"), over exactly the rows the reader may see (M3228)"
+        "description": "Only the member's agents that ran a session in, or are responsible for open work in, the team's projects (R46.9, D530), never the member's direct record (host_kind direct, the person herself, D726); agents, never devices or sessions, so the team's line counts these (\"4 people and 7 agents in its 3 projects\"), over exactly the rows the reader may see (M3228)"
        },
        "availability": {
         "anyOf": [

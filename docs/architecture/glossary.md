@@ -26,7 +26,8 @@ _Avoid_: guest, read-only user, observer
 **Agent**: One **Host** acting for one **Member** (or one integrating system) on one **Device** or connector: the
 member, the host kind, and the device. Its label is only its name: parallel sessions of one host on one device are one
 agent, the same host on two devices is two, and a new label renames it. It is working now while it has a live
-**Session**.
+**Session**. A person working herself, in the console or at a terminal outside an agent, is not an agent: her session
+is a direct one, and no list or count of agents includes it.
 _Avoid_: bot, assistant, model
 
 **Device**: Where a **Session** runs: a registered machine (`local`), a mapped cloud environment (`cloud`) or a
