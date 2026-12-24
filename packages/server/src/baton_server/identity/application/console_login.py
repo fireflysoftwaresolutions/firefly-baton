@@ -132,18 +132,18 @@ class ConsoleLoginService:
         clock: DatabaseClock,
         sessions_starter: ConsoleSessionStarter,
         properties: BatonProperties,
+        projects: ProjectDirectory,
+        facts: FactPublisher,
         policies: SignInPolicyRepository | None = None,
         providers: IdentityProviderRepository | None = None,
         identities: MemberIdentityRepository | None = None,
         notices: MemberNotices | None = None,
         links: IdentityLinkRepository | None = None,
-        projects: ProjectDirectory | None = None,
-        facts: FactPublisher | None = None,
     ) -> None:
         """``policies``, ``providers``, ``identities``, ``notices`` and ``links`` are the application's (always
         registered): a slice without them signs in as before organization providers, through ``members.oidc_*``
-        only. ``projects`` and ``facts`` are the application's too: a slice without them tells no context that a
-        person who joined a team holds a role in its projects."""
+        only. ``projects`` and ``facts`` tell the contexts that a person who joined a team holds a role in its
+        projects, so they are required: without them a join would skip that re-check unseen."""
         self._provider = provider
         self._attempts = attempts
         self._pending = pending
@@ -317,7 +317,7 @@ class ConsoleLoginService:
                 [EntryDraft("member.joined", "member", member.id, {"via": joined_via})],
                 attribution,
             )
-        if joined_team is not None and self._projects is not None and self._facts is not None:
+        if joined_team is not None:
             projects = await self._projects.team_projects(org_id, joined_team)
             await team_roles_changed(self._facts, org_id, (project.id for project in projects))
         return SignedIn(session, cookie, csrf, attempt.return_to, joined_via is not None)

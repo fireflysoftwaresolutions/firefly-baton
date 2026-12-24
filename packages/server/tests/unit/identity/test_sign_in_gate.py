@@ -164,6 +164,8 @@ class Gated(World):
             self.clock,
             ConsoleStarter(),
             BatonProperties(profile="test", public_url="https://baton.example.org"),
+            self.projects,
+            self.facts,
             Policies(policy),
             Providers(status),  # type: ignore[arg-type]
             self.identities,  # type: ignore[arg-type]
