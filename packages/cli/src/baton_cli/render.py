@@ -81,13 +81,14 @@ def holder(ref: object, *, in_text: bool = False) -> str:
     who: Mapping[str, Any] = cast(Mapping[str, Any], ref) if isinstance(ref, Mapping) else {}
     if who.get("kind") == "team":
         return team(who.get("team"), in_text=in_text)
+    if isinstance(who.get("service_account"), Mapping):  # an Attribution by an integrating system, as the console
+        account, acting_for = name(who["service_account"]), who.get("on_behalf_of") or who.get("member")
+        return f"{account}, for {name(acting_for)}" if acting_for else account  # "Fees, for Ben Ortiz"
     member, agent = who.get("member"), who.get("agent")
     member = member or dig(agent, "member")
     words = [name(member)] if member else []
     if agent:
         words.append(str(dig(agent, "label") or dig(agent, "host_kind")))
-    if not words and who.get("service_account"):
-        words.append(name(who["service_account"]))
     if not words:
         return NOBODY.lower() if in_text else NOBODY
     lane = dig(who, "lane", "label") if who.get("kind") == "lane" else None

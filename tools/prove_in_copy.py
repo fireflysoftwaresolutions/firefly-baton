@@ -247,8 +247,7 @@ def _verdict(runner: _Runner, changes: list[Change], copy: Path) -> int:
                 target.write_bytes(change.content)
             results = runner.run(change.label) or [Result("(pytest)", "error", runner.last_words)]
         finally:
-            target.unlink(missing_ok=True)  # a test may have made it a link: the undo writes a file of the copy
-            target.write_bytes(before)
+            _undo(copy, change, target, before)
         failed = [result for result in results if result.outcome == "failed"]
         errors = sum(result.outcome == "error" for result in results)
         if any(result.outcome == "timeout" for result in results):
@@ -289,11 +288,25 @@ def _inside(copy: Path, change: Change) -> Path:
     target = copy / change.path
     resolved = target.resolve()
     if not resolved.is_relative_to(copy.resolve()):
-        raise ProveError(
-            f"{change.path} leads out of the copy, to {resolved}, through a link a test made: nothing is written "
-            "there; keep the selected tests from turning it into a link"
-        )
+        raise _leads_out(change, resolved)
     return target
+
+
+def _undo(copy: Path, change: Change, target: Path, before: bytes) -> None:
+    """Put the file of ``change`` back as it was, in the copy only. A test may have made the file a link, which the
+    undo replaces with the file; or its folder a link out of the copy, through which the undo removes and writes
+    nothing."""
+    if not target.parent.resolve().is_relative_to(copy.resolve()):
+        raise _leads_out(change, target.resolve())
+    target.unlink(missing_ok=True)
+    target.write_bytes(before)
+
+
+def _leads_out(change: Change, resolved: Path) -> ProveError:
+    return ProveError(
+        f"{change.path} leads out of the copy, to {resolved}, through a link a test made: nothing is written there; "
+        "keep the selected tests from turning it into a link"
+    )
 
 
 def _rows(results: list[Result]) -> None:

@@ -389,6 +389,46 @@ def test_undoing_a_change_writes_the_file_in_the_copy_even_when_a_test_made_it_a
     assert (note.is_symlink(), note.read_text(encoding="utf-8")) == (False, "hello\n")
 
 
+FOLDER_LINKER_TEST = """\
+import os
+from pathlib import Path
+
+
+def test_the_note_says_hello():
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    text = (docs / "NOTE.md").read_text(encoding="utf-8")
+    if text != "hello\\n":
+        docs.rename(docs.with_name("docs-before"))
+        docs.symlink_to(os.environ["REAL_FOLDER"], target_is_directory=True)
+    assert text == "hello\\n"
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a folder link needs a privilege on Windows")
+def test_the_undo_never_writes_through_a_folder_a_test_made_a_link_out_of_the_copy(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In the change's run the test swaps docs/, the changed file's folder, for a link to a real folder: the undo
+    must neither remove nor write the real folder's file of the same name."""
+    (tree / "docs").mkdir()
+    (tree / "docs/NOTE.md").write_text("hello\n", encoding="utf-8")
+    real = tree.parent / "real-docs"
+    real.mkdir()
+    (real / "NOTE.md").write_text("real note\n", encoding="utf-8")
+    linker = "packages/demo/tests/test_linker.py"
+    (tree / linker).write_text(FOLDER_LINKER_TEST, encoding="utf-8")
+    monkeypatch.setenv("REAL_FOLDER", str(real))
+
+    code = _prove(tree, "--test", linker, "--mutant", "docs/NOTE.md:1:hello=>MUTATED")
+
+    assert (real / "NOTE.md").read_text(encoding="utf-8") == "real note\n"
+    assert (code, capsys.readouterr().out.splitlines()[-1]) == (
+        2,
+        f"prove_in_copy: docs/NOTE.md leads out of the copy, to {(real / 'NOTE.md').resolve()}, through a link a "
+        "test made: nothing is written there; keep the selected tests from turning it into a link",
+    )
+
+
 def test_a_change_to_a_file_a_test_made_a_link_out_of_the_copy_is_refused(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

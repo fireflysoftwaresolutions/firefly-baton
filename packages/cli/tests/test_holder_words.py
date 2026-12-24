@@ -227,3 +227,37 @@ def test_the_project_list_names_each_projects_team_as_the_console_does(baton: Ba
     code, out, _ = baton("project", "ls")
 
     assert (code, [re.split(r" {2,}", line)[3] for line in out.splitlines()]) == (0, ["Payments team", "Platform Team"])
+
+
+def test_a_service_account_acting_for_a_person_names_both_as_the_console_does(baton: Baton, api: ApiServer) -> None:
+    """The console's attribution line reads "Fees, for Ben Ortiz": the integrating system and the person it acts for."""
+    fees = {"id": "sva_01jfb0q4z6x8n2m4k6h8g0f2d4", "name": "Fees"}
+    sender = {"member": None, "agent": None, "service_account": fees}
+    handoffs = [
+        {
+            "id": "hof_01jfb0q4z6x8n2m4k6h8g0f2d4",
+            "state": "proposed",
+            "sender": {**sender, "on_behalf_of": BEN},
+            "receiver": {"kind": "member", "member": ANA},
+        }
+    ]
+    api.answer("listHandoffs", {"items": handoffs, "next_cursor": None})
+
+    code, out, _ = baton("handoff", "ls")
+
+    assert (code, re.split(r" {2,}", out.splitlines()[0])[2:5]) == (0, ["Fees, for Ben Ortiz", "->", "Ana Ruiz"])
+    assert api.violations == []
+
+
+def test_a_team_whose_name_only_ends_in_the_letters_team_still_reads_as_a_team(baton: Baton, api: ApiServer) -> None:
+    """Only the word team at the end counts: "Steam" is the Steam team, "Platform Team" stays as it is."""
+    projects = [
+        {"key": "acme/steam", "name": "Steam", "team": {**PAYMENTS, "name": "Steam"}, "status": "active",
+         "priority": "low"},
+        {"key": "acme/platform", "name": "Platform", "team": PLATFORM, "status": "active", "priority": "low"},
+    ]  # fmt: skip
+    api.answer("listProjects", {"items": projects, "next_cursor": None})
+
+    code, out, _ = baton("project", "ls")
+
+    assert (code, [re.split(r" {2,}", line)[3] for line in out.splitlines()]) == (0, ["Steam team", "Platform Team"])
