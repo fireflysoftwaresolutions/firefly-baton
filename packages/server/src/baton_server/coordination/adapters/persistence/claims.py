@@ -755,26 +755,26 @@ class ClaimRepository(
         limit: int,
     ) -> tuple[list[Claim], int]:
         """The newest ``limit`` live granted claims the member holds in the project, work item locks aside, not held
-        by ``besides_session``, in ``list``'s order, and how many there are: one read, the count a window over the
-        same rows (``claims_member_live_ix``)."""
-        statement = (
-            _loaded()
-            .add_columns(func.count().over().label("total"))
-            .where(
-                ClaimModel.org_id == org_id,
-                ClaimModel.holder_member_id == member_id,
-                ClaimModel.project_id == project_id,
-                ClaimModel.state == ClaimState.GRANTED.value,
-                ClaimModel.kind != ResourceKind.ITEM.value,
-                ClaimModel.holder_session_id.is_distinct_from(besides_session),
-                _effective_end() > func.now(),
-            )
-            .order_by(ClaimModel.requested_at.desc(), ClaimModel.id)
-            .limit(max(limit, 1))
+        by ``besides_session``, in ``list``'s order, and how many there are (``claims_member_live_ix``): one limited
+        read, and, when it fills the limit, one count over the claims and what their liveness reads, without loading
+        a claim (data-model.md "Briefing", as ``others_in_source`` and ``others_by_branch``)."""
+        criteria = (
+            ClaimModel.org_id == org_id,
+            ClaimModel.holder_member_id == member_id,
+            ClaimModel.project_id == project_id,
+            ClaimModel.state == ClaimState.GRANTED.value,
+            ClaimModel.kind != ResourceKind.ITEM.value,
+            ClaimModel.holder_session_id.is_distinct_from(besides_session),
+            _effective_end() > func.now(),
         )
-        rows = (await self._require_session().execute(statement)).all()
-        total = int(rows[0].total) if rows else 0
-        return (await self._claims(rows))[: max(limit, 0)], total
+        statement = (
+            _loaded().where(*criteria).order_by(ClaimModel.requested_at.desc(), ClaimModel.id).limit(max(limit, 0))
+        )
+        shown = await self._claims((await self._require_session().execute(statement)).all())
+        if len(shown) < limit:
+            return shown, len(shown)
+        counted = _with_liveness(select(func.count()).select_from(ClaimModel)).where(*criteria)
+        return shown, int((await self._require_session().execute(counted)).scalar_one())
 
     async def live_count(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None) -> int:
         """How many live granted claims the project holds, counted in SQL (``claims_project_live_ix``); as of

@@ -327,3 +327,40 @@ async def test_a_connector_claim_past_its_maximum_hold_is_due_while_its_lease_st
     assert due == [f"path:{organization.source_id}"]
     waited = await in_unit(settings(organization), lambda: claims.oldest_due(organization.id))
     assert 60.0 <= waited < 90.0, "the connector claim's maximum hold ended 60 seconds ago"
+
+
+async def test_the_members_own_claims_are_a_limited_read_and_a_narrow_count(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    """The member's own live claims in the project other sessions hold: the newest few in one limited read, and how
+    many there are in one count that loads no claim, never a window over every row the read could load."""
+    laptop = await session_in(baton, organization)
+    desktop = await session_in(baton, organization)
+    claims_here = [
+        await path_claim(baton, organization, desktop, f"chapters/{index:02}.md", age=dt.timedelta(minutes=index))
+        for index in range(4)
+    ]
+    await path_claim(baton, organization, laptop, "notes/**")  # the asking session's own
+    await path_claim(baton, organization, desktop, "slides/**", hold=dt.timedelta(minutes=-1))  # past its hold
+
+    with captured() as sent:
+        shown, total = await in_unit(
+            settings(organization),
+            lambda: claims.of_member_in_project(
+                organization.id, organization.member_id, organization.project_id, besides_session=laptop, limit=2
+            ),
+        )
+
+    every, counted = await in_unit(
+        settings(organization),
+        lambda: claims.of_member_in_project(
+            organization.id, organization.member_id, organization.project_id, besides_session=laptop, limit=10
+        ),
+    )
+
+    assert ([claim.id for claim in shown], total) == ([claims_here[0], claims_here[1]], 4)
+    assert (len(every), counted) == (4, 4), "a read short of its limit is the whole count"
+    reads = [sql for sql, _ in sent if "FROM baton.claims" in sql]
+    assert [sql for sql in reads if " OVER " in sql] == [], "no window over the claims a read loads"
+    (count,) = [sql for sql in reads if "count(" in sql]
+    assert "baton.claims.id" not in count[: count.index(" FROM ")], count
