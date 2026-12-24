@@ -46,6 +46,16 @@ test.describe('My agents, and the organization’s Agents and devices', () => {
     await expect(context).toHaveText('2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now');
   });
 
+  test('opens, from an agent in the chats, the connector it runs on when the reader has two', async ({page, world}) => {
+    await world('full', 'ben');
+    await signIn(page, '/my-agents');
+    const chats = page.getByRole('list', {name: /^In your chats/});
+    await expect(chats.getByRole('listitem')).toContainText(['Claude Cowork', 'ChatGPT']);
+    // ChatGPT runs on Ben's ChatGPT connector, the second of the two: its Manage opens that one.
+    await chats.getByRole('listitem').filter({hasText: 'ChatGPT'}).getByRole('button', {name: /^Manage/}).click();
+    await expect(page.getByRole('dialog', {name: 'ChatGPT'})).toBeVisible();
+  });
+
   test('lists the agents of a reader who revoked every computer and connector under Place not known yet (D616)', async ({page, world}) => {
     await world('devices-revoked', 'lea');
     await signIn(page, '/my-agents');

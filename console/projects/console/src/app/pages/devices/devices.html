@@ -149,7 +149,7 @@
           }
           <div class="row-list lined" role="list" [attr.aria-labelledby]="'grp-' + group.key" [attr.aria-describedby]="group.key === 'unplaced' ? 'grp-unplaced-why' : null" btRows>
             @for (row of group.agents; track row.agent.id) {
-              <div class="row-item" role="listitem" [class.is-selected]="!!group.devices[0] && sheetDevice()?.id === group.devices[0].id">
+              <div class="row-item" role="listitem" [class.is-selected]="!!row.place && sheetDevice()?.id === row.place.id">
                 <span class="cell"><bt-agent-mark [person]="readerName()" [agent]="row.name" /><span class="trunc strong">{{ row.name }}</span></span>
                 <span class="cell quiet" data-label="Can do"><span class="trunc">{{ row.canDo }}</span></span>
                 <span class="cell" data-label="Now" [class.quiet]="!row.now.working">
@@ -160,7 +160,7 @@
                 </span>
                 <span class="cell end">
                   <!-- An agent with no known place has no computer or connector to manage yet. -->
-                  @if (group.devices[0]; as place) {
+                  @if (row.place; as place) {
                     <button type="button" class="btn quiet" (click)="manage(place)">Manage<span class="vh"> {{ row.name }}</span></button>
                   }
                 </span>

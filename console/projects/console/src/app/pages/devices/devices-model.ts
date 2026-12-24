@@ -112,6 +112,8 @@ export function connectorToken(tokens: readonly Token[], now: Date): ConnectorTo
 /** One agent on My agents: its own label (a chat agent by its app), what it can do, and whether it works now. */
 export interface AgentRow {
   readonly agent: Agent;
+  /** The computer or connector it runs on, for Manage; null when its place is not known. */
+  readonly place: Device | null;
   readonly name: string;
   readonly canDo: string;
   readonly now: {readonly working: boolean; readonly text: string};
@@ -143,11 +145,12 @@ export function agentGroups(devices: readonly Device[], agents: readonly Agent[]
   const rowOf = (agent: Agent, chats: boolean): AgentRow => {
     const name = chats ? chatAgentName(agent) : agentName(agent);
     const capable = canDo(agent.capabilities ?? []);
-    if (!sessions) return {agent, name, canDo: capable, now: {working: false, text: NOW_NOT_KNOWN}};
+    const place = mine.find((device) => device.id === placeOf(agent)) ?? null;
+    if (!sessions) return {agent, place, name, canDo: capable, now: {working: false, text: NOW_NOT_KNOWN}};
     const ran = sessions.filter((session) => session.agent?.id === agent.id);
     const working = ran.some((session) => session.state === 'active' || session.state === 'idle');
     const last = ran.map((session) => session.last_seen_at).sort().at(-1);
-    return {agent, name, canDo: capable, now: {working, text: working ? 'Working' : last ? `Last worked ${dayOf(new Date(last), now, zone)}` : 'No session yet'}};
+    return {agent, place, name, canDo: capable, now: {working, text: working ? 'Working' : last ? `Last worked ${dayOf(new Date(last), now, zone)}` : 'No session yet'}};
   };
   // The reader herself in the console or a terminal (host_kind direct) is never one of her agents (D726).
   const ownAgents = agents.filter((agent) => (!readerId || agent.member?.id === readerId) && !isDirect(agent));
