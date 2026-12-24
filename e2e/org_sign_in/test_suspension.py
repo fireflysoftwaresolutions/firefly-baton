@@ -10,9 +10,12 @@ counts while the provider is not required, so both move. Everything else goes th
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from e2e.harness.api import Api
+from e2e.harness.waiting import eventually
 from e2e.org_sign_in.conftest import Deployment
 from e2e.org_sign_in.realms import EmulationRealm
 from e2e.org_sign_in.txt_dns import TxtServer
@@ -100,6 +103,46 @@ def test_the_window_stops_bens_chat_connector_too_and_leaves_his_claim_held(
     )
     still = lea.call("getClaim", path={"claimId": held["id"]}).expect(200).json()
     assert (still["state"], still["fencing_token"]) == ("granted", held["fencing_token"]), "the suspension ends nothing"
+
+
+REMOVAL_SECONDS = 5.0  # R17.4: once a member is removed in baton, every token of theirs fails within 5 seconds
+
+
+@pytest.mark.criteria("AC-381")
+def test_once_omar_removes_ben_in_baton_every_token_of_his_fails_within_five_seconds(acme_org: Organization) -> None:
+    """Ben's device token, the token of a session it started, and his chat's connector token all answer; Omar removes
+    Ben in baton (deactivates him, Omar takes his work); within 5 seconds each of the three answers 401."""
+    ben, omar = acme_org.members["ben"], acme_org.admin.api
+    current = omar.call("getOrganization").expect(200)
+    surfaces = {**current.json()["surfaces"], "claude_connectors": True}
+    reason = "Acme's people connect Claude in claude.ai"  # Acme is this scenario's own organization
+    omar.call(
+        "updateOrganization", body={"surfaces": surfaces, "reason": reason}, if_match=current.headers.get("etag")
+    ).expect(200)
+    device = Api(acme_org.server_url, token=str(device_token(ben.console, name="ben-xps")["access_token"]))
+    started = {"host_kind": "claude-code", "host_session_id": "ben-xps-removal", "hooks": "active"}
+    session = device.call("startSession", body=started).expect(201).json()["session_token"]["token"]
+    issued = ben.api.call("createConnectorToken", body={"name": "claude.ai", "scopes": ["read", "claims"]})
+    tokens = {
+        "device": device,
+        "session": Api(acme_org.server_url, token=str(session)),
+        "chat": Api(acme_org.server_url, token=str(issued.expect(201).json()["token"])),
+    }
+    assert {key: api.call("getMe").status for key, api in tokens.items()} == dict.fromkeys(tokens, 200)
+
+    omar.call(
+        "deactivateMember",
+        path={"memberId": ben.id},
+        body={"successor": acme_org.admin.id, "reason": "Ben left Acme at the end of December"},
+    ).expect(200)
+    deadline = time.monotonic() + REMOVAL_SECONDS
+
+    for key, api in tokens.items():
+        eventually(
+            lambda api=api: True if api.call("getMe").status == 401 else None,
+            timeout=max(0.0, deadline - time.monotonic()),
+            what=f"Ben's {key} token to fail",
+        )
 
 
 @pytest.mark.criteria("AC-381")
