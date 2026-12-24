@@ -604,9 +604,11 @@ class SqlMentions(Repository[MentionModel, tuple[uuid.UUID, uuid.UUID]], Mention
     async def replace(
         self, org_id: uuid.UUID, source_type: str, source_id: uuid.UUID, targets: Sequence[MentionTarget]
     ) -> None:
-        """Delete the source's mentions and insert ``targets`` once each, in the given order. The source's
-        transaction-scoped lock comes first, so two saves of one source at once (two sections of one note) run one
-        after the other: the second deletes the first's rows, and the source keeps the last save's mentions only."""
+        """Make the source's mentions ``targets``, once each: a target still mentioned keeps its row and the time of
+        its first mention (its oldest row, should there be two), a target no longer mentioned loses its rows, and a new
+        one is inserted, in the given order. The source's transaction-scoped lock comes first, so two saves of one
+        source at once (two sections of one note) run one after the other: the second reads the first's rows, and the
+        source keeps the last save's mentions only."""
         session = self._require_session()
         await session.execute(
             select(
@@ -615,14 +617,27 @@ class SqlMentions(Repository[MentionModel, tuple[uuid.UUID, uuid.UUID]], Mention
                 )
             )
         )
-        await session.execute(
-            delete(MentionModel).where(
+        wanted = list(dict.fromkeys((target.member_id, target.team_id) for target in targets))
+        kept: set[tuple[uuid.UUID | None, uuid.UUID | None]] = set()
+        gone: list[uuid.UUID] = []
+        rows = await session.execute(
+            select(MentionModel.id, MentionModel.member_id, MentionModel.team_id)
+            .where(
                 MentionModel.org_id == org_id,
                 MentionModel.source_type == source_type,
                 MentionModel.source_id == source_id,
             )
+            .order_by(MentionModel.created_at, MentionModel.id)
         )
-        for member_id, team_id in dict.fromkeys((target.member_id, target.team_id) for target in targets):
+        for mention_id, member_id, team_id in rows:
+            target = (member_id, team_id)
+            if target in wanted and target not in kept:
+                kept.add(target)
+            else:
+                gone.append(mention_id)
+        if gone:
+            await session.execute(delete(MentionModel).where(MentionModel.org_id == org_id, MentionModel.id.in_(gone)))
+        for member_id, team_id in (target for target in wanted if target not in kept):
             # one statement each: clock_timestamp() then orders them as written (a mention names a few people)
             await session.execute(
                 insert(MentionModel).values(

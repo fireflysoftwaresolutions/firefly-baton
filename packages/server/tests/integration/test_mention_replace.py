@@ -4,6 +4,8 @@ on: each save of a text replaces its source's mentions with the people that text
 - Two saves of one source at once (two sections of one note, saved by two people) leave the mentions of the save that
   committed last, never both lists: the second waits for the first's transaction-scoped lock on the source before it
   deletes, so it sees and replaces the first's rows.
+- A person still mentioned keeps the row, and the time, of her first mention: her data export says when she was first
+  mentioned, not when any section was last saved; a person no longer mentioned loses hers, and a new one gets its own.
 """
 
 from __future__ import annotations
@@ -96,3 +98,37 @@ async def test_two_saves_of_one_source_at_once_leave_the_mentions_of_the_last_on
     await asyncio.gather(saving, other)
 
     assert await stored(baton, organization, source) == [ben]
+
+
+async def times(baton: Any, org: Any, source_id: uuid.UUID) -> dict[uuid.UUID, Any]:
+    async with baton.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT member_id, created_at FROM baton.mentions WHERE org_id = $1 AND source_type = $2 "
+            "AND source_id = $3",
+            org.id,
+            SOURCE_TYPE,
+            source_id,
+        )
+    return {row["member_id"]: row["created_at"] for row in rows}
+
+
+async def test_a_person_still_mentioned_keeps_the_time_of_her_first_mention(
+    baton: Any, context: Any, organization: Any
+) -> None:
+    ben = await add_member(baton, organization, "Ben")
+    ana = organization.member_id
+    source = uuid.uuid4()
+    mentions = context.get_bean(SqlMentions)
+
+    async def save(*people: uuid.UUID) -> dict[uuid.UUID, Any]:
+        targets = [MentionTarget(member_id=person) for person in people]
+        await in_unit(settings(organization), lambda: mentions.replace(organization.id, SOURCE_TYPE, source, targets))
+        return await times(baton, organization, source)
+
+    first = await save(ana)
+    both = await save(ana, ben)
+    last = await save(ben)
+
+    assert both[ana] == first[ana], "the second save keeps Ana's first mention"
+    assert both[ben] > first[ana]
+    assert last == {ben: both[ben]}, "Ana is no longer mentioned; Ben keeps his"
