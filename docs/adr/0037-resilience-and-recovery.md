@@ -75,6 +75,24 @@ Forces:
    checkpoint sink unreachable, a journal verification failure, a state verification disagreement, disk full on the
    database, a leaked or stolen token, a device lost, a clock jump on the database host, the outbox backlog growing,
    a restore, and the client side: baton unreachable (fail open), a full outage buffer, a corrupt local state.
+10. **Revocations and erasures survive a restore** (amended 2026-12-24). A restore to a moment before a revocation
+    would make revoked and rotated tokens work again, and bring back revoked devices and delegations, members
+    deactivated after it, lowered roles and earlier connector watermarks. Before any replica starts, the restore
+    therefore applies them again, as it applies erasures again: `deploy/postgres/revocations.sql`, run on a database
+    that still holds the journal past the restored moment (the replaced database, or a copy restored to the end of
+    the WAL archive), lists, as ids only, token revocations and rotations, device and delegation revocations, each
+    member's last deactivation and last role change, and the connector revocation watermarks, from an hour before
+    the restored moment. `baton-server revocations reapply <file>` applies each as `system`, answering per line
+    revoked again, already revoked, absent, revoked again with no successor (the admins are told) or last admin; it
+    never raises a role, and it ends every console session, since sign-outs are not journaled. When no database
+    holds the journal past the restored moment, `--all-tokens` is required instead: it revokes every token, moves
+    every OAuth connector watermark to now and ends every console session, so every device, agent, runner and
+    service account enrolls again. `baton-server erasures reapply` deactivates a member under a legal hold at once,
+    and only the erasure waits for the hold. When a member a restore erases or deactivates again is the only active
+    admin, both commands answer last admin and change nothing; the operator runs `baton-server admins add <org>
+    <member> --reason`, on the server host, to make another active person an admin (journaled `member.role_changed`
+    as `system` with the reason, refused while another active admin exists), then runs the command again. Project
+    grant removals follow as a later line kind (B-iidz9k438ckt, D787).
 
 ## Options considered
 
@@ -94,6 +112,8 @@ Pending the Security engineer's review.
 | `resumeStep`, `reassignStep` | Elevation: taking over another member's step | Resume only by the step's assignee's own next session; reassign by the run owner or a maintainer with a reason |
 | Checkpoint notes | Prompt injection into the next assignee's agent | Framed like every note (`frame()`) |
 | Backups | Disclosure of personal data from old backups after erasure | Backups expire with the retention of NFR-10; erasure is re-applied after a restore from the erasure log |
+| A restore | Elevation and spoofing: revoked or rotated tokens, revoked devices and delegations, deactivated members and lowered roles live again | `baton-server revocations reapply` before any replica starts, from the later journal; `--all-tokens` when no later journal exists; every console session ended |
+| `baton-server admins add` | Elevation: an operator makes an admin outside the console | Server host only, never over HTTP; only when the organization has no other active admin, only for an active person; journaled as `system` with the operator's reason |
 
 ## Consequences
 

@@ -3836,6 +3836,12 @@ ADR 0016.
   an erased text leaves the backups within it. A restore re-applies every `member.erased` entry of each
   organization chain (the erasure procedure above) before the service opens for writes; the monthly drill erases a
   canary member and checks the restored copy after that step.
+- **Revocations survive a restore.** Next, `deploy/postgres/revocations.sql` lists, from a database that still holds
+  the journal past the restored moment, the token, device and delegation revocations, the deactivations, the lowered
+  roles and the connector watermarks recorded from an hour before it, and `baton-server revocations reapply` applies
+  them again (`--all-tokens` when no such database exists); when the only active admin is a member a restore erases,
+  `baton-server admins add` makes another active person an admin first
+  ([ADR 0037](../adr/0037-resilience-and-recovery.md)).
 - **TLS.** `ssl = on`, `ssl_min_protocol_version = 'TLSv1.2'` (TLS 1.3 preferred), server certificate from the
   deployment's PKI; clients connect with `sslmode=verify-full`; `pg_hba.conf` has only `hostssl … scram-sha-256`
   lines.
