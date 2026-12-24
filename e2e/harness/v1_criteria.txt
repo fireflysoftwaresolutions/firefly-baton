@@ -130,13 +130,13 @@ AC-127	open	A pending handoff reminds
 AC-128	named	[e2e] Handing off to one's own next session
 AC-129	open	A person's time is theirs
 AC-130	open	Exports are valid JSON
-AC-132	open	A team assignment waits in every member's inbox until taken
+AC-132	named	A team assignment waits in every member's inbox until taken
 AC-133	named	An unanswered request expires
 AC-134	named	A guided decision is answered only by its person
 AC-135	open	One inbox across projects
 AC-136	named	Agents read the delivery policy
 AC-137	named	A team-visibility project is invisible outside the team
-AC-138	open	A grant gives a member outside the team a project role
+AC-138	named	A grant gives a member outside the team a project role
 AC-139	open	A new organization works with no setup, and a project has one owning team
 AC-140	named	[e2e] Agents learn of others' claims in their next hook or tool answer
 AC-141	named	[e2e] Both MCP versions are served
