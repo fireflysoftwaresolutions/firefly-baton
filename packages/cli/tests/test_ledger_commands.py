@@ -143,6 +143,18 @@ def test_the_export_file_is_the_owners_alone_under_the_usual_umask(
     assert target.read_text(encoding="utf-8").splitlines() == export_lines()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX devices")
+def test_an_export_to_a_device_leaves_the_device_as_it_is(baton: Baton, api: ApiServer) -> None:
+    """/dev/null is no file of the user's: it is neither made 0600 nor emptied, and the export still succeeds."""
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    before = os.stat(os.devnull).st_mode
+
+    code, _, _ = baton("export", "--output", os.devnull)
+
+    assert (code, os.stat(os.devnull).st_mode) == (0, before)
+
+
 def test_verify_state_exits_0_only_when_state_and_journal_agree(baton: Baton, api: ApiServer) -> None:
     api.answer(
         "verifyState",
