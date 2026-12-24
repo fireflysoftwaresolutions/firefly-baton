@@ -220,7 +220,7 @@ class BriefingService:
         facts = await self._sessions.session_facts(principal, session_id)
         project_id = facts.project_id
         if project_id is None:
-            text = "baton: this repository is not bound to a baton project, so baton coordinates nothing here."
+            text = "baton: this repository is not coordinated"
             pending = await self._sources.pending_handoffs(principal, None, SHOWN)
             return Briefing(session_id, None, False, text, pending_handoffs=pending)
         info = (await self._portfolio.projects(principal.org_id, [project_id])).get(project_id)

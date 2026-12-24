@@ -126,11 +126,13 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
         session = started.session
         now = await self._clock.now()
         # The session handle and the line on what baton checks are never cut: the briefing gets 2,000 characters
-        # minus their length, and only the briefing is ever shortened (contracts/hooks.md, D330).
-        fixed = [
-            f"baton session: {encode('ses', session.id)}",
-            SHELL_NOTE if session.hooks_state == "active" else HOOKLESS,
-        ]
+        # minus their length, and only the briefing is ever shortened (contracts/hooks.md, D330). A source bound to no
+        # project has the uncoordinated line instead of the line on what baton checks: nothing is checked there (R2.4).
+        handle = f"baton session: {encode('ses', session.id)}"
+        if session.project_id is None:
+            fixed = [handle]
+        else:
+            fixed = [handle, SHELL_NOTE if session.hooks_state == "active" else HOOKLESS]
         reserve = sum(len(line) + 1 for line in fixed)
         # The claims this start adopted are named on the briefing's first line (R35.14, claims.md P16).
         adoption = started.adoption

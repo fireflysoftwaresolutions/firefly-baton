@@ -614,10 +614,11 @@ async def test_a_briefing_remembers_only_its_own_callers_roles(harness: Harness)
 
 
 async def test_an_unbound_repository_gets_a_one_line_briefing(harness: Harness) -> None:
-    """AC-5 (in part: the exact text): An unbound repository is not coordinated."""
+    """AC-5: An unbound repository is not coordinated: the briefing of a session in a repository bound to no project
+    is the single line "baton: this repository is not coordinated"."""
     harness.sessions.facts[BEN_SESSION] = SessionFacts(BEN_SESSION, BEN, None, None, True)
     briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
-    assert (briefing.coordinated, briefing.text.count("\n")) == (False, 0)
+    assert (briefing.coordinated, briefing.text) == (False, "baton: this repository is not coordinated")
 
 
 async def test_another_members_session_has_no_briefing_for_the_caller(harness: Harness) -> None:
