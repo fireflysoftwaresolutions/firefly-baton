@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pyfly.container import service
@@ -416,13 +416,16 @@ class RunService:
         """A run that joined a plan: each open step that answers to the run's owner, as a step nobody named another
         accountable for does, answers to the plan's default accountable from now on, through the assignment rule
         with the move's reason (``step.roles_changed``, ADR 0044 decision 3); a step with its own accountable keeps
-        it, and a closed step stays as it closed. The move was authorized, so the default is baton's change on
-        behalf of the person behind the caller: an agent that moved its person's run is not refused for it."""
+        it, and a closed step stays as it closed. The move was authorized, so the default is judged as the person
+        behind the caller, with the caller's own rights (an admin's, a project maintainer's, the plan's or the run's
+        owner's): an agent that moved its person's run is not refused for being an agent, and a token that acts for
+        no person gets no more than its own rights give it."""
         default = await self.plan_default_accountable(run.org_id, run.plan_id, run.project_id)
         if run.plan_id is None or default is None or default == run.owner_member_id:
             return
         plan = await self._items.plan_facts(run.org_id, run.plan_id)
-        actor = await self._assignments.receiver(run.org_id, principal.member_id or run.owner_member_id)
+        rights = await self._assignments.actor(principal, run.project_id)
+        actor = replace(rights, channel=Channel.PERSON, agent_id=None, session_id=None)
         based_on = run.revision
         events: list[EntryDraft] = []
         for step in run.steps:

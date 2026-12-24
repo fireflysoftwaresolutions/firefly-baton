@@ -6,6 +6,7 @@ preview."""
 import dataclasses
 import uuid
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -14,13 +15,15 @@ from baton_server.shared.kernel.assignment import Holder, Via
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import TextField
-from baton_server.shared.kernel.principal import Surface
+from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 from packages.server.tests.unit.execution.world import (
     ANA,
     BEN,
     ORG,
     PROJECT,
     World,
+    admin_token_principal,
+    console_principal,
     device_principal,
     session_principal,
 )
@@ -195,6 +198,38 @@ async def test_an_agent_moving_its_persons_run_into_a_plan_hands_its_open_steps_
     run = world.state.runs[loose.id]
     assert moved == [loose.id]
     assert [run.accountable_of(found) for found in run.steps] == [BEN, ANA]
+
+
+@pytest.mark.parametrize(
+    "mover",
+    [
+        pytest.param(lambda: console_principal(CARLA, OrgRole.ADMIN), id="an admin in the console"),
+        pytest.param(lambda: admin_token_principal(CARLA, uuid.uuid4()), id="an admin token"),
+        pytest.param(lambda: console_principal(CARLA), id="a maintainer of the project"),
+    ],
+)
+async def test_an_admin_or_a_maintainer_who_owns_neither_the_plan_nor_the_run_moves_it_with_the_plans_default(
+    mover: Any,
+) -> None:
+    """The plan's default is judged with the mover's own rights, as the person: an admin's or a maintainer's."""
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben", CARLA: "Carla"})
+    world.projects.maintainers.add(CARLA)
+    world.items.plan("P-ii8hy6i0cnzb", PLAN, owner=BEN, default_accountable=BEN)
+    loose = run_in(world, step(1), plan=None)
+    principal: Principal = mover()
+
+    moved = await world.api.move_runs_to_plan(
+        principal,
+        [loose.id],
+        PLAN,
+        reason=TextField("reason", "Part of the EU fee launch plan"),
+        within={PROJECT.project_id},
+        leaving=None,
+    )
+
+    assert moved == [loose.id]
+    assert [world.state.runs[loose.id].accountable_of(found) for found in world.state.runs[loose.id].steps] == [BEN]
 
 
 async def test_a_step_added_to_a_run_in_a_plan_answers_to_its_default_accountable_while_they_may_work() -> None:

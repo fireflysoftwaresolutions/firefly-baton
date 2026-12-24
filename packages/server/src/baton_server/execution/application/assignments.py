@@ -126,8 +126,7 @@ class StepAssignments:
         return decide(actor, unit, resolved)
 
     async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Actor:
-        """The member acting as the person (never an agent's change): who takes a removed member's work, or the
-        person behind a caller whose move baton completes."""
+        """Who takes a removed member's work, acting as the person (a handover is never an agent's change)."""
         teams = frozenset(await self._identity.teams_of(org_id, member_id))
         return Actor(member_id=member_id, channel=Channel.PERSON, team_ids=teams)
 
