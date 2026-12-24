@@ -307,7 +307,7 @@ def test_the_command_exits_1_and_names_the_command_that_makes_another_person_adm
     assert code == 1
     waiting = out.splitlines()[0]
     assert waiting.startswith(f"last admin: member {encode('mbr', member('ana'))}")
-    assert f"baton-server admins add {encode('org', ORG)} <member> --reason" in waiting
+    assert f"baton-server admins add {encode('org', ORG)} <member> --ticket <ticket>" in waiting
     assert waiting.endswith("then run this command again")
 
 

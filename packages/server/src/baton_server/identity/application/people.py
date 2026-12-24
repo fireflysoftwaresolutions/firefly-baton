@@ -10,6 +10,7 @@ deactivation also evicts the member's cached principals, so it holds on the next
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 import uuid
 from collections.abc import Sequence
@@ -47,6 +48,23 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.shared.kernel.versions import require_version
+
+TICKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/#-]{0,99}")
+"""A ticket reference: 1 to 100 letters, digits and ``. _ : / # -``, starting with a letter or digit, no white space, so
+it holds a reference and never a sentence that could name a person."""
+ADMIN_AFTER_RESTORE_REASON = "the only active admin was erased after the restored moment; ticket {ticket}"
+"""The fixed text of ``member.role_changed`` from ``baton-server admins add``: the operator's free text could name the
+erased admin, whose name the erasure takes out of every text (D815)."""
+
+
+def require_ticket(ticket: str) -> str:
+    """The operator's ticket reference as given; 422 for anything but one reference (``TICKET``)."""
+    if TICKET.fullmatch(ticket) is None:
+        raise ValidationFailed(
+            "A ticket is one reference of 1 to 100 letters, digits and . _ : / # -, with no spaces.",
+            errors=[("/ticket", "not a ticket reference")],
+        )
+    return ticket
 
 
 async def record(journal: Journal, principal: Principal, events: Sequence[EntryDraft]) -> None:
@@ -297,15 +315,16 @@ class MemberService:
         )
         return successor.id
 
-    async def add_admin_after_restore(self, org_id: uuid.UUID, member_id: uuid.UUID, reason: str) -> bool:
+    async def add_admin_after_restore(self, org_id: uuid.UUID, member_id: uuid.UUID, ticket: str) -> bool:
         """``baton-server admins add``, run by the operator on the server host: the member becomes an admin of an
         organization that has at most one active admin, so that ``baton-server erasures reapply`` can deactivate and
         erase an only admin a restore brought back, which the last-admin rule refuses otherwise. Never while another
         admin could do it in the console: an organization with two active admins or more is refused (409). Only an
-        active person can be one (422). Attributed to ``system``, with the operator's reason as the entry's text and
-        no author: the operator is not a member. Answers False, changing nothing, when the member is an admin
+        active person can be one (422). Attributed to ``system``, with ``ADMIN_AFTER_RESTORE_REASON`` and the
+        operator's ticket reference as the entry's text and no author: the operator is not a member, and the host's
+        own audit names who ran the command. Answers False, changing nothing, when the member is an admin
         already."""
-        text = require_reason(reason)
+        text = ADMIN_AFTER_RESTORE_REASON.format(ticket=require_ticket(ticket))
         member = await self._members.lock(org_id, member_id)
         if member is None:
             raise NotFound("member")

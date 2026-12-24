@@ -1,7 +1,7 @@
 """After a restore whose organization's only active admin is a member erased after the restored moment, ``baton-server
 erasures reapply`` leaves her as she is and says to make another person admin, ``baton-server admins add`` does it as
-the operator, journaled as ``system`` with the operator's reason, and the rerun erases her; on PostgreSQL 17, as an
-operator runs it (docs/operations/runbooks/restore.md).
+the operator, journaled as ``system`` with a fixed reason and the operator's ticket, and tells every active admin, and
+the rerun erases her; on PostgreSQL 17, as an operator runs it (docs/operations/runbooks/restore.md).
 
 A backup is taken while Ana, the admin, is the organization's only admin, with Ben and Dan its members. After it, Cat
 joins and becomes an admin, Ana leaves (her work going to Cat) and her erasure is approved, and the data request job
@@ -9,7 +9,8 @@ erases her in the live database. In the restored backup:
 
 - the first run answers ``last admin`` for Ana and exits 1: the last-admin rule refuses her deactivation, and nothing
   of hers changes;
-- the operator makes Ben an admin; a second ``admins add``, for Dan, is refused, since Ben can do it in the console;
+- the operator makes Ben an admin under a ticket, and Ben and Ana, the active admins, are told; a second ``admins add``,
+  for Dan, is refused, since Ben can do it in the console;
 - the rerun deactivates Ana with no successor (Cat is not in the backup), erases her and tells Ben, and exits 0.
 """
 
@@ -39,7 +40,7 @@ from packages.server.tests.integration.test_erasure_reapply_after_restore import
 )
 from packages.server.tests.integration.test_jobs_command import JOB_SECONDS, server_environment
 
-REASON = "Ana's erasure after the restore: she was the only admin left"
+TICKET = "INC-4711"
 
 
 @dataclass(frozen=True)
@@ -66,8 +67,8 @@ def admins_add(database: Any, org: Any, member_id: uuid.UUID) -> subprocess.Comp
             "add",
             encode("org", org.id),
             str(member_id),
-            "--reason",
-            REASON,
+            "--ticket",
+            TICKET,
         ],
         env=server_environment(database),
         capture_output=True,
@@ -145,7 +146,7 @@ def test_the_only_admin_is_left_as_restored_and_the_command_names_the_way_out(re
     assert outcomes(restored.first) == {ana: "last admin"}
     assert re.search(
         rf"^last admin: member {ana} of organization {encode('org', org.id)} .*"
-        rf"baton-server admins add {encode('org', org.id)} <member> --reason .*then run this command again$",
+        rf"baton-server admins add {encode('org', org.id)} <member> --ticket <ticket>, then run this command again$",
         restored.first.stdout,
         re.M,
     ), restored.first.stdout
@@ -153,7 +154,7 @@ def test_the_only_admin_is_left_as_restored_and_the_command_names_the_way_out(re
     assert restored.before["status"] == "active"
 
 
-def test_the_operator_makes_ben_admin_journaled_as_system_with_the_reason(restored: Restored) -> None:
+def test_the_operator_makes_ben_admin_journaled_as_system_with_the_fixed_reason_and_ticket(restored: Restored) -> None:
     backup, org = restored.backup, restored.org
 
     async def facts() -> tuple[str, list[Any]]:
@@ -178,7 +179,30 @@ def test_the_operator_makes_ben_admin_journaled_as_system_with_the_reason(restor
         in restored.added.stdout
     )
     assert role == "admin"
-    assert entries == [(str(restored.ben), "system", None, "admin", "reason", REASON, None)]
+    reason = "the only active admin was erased after the restored moment; ticket INC-4711"
+    assert entries == [(str(restored.ben), "system", None, "admin", "reason", reason, None)]
+
+
+def test_every_active_admin_is_told_that_the_operator_made_ben_an_admin(restored: Restored) -> None:
+    backup, org = restored.backup, restored.org
+
+    async def told() -> list[tuple[str, str, str]]:
+        async with backup.connect() as connection:
+            rows = await connection.fetch(
+                "SELECT member_id, kind, summary FROM baton.inbox_items WHERE org_id = $1 AND ref_type = 'member' "
+                "AND ref_id = $2 ORDER BY member_id",
+                org.id,
+                encode("mbr", restored.ben),
+            )
+        return [(str(row["member_id"]), row["kind"], row["summary"]) for row in rows]
+
+    summary = (
+        "The operator made a member an admin after a restore (ticket INC-4711): the organization's only active admin "
+        "was erased after the restored moment. Check the organization's admins."
+    )
+    assert backup.run(told()) == sorted(
+        [(str(restored.ben), "notice", summary), (str(org.member_id), "notice", summary)]
+    )
 
 
 def test_a_second_admin_while_ben_is_one_is_refused(restored: Restored) -> None:
@@ -193,9 +217,10 @@ def test_the_rerun_deactivates_and_erases_ana_and_tells_ben(restored: Restored) 
         async with backup.connect() as connection:
             rows = await connection.fetch(
                 "SELECT ref_id, summary FROM baton.inbox_items WHERE org_id = $1 AND member_id = $2 "
-                "AND ref_type = 'member'",
+                "AND ref_type = 'member' AND ref_id = $3",
                 org.id,
                 restored.ben,
+                encode("mbr", org.member_id),
             )
         return [(row["ref_id"], row["summary"]) for row in rows]
 

@@ -197,7 +197,7 @@ def test_the_command_says_the_admins_were_told_of_a_member_with_no_successor(tmp
 @pytest.mark.parametrize(
     ("outcome", "advice"),
     [
-        (Revoked.LAST_ADMIN, f"baton-server admins add {encode('org', ORG)} <member> --reason"),
+        (Revoked.LAST_ADMIN, f"baton-server admins add {encode('org', ORG)} <member> --ticket <ticket>"),
         (Revoked.FAILED, "the server's log says why"),
     ],
 )

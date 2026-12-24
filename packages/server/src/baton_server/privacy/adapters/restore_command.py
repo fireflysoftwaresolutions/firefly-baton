@@ -53,7 +53,7 @@ ATTENTION = frozenset({Reapplied.LAST_ADMIN, Reapplied.HELD, Reapplied.FAILED})
 WHAT_TO_DO = {
     Reapplied.NO_SUCCESSOR: "every admin was told to hand their open work to another member",
     Reapplied.LAST_ADMIN: "the member is the organization's only active admin in the restored database: make another "
-    'active person an admin with baton-server admins add {organization} <member> --reason "<why>", '
+    "active person an admin with baton-server admins add {organization} <member> --ticket <ticket>, "
     "then run this command again",
     Reapplied.HELD: "the organization is under a legal hold: the member is deactivated, and the erasure waits; "
     "run this command again once the hold ends",

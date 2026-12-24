@@ -60,7 +60,7 @@ ATTENTION = frozenset({Revoked.LAST_ADMIN, Revoked.FAILED})
 WHAT_TO_DO = {
     Revoked.NO_SUCCESSOR: "every admin was told to hand their open work to another member",
     Revoked.LAST_ADMIN: "the member is the organization's only active admin in the restored database: make another "
-    'active person an admin with baton-server admins add {organization} <member> --reason "<why>", '
+    "active person an admin with baton-server admins add {organization} <member> --ticket <ticket>, "
     "then run this command again",
     Revoked.FAILED: "the server's log says why: run this command again once it is fixed",
 }
