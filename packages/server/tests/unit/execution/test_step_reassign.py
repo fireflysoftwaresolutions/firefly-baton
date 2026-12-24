@@ -95,10 +95,21 @@ async def test_a_step_a_live_session_runs_is_not_reassigned() -> None:
     )
 
 
-async def test_a_closed_step_is_reopened_before_anyone_reassigns_it() -> None:
+@pytest.mark.parametrize(
+    ("event", "glyph", "text", "reason", "closed"),
+    [
+        ("close", "✓", "The plan is in the ticket", None, StepState.DONE),
+        ("skip", None, None, "Planned in the ticket already", StepState.SKIPPED),
+    ],
+    ids=["done", "skipped"],
+)
+async def test_a_closed_step_is_reopened_before_anyone_reassigns_it(
+    event: str, glyph: str | None, text: str | None, reason: str | None, closed: StepState
+) -> None:
     world = World()
     principal, run, step_id = await running(world)
-    await world.runs.transition_step(principal, run.id, step_id, "skip", reason="Planned in the ticket already")
+    _, step = await world.runs.transition_step(principal, run.id, step_id, event, glyph=glyph, text=text, reason=reason)
+    assert step.state is closed
     error = await refused(
         ProblemType.TRANSITION_NOT_ALLOWED,
         world.playbooks.reassign(device_principal(ANA), run.id, step_id, to=AssigneeSpec(member_id=BEN), reason=REASON),

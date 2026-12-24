@@ -51,6 +51,21 @@ async def test_a_checkpoint_of_the_organization_chain_is_journaled_on_it_by_the_
     assert entry.content()["trust"] == TrustLevel.SYSTEM.value
 
 
+async def test_a_checkpoint_of_a_project_chain_is_stored_as_a_row_and_journaled_on_no_chain() -> None:
+    harness = Journaled()
+    await harness.journal.record(ORG, ChainRef.project(PROJECT), [claim_event(1)], attribution())
+    project = await harness.project_chain()
+    checkpoint = await harness.writer.write(harness.memory.summary(project), CheckpointReason.HOURLY, ORG)
+    assert await harness.checkpoints.latest(ORG, project) == checkpoint
+    written = [
+        entry
+        for entries in harness.memory.entries_by_chain.values()
+        for entry in entries
+        if entry.type == "journal.checkpoint_written"
+    ]
+    assert written == []
+
+
 async def test_the_hourly_pass_writes_no_second_checkpoint_for_the_organization_chains_own_entry() -> None:
     """The entry that tells of a checkpoint follows it; counted as a change, it would bring a checkpoint and another
     entry every hour of a quiet organization."""
