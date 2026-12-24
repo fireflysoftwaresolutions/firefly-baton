@@ -5,6 +5,8 @@ journals nothing, and logs only the report's reduced fields, never its sample, i
 from __future__ import annotations
 
 import json
+import sys
+import types
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -53,11 +55,15 @@ def logged(monkeypatch: pytest.MonkeyPatch) -> Logged:
     return recorder
 
 
-def client(metrics: object = None) -> httpx.AsyncClient:
+def client(metrics: object = None, *, trusted_proxies: str = "") -> httpx.AsyncClient:
+    """The filter in front of a router that answers 404; httpx's ASGI transport calls from 127.0.0.1."""
+
     async def downstream(request: Request) -> PlainTextResponse:
         return PlainTextResponse("router", status_code=404)
 
-    properties = BatonProperties.model_validate({"profile": "test", "public_url": "https://baton.example"})
+    properties = BatonProperties.model_validate(
+        {"profile": "test", "public_url": "https://baton.example", "trusted_proxies": trusted_proxies}
+    )
     app = Starlette(routes=[Route("/v1/{rest:path}", downstream, methods=["GET", "POST"])])
     reports_filter = CspReportFilter(properties, metrics)  # pyright: ignore[reportArgumentType] - a recorder
     app.add_middleware(WebFilterChainMiddleware, filters=[reports_filter])
@@ -168,6 +174,32 @@ async def test_past_thirty_reports_at_once_from_one_address_answers_429_and_coun
 
     assert answers == [204] * 30 + [429, 429]
     assert (len(logged.lines), counted.dropped) == (30, 2)
+
+
+async def test_past_600_reports_a_minute_from_many_addresses_the_replica_answers_429(
+    logged: Logged, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Twenty addresses send 30 reports each, none past its own limit, and spend the replica's 600; the next report,
+    from an address that sent none, answers 429 too (C-BE-38). The buckets' clock stands still, so none refills."""
+    still = types.SimpleNamespace(monotonic=lambda: 1000.0)
+    monkeypatch.setattr(sys.modules["pyfly.resilience.rate_limiter"], "time", still)
+    counted = Counted()
+
+    def from_address(n: int) -> dict[str, Any]:
+        request = sent(REPORT)
+        request["headers"]["X-Forwarded-For"] = f"203.0.113.{n}"
+        return request
+
+    async with client(counted, trusted_proxies="127.0.0.1") as browser:
+        spent = [
+            (await browser.post("/v1/csp-reports", **from_address(n))).status_code for n in range(20) for _ in range(30)
+        ]
+        fresh = await browser.post("/v1/csp-reports", **from_address(200))
+
+    assert spent == [204] * 600
+    assert fresh.status_code == 429
+    assert fresh.json()["slug"] == "rate-limited"
+    assert (len(logged.lines), counted.dropped) == (600, 1)
 
 
 async def test_other_paths_and_reads_go_on_down_the_chain() -> None:
