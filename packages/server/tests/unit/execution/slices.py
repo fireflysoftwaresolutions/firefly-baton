@@ -213,6 +213,8 @@ class HookRecords(HookLedger):
         parents: Sequence[str],
         paths_changed: int,
         author_member_id: uuid.UUID | None,
+        session_resolution: str,
+        session_candidates: Sequence[uuid.UUID] = (),
         committed: Sequence[PathMention] = (),
     ) -> None:
         self.commits.append((sha, session.id if session else None, author_member_id))
