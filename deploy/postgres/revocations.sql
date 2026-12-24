@@ -21,6 +21,15 @@
 --   member      each member's last member.deactivated that no member.reactivated follows, with its successor
 --   role        each member's last member.role_changed, with the role it set (the command never raises a role)
 --   watermark   each OAuth connector client's revocation watermark (connector_revocations, C-SE-04) from that hour on
+--   provider    each sign-in provider's last identity_provider.disabled or .removed that no .enabled follows,
+--               "removed" true for a removal (the command never turns a provider on)
+--   identity_link  identity_link.revoked
+--   domain      domain.removed
+--   service_account  each service account's last service_account.disabled (enabling one again is not journaled, so
+--               an account enabled again after it comes back disabled: an admin enables it again)
+--   legal_hold  each organization's last org.legal_hold_set or org.legal_hold_released, "legal_hold" true for a hold
+--               set; the subject is the organization (the command applies it first, before the erasures of the
+--               restore runbook's next step look at the hold)
 --
 -- {"kind": "token", "org": "…", "id": "…", "seq": 1042, "recorded_at": "2026-12-22T09:00:00.000000Z", "reason": "…"}
 --
@@ -36,7 +45,11 @@ WITH bound AS (
                          FROM baton.journal_entries e
                         WHERE e.org_id = o.id
                           AND e.type IN ('token.revoked', 'token.rotated', 'device.revoked', 'delegation.revoked',
-                                         'member.deactivated', 'member.reactivated', 'member.role_changed')
+                                         'member.deactivated', 'member.reactivated', 'member.role_changed',
+                                         'identity_provider.enabled', 'identity_provider.disabled',
+                                         'identity_provider.removed', 'identity_link.revoked', 'domain.removed',
+                                         'service_account.disabled', 'org.legal_hold_set',
+                                         'org.legal_hold_released')
                           AND e.recorded_at >= b.since) x
 ), last_status AS (
   SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, type, subject_id, payload
@@ -48,6 +61,21 @@ WITH bound AS (
     FROM later
    WHERE type = 'member.role_changed'
    ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
+), last_provider AS (
+  SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, type, subject_id
+    FROM later
+   WHERE type IN ('identity_provider.enabled', 'identity_provider.disabled', 'identity_provider.removed')
+   ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
+), last_account AS (
+  SELECT DISTINCT ON (org_id, subject_id) org_id, seq, recorded_at, subject_id
+    FROM later
+   WHERE type = 'service_account.disabled'
+   ORDER BY org_id, subject_id, recorded_at DESC, seq DESC
+), last_hold AS (
+  SELECT DISTINCT ON (org_id) org_id, seq, recorded_at, type, subject_id
+    FROM later
+   WHERE type IN ('org.legal_hold_set', 'org.legal_hold_released')
+   ORDER BY org_id, recorded_at DESC, seq DESC
 ), lines AS (
   SELECT org_id, seq,
          json_build_object('kind', 'token', 'org', org_id, 'id', subject_id, 'seq', seq,
@@ -81,6 +109,31 @@ WITH bound AS (
                            'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
                            'org_role', payload ->> 'org_role')
     FROM last_role
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'provider', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'removed', type = 'identity_provider.removed')
+    FROM last_provider
+   WHERE type <> 'identity_provider.enabled'
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', CASE WHEN type = 'domain.removed' THEN 'domain' ELSE 'identity_link' END,
+                           'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+    FROM later
+   WHERE type IN ('identity_link.revoked', 'domain.removed')
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'service_account', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+    FROM last_account
+  UNION ALL
+  SELECT org_id, seq,
+         json_build_object('kind', 'legal_hold', 'org', org_id, 'id', subject_id, 'seq', seq,
+                           'recorded_at', to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                           'legal_hold', type = 'org.legal_hold_set')
+    FROM last_hold
   UNION ALL
   SELECT w.org_id, NULL,
          json_build_object('kind', 'watermark', 'org', w.org_id, 'member', w.member_id, 'client', w.mcp_client_id,

@@ -51,15 +51,16 @@ class ServiceAccount(AggregateRoot[uuid.UUID]):
         )
         return account, EntryDraft("service_account.created", "service_account", account_id, {})
 
-    def set_active(self, active: bool, reason: TextField) -> list[EntryDraft]:
-        """Disabling journals ``service_account.disabled``; the caller revokes its tokens in the same unit."""
+    def set_active(self, active: bool, reason: TextField | None) -> list[EntryDraft]:
+        """Disabling journals ``service_account.disabled``, with the admin's reason (none when a restore applies it
+        again); the caller revokes its tokens in the same unit."""
         if active == self.active:
             return []
         self.active = active
         self.version += 1
         if active:
             return []
-        return [EntryDraft("service_account.disabled", "service_account", self.id, {}, (reason,))]
+        return [EntryDraft("service_account.disabled", "service_account", self.id, {}, (reason,) if reason else ())]
 
 
 @dataclass(slots=True, eq=False)

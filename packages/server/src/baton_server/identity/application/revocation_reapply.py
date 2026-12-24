@@ -12,11 +12,19 @@ each::
     {"kind": "delegation", "org": "…", "id": "…", "seq": 1044, "recorded_at": "…"}
     {"kind": "member", "org": "…", "id": "…", "seq": 1045, "recorded_at": "…", "successor": "…"}
     {"kind": "role", "org": "…", "id": "…", "seq": 1046, "recorded_at": "…", "org_role": "member"}
+    {"kind": "provider", "org": "…", "id": "…", "seq": 1047, "recorded_at": "…", "removed": false}
+    {"kind": "identity_link", "org": "…", "id": "…", "seq": 1048, "recorded_at": "…"}
+    {"kind": "domain", "org": "…", "id": "…", "seq": 1049, "recorded_at": "…"}
+    {"kind": "service_account", "org": "…", "id": "…", "seq": 1050, "recorded_at": "…"}
+    {"kind": "legal_hold", "org": "…", "id": "<the organization>", "seq": 1051, "recorded_at": "…", "legal_hold": true}
     {"kind": "watermark", "org": "…", "member": "…", "client": "…", "not_before": "…"}
 
 and ``baton-server revocations reapply <file>`` (``identity/adapters/revocations_command.py``) hands them to
 ``RevocationReapplication``, which applies each in a unit of its own as ``system``, then ends every console session
-(sign-outs are never journaled). Without a database that holds the later journal, ``--all-tokens`` revokes every token
+(sign-outs are never journaled). A sign-in provider turned off or removed, an identity link revoked, a verified domain
+removed and a service account disabled are applied again as their services do; nothing is ever turned on or raised.
+A legal hold set or released after the restored moment is applied again too, before the erasures of the next step of
+the runbook look at it. Without a database that holds the later journal, ``--all-tokens`` revokes every token
 instead. Running it twice is safe: a revocation applied already answers ``already revoked``.
 """
 
@@ -42,13 +50,16 @@ from baton_server.identity.application.ports import (
     ConsoleSessionStore,
     DelegationRepository,
     DeviceRepository,
+    IdentityLinkRepository,
     MemberNotices,
     MemberRepository,
     OrganizationRepository,
     ServiceAccountRepository,
     TokenRevocationNotifier,
     TokenStore,
+    VerifiedDomainRepository,
 )
+from baton_server.identity.application.sign_in_settings import SignInSettingsService, TurnedOffAfterRestore
 from baton_server.identity.domain.events import DeviceRevoked
 from baton_server.identity.domain.tokens import RevocationReason, Token
 from baton_server.journal.application.api import Journal
@@ -74,6 +85,15 @@ NO_SUCCESSOR_NOTICE = (
     "a member was deactivated again after a restore, with no successor: their open work (items, claims and runs) "
     "stays with them until you hand it to another member."
 )
+REQUIRED_NOTICE = (
+    "A sign-in provider was turned off after the moment a restore went back to, but the organization requires it, "
+    "so it stays on: check the organization's sign-in settings."
+)
+HOLD_REASONS = {
+    True: "the legal hold was set after the restored moment and is set again after the restore",
+    False: "the legal hold was released after the restored moment and is released again after the restore",
+}
+"""The fixed text of a legal hold applied again: the reason the admin gave went with the replaced database."""
 
 _log = get_logger(__name__)
 
@@ -84,15 +104,22 @@ class RevocationKind(StrEnum):
     DELEGATION = "delegation"
     MEMBER = "member"
     ROLE = "role"
+    PROVIDER = "provider"
+    IDENTITY_LINK = "identity_link"
+    DOMAIN = "domain"
+    SERVICE_ACCOUNT = "service_account"
+    LEGAL_HOLD = "legal_hold"
     WATERMARK = "watermark"
 
 
 @dataclass(frozen=True, slots=True)
 class ListedRevocation:
-    """One line of the list: its kind, organization and subject (the token, device, delegation or member; for a
-    watermark, its member), its place in the organization's chain and when it was recorded (a watermark has no entry:
-    ``seq`` is None and ``at`` is its moment), and what the kind needs: the token's reason, whether the device was
-    lost, the successor the member's deactivation named, the role a role change set, the watermark's client."""
+    """One line of the list: its kind, organization and subject (the token, device, delegation, member, provider,
+    identity link, domain or service account; for a legal hold, the organization; for a watermark, its member), its
+    place in the organization's chain and when it was recorded (a watermark has no entry: ``seq`` is None and ``at`` is
+    its moment), and what the kind needs: the token's reason, whether the device was lost, the successor the member's
+    deactivation named, the role a role change set, whether the provider was removed, whether the legal hold was set,
+    the watermark's client."""
 
     kind: RevocationKind
     org_id: uuid.UUID
@@ -103,6 +130,8 @@ class ListedRevocation:
     lost: bool = False
     successor_id: uuid.UUID | None = None
     org_role: OrgRole | None = None
+    removed: bool = False
+    legal_hold: bool | None = None
     client_id: str | None = None
 
     @property
@@ -121,7 +150,8 @@ def parse_revocations(lines: Iterable[str]) -> list[ListedRevocation]:
     line that is not an object of a known kind with an organization and a subject id, a sequence number of at least 1
     and an ISO 8601 time with a zone (a watermark: its member, a client id and its moment), and what its kind needs: a
     token's revocation reason, a device's ``lost`` as true or false, a member's successor id or null, a role's
-    organization role."""
+    organization role, a provider's ``removed`` as true or false, a legal hold's ``legal_hold`` as true or false with
+    the organization for its subject."""
     found: set[ListedRevocation] = set()
     for number, line in enumerate(lines, start=1):
         if not line.strip():
@@ -162,7 +192,20 @@ def _listed(fields: dict[str, object]) -> ListedRevocation:
         return replace(found, successor_id=uuid.UUID(str(successor)) if successor is not None else None)
     if kind is RevocationKind.ROLE:
         return replace(found, org_role=OrgRole(str(fields["org_role"])))
+    if kind is RevocationKind.PROVIDER:
+        return replace(found, removed=_flag(fields, "removed"))
+    if kind is RevocationKind.LEGAL_HOLD:
+        if found.subject_id != org_id:
+            raise ValueError("a legal hold's subject is its organization")
+        return replace(found, legal_hold=_flag(fields, "legal_hold"))
     return found
+
+
+def _flag(fields: dict[str, object], name: str) -> bool:
+    value = fields[name]
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} is not true or false")
+    return value
 
 
 def _time(value: object) -> dt.datetime:
@@ -175,8 +218,13 @@ def _time(value: object) -> dt.datetime:
 class Revoked(StrEnum):
     REVOKED = "revoked again"
     NO_SUCCESSOR = "revoked again with no successor"
+    APPLIED = "applied again"
+    """A legal hold set or released again."""
     ALREADY = "already revoked"
+    ALREADY_APPLIED = "already applied"
     ABSENT = "absent"
+    REQUIRED = "still required"
+    """A provider the organization requires in the restored database: it stays on, and every admin is told."""
     LAST_ADMIN = "last admin"
     FAILED = "failed"
 
@@ -215,6 +263,9 @@ class RevocationReapplication:
         devices: DeviceRepository,
         delegations: DelegationRepository,
         service_accounts: ServiceAccountRepository,
+        sign_in: SignInSettingsService,
+        links: IdentityLinkRepository,
+        domains: VerifiedDomainRepository,
         console_sessions: ConsoleSessionStore,
         watermarks: ConnectorRevocationStore,
         notifier: TokenRevocationNotifier,
@@ -231,6 +282,9 @@ class RevocationReapplication:
         self._devices = devices
         self._delegations = delegations
         self._service_accounts = service_accounts
+        self._sign_in = sign_in
+        self._links = links
+        self._domains = domains
         self._console_sessions = console_sessions
         self._watermarks = watermarks
         self._notifier = notifier
@@ -289,6 +343,11 @@ class RevocationReapplication:
             RevocationKind.DELEGATION: self._delegation,
             RevocationKind.MEMBER: self._member,
             RevocationKind.ROLE: self._role,
+            RevocationKind.PROVIDER: self._provider,
+            RevocationKind.IDENTITY_LINK: self._identity_link,
+            RevocationKind.DOMAIN: self._domain,
+            RevocationKind.SERVICE_ACCOUNT: self._service_account,
+            RevocationKind.LEGAL_HOLD: self._legal_hold,
             RevocationKind.WATERMARK: self._watermark,
         }[listed.kind]
         return await _in_unit(TransactionSettings.system(listed.org_id, REQUEST_ID), lambda: apply(listed))
@@ -398,6 +457,86 @@ class RevocationReapplication:
         await self._record(org_id, events)
         self._authenticator.evict_member(org_id, member.id)
         return Revoked.REVOKED
+
+    async def _provider(self, listed: ListedRevocation) -> Revoked:
+        """The provider turned off, or removed (``SignInSettingsService.turn_off_after_restore``); one the
+        organization requires stays on, and every active admin is told to check the sign-in settings."""
+        org_id = listed.org_id
+        done = await self._sign_in.turn_off_after_restore(org_id, listed.subject_id, remove=listed.removed)
+        if done is TurnedOffAfterRestore.REQUIRED:
+            await self._notices.tell(
+                org_id,
+                sorted(await self._members.active_admin_ids(org_id), key=str),
+                summary=REQUIRED_NOTICE,
+                ref_type="identity_provider",
+                ref_id=encode("idp", listed.subject_id),
+            )
+        return {
+            TurnedOffAfterRestore.APPLIED: Revoked.REVOKED,
+            TurnedOffAfterRestore.ALREADY: Revoked.ALREADY,
+            TurnedOffAfterRestore.ABSENT: Revoked.ABSENT,
+            TurnedOffAfterRestore.REQUIRED: Revoked.REQUIRED,
+        }[done]
+
+    async def _identity_link(self, listed: ListedRevocation) -> Revoked:
+        """As ``IdentityLinkService.revoke`` does: an open link only; one used, expired or revoked is left."""
+        org_id = listed.org_id
+        link = await self._links.get(org_id, listed.subject_id)
+        if link is None:
+            return Revoked.ABSENT
+        if not await self._links.revoke(org_id, link.id):
+            return Revoked.ALREADY
+        payload = {"member": str(link.member_id), "provider": str(link.provider_id)}
+        await self._record(org_id, [EntryDraft("identity_link.revoked", "identity_link", link.id, payload)])
+        return Revoked.REVOKED
+
+    async def _domain(self, listed: ListedRevocation) -> Revoked:
+        """As ``VerifiedDomainService.remove`` does: the domain stops routing and joining."""
+        org_id = listed.org_id
+        domain = await self._domains.get(org_id, listed.subject_id)
+        if domain is None:
+            return Revoked.ABSENT
+        if domain.removed_at is not None:
+            return Revoked.ALREADY
+        removed = replace(domain, removed_at=await self._clock.now(), join=False, version=domain.version + 1)
+        await self._domains.save(removed, domain.version)
+        entry = EntryDraft("domain.removed", "domain", domain.id, {"domain": domain.domain})
+        await self._record(org_id, [entry])
+        return Revoked.REVOKED
+
+    async def _service_account(self, listed: ListedRevocation) -> Revoked:
+        """As ``ServiceAccountService.update`` disabling it does: the account and every token it holds or acts with."""
+        org_id = listed.org_id
+        account = await self._service_accounts.get(org_id, listed.subject_id)
+        if account is None:
+            return Revoked.ABSENT
+        previous = account.version
+        events = account.set_active(False, None)
+        if not events:
+            return Revoked.ALREADY
+        await self._service_accounts.save(account, previous)
+        now = await self._clock.now()
+        revoked = await self._tokens.revoke_where(org_id, now, RevocationReason.ADMIN, service_account_id=account.id)
+        if revoked:
+            await self._notifier.token_revoked(org_id, [token.id for token in revoked])
+        await self._record(org_id, [*events, *revoked_events(revoked, RevocationReason.ADMIN)])
+        return Revoked.REVOKED
+
+    async def _legal_hold(self, listed: ListedRevocation) -> Revoked:
+        """The organization's legal hold set or released as the later journal last left it, with a fixed reason."""
+        org_id, hold = listed.org_id, listed.legal_hold
+        if hold is None:
+            raise ValueError("a legal hold line says whether the hold is set")
+        organization = await self._organizations.get(org_id)
+        if organization is None:
+            return Revoked.ABSENT
+        previous = organization.version
+        events = organization.change(reason=HOLD_REASONS[hold], legal_hold=hold)
+        if not events:
+            return Revoked.ALREADY_APPLIED
+        await self._organizations.save(organization, previous)
+        await self._record(org_id, events)
+        return Revoked.APPLIED
 
     async def _watermark(self, listed: ListedRevocation) -> Revoked:
         """The client's watermark moved forward to the listed moment, a JWT signed in before it refused at ``/mcp``."""

@@ -24,6 +24,7 @@ import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -74,6 +75,7 @@ from baton_server.identity.domain.sign_in_policy import (
     suspension,
 )
 from baton_server.journal.application.api import AsOf, EntryQuery, Journal
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import (
     Forbidden,
@@ -94,6 +96,19 @@ if TYPE_CHECKING:
     from baton_server.identity.application.domains import DomainView
 
 REASON_MIN, REASON_MAX = 10, 500
+
+
+class TurnedOffAfterRestore(StrEnum):
+    """What ``SignInSettingsService.turn_off_after_restore`` did with one provider."""
+
+    APPLIED = "applied"
+    ALREADY = "already"
+    ABSENT = "absent"
+    REQUIRED = "required"
+    """On, and its organization requires it in the restored database: turning it off is refused, and nothing is
+    turned on or loosened to make it possible, so it stays on."""
+
+
 TESTS_PER_HOUR = 10
 FETCHES_PER_MINUTE = 1
 TEST_LIFETIME = dt.timedelta(minutes=10)
@@ -681,11 +696,48 @@ class SignInSettingsService:
         require_version(provider.version, based_on)
         previous = provider.version
         provider.remove(now)
-        unlinked = await self._identities.unlink_for_provider(
-            principal.org_id, provider.id, UnlinkReason.PROVIDER_REMOVED
-        )
-        revoked = await self._links.revoke_for_provider(principal.org_id, provider.id)
+        events = await self._removal(principal.org_id, provider, texts)
         await self._providers.save(provider, previous)
+        await self._record(principal, events)
+        return await self._view(stored, now)
+
+    async def turn_off_after_restore(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID, *, remove: bool
+    ) -> TurnedOffAfterRestore:
+        """A provider turned off, or removed, after the moment a restore went back to, applied again by the system
+        (``baton-server revocations reapply``, ADR 0037): as ``disable`` and ``remove`` do, with no reason text (the
+        admin's went with the replaced database), journaled as ``system``. It never turns a provider on: one off or
+        removed already answers ``ALREADY`` (``remove`` removes one that is off), one the organization requires stays
+        on (``REQUIRED``), since lifting the requirement would open the deployment provider's sign-in again."""
+        now = await self._clock.now()
+        stored = await self._providers.lock(org_id, provider_id)
+        if stored is None:
+            return TurnedOffAfterRestore.ABSENT
+        provider = stored.provider
+        if provider.status is ProviderStatus.REMOVED or (provider.status is ProviderStatus.OFF and not remove):
+            return TurnedOffAfterRestore.ALREADY
+        previous = provider.version
+        events: list[EntryDraft] = []
+        if provider.status is ProviderStatus.ON:
+            if (await self._policies.get(org_id) or DEFAULT_POLICY).required:
+                return TurnedOffAfterRestore.REQUIRED
+            provider.turn_off(required=False)
+            if provider.reseal_staged_secret:
+                self._settle_secret(provider)
+            events.append(EntryDraft("identity_provider.disabled", "identity_provider", provider.id, {}))
+        if remove:
+            provider.remove(now)
+            events += await self._removal(org_id, provider, ())
+        await self._providers.save(provider, previous)
+        await self._journal.record(org_id, ChainRef.organization(org_id), events, Attribution.system(org_id))
+        return TurnedOffAfterRestore.APPLIED
+
+    async def _removal(
+        self, org_id: uuid.UUID, provider: IdentityProvider, texts: tuple[TextField, ...]
+    ) -> list[EntryDraft]:
+        """A removed provider's identities unlinked and open links revoked, and the entries that say so."""
+        unlinked = await self._identities.unlink_for_provider(org_id, provider.id, UnlinkReason.PROVIDER_REMOVED)
+        revoked = await self._links.revoke_for_provider(org_id, provider.id)
         events = [EntryDraft("identity_provider.removed", "identity_provider", provider.id, {}, texts)]
         events += [
             EntryDraft(
@@ -704,8 +756,7 @@ class SignInSettingsService:
             EntryDraft("identity_link.revoked", "identity_link", link_id, {"provider": str(provider.id)})
             for link_id in revoked
         ]
-        await self._record(principal, events)
-        return await self._view(stored, now)
+        return events
 
     # -- tests ---------------------------------------------------------------------------------------------------
 

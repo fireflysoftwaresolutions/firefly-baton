@@ -8,7 +8,12 @@ organization whose only admin is Zed. After it, the live database journals the r
 rotation, the lost laptop, the delegation, Bob's deactivation and then his demotion to member, Cy lowered to member,
 Dee raised to admin then lowered to auditor, Gus's deactivation naming Fay, who joined after the backup, Zed's
 deactivation and demotion, a later watermark of Ana's connector client, and one of each kind for what the backup never
-held (a token, a device, a delegation and two members created after it, and Fay with a watermark).
+held (a token, a device, a delegation and two members created after it, and Fay with a watermark). It also journals the
+sign-in changes (an organization has one provider at a time): Ana's company sign-in provider turned off, Kim's
+organization's provider turned off and removed, Lee's turned off and on again, Bob's identity link revoked, a verified
+domain removed, the cleaner service account disabled, a legal hold set on Ana's organization and released on Zed's, and
+Zed's provider turned off, which his organization still requires in the backup; and one sign-in change of each kind
+for what the backup never held.
 ``deploy/postgres/revocations.sql`` lists them from the restored moment on, and the command applies them to the
 restored backup:
 
@@ -19,6 +24,9 @@ restored backup:
 - Dee is a member in the backup, below the auditor role the list names: a role is never raised (``already revoked``);
 - Zed is his organization's only active admin there: both his lines are ``last admin``, nothing of his changes, and the
   command exits 1;
+- the sign-in changes and the service account are applied again as ``system``, and never turn anything on: the
+  provider turned on again stays as the backup holds it, with no line; Zed's provider stays on, ``still required``, and
+  Zed is told; the legal holds are applied again, set and released;
 - Ana's console session ends;
 - a second run finds every revocation applied already;
 - ``--all-tokens`` then revokes the two tokens nobody revoked, the bot's among them, and moves the watermark of every
@@ -44,6 +52,7 @@ import pytest
 
 from baton_protocol.ids import encode
 from packages.server.tests.integration.test_erasure_reapply_after_restore import add_person, back_up, drop
+from packages.server.tests.integration.test_identity_erasure import add_text
 from packages.server.tests.integration.test_jobs_command import JOB_SECONDS, server_environment
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -68,7 +77,14 @@ class Ids:
     dee: uuid.UUID
     gus: uuid.UUID
     gus_connector: uuid.UUID
+    providers: dict[str, uuid.UUID]
+    link: uuid.UUID
+    domain: uuid.UUID
+    cleaner: uuid.UUID
+    cleaner_token: uuid.UUID
     zed_org: Any
+    kim_org: Any
+    lee_org: Any
     later: dict[str, uuid.UUID]
 
 
@@ -143,7 +159,25 @@ async def add_device(
     return device_id
 
 
-async def before_the_backup(source: Any, org: Any, zed_org: Any) -> Ids:
+async def add_provider(connection: Any, org: Any, name: str) -> uuid.UUID:
+    """A sign-in provider of the organization, turned on."""
+    provider = uuid.uuid4()
+    await connection.execute(
+        "INSERT INTO baton.identity_providers (org_id, id, kind, name, status, issuer, client_id, secret_ciphertext, "
+        "secret_nonce, secret_key_id, secret_last4, secret_ends_on, secret_set_at, groups_from, created_by_member_id, "
+        "turned_on_at) VALUES ($1, $2, 'oidc', $3, 'on', $4, 'baton-console', '\\x00'::bytea, $5, 'k1', 'wxyz', "
+        "current_date + 365, now(), 'none', $6, now())",
+        org.id,
+        provider,
+        name,
+        f"https://login.{org.slug}.test/{name.lower().replace(' ', '-')}",
+        b"n" * 12,
+        org.member_id,
+    )
+    return provider
+
+
+async def before_the_backup(source: Any, org: Any, zed_org: Any, kim_org: Any, lee_org: Any) -> Ids:
     async with source.transaction("baton_app", org.id) as connection:
         laptop = await add_device(connection, org, "ana-old")
         connector = await add_device(connection, org, "claude", client=CLIENT)
@@ -208,6 +242,42 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any) -> Ids:
         dee = await add_person(connection, org, "Dee", "active")
         gus = await add_person(connection, org, "Gus", "active")
         gus_connector = await add_device(connection, org, "gus-claude", client=GUS_CLIENT, member=gus)
+        providers = {"company": await add_provider(connection, org, "company")}
+        link = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.identity_links (org_id, id, member_id, provider_id, state, created_by_member_id, "
+            "reason_text_id, expires_at) VALUES ($1, $2, $3, $4, 'open', $5, $6, now() + interval '7 days')",
+            org.id,
+            link,
+            bob,
+            providers["company"],
+            org.member_id,
+            await add_text(connection, org, org.member_id, "Bob signs in through the company provider"),
+        )
+        domain = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.verified_domains (org_id, id, domain, status, join_on_verified_email, challenge, "
+            "verified_at) VALUES ($1, $2, $3, 'verified', true, repeat('c', 43), now())",
+            org.id,
+            domain,
+            f"{org.slug}.test",
+        )
+        cleaner = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.service_accounts (org_id, id, name, created_by) VALUES ($1, $2, 'cleaner', $3)",
+            org.id,
+            cleaner,
+            org.member_id,
+        )
+        cleaner_token = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.tokens (org_id, id, kind, token_hash, subject_service_account_id, scopes, family_id, "
+            "expires_at) VALUES ($1, $2, 'service', sha256(uuid_send($2::uuid)), $3, ARRAY['read'], $2, "
+            "now() + interval '30 days')",
+            org.id,
+            cleaner_token,
+            cleaner,
+        )
         await connection.execute(
             "UPDATE baton.members SET org_role = 'admin' WHERE org_id = $1 AND id = ANY($2::uuid[])", org.id, [bob, cy]
         )
@@ -218,7 +288,20 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any) -> Ids:
             org.member_id,
             CLIENT,
         )
-    later = {name: uuid.uuid4() for name in ("token", "device", "delegation", "member", "role")}
+    for name, other in (("old", kim_org), ("again", lee_org)):
+        async with source.transaction("baton_app", other.id) as connection:
+            providers[name] = await add_provider(connection, other, name)
+    async with source.transaction("baton_app", zed_org.id) as connection:
+        providers["zed"] = await add_provider(connection, zed_org, "zed")
+        await connection.execute(
+            "UPDATE baton.organizations SET legal_hold = true, sign_in_required = true, sign_in_required_since = now() "
+            "WHERE id = $1",
+            zed_org.id,
+        )
+    later = {
+        name: uuid.uuid4()
+        for name in ("token", "device", "delegation", "member", "role", "provider", "link", "domain", "account")
+    }
     return Ids(
         compromised,
         rotated,
@@ -234,7 +317,14 @@ async def before_the_backup(source: Any, org: Any, zed_org: Any) -> Ids:
         dee,
         gus,
         gus_connector,
+        providers,
+        link,
+        domain,
+        cleaner,
+        cleaner_token,
         zed_org,
+        kim_org,
+        lee_org,
         later,
     )
 
@@ -259,6 +349,16 @@ async def after_the_backup(source: Any, org: Any, ids: Ids) -> tuple[dt.datetime
         await journal(connection, org, "member.role_changed", "member", later["role"], {"org_role": "member"})
         fay = await add_person(connection, org, "Fay", "active")
         await journal(connection, org, "member.deactivated", "member", ids.gus, {"successor": str(fay)})
+        providers = ids.providers
+        await journal(connection, org, "identity_provider.disabled", "identity_provider", providers["company"], {})
+        await journal(connection, org, "identity_link.revoked", "identity_link", ids.link, {"member": str(ids.bob)})
+        await journal(connection, org, "domain.removed", "domain", ids.domain, {"domain": f"{org.slug}.test"})
+        await journal(connection, org, "service_account.disabled", "service_account", ids.cleaner, {})
+        await journal(connection, org, "org.legal_hold_set", "org", org.id, {})
+        await journal(connection, org, "identity_provider.disabled", "identity_provider", later["provider"], {})
+        await journal(connection, org, "identity_link.revoked", "identity_link", later["link"], {})
+        await journal(connection, org, "domain.removed", "domain", later["domain"], {"domain": "later.test"})
+        await journal(connection, org, "service_account.disabled", "service_account", later["account"], {})
         watermark = await connection.fetchval("SELECT date_trunc('milliseconds', now())")
         for member_id in (org.member_id, fay):
             await connection.execute(
@@ -270,10 +370,18 @@ async def after_the_backup(source: Any, org: Any, ids: Ids) -> tuple[dt.datetime
                 CLIENT,
                 watermark,
             )
+    for kind in ("identity_provider.disabled", "identity_provider.removed"):
+        async with source.transaction("baton_app", ids.kim_org.id) as connection:
+            await journal(connection, ids.kim_org, kind, "identity_provider", ids.providers["old"], {})
+    for kind in ("identity_provider.disabled", "identity_provider.enabled"):
+        async with source.transaction("baton_app", ids.lee_org.id) as connection:
+            await journal(connection, ids.lee_org, kind, "identity_provider", ids.providers["again"], {})
     zed_org = ids.zed_org
     async with source.transaction("baton_app", zed_org.id) as connection:
         await journal(connection, zed_org, "member.deactivated", "member", zed_org.member_id, {"successor": None})
         await journal(connection, zed_org, "member.role_changed", "member", zed_org.member_id, {"org_role": "member"})
+        await journal(connection, zed_org, "org.legal_hold_released", "org", zed_org.id, {})
+        await journal(connection, zed_org, "identity_provider.disabled", "identity_provider", ids.providers["zed"], {})
     return watermark, fay
 
 
@@ -303,7 +411,7 @@ def outcomes(completed: subprocess.CompletedProcess[str]) -> dict[str, str]:
     """The command's own lines (pyfly's log shares standard output in the test profile), by what they name."""
     found = re.findall(
         r"^([a-z ]+): (token|device|delegation|member|role of member|watermark of connector client \"[^\"]+\" of "
-        r"member) (\w+) of organization",
+        r"member|sign-in provider|identity link|domain|service account|legal hold of organization) (\w+)",
         completed.stdout,
         re.M,
     )
@@ -317,7 +425,9 @@ def restored(
     source = database_factory("baton_revocations_src")
     org = source.run(make_organization(source))
     zed_org = source.run(make_organization(source))
-    ids = source.run(before_the_backup(source, org, zed_org))
+    kim_org = source.run(make_organization(source))
+    lee_org = source.run(make_organization(source))
+    ids = source.run(before_the_backup(source, org, zed_org, kim_org, lee_org))
     backup_name = source.run(back_up(source))
     backup = type(source)(source.cluster, backup_name)
     try:
@@ -397,6 +507,18 @@ def named(ids: Ids, org: Any) -> dict[str, str]:
         "fay": f"watermark {encode('mbr', later['fay'])}",
         "zed": f"member {encode('mbr', ids.zed_org.member_id)}",
         "zed's role": f"role {encode('mbr', ids.zed_org.member_id)}",
+        "company": f"sign-in {encode('idp', ids.providers['company'])}",
+        "kim's provider": f"sign-in {encode('idp', ids.providers['old'])}",
+        "zed's provider": f"sign-in {encode('idp', ids.providers['zed'])}",
+        "link": f"identity {encode('lnk', ids.link)}",
+        "domain": f"domain {encode('dom', ids.domain)}",
+        "cleaner": f"service {encode('sva', ids.cleaner)}",
+        "hold": f"legal {encode('org', org.id)}",
+        "zed's hold": f"legal {encode('org', ids.zed_org.id)}",
+        "later provider": f"sign-in {encode('idp', later['provider'])}",
+        "later link": f"identity {encode('lnk', later['link'])}",
+        "later domain": f"domain {encode('dom', later['domain'])}",
+        "later account": f"service {encode('sva', later['account'])}",
     }
 
 
@@ -423,10 +545,23 @@ def test_each_kind_the_backup_holds_is_revoked_again_and_each_it_never_held_is_a
         lines["fay"]: "absent",
         lines["zed"]: "last admin",
         lines["zed's role"]: "last admin",
+        lines["company"]: "revoked again",
+        lines["kim's provider"]: "revoked again",
+        lines["zed's provider"]: "still required",
+        lines["link"]: "revoked again",
+        lines["domain"]: "revoked again",
+        lines["cleaner"]: "revoked again",
+        lines["hold"]: "applied again",
+        lines["zed's hold"]: "applied again",
+        lines["later provider"]: "absent",
+        lines["later link"]: "absent",
+        lines["later domain"]: "absent",
+        lines["later account"]: "absent",
     }
+    assert encode("idp", restored.ids.providers["again"]) not in restored.first.stdout, "turned on again: no line"
     assert re.search(
-        r"^18 revocations: 8 revoked again, 1 revoked again with no successor, 1 already revoked, 6 absent, "
-        r"2 last admin; 1 console session ended$",
+        r"^30 revocations: 13 revoked again, 1 revoked again with no successor, 2 applied again, 1 already revoked, "
+        r"10 absent, 1 still required, 2 last admin; 1 console session ended$",
         restored.first.stdout,
         re.M,
     ), restored.first.stdout
@@ -531,8 +666,9 @@ def test_a_second_run_finds_every_revocation_applied_already(restored: Restored)
     second = outcomes(restored.second)
 
     assert restored.second.returncode == 1
+    again = {"revoked again": "already revoked", "applied again": "already applied"}
     assert second == {
-        line: ("already revoked" if outcome.startswith("revoked again") else outcome) for line, outcome in first.items()
+        line: again.get(outcome.removesuffix(" with no successor"), outcome) for line, outcome in first.items()
     }
     assert second[lines["zed"]] == "last admin"
     assert re.search(r"; 0 console sessions ended$", restored.second.stdout, re.M), restored.second.stdout
@@ -569,10 +705,98 @@ def test_all_tokens_revokes_the_token_nobody_revoked_and_every_connector_sign_in
 
     assert restored.everything.returncode == 0, restored.everything.stderr[-3000:]
     assert re.search(
-        r"^every token revoked: 2 tokens and the watermarks of 2 connector clients in 2 organizations; "
+        r"^every token revoked: 2 tokens and the watermarks of 2 connector clients in 4 organizations; "
         r"0 console sessions ended$",
         restored.everything.stdout,
         re.M,
     ), restored.everything.stdout
     assert (reasons, trust) == ({ids.untouched: "admin", ids.bot: "admin"}, "system")
     assert watermark >= restored.before_everything
+
+
+def test_the_sign_in_changes_are_applied_again_as_system_and_never_turn_anything_on(restored: Restored) -> None:
+    backup, org, ids = restored.backup, restored.org, restored.ids
+    zed_org = ids.zed_org
+
+    async def state() -> dict[str, Any]:
+        async with backup.connect() as connection:
+            providers = dict(
+                await connection.fetch(
+                    "SELECT id, status || CASE WHEN secret_ciphertext IS NULL THEN ' wiped' ELSE '' END "
+                    "FROM baton.identity_providers WHERE id = ANY($1::uuid[])",
+                    list(ids.providers.values()),
+                )
+            )
+            return {
+                "providers": providers,
+                "link": await connection.fetchval(
+                    "SELECT state FROM baton.identity_links WHERE org_id = $1 AND id = $2", org.id, ids.link
+                ),
+                "domain": tuple(
+                    await connection.fetchrow(
+                        "SELECT removed_at IS NOT NULL, join_on_verified_email FROM baton.verified_domains "
+                        "WHERE org_id = $1 AND id = $2",
+                        org.id,
+                        ids.domain,
+                    )
+                ),
+                "cleaner": tuple(
+                    await connection.fetchrow(
+                        "SELECT a.status, t.revoked_reason FROM baton.service_accounts a JOIN baton.tokens t "
+                        "ON t.org_id = a.org_id AND t.subject_service_account_id = a.id WHERE a.org_id = $1 "
+                        "AND a.id = $2",
+                        org.id,
+                        ids.cleaner,
+                    )
+                ),
+                "holds": dict(
+                    await connection.fetch(
+                        "SELECT id, legal_hold FROM baton.organizations WHERE id = ANY($1::uuid[])",
+                        [org.id, zed_org.id],
+                    )
+                ),
+                "zed told": [
+                    tuple(row)
+                    for row in await connection.fetch(
+                        "SELECT member_id, ref_type, ref_id FROM baton.inbox_items WHERE org_id = $1 "
+                        "AND ref_type = 'identity_provider'",
+                        zed_org.id,
+                    )
+                ],
+                "attributions": sorted(
+                    {
+                        (row["type"], row["trust"])
+                        for row in await connection.fetch(
+                            "SELECT type, trust FROM baton.journal_entries WHERE org_id = ANY($1::uuid[]) AND type IN "
+                            "('identity_provider.disabled', 'identity_provider.removed', 'identity_link.revoked', "
+                            "'domain.removed', 'service_account.disabled', 'org.legal_hold_set', "
+                            "'org.legal_hold_released')",
+                            [org.id, zed_org.id, ids.kim_org.id, ids.lee_org.id],
+                        )
+                    }
+                ),
+            }
+
+    found = backup.run(state())
+
+    assert found["providers"] == {
+        ids.providers["company"]: "off",
+        ids.providers["old"]: "removed wiped",
+        ids.providers["again"]: "on",
+        ids.providers["zed"]: "on",
+    }
+    assert found["link"] == "revoked"
+    assert found["domain"] == (True, False)
+    assert found["cleaner"] == ("disabled", "admin")
+    assert found["holds"] == {org.id: True, zed_org.id: False}
+    told = (zed_org.member_id, "identity_provider", encode("idp", ids.providers["zed"]))
+    assert found["zed told"] == [told, told], "each run that leaves the provider on tells the admins"
+    assert found["attributions"] == [
+        ("domain.removed", "system"),
+        ("identity_link.revoked", "system"),
+        ("identity_provider.disabled", "system"),
+        ("identity_provider.removed", "system"),
+        ("org.legal_hold_released", "system"),
+        ("org.legal_hold_set", "system"),
+        ("service_account.disabled", "system"),
+    ]

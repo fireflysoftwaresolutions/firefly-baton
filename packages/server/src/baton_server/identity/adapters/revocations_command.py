@@ -15,7 +15,9 @@ session (``RevocationReapplication``), and prints one line per revocation, then 
 deactivated again whose successor the restored database does not hold as an active person is ``revoked again with no
 successor``, and every admin is told. ``last admin`` is a member, or a role, that would leave the organization with no
 active admin: nothing changes until the operator makes another active person an admin (``baton-server admins add``)
-and runs the command again. It prints ids only, never a name or an email.
+and runs the command again. A sign-in provider the list turns off that its organization still requires in the restored
+database is ``still required``: it stays on, and every admin of the organization is told to check the sign-in
+settings. A legal hold set or released again is ``applied again``. It prints ids only, never a name or an email.
 
 ``--all-tokens`` revokes every token of every organization, sets the revocation watermark of every OAuth connector
 client to now and ends every console session: every device, agent, runner and service account enrolls again.
@@ -62,6 +64,8 @@ WHAT_TO_DO = {
     Revoked.LAST_ADMIN: "the member is the organization's only active admin in the restored database: make another "
     "active person an admin with baton-server admins add {organization} <member> --ticket <ticket>, "
     "then run this command again",
+    Revoked.REQUIRED: "the organization requires it in the restored database, so it stays on: every admin was told to "
+    "check the sign-in settings; tell the organization before writes open",
     Revoked.FAILED: "the server's log says why: run this command again once it is fixed",
 }
 NOUNS = {
@@ -70,6 +74,10 @@ NOUNS = {
     RevocationKind.DELEGATION: ("delegation", "dlg"),
     RevocationKind.MEMBER: ("member", "mbr"),
     RevocationKind.ROLE: ("role of member", "mbr"),
+    RevocationKind.PROVIDER: ("sign-in provider", "idp"),
+    RevocationKind.IDENTITY_LINK: ("identity link", "lnk"),
+    RevocationKind.DOMAIN: ("domain", "dom"),
+    RevocationKind.SERVICE_ACCOUNT: ("service account", "sva"),
 }
 
 
@@ -105,6 +113,10 @@ def line_of(done: RevokedLine) -> str:
         what = (
             f"watermark of connector client {json.dumps(listed.client_id)} of member {encode('mbr', listed.subject_id)}"
             f" of organization {organization} (not before {format_time(listed.at)})"
+        )
+    elif listed.kind is RevocationKind.LEGAL_HOLD:
+        what = (
+            f"legal hold of organization {organization} (journal entry {listed.seq}, recorded {format_time(listed.at)})"
         )
     else:
         noun, prefix = NOUNS[listed.kind]

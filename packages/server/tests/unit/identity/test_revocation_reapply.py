@@ -35,6 +35,9 @@ ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 OTHER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-000000000001")
 ANA, BEN, CAT = (uuid.uuid5(uuid.NAMESPACE_URL, f"member:{name}") for name in ("ana", "ben", "cat"))
 TOKEN, DEVICE, DELEGATION = (uuid.uuid5(uuid.NAMESPACE_URL, f"id:{name}") for name in ("token", "device", "dlg"))
+PROVIDER, LINK, DOMAIN, ACCOUNT = (
+    uuid.uuid5(uuid.NAMESPACE_URL, f"id:{name}") for name in ("idp", "lnk", "dom", "sva")
+)
 T = "2026-12-22T09:00:00.000000Z"
 RECORDED = dt.datetime(2026, 12, 22, 9, 0, tzinfo=dt.UTC)
 
@@ -77,6 +80,55 @@ def test_each_kind_of_line_is_read_in_each_organizations_journal_order_with_the_
     assert (by_seq[6].successor_id, by_seq[7].successor_id) == (ANA, None)
     assert by_seq[9].org_role is OrgRole.MEMBER
     assert (by_seq[None].subject_id, by_seq[None].client_id, by_seq[None].at) == (ANA, "dyn-claude-1", RECORDED)
+
+
+def test_the_sign_in_service_account_and_legal_hold_lines_are_read_with_what_each_needs() -> None:
+    lines = [
+        entry("legal_hold", ORG, ORG, 2, legal_hold=True),
+        entry("provider", ORG, PROVIDER, 3, removed=False),
+        entry("identity_link", ORG, LINK, 4),
+        entry("domain", ORG, DOMAIN, 5),
+        entry("service_account", ORG, ACCOUNT, 6),
+        entry("provider", OTHER, PROVIDER, 7, removed=True),
+        entry("legal_hold", OTHER, OTHER, 8, legal_hold=False),
+    ]
+
+    listed = parse_revocations(lines)
+
+    assert [(item.org_id, item.kind, item.subject_id) for item in listed] == [
+        (OTHER, RevocationKind.PROVIDER, PROVIDER),
+        (OTHER, RevocationKind.LEGAL_HOLD, OTHER),
+        (ORG, RevocationKind.LEGAL_HOLD, ORG),
+        (ORG, RevocationKind.PROVIDER, PROVIDER),
+        (ORG, RevocationKind.IDENTITY_LINK, LINK),
+        (ORG, RevocationKind.DOMAIN, DOMAIN),
+        (ORG, RevocationKind.SERVICE_ACCOUNT, ACCOUNT),
+    ]
+    assert [(item.removed, item.legal_hold) for item in listed] == [
+        (True, None),
+        (False, False),
+        (False, True),
+        (False, None),
+        (False, None),
+        (False, None),
+        (False, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        entry("provider", ORG, PROVIDER, 3),
+        entry("provider", ORG, PROVIDER, 3, removed="yes"),
+        entry("legal_hold", ORG, ORG, 2),
+        entry("legal_hold", ORG, ORG, 2, legal_hold=1),
+        entry("legal_hold", ORG, OTHER, 2, legal_hold=True),
+    ],
+    ids=["no-removed", "removed-text", "no-hold", "hold-number", "hold-of-another-organization"],
+)
+def test_a_provider_or_legal_hold_line_without_what_it_needs_is_refused(bad: str) -> None:
+    with pytest.raises(RevocationListError, match=r"^line 1 "):
+        parse_revocations([bad])
 
 
 @pytest.mark.parametrize(
@@ -167,20 +219,41 @@ def test_the_command_prints_each_line_by_its_ids_then_the_console_sessions_and_e
 @pytest.mark.parametrize(
     ("kind", "subject", "noun"),
     [
-        (RevocationKind.DEVICE, DEVICE, f"device {encode('dev', DEVICE)}"),
-        (RevocationKind.DELEGATION, DELEGATION, f"delegation {encode('dlg', DELEGATION)}"),
-        (RevocationKind.ROLE, BEN, f"role of member {encode('mbr', BEN)}"),
+        (RevocationKind.DEVICE, DEVICE, f"device {encode('dev', DEVICE)} of organization"),
+        (RevocationKind.DELEGATION, DELEGATION, f"delegation {encode('dlg', DELEGATION)} of organization"),
+        (RevocationKind.ROLE, BEN, f"role of member {encode('mbr', BEN)} of organization"),
+        (RevocationKind.PROVIDER, PROVIDER, f"sign-in provider {encode('idp', PROVIDER)} of organization"),
+        (RevocationKind.IDENTITY_LINK, LINK, f"identity link {encode('lnk', LINK)} of organization"),
+        (RevocationKind.DOMAIN, DOMAIN, f"domain {encode('dom', DOMAIN)} of organization"),
+        (RevocationKind.SERVICE_ACCOUNT, ACCOUNT, f"service account {encode('sva', ACCOUNT)} of organization"),
+        (RevocationKind.LEGAL_HOLD, ORG, "legal hold of organization"),
     ],
 )
 def test_each_line_names_what_it_revoked(kind: RevocationKind, subject: uuid.UUID, noun: str) -> None:
+    fields = {"lost": False, "org_role": "member", "removed": False, "legal_hold": True}
     code, out, _ = run(
         argparse.Namespace(file="-", all_tokens=False),
         CannedReapplication([Revoked.ABSENT]),
-        stdin=f"{entry(kind.value, ORG, subject, 5, lost=False, org_role='member')}\n",
+        stdin=f"{entry(kind.value, ORG, subject, 5, **fields)}\n",
     )
 
     assert code == 0
-    assert out[0].startswith(f"absent: {noun} of organization {encode('org', ORG)} (journal entry 5")
+    assert out[0].startswith(f"absent: {noun} {encode('org', ORG)} (journal entry 5")
+
+
+def test_a_provider_the_organization_still_requires_stays_on_and_the_command_says_to_tell_its_admins() -> None:
+    code, out, _ = run(
+        argparse.Namespace(file="-", all_tokens=False),
+        CannedReapplication([Revoked.REQUIRED]),
+        stdin=f"{entry('provider', ORG, PROVIDER, 5, removed=False)}\n",
+    )
+
+    assert code == 0
+    assert out[0].startswith(f"still required: sign-in provider {encode('idp', PROVIDER)} ")
+    assert out[0].endswith(
+        "; the organization requires it in the restored database, so it stays on: every admin was told to check "
+        "the sign-in settings; tell the organization before writes open"
+    )
 
 
 def test_the_command_says_the_admins_were_told_of_a_member_with_no_successor(tmp_path: Path) -> None:
