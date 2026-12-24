@@ -4,7 +4,8 @@ and erasure"), in the erasure's unit:
 - the search documents the member wrote (``search_documents.author_member_id``: their text would stay searchable);
 - the idempotency rows of the member's tokens and console sessions (stored answers can hold their name);
 - in every import whose identity map names the member, the ``user@machine`` identities mapped to them become the
-  pseudonym, as keys of the map and wherever the report names them;
+  pseudonym, as keys of the map and wherever the report names them: chain breaks' files, problem lines, and the chain
+  names of its private state;
 - the texts other people wrote on records about the member (D707, D715, D719), which the erasure of her own texts by
   author does not reach: the reasons on her data requests (an admin's ask on her behalf, an approval, a refusal) and
   their copies on her notices of them; the reasons of her project grants, in every version and in the entries that
@@ -24,6 +25,7 @@ earlier versions are read from ``project_grants_history``.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Collection, Mapping
 from typing import Any, Final
@@ -112,15 +114,27 @@ REWRITE: Final = text(
 
 
 def replaced(value: Any, identities: Collection[str], pseudonym: str) -> Any:
-    """``value`` with every string, and every key, that is one of ``identities`` replaced by ``pseudonym``."""
+    """``value`` with each of ``identities`` replaced by ``pseudonym`` in every string and every key, wherever it
+    stands whole: a whole value or key (the map), an audit file's folder (``audit/<user@machine>/2026-11.jsonl`` of a
+    chain break), a chain name's machine (``<user@machine>/2026-11``, the private state's keys) and a word of a
+    problem line. Never inside a longer identity or host name: ``ana@mbp`` stays in ``ana@mbp2`` and
+    ``ana@mbp.local``."""
+    if not identities:
+        return value
+    whole = re.compile(
+        rf"(?<![\w.@-])(?:{'|'.join(re.escape(identity) for identity in identities)})"
+        r"(?![\w@-]|\.[\w-])"
+    )
+    return _rewritten(value, whole, pseudonym)
+
+
+def _rewritten(value: Any, whole: re.Pattern[str], pseudonym: str) -> Any:
     if isinstance(value, str):
-        return pseudonym if value in identities else value
+        return whole.sub(lambda _: pseudonym, value)
     if isinstance(value, Mapping):
-        return {
-            replaced(key, identities, pseudonym): replaced(item, identities, pseudonym) for key, item in value.items()
-        }
+        return {_rewritten(key, whole, pseudonym): _rewritten(item, whole, pseudonym) for key, item in value.items()}
     if isinstance(value, list):
-        return [replaced(item, identities, pseudonym) for item in value]
+        return [_rewritten(item, whole, pseudonym) for item in value]
     return value
 
 
