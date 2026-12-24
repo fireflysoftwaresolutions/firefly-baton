@@ -570,7 +570,7 @@ class ProviderSignIn:
                 reason=RefusalReason.EMAIL_OF_MEMBER,
                 member_id=holders[0].id,
             )
-        member = await self._join(org_id, provider, identity, route, invitation, now)
+        member, joined_team = await self._join(org_id, provider, identity, route, invitation, now)
         identity_row = MemberIdentity(
             org_id=org_id,
             id=uuid7(),
@@ -600,6 +600,8 @@ class ProviderSignIn:
                 ),
             ],
         )
+        if joined_team is not None:
+            await team_roles_changed(self._facts, org_id, await self._team_projects(org_id, joined_team))
         return member, identity_row, route.route
 
     async def _join(
@@ -610,7 +612,9 @@ class ProviderSignIn:
         route: Joining,
         invitation: Any,
         now: dt.datetime,
-    ) -> Member:
+    ) -> tuple[Member, uuid.UUID | None]:
+        """The new member, and the team they joined: an invitation's, or the default team through a verified domain;
+        None when they joined none."""
         organization = await self._organizations.get(org_id)
         if organization is None:
             raise Unauthorized(_GONE)
@@ -632,11 +636,13 @@ class ProviderSignIn:
             if invitation.team_id is not None:
                 team_role = invitation.team_role or TeamRole.MEMBER
                 await self._teams.put_member(org_id, TeamMembership(invitation.team_id, member.id, team_role))
+                return member, invitation.team_id
         elif route.route is JoinRoute.DOMAIN:
             await self._teams.put_member(
                 org_id, TeamMembership(organization.default_team_id, member.id, TeamRole.MEMBER)
             )
-        return member
+            return member, organization.default_team_id
+        return member, None
 
     # -- group mappings at sign-in (decision 6, D291) ----------------------------------------------------------------
 

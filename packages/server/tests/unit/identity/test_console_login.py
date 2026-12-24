@@ -10,13 +10,20 @@ import pytest
 
 from baton_server.configuration import BatonProperties
 from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn
-from baton_server.identity.application.ports import InvitationRepository, LoginAttemptStore, TeamRepository
+from baton_server.identity.application.ports import (
+    InvitationRepository,
+    LoginAttemptStore,
+    TeamProject,
+    TeamRepository,
+)
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
 from baton_server.identity.domain.joining import email_key
 from baton_server.identity.domain.organization import Organization, TeamRole
 from baton_server.identity.domain.teams import Invitation, TeamMembership
 from baton_server.journal.application.api import Journal
+from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
+from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole
 from packages.server.tests.unit.identity.fakes import (
@@ -25,6 +32,7 @@ from packages.server.tests.unit.identity.fakes import (
     MemoryIdentity,
     Organizations,
     PendingSignIns,
+    Projects,
 )
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
@@ -130,6 +138,8 @@ class World:
         self.pending = PendingSignIns(self.state, self.clock)
         self.invitations = Invitations()
         self.teams = Teams()
+        self.projects = Projects()
+        self.facts = FactBus()
         store = MemoryJournal()
         self.journal_store = store
         journal = Journal(store, self.clock, reader=store, texts=store, text_writer=store)
@@ -147,6 +157,8 @@ class World:
             self.clock,
             ConsoleStarter(),
             BatonProperties(profile="test", public_url="https://baton.example.org"),
+            projects=self.projects,
+            facts=self.facts,
         )
 
     def claims(self, nonce: str, **changes: object) -> IdTokenClaims:
@@ -279,6 +291,58 @@ async def test_a_second_sign_in_finds_the_member_and_opens_a_new_session() -> No
     assert second.session.member_id == first.session.member_id
     assert second.session.id != first.session.id
     assert second.cookie != first.cookie
+
+
+def _access_changes(world: World) -> list[ProjectAccessChanged]:
+    seen: list[ProjectAccessChanged] = []
+
+    async def capture(fact: ProjectAccessChanged) -> None:
+        seen.append(fact)
+
+    world.facts.subscribe(ProjectAccessChanged, capture)
+    return seen
+
+
+async def test_a_person_invited_to_a_team_as_its_lead_has_each_of_its_projects_check_its_roles() -> None:
+    """Joining a team at the first sign-in changes who holds a role in each of its projects, as any change of the
+    team's members does: the step approval requests there ask the new lead (R37.13)."""
+    world = World()
+    team, study, survey = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    world.projects.owned[team] = [
+        TeamProject(study, "acme/market-study", False),
+        TeamProject(survey, "acme/survey", False),
+    ]
+    await world.invitations.add(
+        Invitation(
+            org_id=ORG,
+            id=uuid.uuid4(),
+            org_role=OrgRole.MEMBER,
+            invited_by=uuid.uuid4(),
+            expires_at=START + dt.timedelta(days=7),
+            created_at=START,
+            email="ana@example.org",
+            team_id=team,
+            team_role=TeamRole.LEAD,
+        )
+    )
+    seen = _access_changes(world)
+
+    signed = await world.sign_in()
+
+    assert world.teams.memberships == [TeamMembership(team, signed.session.member_id, TeamRole.LEAD)]
+    assert seen == [ProjectAccessChanged(ORG, study), ProjectAccessChanged(ORG, survey)]
+
+
+async def test_a_person_the_provider_group_lets_join_has_the_default_teams_projects_check_their_roles() -> None:
+    world = World()
+    world.organization.member_auto_join_group = "baton-users"
+    study = uuid.uuid4()
+    world.projects.owned[world.organization.default_team_id] = [TeamProject(study, "acme/market-study", False)]
+    seen = _access_changes(world)
+
+    await world.sign_in(groups=("baton-users",))
+
+    assert seen == [ProjectAccessChanged(ORG, study)]
 
 
 async def test_members_of_the_provider_group_join_the_default_team() -> None:

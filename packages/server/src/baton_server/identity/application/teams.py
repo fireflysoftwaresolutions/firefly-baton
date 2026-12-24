@@ -16,9 +16,10 @@ Who may do what:
 
 A token an agent holds never changes a team: every write answers 403 ``person-required`` (renames and archives) or
 403 (membership) for it. Every change is journaled in the organization's chain and the member it concerns is told.
-Every membership change, a group mapping's at sign-in and a restore's applied again included, publishes the
-portfolio's ``ProjectAccessChanged`` for each of the team's projects (``team_roles_changed``), whose roles follow the
-team's.
+Every membership change publishes the portfolio's ``ProjectAccessChanged`` for each of the team's projects
+(``team_roles_changed``), whose roles follow the team's: the changes here and a restore's applied again, a group
+mapping's at sign-in, and a person's first sign-in into a team through an invitation, a verified domain, the bootstrap
+or the provider's group.
 Membership changes run under the team row's lock, so two concurrent demotions cannot leave a team without a lead.
 """
 

@@ -3,7 +3,8 @@
 through the running server: when a change of the team takes a role from the member a request went to, baton withdraws
 it (``approver_ineligible``), asks who holds the role now, and tells the run's owner when no member does (R37.13,
 D121, OQ-83). A lead made a member in the console, a lead taken out of the team, and a lead a group mapping makes a
-member at sign-in all count, as does a new lead the console or a mapping names.
+member or takes out at sign-in all count, as does a new lead the console or a mapping names, and a person who joins
+the team at their first sign-in through an invitation or a verified domain.
 
 The work is the study's sign-off of ``test_step_approval_follow_up``: Ana starts the run and leads the project's team.
 """
@@ -38,6 +39,7 @@ from packages.server.tests.integration.test_sign_in_through_provider import (
     work_session,
 )
 from packages.server.tests.integration.test_step_approval_follow_up import (
+    Waiting,
     approved,
     asked,
     in_console,
@@ -169,6 +171,54 @@ async def in_no_team(baton: Any, org: Organization, member_id: uuid.UUID) -> Non
         )
 
 
+async def signed_in_through(
+    running: Running,
+    baton: Any,
+    world: World,
+    org: Organization,
+    provider_id: uuid.UUID,
+    *,
+    sub: str,
+    groups: list[str],
+    email: str | None = None,
+) -> uuid.UUID:
+    """A sign-in through the organization's provider whose team changes reach the running server's listeners;
+    answers the member signed in."""
+    sessions = WorkSessions()
+    service = signs(
+        world, Notices(), sessions, projects=running.bean(ProjectDirectory), facts=running.bean(FactPublisher)
+    )
+    await work_session(baton, org, sessions)
+    attempt = attempt_for(org, provider_id, await now(org))
+    issuer = f"https://login.{org.slug}.test"
+    claims = await claims_for(org, attempt, issuer, sub=sub, email=email or f"{sub}@x.test", groups=groups)
+    signed = await sign_in(service, org, attempt, claims)
+    return signed.session.member_id
+
+
+async def in_the_team(baton: Any, org: Organization, member_id: uuid.UUID) -> str | None:
+    """``member_id``'s role in the project's owning team, None when they are not in it."""
+    async with baton.transaction("baton_app", org.id, journaled=False) as connection:
+        return await connection.fetchval(
+            "SELECT role FROM baton.team_members WHERE org_id = $1 AND team_id = $2 AND member_id = $3",
+            org.id,
+            org.team_id,
+            member_id,
+        )
+
+
+async def asked_for(baton: Any, org: Organization, member_id: uuid.UUID, work: Waiting) -> int:
+    """How many open approval requests of the step ``member_id`` has, for a person who holds no token yet."""
+    async with baton.transaction("baton_app", org.id, journaled=False) as connection:
+        return await connection.fetchval(
+            "SELECT count(*) FROM baton.requests WHERE org_id = $1 AND to_member_id = $2 AND state = 'open' "
+            "AND kind = 'approval' AND subject_ref = $3",
+            org.id,
+            member_id,
+            f"step:{work.step}",
+        )
+
+
 async def test_a_group_mapping_that_makes_a_lead_a_member_moves_the_request_to_the_lead_a_mapping_names(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
@@ -213,3 +263,91 @@ async def test_a_group_mapping_that_makes_a_lead_a_member_moves_the_request_to_t
     assert await asked(application, carls, work.step) == []
     assert (await withdrawn(baton, organization)).get(request_id(carls_request)) == "approver_ineligible"
     assert len(await asked(application, dans, work.step)) == 1
+
+
+async def test_a_group_mapping_that_takes_a_lead_out_withdraws_their_request(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The provider maps the group leads to the team's leads. Ana leads the team and Carl leads it through leads. While
+    the review waits for a lead's approval, Carl signs in in no group: the mapping takes him out of the team, and his
+    request is withdrawn as approver_ineligible."""
+    world = World()
+    _, provider_id = await on_provider(baton, world, organization)
+    leads = [StoredGroupMapping(uuid.uuid4(), provider_id, "leads", organization.team_id, TeamRole.LEAD)]
+    await in_unit(
+        unit(organization), lambda: SqlGroupMappings().replace(organization.id, provider_id, leads, based_on=1)
+    )
+    await in_team(baton, organization, organization.member_id, "lead")
+    carl = await add_member(baton, organization, "Carl")
+    await lead_through(baton, organization, carl.member_id, await mapped(baton, organization, provider_id, "leads"))
+    await linked(baton, organization, provider_id, carl.member_id, "carl-sub")
+    carls = await issue(organization, member=carl)
+    work = await waiting_review(application, organization, issue, (1, "lead"))
+    (carls_request,) = await asked(application, carls, work.step)
+
+    await signed_in_through(application, baton, world, organization, provider_id, sub="carl-sub", groups=[])
+
+    assert not await in_the_team(baton, organization, carl.member_id)
+    assert (await withdrawn(baton, organization)).get(request_id(carls_request)) == "approver_ineligible"
+
+
+async def test_a_person_invited_as_a_lead_is_asked_at_their_first_sign_in_when_nobody_else_can_give_lead(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The review needs the requester's and a lead's approval, and Ana is the team's only lead: after her approval no
+    member can give lead. Zoe, invited to the team as a lead, signs in through the provider for the first time: she
+    joins as a lead and is asked."""
+    world = World()
+    _, provider_id = await on_provider(baton, world, organization)
+    await in_team(baton, organization, organization.member_id, "lead")
+    work = await waiting_review(application, organization, issue, (1, "requester"), (1, "lead"))
+    await approved(application, organization, organization.member_id, work)
+    assert await notices(application, work.ana) == [NOBODY_AS_LEAD]
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.invitations (org_id, id, email, invited_by, team_id, team_role, expires_at) "
+            "VALUES ($1, $2, 'zoe@x.test', $3, $4, 'lead', now() + interval '7 days')",
+            organization.id,
+            uuid.uuid4(),
+            organization.member_id,
+            organization.team_id,
+        )
+
+    zoe = await signed_in_through(
+        application, baton, world, organization, provider_id, sub="zoe-sub", groups=[], email="zoe@x.test"
+    )
+
+    assert await in_the_team(baton, organization, zoe) == "lead"
+    assert await asked_for(baton, organization, zoe, work) == 1
+
+
+async def test_a_person_a_verified_domain_lets_join_is_asked_for_a_contributors_approval(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The review needs the requester's and a contributor's approval, and Ana is alone in the team: after her approval
+    no member can give a contributor's. The organization lets people of its verified domain join; Zed, of that
+    domain, signs in through the provider for the first time: he joins the team as a member and is asked."""
+    world = World()
+    _, provider_id = await on_provider(baton, world, organization)
+    domain = f"{organization.slug.lower()}.study.test"
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.verified_domains (org_id, id, domain, status, challenge, verified_at, "
+            "join_on_verified_email) VALUES ($1, $2, $3, 'verified', repeat('c', 43), now(), true)",
+            organization.id,
+            uuid.uuid4(),
+            domain,
+        )
+    await in_team(baton, organization, organization.member_id, "lead")
+    work = await waiting_review(application, organization, issue, (1, "requester"), (1, "contributor"))
+    await approved(application, organization, organization.member_id, work)
+    assert await notices(application, work.ana) == [
+        "No member can approve step 1. Review and sign off as contributor now."
+    ]
+
+    zed = await signed_in_through(
+        application, baton, world, organization, provider_id, sub="zed-sub", groups=[], email=f"zed@{domain}"
+    )
+
+    assert await in_the_team(baton, organization, zed) == "member"
+    assert await asked_for(baton, organization, zed, work) == 1

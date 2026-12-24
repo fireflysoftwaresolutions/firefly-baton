@@ -38,10 +38,12 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     OrganizationRepository,
     PendingSignInStore,
+    ProjectDirectory,
     SignInMembership,
     SignInPolicyRepository,
     TeamRepository,
 )
+from baton_server.identity.application.teams import team_roles_changed
 from baton_server.identity.application.views import PendingSignInView, SignInChoicesView, SignInOrganization
 from baton_server.identity.domain.console import (
     DEFAULT_RETURN,
@@ -69,6 +71,7 @@ from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, Tru
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
+from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.text import sanitize_inline
@@ -134,10 +137,13 @@ class ConsoleLoginService:
         identities: MemberIdentityRepository | None = None,
         notices: MemberNotices | None = None,
         links: IdentityLinkRepository | None = None,
+        projects: ProjectDirectory | None = None,
+        facts: FactPublisher | None = None,
     ) -> None:
         """``policies``, ``providers``, ``identities``, ``notices`` and ``links`` are the application's (always
         registered): a slice without them signs in as before organization providers, through ``members.oidc_*``
-        only."""
+        only. ``projects`` and ``facts`` are the application's too: a slice without them tells no context that a
+        person who joined a team holds a role in its projects."""
         self._provider = provider
         self._attempts = attempts
         self._pending = pending
@@ -155,6 +161,8 @@ class ConsoleLoginService:
         self._identities = identities
         self._notices = notices
         self._links = links
+        self._projects = projects
+        self._facts = facts
         factor = properties.oidc.second_factor
         self._second_factor = (factor.amr, factor.acr)
 
@@ -268,9 +276,9 @@ class ConsoleLoginService:
         existing, linked = await self._existing(org_id, claims)
         purpose, factor = await self._deployment_gate(org_id, existing, claims, return_to=attempt.return_to)
         if existing is not None:
-            member, joined_via = existing, None
+            member, joined_via, joined_team = existing, None, None
         else:
-            member, joined_via = await self._member_for(org_id, claims)
+            member, joined_via, joined_team = await self._member_for(org_id, claims)
         if not member.active:
             raise SignInRefused(
                 "The membership is not active.",
@@ -309,6 +317,9 @@ class ConsoleLoginService:
                 [EntryDraft("member.joined", "member", member.id, {"via": joined_via})],
                 attribution,
             )
+        if joined_team is not None and self._projects is not None and self._facts is not None:
+            projects = await self._projects.team_projects(org_id, joined_team)
+            await team_roles_changed(self._facts, org_id, (project.id for project in projects))
         return SignedIn(session, cookie, csrf, attempt.return_to, joined_via is not None)
 
     async def _existing(self, org_id: uuid.UUID, claims: IdTokenClaims) -> tuple[Member | None, MemberIdentity | None]:
@@ -448,10 +459,14 @@ class ConsoleLoginService:
                 ref_id=encode("mbr", member.id),
             )
 
-    async def _member_for(self, org_id: uuid.UUID, claims: IdTokenClaims) -> tuple[Member, str | None]:
+    async def _member_for(
+        self, org_id: uuid.UUID, claims: IdTokenClaims
+    ) -> tuple[Member, str | None, uuid.UUID | None]:
+        """The member, how they joined (None when they were one already), and the team they joined: an invitation's,
+        the default team for the bootstrap admin or the provider's group; None when they joined none."""
         existing = await self._members.find_by_oidc(org_id, claims.issuer, claims.subject)
         if existing is not None:
-            return existing, None
+            return existing, None, None
         email = claims.email if claims.email_verified else None
         invitation = await self._invitations.find_open_for(
             org_id, email=email, issuer=claims.issuer, subject=claims.subject
@@ -486,14 +501,14 @@ class ConsoleLoginService:
             if team_id is not None:
                 role = invitation.team_role or (TeamRole.LEAD if via == "bootstrap" else TeamRole.MEMBER)
                 await self._teams.put_member(org_id, TeamMembership(team_id, member.id, role))
-            return member, via
+            return member, via, team_id
         if group is not None and group in claims.groups and claims.email_verified:
             member = self._new_member(org_id, claims, OrgRole.MEMBER, now)
             await self._members.add(member)
             await self._teams.put_member(
                 org_id, TeamMembership(organization.default_team_id, member.id, TeamRole.MEMBER)
             )
-            return member, "group"
+            return member, "group", organization.default_team_id
         raise SignInRefused(
             "You have no invitation to this organization; ask an admin.",
             slug=ProblemType.ACCESS_DENIED,
