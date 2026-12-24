@@ -436,6 +436,30 @@ def test_a_system_outside_the_table_stops_it_with_exit_3(site: Site, place: Plac
     assert not place.root.exists()
 
 
+@pytest.mark.skipif(not POSIX, reason="install.ps1 downloads with Invoke-WebRequest; only install.sh looks for curl")
+def test_without_curl_it_stops_with_exit_1_before_any_download_and_never_runs_wget(site: Site, place: Place) -> None:
+    # wget would follow a redirect to http:// and take any TLS version; the script downloads with curl only.
+    shims = place.home / "shims"
+    shims.mkdir()
+    for tool in ("sh", "env", "sed", "uname", "sysctl", "getconf", "sha256sum", "shasum", "cut", "mktemp", "rm"):
+        found = shutil.which(tool)
+        if found is not None:
+            (shims / tool).symlink_to(found)
+    ran = place.home / "wget ran"
+    wget = shims / "wget"
+    wget.write_text(f'#!/bin/sh\n: > "{ran}"\nexit 1\n', encoding="utf-8")
+    wget.chmod(0o755)
+
+    result = _install(site.first.scripts, place, PATH=str(shims))
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "baton install: this system has no curl to download with; install curl, then run this again" in (
+        result.stderr
+    )
+    assert not ran.exists()
+    assert not place.root.exists()
+
+
 def test_a_uv_archive_with_another_hash_stops_it_with_exit_4_and_changes_nothing(site: Site, place: Place) -> None:
     scripts = _scripts(site, "uv-changed", site.first, site.first.files / FILE, uv_sha256="0" * 64)
 

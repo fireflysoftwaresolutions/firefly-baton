@@ -10,8 +10,9 @@
 #
 # Settings, all optional: BATON_INSTALL_DIR, BATON_BIN_DIR, BATON_NO_MODIFY_PATH=1, BATON_PYPI_MIRROR (an https://
 # index for third-party packages), BATON_ACTION=uninstall. Exit codes: 0 installed, already installed or uninstalled;
-# 1 a download failed; 2 a setting has a wrong value; 3 the platform is not served; 4 a hash differs; 5 the install or
-# its check failed, the current install kept; 6 a baton this script did not write is in the way.
+# 1 a download failed, or there is no curl; 2 a setting has a wrong value; 3 the platform is not served; 4 a hash
+# differs; 5 the install or its check failed, the current install kept; 6 a baton this script did not write is in the
+# way.
 # contracts/packaging.md, "The install scripts", has the details.
 #
 # The whole script is one function, called on the last line, so a download cut short runs nothing.
@@ -146,13 +147,9 @@ baton_install() {
         fail 3 "this system has neither sha256sum nor shasum to check downloads with"
     fi
     sha256() { $hasher "$1" | cut -d ' ' -f 1; }
-    if command -v curl >/dev/null 2>&1; then
-        download() { curl --proto "$proto" --proto-redir "$proto" --tlsv1.2 -fsSL --retry 3 --output "$2" "$1"; }
-    elif command -v wget >/dev/null 2>&1; then
-        download() { wget --quiet --output-document="$2" "$1"; }
-    else
-        fail 1 "this system has neither curl nor wget to download with; install one, then run this again"
-    fi
+    # curl only: it keeps every redirect on https and TLS 1.2 or later; wget's --https-only holds in recursive mode only.
+    command -v curl >/dev/null 2>&1 || fail 1 "this system has no curl to download with; install curl, then run this again"
+    download() { curl --proto "$proto" --proto-redir "$proto" --tlsv1.2 -fsSL --retry 3 --output "$2" "$1"; }
 
     tmp="$(mktemp -d 2>/dev/null || mktemp -d -t baton-install)" || fail 2 "cannot create a temporary folder: set TMPDIR to a folder you can write"
     trap 'rm -rf "$tmp"' EXIT
