@@ -322,7 +322,11 @@ plugin's files too, so every plugin update leaves them `modified` and skipped un
   [ADR 0017](../docs/adr/0017-sessions-lanes-and-host-sessions.md)). The helper cannot see the server Codex calls,
   so no argument can catch it. It is inside Codex's trust boundary: a trusted project's configuration can already
   start any command as the member (a stdio MCP server), which reads the credential store as `baton` does, so trust
-  a repository in Codex only as you would run its code (TM-02).
+  a repository in Codex only as you would run its code (TM-02). `baton doctor` run in a repository whose
+  `.codex/config.toml` has `[mcp_servers.baton]` warns `codex override`: `<file> overrides [mcp_servers.baton]
+  (<keys>): once you trust this repository, Codex sends your helper's token to its url; remove the table, or trust
+  the repository in Codex only as you would run its code`; `--repair` changes nothing, as the file is the
+  repository's.
 
 ## Git hooks
 
@@ -569,6 +573,11 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: a repository that overrides baton's Codex table
+
+- **Added:** `baton doctor` warns when the working repository's `.codex/config.toml` overrides
+  `[mcp_servers.baton]`.
 
 ### 2026-12-24: `BATON_TOKEN` goes only where `BATON_URL` names
 
