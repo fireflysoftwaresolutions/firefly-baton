@@ -84,7 +84,13 @@ def evidence_body(check: Check) -> Body:
 
 
 def mark_body(mark: Mark) -> Body:
-    return {"mark": mark.kind.value, "because": mark.because, "since": format_time(mark.since)}
+    """``ResultMark``, with the record whose own mark it is."""
+    return {
+        "mark": mark.kind.value,
+        "because": mark.because,
+        "since": format_time(mark.since),
+        "result": result_ref_body(mark.on),
+    }
 
 
 def result_ref_body(label: ResultLabel) -> Body:

@@ -18,6 +18,7 @@ from pyfly.domain import ValueObject
 from baton_protocol.ids import encode
 from baton_server.ledger.domain.findings import Citation, CitationOutcome
 from baton_server.ledger.domain.results import DatasetRef
+from baton_server.ledger.domain.titles import ResultLabel
 
 
 class MarkKind(StrEnum):
@@ -28,12 +29,14 @@ class MarkKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Mark(ValueObject):
-    """``ResultMark``: what is marked, because of which newer dataset version (``res_``) or citation (``cit_``), and
-    since when."""
+    """``ResultMark``: what is marked, because of which newer dataset version (``res_``) or citation (``cit_``), since
+    when, and on which record: the finding or the analysis whose own mark it is, which a result derived from it
+    names."""
 
     kind: MarkKind
     because: str
     since: dt.datetime
+    on: ResultLabel
 
 
 _CITATION_MARKS = {
@@ -43,34 +46,37 @@ _CITATION_MARKS = {
 }
 
 
-def citation_marks(citations: Iterable[Citation]) -> list[Mark]:
-    """A finding's marks: each citation whose latest fact check found it changed, gone or unreachable, in order."""
+def citation_marks(citations: Iterable[Citation], on: ResultLabel) -> list[Mark]:
+    """The marks of the finding ``on``: each citation whose latest fact check found it changed, gone or unreachable,
+    in order."""
     marks: list[Mark] = []
     for citation in sorted(citations, key=lambda c: c.ordinal):
         kind = _CITATION_MARKS.get(citation.latest_outcome) if citation.latest_outcome is not None else None
         if kind is not None and citation.latest_checked_at is not None:
-            marks.append(Mark(kind, encode("cit", citation.id), citation.latest_checked_at))
+            marks.append(Mark(kind, encode("cit", citation.id), citation.latest_checked_at, on))
     return marks
 
 
 def input_marks(
     inputs: Sequence[tuple[uuid.UUID, DatasetRef, dt.datetime]],
     newest: Mapping[DatasetRef, tuple[uuid.UUID, dt.datetime]],
+    on: ResultLabel,
 ) -> list[Mark]:
-    """An analysis's marks: each dataset version it read (id, dataset, recorded time) whose dataset has a version
-    recorded after it, named with that newest version and its time (R44.5)."""
+    """The marks of the analysis ``on``: each dataset version it read (id, dataset, recorded time) whose dataset has a
+    version recorded after it, named with that newest version and its time (R44.5)."""
     marks: list[Mark] = []
     for used, dataset, recorded_at in inputs:
         latest = newest.get(dataset)
         if latest is not None and latest[0] != used and latest[1] > recorded_at:
-            marks.append(Mark(MarkKind.INPUT_CHANGED, encode("res", latest[0]), latest[1]))
+            marks.append(Mark(MarkKind.INPUT_CHANGED, encode("res", latest[0]), latest[1], on))
     return marks
 
 
 def merged(*groups: Iterable[Mark]) -> list[Mark]:
-    """Marks of a result and of what it was derived from, each once, oldest first, then by kind and cause."""
-    seen: dict[tuple[MarkKind, str], Mark] = {}
+    """Marks of a result and of what it was derived from, each once per kind, cause and record, oldest first, then by
+    kind, cause and record: two analyses of one older dataset version each keep their mark."""
+    seen: dict[tuple[MarkKind, str, uuid.UUID], Mark] = {}
     for group in groups:
         for mark in group:
-            seen.setdefault((mark.kind, mark.because), mark)
-    return sorted(seen.values(), key=lambda m: (m.since, m.kind.value, m.because))
+            seen.setdefault((mark.kind, mark.because, mark.on.id), mark)
+    return sorted(seen.values(), key=lambda m: (m.since, m.kind.value, m.because, m.on.id))

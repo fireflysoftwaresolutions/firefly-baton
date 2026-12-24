@@ -20,11 +20,17 @@ from baton_server.ledger.application.ports import FindingRepository, ResultRepos
 from baton_server.ledger.domain.marks import Mark, citation_marks, input_marks, merged
 from baton_server.ledger.domain.refs import Direction, NodeRef, Relation
 from baton_server.ledger.domain.results import DatasetRef, Result, ResultKind
+from baton_server.ledger.domain.titles import ResultLabel, result_title
 from baton_server.shared.kernel.pagination import PageRequest
 
 DERIVED_HOPS = 5
 WALK_PAGE = 500
 WALK_PAGES = 20
+
+
+def label_of(result: Result, topic: str | None) -> ResultLabel:
+    """The record a mark is on, as people name it (``ResultMark.result``)."""
+    return ResultLabel(result.id, result.kind, result_title(result.kind, result.details, topic))
 
 
 @service
@@ -67,10 +73,11 @@ class MarkReader:
         """Each finding's and analysis's own marks; as of ``moment``, from the citations and dataset versions as they
         stood then."""
         marks: dict[uuid.UUID, list[Mark]] = {}
+        by_id = {r.id: r for r in results}
         finding_ids = [r.id for r in results if r.kind is ResultKind.FINDING]
         if finding_ids:
             for result_id, finding in (await self._findings.get().many(org_id, finding_ids, moment=moment)).items():
-                marks[result_id] = citation_marks(finding.citations)
+                marks[result_id] = citation_marks(finding.citations, label_of(by_id[result_id], finding.topic))
         analyses = [r for r in results if r.kind is ResultKind.ANALYSIS and r.details.inputs]
         if analyses:
             inputs = await self._results.many(org_id, {i for r in analyses for i in r.details.inputs}, moment=moment)
@@ -87,7 +94,7 @@ class MarkReader:
                     row = inputs.get(input_id)
                     if row is not None and row.details.dataset is not None:
                         used.append((row.id, row.details.dataset, row.recorded_at))
-                marks[analysis.id] = input_marks(used, latest)
+                marks[analysis.id] = input_marks(used, latest, label_of(analysis, None))
         return marks
 
     async def marks(

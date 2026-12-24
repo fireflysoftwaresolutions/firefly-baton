@@ -28,7 +28,8 @@ from baton_server.ledger.domain.findings import (
 )
 from baton_server.ledger.domain.marks import MarkKind, citation_marks, input_marks
 from baton_server.ledger.domain.refs import NodeRef, NodeType
-from baton_server.ledger.domain.results import CheckOutcome, DatasetRef
+from baton_server.ledger.domain.results import CheckOutcome, DatasetRef, ResultKind
+from baton_server.ledger.domain.titles import ResultLabel
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
 
@@ -276,10 +277,11 @@ def test_a_changed_citation_marks_source_changed_and_a_gone_one_source_missing_s
     for row, outcome in ((changed, CitationOutcome.CHANGED), (gone, CitationOutcome.GONE), (fine, None)):
         if outcome is not None:
             row.checked(observe(row, outcome, pointer="/c"), check_id=uuid.UUID(int=900), at=NOW)
-    marks = citation_marks([changed, gone, fine])
-    assert [(m.kind, m.because, m.since) for m in marks] == [
-        (MarkKind.SOURCE_CHANGED, encode("cit", changed.id), NOW),
-        (MarkKind.SOURCE_MISSING, encode("cit", gone.id), NOW),
+    on = ResultLabel(uuid.UUID(int=30), ResultKind.FINDING, "EU heat pumps")
+    marks = citation_marks([changed, gone, fine], on)
+    assert [(m.kind, m.because, m.since, m.on) for m in marks] == [
+        (MarkKind.SOURCE_CHANGED, encode("cit", changed.id), NOW, on),
+        (MarkKind.SOURCE_MISSING, encode("cit", gone.id), NOW, on),
     ]
 
 
@@ -288,7 +290,8 @@ def test_an_analysis_of_an_older_dataset_version_shows_the_newer_one_and_its_tim
     used, newer = uuid.UUID(int=31), uuid.UUID(int=32)
     later = NOW + dt.timedelta(days=2)
     inputs = [(used, orders, NOW)]
-    assert [(m.kind, m.because, m.since) for m in input_marks(inputs, {orders: (newer, later)})] == [
-        (MarkKind.INPUT_CHANGED, encode("res", newer), later)
+    on = ResultLabel(uuid.UUID(int=33), ResultKind.ANALYSIS, "orders.ipynb")
+    assert [(m.kind, m.because, m.since, m.on) for m in input_marks(inputs, {orders: (newer, later)}, on)] == [
+        (MarkKind.INPUT_CHANGED, encode("res", newer), later, on)
     ]
-    assert input_marks(inputs, {orders: (used, NOW)}) == []
+    assert input_marks(inputs, {orders: (used, NOW)}, on) == []

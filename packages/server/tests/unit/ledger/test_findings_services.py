@@ -499,6 +499,11 @@ async def test_a_steps_marks_are_those_of_the_results_it_produced_as_the_contrac
             "mark": "source_missing",
             "because": encode("cit", view.finding.citations[0].id),
             "since": marks[0]["since"],
+            "result": {
+                "id": encode("res", view.finding.id),
+                "kind": "finding",
+                "title": "How fast is the European heat pump market growing?",
+            },
         }
     ]
     assert await harness.api.step_marks(principal(CARA).org_id, uuid.UUID(int=5), harness.project) == []
