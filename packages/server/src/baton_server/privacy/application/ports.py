@@ -111,15 +111,26 @@ class ErasureSweep(Protocol):
         the inbox keeps a summary that words it (both follow the journal's retention)."""
         ...
 
+    async def device_names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, list[str]]:
+        """Every name each of the member's devices had, now and in each earlier version, by device, read before
+        identity gives them pseudonyms: a handoff's notice words the name of the moment after hers."""
+        ...
+
     async def sweep(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        pseudonym: str,
+        names: Collection[str] = (),
+        devices: Mapping[uuid.UUID, Collection[str]] | None = None,
     ) -> Swept:
         """What an erasure removes outside identity and the journal (data-model.md, "Retention, partitions and
         erasure"): the member's search documents, the idempotency rows of their tokens and console sessions, their
         ``user@machine`` identities in import maps and reports, replaced by ``pseudonym``, the texts others wrote on
         her data requests, her notices of them and her project grants (body and salt cleared, D707), and ``names``,
         the member's names as ``names`` read them before identity erased them, wherever baton worded one into an
-        inbox summary, replaced by ``pseudonym``."""
+        inbox summary, replaced by ``pseudonym``; and ``devices``, her devices' names as ``device_names`` read them,
+        where a summary words one after her name, each replaced by the pseudonym identity gave that device."""
         ...
 
 

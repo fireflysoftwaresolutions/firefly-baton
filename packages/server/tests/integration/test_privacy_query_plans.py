@@ -6,7 +6,8 @@
 The NFR-6 data set (nfr6_data.sql) holds none of these tables' rows, so this one gives them that scale: one
 organization of 200 people (NFR-6's) among 49 more of 100, with 3 identity links (2 in the others), 20 away periods,
 2 runner subjects, 3 delegations, 5 capabilities, 2 connector watermarks, 2 data requests, 2 project grants of 5
-versions each and 5 earlier versions of the member per person; 300 invitations per organization; the login attempts' cap of 1,000 rows; and in the large
+versions each, 5 earlier versions of the member and 2 devices (one revoked) of 3 earlier names each per
+person; 300 invitations per organization; the login attempts' cap of 1,000 rows; and in the large
 organization 250,000 texts, 200,000 inbox items (NFR-6's) and 300,000 journal entries of this month, beside 100,000
 of the others. The work that names people is there at NFR-6's scale where it has one: 200,000 work items, 8,000
 handoffs, 20,000 decisions, 30,000 runs of 3 steps each; beside 100,000 item roles, watchers and comments, 30,000
@@ -21,6 +22,7 @@ none may scan a table or partition of more than 10,000 rows, and each must probe
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -50,7 +52,7 @@ from baton_server.privacy.adapters.persistence.sources import (
     TextRecords,
     TokenRecords,
 )
-from baton_server.privacy.adapters.persistence.sweep import OTHERS, OTHERS_TEXTS, SqlErasureSweep
+from baton_server.privacy.adapters.persistence.sweep import DEVICE_PSEUDONYMS, OTHERS, OTHERS_TEXTS, SqlErasureSweep
 from packages.server.tests.integration.conftest import BatonDatabase, Organization, create_organization
 from packages.server.tests.integration.test_board_query_plans import walk
 
@@ -174,6 +176,17 @@ BEGIN
   SELECT p.org_id, p.member_id, 'person', 'active', 'member', 'Earlier name ' || p.n || '.' || v, v,
          gen_random_uuid(), month + v * interval '1 minute', gen_random_uuid(), month + (v + 1) * interval '1 minute'
     FROM people p CROSS JOIN generate_series(1, 5) v;
+  -- two devices of each person, one revoked, each with three earlier names
+  INSERT INTO baton.devices (org_id, id, member_id, kind, name, platform, status, revoked_at, created_at)
+  SELECT p.org_id, md5('plan-device' || p.member_id || ':' || k)::uuid, p.member_id, 'local', 'device ' || p.n || '.' || k,
+         'macos', CASE WHEN k = 1 THEN 'revoked' ELSE 'active' END, CASE WHEN k = 1 THEN began END, began
+    FROM people p CROSS JOIN generate_series(1, 2) k;
+  INSERT INTO baton.devices_history (org_id, id, member_id, kind, name, platform, status, created_at, version,
+                                     sys_from_txn, sys_from_at, sys_to_txn, sys_to_at)
+  SELECT p.org_id, md5('plan-device' || p.member_id || ':' || k)::uuid, p.member_id, 'local',
+         'earlier device ' || p.n || '.' || k || '.' || v, 'macos', 'active', began, v,
+         gen_random_uuid(), month + v * interval '1 minute', gen_random_uuid(), month + (v + 1) * interval '1 minute'
+    FROM people p CROSS JOIN generate_series(1, 2) k CROSS JOIN generate_series(1, 3) v;
 
   INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, subject_id, trust,
                                      payload, prev_hash, hash, member_id)
@@ -448,11 +461,16 @@ SQL_TYPES = {uuid.UUID: "uuid", str: "text", int: "bigint"}
 
 
 def prepared(statement: Any) -> tuple[str, list[str], list[Any]]:
-    """The statement as asyncpg receives it: its SQL, each positional parameter's type, and their values."""
+    """The statement as asyncpg receives it: its SQL, each positional parameter's type, and their values; a list of
+    values is an array, written as PostgreSQL's literal of it."""
     query = statement.compile(dialect=asyncpg_dialect.dialect(), compile_kwargs={"render_postcompile": True})
     names = getattr(query, "positiontup", None) or []
     values = [query.params[name] for name in names]
-    return str(query), [SQL_TYPES[type(value)] for value in values], values
+    types = [
+        SQL_TYPES[type(value[0])] + "[]" if isinstance(value, list) else SQL_TYPES[type(value)] for value in values
+    ]
+    literals = ["{" + ",".join(map(str, value)) + "}" if isinstance(value, list) else value for value in values]
+    return str(query), types, literals
 
 
 @dataclass(frozen=True)
@@ -473,6 +491,15 @@ async def export_read(source: type[Any], kind: str, org: Organization) -> Any:
 async def first_sent(repository: type[Any], call: Callable[[Any], Awaitable[Any]], marker: str) -> Any:
     (statement,) = [one for one in await sent(repository, call) if marker in str(one)]
     return statement
+
+
+async def of_her_devices(statement: TextClause, org: Organization) -> Any:
+    """A statement of Ana's two devices of the data set."""
+    devices = [
+        uuid.UUID(hashlib.md5(f"plan-device{org.member_id}:{k}".encode(), usedforsecurity=False).hexdigest())
+        for k in (1, 2)
+    ]
+    return statement.bindparams(org_id=org.id, ids=devices)
 
 
 async def of_ana(statement: TextClause, org: Organization) -> Any:
@@ -659,6 +686,18 @@ PLANNED = [
             "DELETE",
         ),
         frozenset({"invitations_pkey"}),
+    ),
+    Planned(
+        "erasure: every name each of her devices had, now and in its history",
+        lambda org: first_sent(
+            SqlErasureSweep, lambda sweep: sweep.device_names(org.id, org.member_id), "devices_history"
+        ),
+        frozenset({"devices_pkey", "devices_history_member_id_ix"}),
+    ),
+    Planned(
+        "erasure sweep: the pseudonyms identity gave her devices",
+        lambda org: of_her_devices(DEVICE_PSEUDONYMS, org),
+        frozenset({"devices_pkey"}),
     ),
     Planned(
         "erasure sweep: the other members' names, which a name of hers may stand inside",

@@ -128,3 +128,42 @@ async def test_an_erasure_leaves_another_members_name_that_starts_with_hers(
         broke,
         f"DOC-3 is no longer yours, changed by {gone}",
     ]
+
+
+async def rename_device(baton: Any, org: Organization, device_id: uuid.UUID, name: str) -> None:
+    """The device's new name, in a unit of its own: the name before it becomes a version in the device's history."""
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "UPDATE baton.devices SET name = $3 WHERE org_id = $1 AND id = $2", org.id, device_id, name
+        )
+
+
+async def test_an_erasure_rewrites_her_device_names_in_other_members_inbox_summaries(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    """Lea Park's handoff to Ben waits while her device, named Lea's MacBook Pro then, is revoked, and his inbox
+    reads "… because Lea Park's device Lea's MacBook Pro was revoked"; she renames it "studio laptop", whose session's
+    token is revoked later. Her erasure leaves neither device name in his inbox: each reads the device's pseudonym."""
+    lea = await add_member(baton, organization, "Lea Park")
+    ben = await add_member(baton, organization, "Ben Okafor")
+    await rename_device(baton, organization, lea.device_id, "Lea's MacBook Pro")
+    revoked = released_notice(["report/germany/**"], "Lea Park", "Lea's MacBook Pro", token=False, lost=False)
+    assert "Lea Park's device Lea's MacBook Pro was revoked" in revoked
+    await notice(baton, organization, ben.member_id, revoked)
+    await rename_device(baton, organization, lea.device_id, "studio laptop")
+    token = released_notice(["report/france/**"], "Lea Park", "studio laptop", token=True, lost=False)
+    await notice(baton, organization, ben.member_id, token)
+
+    gone = await erase(application, baton, organization, lea.member_id)
+
+    async with baton.transaction("baton_app", organization.id, journaled=False) as connection:
+        device = await connection.fetchval(
+            "SELECT name FROM baton.devices WHERE org_id = $1 AND id = $2", organization.id, lea.device_id
+        )
+    assert [summary for member, summary in await summaries(baton, organization) if member == ben.member_id] == [
+        revoked.replace("Lea Park", gone).replace("Lea's MacBook Pro", device),
+        token.replace("Lea Park", gone).replace("studio laptop", device),
+    ]
+    assert device == "former device 1"

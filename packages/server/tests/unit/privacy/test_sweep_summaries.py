@@ -10,6 +10,7 @@ from baton_server.privacy.adapters.persistence.sweep import replaced, reworded, 
 from baton_server.shared.kernel.text import sanitize_inline
 
 MARIA = "Maria Fernanda Gonzalez de la Vega Rodriguez y Alvarez-Montenegro"
+LONG_DEVICE = "ThinkPad X1 Carbon Gen 11 of the field research team"
 GONE = "former member 7"
 
 
@@ -43,3 +44,44 @@ def test_a_name_of_hers_another_member_has_whole_becomes_the_pseudonym() -> None
     summary = "Ana Ruiz broke your claim on src/**"
 
     assert reworded(summary, ["Ana", "Ana Ruiz"], GONE, ["Ana Ruiz"]) == f"{GONE} broke your claim on src/**"
+
+
+DEVICES = {"Lea's MacBook Pro": "former device 1", "macOS device 2": "former device 2"}
+
+
+@pytest.mark.parametrize(
+    ("summary", "after"),
+    [
+        (
+            "1 claim left Lea Park's handoff because Lea Park's device Lea's MacBook Pro was revoked: src/**",
+            f"1 claim left {GONE}'s handoff because {GONE}'s device former device 1 was revoked: src/**",
+        ),
+        (
+            "1 claim left Lea Park's handoff because the token of Lea Park's session on macOS device 2 was revoked",
+            f"1 claim left {GONE}'s handoff because the token of {GONE}'s session on former device 2 was revoked",
+        ),
+        (
+            f"5 claims left Lea Park's handoff because Lea Park's device {sanitize_inline(LONG_DEVICE, 20)} was lost",
+            f"5 claims left {GONE}'s handoff because {GONE}'s device former device 3 was lost",
+        ),
+    ],
+    ids=["a revoked device", "a revoked session's device", "a device name cut to 20"],
+)
+def test_her_device_named_after_her_name_becomes_its_pseudonym(summary: str, after: str) -> None:
+    devices = {**DEVICES, LONG_DEVICE: "former device 3"}
+
+    assert reworded(summary, ["Lea Park"], GONE, ["Ben Okafor"], devices) == after
+
+
+def test_another_members_device_of_the_same_name_stays() -> None:
+    """Ben's device has the generic name hers had: only a device named right after her name is hers."""
+    summary = "1 claim left Ben Okafor's handoff because Ben Okafor's device macOS device 2 was revoked: src/**"
+
+    assert reworded(summary, ["Lea Park"], GONE, ["Ben Okafor"], DEVICES) == summary
+
+
+def test_a_device_after_another_members_longer_name_stays() -> None:
+    """Ana is erased while Ana Ruiz is another member: Ana Ruiz's device keeps its name, though Ana had one so named."""
+    summary = "1 claim left Ana Ruiz's handoff because Ana Ruiz's device macOS device 2 was revoked: src/**"
+
+    assert reworded(summary, ["Ana"], GONE, ["Ana Ruiz"], DEVICES) == summary

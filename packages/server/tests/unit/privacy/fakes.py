@@ -291,8 +291,16 @@ class MemorySweep:
     async def names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
         return list(self.had.get(member_id, []))
 
+    async def device_names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, list[str]]:
+        return {}
+
     async def sweep(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        pseudonym: str,
+        names: Collection[str] = (),
+        devices: Mapping[uuid.UUID, Collection[str]] | None = None,
     ) -> Swept:
         self.calls.append((member_id, pseudonym))
         self.given.append(tuple(names))

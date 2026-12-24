@@ -118,6 +118,18 @@ NAMES: Final = text(
     "UNION SELECT h.display_name FROM baton.members_history h WHERE h.org_id = :org_id AND h.id = :member_id "
     "ORDER BY 1"
 )
+# Every name each of her devices had, now and in each version of its history: her devices on the organization's range
+# of devices_pkey (a revoked or lost device too, which devices_member_ix leaves out), their versions on
+# devices_history_member_id_ix.
+DEVICE_NAMES: Final = text(
+    "SELECT d.id, d.name FROM baton.devices d WHERE d.org_id = :org_id AND d.member_id = :member_id "
+    "UNION SELECT h.id, h.name FROM baton.devices_history h WHERE h.org_id = :org_id AND h.member_id = :member_id "
+    "ORDER BY 1, 2"
+)
+# The pseudonym identity gave each of those devices, on devices_pkey.
+DEVICE_PSEUDONYMS: Final = text(
+    "SELECT d.id, d.name FROM baton.devices d WHERE d.org_id = :org_id AND d.id = ANY (CAST(:ids AS uuid[]))"
+)
 # The rewritten map raises the import's version, so an updateImport based on the map before the erasure answers 412
 # and cannot put an erased identity back (data-model.md, imports.version).
 # Every inbox item whose summary holds one of the names, any member's, done or not: an erasure reads the organization's
@@ -156,9 +168,17 @@ def replaced(value: Any, identities: Collection[str], pseudonym: str) -> Any:
     return _rewritten(value, _whole(identities), pseudonym)
 
 
+_BEFORE: Final = r"(?<![\w.@-])"
+_AFTER: Final = r"(?![\w@-]|\.[\w-])"
+
+
 def _whole(spelled: Collection[str]) -> re.Pattern[str]:
     """Any of ``spelled`` where it stands whole: not inside a longer word, identity or host name."""
-    return re.compile(rf"(?<![\w.@-])(?:{'|'.join(re.escape(form) for form in spelled)})(?![\w@-]|\.[\w-])")
+    return re.compile(rf"{_BEFORE}(?:{_alternatives(spelled)}){_AFTER}")
+
+
+def _alternatives(spelled: Collection[str]) -> str:
+    return "|".join(re.escape(form) for form in spelled)
 
 
 def _rewritten(value: Any, whole: re.Pattern[str], pseudonym: str) -> Any:
@@ -181,27 +201,53 @@ def spellings(names: Collection[str]) -> list[str]:
         for form in (name, *(sanitize_inline(name, limit) for limit in CUTS))
         if form.strip()
     }
+    return _longest_first(forms)
+
+
+def _longest_first(forms: Collection[str]) -> list[str]:
     return sorted(forms, key=lambda form: (-len(form), form))
 
 
-def reworded(summary: str, names: Collection[str], pseudonym: str, others: Collection[str] = ()) -> str:
+def reworded(
+    summary: str,
+    names: Collection[str],
+    pseudonym: str,
+    others: Collection[str] = (),
+    devices: Mapping[str, str] | None = None,
+) -> str:
     """``summary`` with each spelling of ``names`` (``spellings``) replaced by ``pseudonym`` wherever it stands
     whole, except where it is part of a longer spelling of ``others``, the other members' names, that stands there:
     with Ana erased, "Ana" stays in "Ana Ruiz broke your claim" and in "Lucia Ana's handoff" while Ana Ruiz and Lucia
     Ana are other members. A name of hers that another member has whole is rewritten: the summary cannot say which of
-    them it meant."""
+    them it meant.
+
+    ``devices`` maps each name her devices had to that device's pseudonym. A spelling of one becomes the pseudonym
+    where a template wrote it, right after her name ("Lea Park's device Lea's MacBook Pro", "Lea Park's session on
+    studio laptop"), and nowhere else: a device name such as "macOS device 2" is also another member's device's."""
     spelled = spellings(names)
     if not spelled:
         return summary
     longer = [other for other in spellings(others) if any(len(other) > len(form) and form in other for form in spelled)]
     theirs = [(start, start + len(other)) for other in longer for start in _starts(summary, other)]
+    renamed: dict[str, str] = {}
+    for name, device in sorted((devices or {}).items()):
+        for form in spellings([name]):
+            renamed.setdefault(form, device)
+    tail = (
+        rf"(?:(?P<link>'s (?:device|session on) )(?P<device>{_alternatives(_longest_first(renamed))}){_AFTER})?"
+        if renamed
+        else ""
+    )
 
     def pseudonymized(found: re.Match[str]) -> str:
-        start, end = found.span()
+        start, end = found.span("name")
         inside = any(begin <= start and end <= stop and stop - begin > end - start for begin, stop in theirs)
-        return found.group(0) if inside else pseudonym
+        if inside:
+            return found.group(0)
+        device = found.groupdict().get("device")
+        return pseudonym if device is None else f"{pseudonym}{found.group('link')}{renamed[device]}"
 
-    return _whole(spelled).sub(pseudonymized, summary)
+    return re.compile(rf"{_BEFORE}(?P<name>{_alternatives(spelled)}){tail}{_AFTER}").sub(pseudonymized, summary)
 
 
 def _starts(text: str, part: str) -> list[int]:
@@ -227,8 +273,21 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
         rows = await self._require_session().execute(NAMES, {"org_id": org_id, "member_id": member_id})
         return [row["display_name"] for row in rows.mappings().all() if row["display_name"]]
 
+    async def device_names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, list[str]]:
+        rows = await self._require_session().execute(DEVICE_NAMES, {"org_id": org_id, "member_id": member_id})
+        named: dict[uuid.UUID, list[str]] = {}
+        for row in rows.mappings().all():
+            if row["name"]:
+                named.setdefault(row["id"], []).append(row["name"])
+        return named
+
     async def sweep(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        pseudonym: str,
+        names: Collection[str] = (),
+        devices: Mapping[uuid.UUID, Collection[str]] | None = None,
     ) -> Swept:
         session = self._require_session()
         params = {"org_id": org_id, "member_id": member_id}
@@ -253,10 +312,23 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
                     "report": replaced(row["report"], identities, pseudonym),
                 },
             )
-        summaries = await self._reworded(org_id, member_id, names, pseudonym)
+        summaries = await self._reworded(org_id, member_id, names, pseudonym, await self._renamed(org_id, devices))
         return Swept(int(documents), int(keys), len(rows), int(texts), summaries)
 
-    async def _reworded(self, org_id: uuid.UUID, member_id: uuid.UUID, names: Collection[str], pseudonym: str) -> int:
+    async def _renamed(self, org_id: uuid.UUID, devices: Mapping[uuid.UUID, Collection[str]] | None) -> dict[str, str]:
+        """Each name her devices had, to the pseudonym identity gave that device."""
+        if not devices:
+            return {}
+        params = {"org_id": org_id, "ids": sorted(devices, key=str)}
+        now = {
+            row["id"]: row["name"]
+            for row in (await self._require_session().execute(DEVICE_PSEUDONYMS, params)).mappings()
+        }
+        return {name: now[device] for device, had in devices.items() if device in now for name in had}
+
+    async def _reworded(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, names: Collection[str], pseudonym: str, devices: dict[str, str]
+    ) -> int:
         """The inbox summaries that word one of ``names``, as written or as a template's slot cleaned and cut it,
         with the pseudonym in its place unless it is part of another member's name there; answers how many
         changed."""
@@ -271,7 +343,7 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
         others = [row["display_name"] for row in (await session.execute(OTHERS, params)).mappings().all()]
         changed = 0
         for row in found:
-            summary = reworded(row["summary"], names, pseudonym, others)[:SUMMARY_LIMIT]
+            summary = reworded(row["summary"], names, pseudonym, others, devices)[:SUMMARY_LIMIT]
             if summary != row["summary"]:
                 await session.execute(text(REWORD), {"org_id": org_id, "id": row["id"], "summary": summary})
                 changed += 1
