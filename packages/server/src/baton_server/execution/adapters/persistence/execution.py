@@ -188,8 +188,11 @@ _intervals = table(
 )
 _documents = table("schema_documents", column("org_id"), column("ref"), column("digest"), schema="baton")
 """Read-only: the digest of the playbook version a run pins (the registry writes its documents)."""
-_organizations = table("organizations", column("id", Uuid()), column("idle_after_minutes"), schema="baton")
-"""Read-only: an organization's idle time, which the sweeper's due read offsets by (identity writes it)."""
+_organizations = table(
+    "organizations", column("id", Uuid()), column("idle_after_minutes"), column("stale_end_minutes"), schema="baton"
+)
+"""Read-only: an organization's idle time and stale end, which the sweeper's due read offsets by (identity writes
+them)."""
 
 
 def _enum_or_none[E](kind: type[E], value: str | None) -> E | None:
@@ -563,44 +566,46 @@ class SqlSessions(
         rows = await self._require_session().scalars(text("SELECT baton.baton_due_organizations()"))
         return list(rows)
 
-    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
-        """Live sessions whose idle, stale or end timer may have run out: the lease ended
+    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[Session]:
+        """Live sessions whose idle, stale or end timer can have run out, whole, in one statement: the lease ended
         (``sessions_lease_due_ix``), the heartbeat stopped (``sessions_heartbeat_ix``), active past the
-        organization's idle time since the last activity, or stale long enough (``sessions_stale_ix``); the domain
-        decides each one. An organization whose idle time cannot be read offsets by none, so every active session is
-        a candidate then, as before the offset.
+        organization's idle time since the last activity (``sessions_active_activity_ix``), or stale for at least the
+        organization's stale end (``sessions_stale_ix``); the domain decides each one, and a chat session's stale end
+        counts from its connector claims' lease too, which only makes it later. An organization whose times cannot be
+        read offsets by none, so every active or stale session is a candidate then.
 
-        Rows are locked ``FOR NO KEY UPDATE SKIP LOCKED``: replicas sweeping at once take different sessions, and
-        the foreign key checks of claims, activities and lanes on a held session (``FOR KEY SHARE``) do not wait for
-        the sweep, whose saves never change a session's key."""
-        session = self._require_session()
-        idle_minutes = select(_organizations.c.idle_after_minutes).where(_organizations.c.id == org_id)
-        idle_since = literal(at, DateTime(timezone=True)) - func.make_interval(
-            0, 0, 0, 0, 0, func.coalesce(idle_minutes.scalar_subquery(), 0)
+        Every session this reads has something to do, so a pass of ``limit`` sessions in id order leaves no session
+        waiting on the ones before it. Rows are locked ``FOR NO KEY UPDATE SKIP LOCKED``: replicas sweeping at once
+        take different sessions, and the foreign key checks of claims, activities and lanes on a held session
+        (``FOR KEY SHARE``) do not wait for the sweep, whose saves never change a session's key."""
+
+        def minutes(name: str) -> Any:
+            setting = select(getattr(_organizations.c, name)).where(_organizations.c.id == org_id).scalar_subquery()
+            return literal(at, DateTime(timezone=True)) - func.make_interval(0, 0, 0, 0, 0, func.coalesce(setting, 0))
+
+        statement = (
+            select(SessionModel)
+            .where(
+                SessionModel.org_id == org_id,
+                or_(
+                    and_(SessionModel.state != "ended", SessionModel.lease_end <= at),
+                    and_(
+                        SessionModel.state.in_(("active", "idle")),
+                        SessionModel.liveness == Liveness.HEARTBEAT.value,
+                        SessionModel.last_heartbeat_at < at - dt.timedelta(seconds=90),
+                    ),
+                    and_(
+                        SessionModel.state == "active", SessionModel.last_activity_at <= minutes("idle_after_minutes")
+                    ),
+                    and_(SessionModel.state == "stale", SessionModel.stale_since <= minutes("stale_end_minutes")),
+                ),
+            )
+            .order_by(SessionModel.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True, key_share=True)
+            .execution_options(populate_existing=True)
         )
-        found: list[uuid.UUID] = []
-        for statement in (
-            select(SessionModel.id).where(
-                SessionModel.org_id == org_id, SessionModel.state != "ended", SessionModel.lease_end <= at
-            ),
-            select(SessionModel.id).where(
-                SessionModel.org_id == org_id,
-                SessionModel.state.in_(("active", "idle")),
-                SessionModel.liveness == Liveness.HEARTBEAT.value,
-                SessionModel.last_heartbeat_at < at - dt.timedelta(seconds=90),
-            ),
-            select(SessionModel.id).where(
-                SessionModel.org_id == org_id,
-                SessionModel.state == "active",
-                SessionModel.last_activity_at <= idle_since,
-            ),
-            select(SessionModel.id).where(SessionModel.org_id == org_id, SessionModel.state == "stale"),
-        ):
-            locked = statement.order_by(SessionModel.id).limit(limit).with_for_update(skip_locked=True, key_share=True)
-            for session_id in await session.scalars(locked):
-                if session_id not in found:
-                    found.append(session_id)
-        return found[:limit]
+        return [_mapper.project(row, Session) for row in await self._require_session().scalars(statement)]
 
     async def live_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]

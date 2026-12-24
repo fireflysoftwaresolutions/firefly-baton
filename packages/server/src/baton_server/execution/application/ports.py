@@ -77,8 +77,9 @@ class SessionRepository(Protocol):
         """Newest first by ``(started_at, id)``; as of ``moment``, the versions valid then."""
         ...
 
-    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
-        """Live sessions whose idle, stale or end timer may have run out, locked ``FOR UPDATE SKIP LOCKED``."""
+    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[Session]:
+        """Live sessions whose idle, stale or end timer can have run out, whole, in one read, locked ``FOR NO KEY
+        UPDATE SKIP LOCKED``."""
         ...
 
     async def due_organizations(self) -> list[uuid.UUID]:

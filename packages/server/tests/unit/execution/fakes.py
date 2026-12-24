@@ -129,8 +129,8 @@ class Sessions:
         found.sort(key=lambda s: (s.started_at, s.id), reverse=True)
         return _page(found, page)
 
-    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
-        return [s.id for s in self.state.sessions.values() if s.live and s.org_id == org_id][:limit]
+    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[Session]:
+        return [copy.copy(s) for s in self.state.sessions.values() if s.live and s.org_id == org_id][:limit]
 
     async def due_organizations(self) -> list[uuid.UUID]:
         return sorted({s.org_id for s in self.state.sessions.values() if s.live})

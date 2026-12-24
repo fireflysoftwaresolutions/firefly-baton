@@ -1028,9 +1028,8 @@ class SessionService(ConsoleSessionStarter):
         now = await self._clock.now()
         changed = 0
         timers_of: dict[uuid.UUID | None, SessionTimers] = {}
-        for session_id in await self._sessions.due(org_id, now, limit):
-            session = await self._sessions.get(org_id, session_id)
-            if session is None or not session.live:
+        for session in await self._sessions.due(org_id, now, limit):
+            if not session.live:
                 continue
             timers = timers_of.get(session.project_id)
             if timers is None:

@@ -84,6 +84,7 @@ from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence import positions
 from baton_server.shared.persistence.statements import unit_session
+from packages.server.tests.integration.test_inbox_order_pages import captured
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (
@@ -301,8 +302,65 @@ async def test_due_finds_sessions_whose_lease_ran_out(execution: Any, organizati
     due = await in_unit(
         settings(organization), lambda: sessions.due(organization.id, T0 + dt.timedelta(minutes=30), 100)
     )
-    assert lapsed.id in due
-    assert fresh.id not in due
+    assert lapsed.id in [session.id for session in due]
+    assert fresh.id not in [session.id for session in due]
+
+
+async def test_due_reads_a_stale_session_only_once_its_stale_end_can_have_run_out(
+    execution: Any, organization: Any
+) -> None:
+    """A stale session is due once its organization's stale end (60 minutes by default) has passed since it went
+    stale; before that the sweeper has nothing to do with it, so it does not read or lock it on every pass."""
+    at = T0 + dt.timedelta(hours=3)
+    recent, long_ago = session_of(organization), session_of(organization)
+    for stale, since in ((recent, at - dt.timedelta(minutes=30)), (long_ago, at - dt.timedelta(minutes=90))):
+        stale.state, stale.stale_since = SessionState.STALE, since
+        stale.lease_end = stale.last_heartbeat_at = stale.last_activity_at = at + dt.timedelta(hours=1)
+
+    async def add() -> None:
+        await sessions.add(recent)
+        await sessions.add(long_ago)
+
+    await in_unit(settings(organization), add)
+    due = await in_unit(settings(organization), lambda: sessions.due(organization.id, at, 100))
+    assert [session.id for session in due] == [long_ago.id]
+
+
+async def test_due_reads_an_active_session_once_its_organizations_idle_time_has_passed(
+    execution: Any, organization: Any
+) -> None:
+    at = T0 + dt.timedelta(hours=3)
+    quiet, busy = session_of(organization), session_of(organization)
+    for session, last in ((quiet, at - dt.timedelta(minutes=20)), (busy, at - dt.timedelta(minutes=5))):
+        session.last_activity_at = last  # the default idle time is 15 minutes
+        session.lease_end, session.last_heartbeat_at = at + dt.timedelta(hours=1), at
+
+    async def add() -> None:
+        await sessions.add(quiet)
+        await sessions.add(busy)
+
+    await in_unit(settings(organization), add)
+    due = await in_unit(settings(organization), lambda: sessions.due(organization.id, at, 100))
+    assert [session.id for session in due] == [quiet.id]
+
+
+async def test_the_due_sessions_come_whole_in_one_statement(execution: Any, organization: Any) -> None:
+    lapsed, quiet = session_of(organization), session_of(organization)
+    quiet.lease_end = T0 + dt.timedelta(hours=2)  # its heartbeat stopped: due, though its lease runs
+
+    async def add() -> None:
+        await sessions.add(lapsed)
+        await sessions.add(quiet)
+
+    await in_unit(settings(organization), add)
+    with captured() as sent:
+        due = await in_unit(
+            settings(organization), lambda: sessions.due(organization.id, T0 + dt.timedelta(minutes=30), 100)
+        )
+    assert sorted((session.id, session.state) for session in due) == sorted(
+        [(lapsed.id, SessionState.ACTIVE), (quiet.id, SessionState.ACTIVE)]
+    )
+    assert len([sql for sql, _ in sent if "FROM baton.sessions" in sql]) == 1
 
 
 async def test_a_lane_is_found_live_by_its_host_agent_until_it_ends(execution: Any, organization: Any) -> None:
