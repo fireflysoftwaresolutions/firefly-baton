@@ -235,14 +235,15 @@ export function adminsLine(contact: SurfaceContact, organization: string, admins
 
 /**
  * Whom the banner of a surface that is off tells a member to ask (D568): the console's and the admins' settings name
- * the admins, since the console is not the vendor; a contact gives its text.
+ * the admins, since the console is not the vendor; a contact gives its text. `them` is `it` for a surface named in
+ * the singular (the ChatGPT app).
  */
-export function bannerWhom(contact: SurfaceContact, organization: string, admins: readonly string[]): string {
+export function bannerWhom(contact: SurfaceContact, organization: string, admins: readonly string[], them: 'them' | 'it' = 'them'): string {
   const text = shownText(contact);
   if (text !== null) return `${organization} says whom to ask: ${withFinalPeriod(text)}`;
-  if (!admins.length) return `Ask an ${organization} admin to turn them on.`;
+  if (!admins.length) return `Ask an ${organization} admin to turn ${them} on.`;
   const shown = admins.slice(0, NAMED_ADMINS);
   const list = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} or ${shown[shown.length - 1]}` : shown[0];
   const others = admins.length > NAMED_ADMINS ? `, or another ${organization} admin` : '';
-  return `Ask ${list}, ${possessive(organization)} admin${admins.length > 1 ? 's' : ''}${others}, to turn them on.`;
+  return `Ask ${list}, ${possessive(organization)} admin${admins.length > 1 ? 's' : ''}${others}, to turn ${them} on.`;
 }

@@ -216,6 +216,90 @@ describe('DevicesPage', () => {
     expect(visibleText(all.querySelector('p'))).toContain('To plan, add work and run playbooks from your chats too, paste this address in step 2 instead');
   });
 
+  describe('the ChatGPT path in your chats (D784)', () => {
+    const everySurfaceOn: Organization = {...organization(true), surfaces: {claude_connectors: true, chatgpt_app: true, api_tokens: true}};
+    const pickApp = (sheet: Element, app: 'claude' | 'chatgpt') => (sheet.querySelector(`input[name="chat-app"][value="${app}"]`) as HTMLInputElement).click();
+
+    it('names both chat apps on the chats card, and offers Claude first and selected under Which chat app?', async () => {
+      const element = await render('member', true, [], 'chats', undefined, [code], 200, everySurfaceOn);
+      const sheet = element.querySelector('bt-sheet')!;
+      expect(visibleText(sheet.querySelector('input[value="chats"]')!.closest('label')!.querySelector('.explain'))).toBe('Claude or ChatGPT in your chats. Nothing to install.');
+      const apps = sheet.querySelector('fieldset.apps-pick')!;
+      expect(visibleText(apps.querySelector('legend'))).toBe('Which chat app?');
+      expect([...apps.querySelectorAll('label')].map((label) => visibleText(label))).toEqual(['Claude', 'ChatGPT']);
+      expect(apps.querySelector<HTMLInputElement>('input[value="claude"]')!.checked).toBe(true);
+      expect(visibleText(sheet.querySelector('#in-claude-t'))).toBe('Connect Claude in your chats');
+      // The computer path has no chat app to choose.
+      (sheet.querySelector('input[value="computer"]') as HTMLInputElement).click();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(sheet.querySelector('fieldset.apps-pick')).toBeNull();
+    });
+
+    it('gives ChatGPT’s steps with this server’s addresses, OpenAI’s plan note and what ChatGPT receives, and no token path', async () => {
+      const element = await render('member', true, [], 'chats', undefined, [code], 200, everySurfaceOn);
+      const sheet = element.querySelector('bt-sheet')!;
+      pickApp(sheet, 'chatgpt');
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(visibleText(sheet.querySelector('#in-chatgpt-t'))).toBe('Connect ChatGPT in your chats');
+      expect([...sheet.querySelectorAll('section[aria-labelledby="in-chatgpt-t"] .steps-ol > li')].map((step) => visibleText(step))).toEqual([
+        `In ChatGPT, add a custom app with this address: ${location.origin}/mcp Copy`,
+        'Sign in with your Acme account when ChatGPT opens baton’s sign-in page.',
+        'In a chat, ask “what is on the baton board?” ChatGPT shows on this page within a minute of your question.',
+      ]);
+      expect([...sheet.querySelectorAll('bt-command code')].map((one) => visibleText(one))).toEqual([`${location.origin}/mcp`, `${location.origin}/mcp/all`]);
+      const plan = sheet.querySelector('section[aria-labelledby="in-chatgpt-t"] .plan-note')!;
+      expect(visibleText(plan)).toBe('OpenAI documents custom apps for ChatGPT Business, Enterprise and Edu; some Plus and Pro accounts allow them too. OpenAI’s help');
+      const help = plan.querySelector('a')!;
+      // A screen reader hears that the link leaves the console.
+      expect(help.textContent).toBe('OpenAI’s help (opens in a new tab)');
+      expect(help.getAttribute('href')).toBe('https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt');
+      expect(help.getAttribute('target')).toBe('_blank');
+      expect(help.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(visibleText(sheet.querySelector('section[aria-labelledby="all-tools-t"] p'))).toContain('paste this address in step 1 instead: ChatGPT then lists every baton tool');
+      expect(visibleText(sheet.querySelector('.note'))).toContain('What ChatGPT receives');
+      expect(visibleText(sheet.querySelector('.note'))).toContain('under your OpenAI account’s terms');
+      expect(visibleText(sheet)).not.toContain('Use a token instead');
+      expect(sheet.querySelector('#in-claude-t')).toBeNull();
+      await expectNoAxeViolations(sheet as HTMLElement);
+    });
+
+    it('opens on Claude again the next time, whichever app the reader chose before', async () => {
+      const element = await render('member', true, [], 'chats', undefined, [code], 200, everySurfaceOn);
+      const sheet = element.querySelector('bt-sheet')!;
+      pickApp(sheet, 'chatgpt');
+      await new Promise((resolve) => setTimeout(resolve));
+      (sheet.querySelector('[sheet-actions] .btn') as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve));
+      (element.querySelector('.page-head .page-actions .btn') as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(sheet.querySelector<HTMLInputElement>('input[name="chat-app"][value="claude"]')!.checked).toBe(true);
+      expect(sheet.querySelector('#in-claude-t')).not.toBeNull();
+    });
+
+    it('hides ChatGPT’s steps while the ChatGPT app is off, and names the admins a member asks to turn it on', async () => {
+      const element = await render('member', true, [], 'chats');
+      const sheet = element.querySelector('bt-sheet')!;
+      pickApp(sheet, 'chatgpt');
+      await new Promise((resolve) => setTimeout(resolve));
+      const banner = sheet.querySelector('bt-banner')!;
+      expect(visibleText(banner.querySelector('.heading'))).toBe('The ChatGPT app is off for Acme');
+      expect(visibleText(banner.querySelector('.body'))).toBe('Ask Lea Park or Omar Haddad, Acme’s admins, to turn it on. Your devices keep working.');
+      expect(sheet.querySelector('#in-chatgpt-t')).toBeNull();
+      expect(sheet.querySelector('bt-command')).toBeNull();
+    });
+
+    it('tells an admin how to turn the ChatGPT app on from a terminal, in place of its steps', async () => {
+      const element = await render('admin', true, [], 'chats');
+      const sheet = element.querySelector('bt-sheet')!;
+      pickApp(sheet, 'chatgpt');
+      await new Promise((resolve) => setTimeout(resolve));
+      const banner = sheet.querySelector('bt-banner')!;
+      expect(visibleText(banner.querySelector('.heading'))).toBe('The ChatGPT app is off for Acme');
+      expect([...banner.querySelectorAll('bt-command code')].map((one) => visibleText(one))).toEqual(['baton login --admin', 'baton org surface chatgpt-app on --reason "Ana and Ben work from ChatGPT too."']);
+      expect(sheet.querySelector('#in-chatgpt-t')).toBeNull();
+    });
+  });
+
   it('counts chats first, and says a chat agent runs in your chats, never as a connector', async () => {
     const element = await render('member', true, [mbp, claude], undefined, undefined, [code, cowork]);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 agents act for you: 1 in your chats and 1 on your computer; none is working now');

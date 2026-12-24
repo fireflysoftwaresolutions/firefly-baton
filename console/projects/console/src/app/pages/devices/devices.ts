@@ -96,6 +96,8 @@ export class DevicesPage {
   readonly connect = input<string | undefined>(undefined);
   /** Where the agent works, in the Connect an agent sheet: in the reader's chats, or on a computer (D262). */
   protected readonly connectPath = signal<'chats' | 'computer'>('chats');
+  /** Which chat app the chats path gives the steps of: Claude first, or ChatGPT (D784). */
+  protected readonly chatApp = signal<'claude' | 'chatgpt'>('claude');
   protected readonly trail = computed<Trail>(() =>
     this.everyone() ? [{label: `${this.orgName()} organization`, icon: 'building-2'}] : [{label: 'You', icon: 'user'}],
   );
@@ -160,6 +162,8 @@ export class DevicesPage {
   protected readonly ownConnectors = computed(() => this.own().filter((device) => device.kind === 'connector'));
   protected readonly liveOn = (device: Device) => this.sessions().filter((session) => session.device.id === device.id && session.state !== 'ended');
   protected readonly connectorsOn = computed(() => this.organization()?.surfaces.claude_connectors ?? true);
+  /** The ChatGPT app surface: while it is off, the ChatGPT path shows whom to ask in place of its steps. */
+  protected readonly chatgptOn = computed(() => this.organization()?.surfaces.chatgpt_app ?? true);
   /** Surfaces in Acme shows on My agents only while a surface is off (D571). */
   protected readonly anySurfaceOff = computed(() => {
     const organization = this.organization();
@@ -168,6 +172,10 @@ export class DevicesPage {
   /** Whom the Claude connectors banner tells a member to ask, as the whom-to-ask setting says (D568). */
   protected readonly connectorsWhom = computed(() =>
     bannerWhom(this.organization()?.surface_contact ?? {setting: 'nobody', text: null}, this.orgName(), firstAdmins(this.admins())),
+  );
+  /** Whom the ChatGPT app banner tells a member to ask, by the same setting. */
+  protected readonly chatgptWhom = computed(() =>
+    bannerWhom(this.organization()?.surface_contact ?? {setting: 'nobody', text: null}, this.orgName(), firstAdmins(this.admins()), 'it'),
   );
   protected readonly mcpUrl = computed(() => this.session.meta()?.auth.mcp_resource ?? `${location.origin}/mcp`);
   /** This server's address, which baton login asks of a computer that has not signed in to it yet. */
@@ -360,6 +368,7 @@ export class DevicesPage {
   protected openConnect(token = false, path: 'chats' | 'computer' = 'chats'): void {
     this.sheets.close('device');
     this.connectPath.set(path);
+    this.chatApp.set('claude');
     this.secret.set(null);
     this.tokenForm.set(false);
     if (token) this.openTokenForm();

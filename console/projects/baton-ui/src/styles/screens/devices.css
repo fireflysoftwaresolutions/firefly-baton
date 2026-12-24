@@ -27,6 +27,8 @@
 .cell:has(> bt-agent-mark){overflow:clip;overflow-clip-margin:var(--space-2)}
 .meta{font:var(--type-caption);color:var(--muted)}
 .steps-ol + .meta{margin-top:var(--space-3)}
+/* A chat app's plan note trails its steps as a caption that wraps. */
+.plan-note{margin-top:var(--space-3);font:var(--type-caption);color:var(--muted)}
 .note.banner{margin:0}
 p.context[sheet-context]{white-space:normal}
 .facts{align-items:baseline}
@@ -46,6 +48,12 @@ p.context[sheet-context]{white-space:normal}
 .paths-pick legend{grid-column:1/-1}
 .paths-pick .opt b{font:var(--type-strong)}
 @media (max-width:759px){.paths-pick{grid-template-columns:minmax(0,1fr)}}
+/* Which chat app: two one-word option cards side by side at every width, Claude first (D784). It heads the chats
+   steps it picks, so only the sheet's gap separates it from them. */
+.apps-pick{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
+.apps-pick legend{grid-column:1/-1}
+.apps-pick .opt{align-items:center}
+.apps-pick .opt b{font:var(--type-strong)}
 /* Surfaces that could not load: the section keeps its heading, with the banner in place of its rows. */
 .surfaces-failed{display:grid;gap:var(--space-4);margin-top:var(--space-8)}
 .surfaces-failed h2{font:var(--type-title)}

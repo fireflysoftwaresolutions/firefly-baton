@@ -199,7 +199,7 @@
   @if (!secret() && !tokenForm()) {
     <fieldset class="choice paths-pick">
       <legend>Where does the agent work?</legend>
-      <label class="opt"><input type="radio" name="connect-path" value="chats" [checked]="connectPath() === 'chats'" (change)="connectPath.set('chats')" /><b>In your chats</b><span class="explain">Claude in claude.ai, Claude Desktop or Cowork. Nothing to install.</span></label>
+      <label class="opt"><input type="radio" name="connect-path" value="chats" [checked]="connectPath() === 'chats'" (change)="connectPath.set('chats')" /><b>In your chats</b><span class="explain">Claude or ChatGPT in your chats. Nothing to install.</span></label>
       <label class="opt"><input type="radio" name="connect-path" value="computer" [checked]="connectPath() === 'computer'" (change)="connectPath.set('computer')" /><b>On a computer</b><span class="explain">Claude Code, Codex or another agent in a terminal.</span></label>
     </fieldset>
   }
@@ -250,27 +250,65 @@
       </div>
     </form>
   } @else {
-    <section aria-labelledby="in-claude-t">
-      <h3 id="in-claude-t">Connect Claude in your chats</h3>
-      <ol class="steps-ol">
-        <li>Open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li>
-        <li>Name it baton and paste this address:<bt-command [command]="mcpUrl()" /></li>
-        <li>Select <b>Connect</b> and sign in with your {{ orgName() }} account.</li>
-        <li>In a chat, ask “what is on the baton board?” Claude shows on this page within a minute.</li>
-      </ol>
-      <p class="meta">It works in claude.ai, the desktop app, Cowork and on your phone. On Claude’s Free plan you can add one custom connector.</p>
-    </section>
-    <section aria-labelledby="all-tools-t">
-      <h3 id="all-tools-t">Every tool in your chats</h3>
-      <p>To plan, add work and run playbooks from your chats too, paste this address in step 2 instead: Claude then lists every baton tool, not only those for the board, the inbox, claims and handoffs.</p>
-      <bt-command [command]="mcpAllUrl()" />
-    </section>
-    <div class="banner info note" role="note"><bt-icon name="info" [size]="20" /><div class="grow"><b>What Claude receives</b><span>What baton shows it: names, the parts people claim, reasons, handoff notes, plans and comments, under your Claude account’s terms. Never the contents of your documents.</span></div></div>
-    <section aria-labelledby="fails-t">
-      <h3 id="fails-t">If signing in through Claude fails</h3>
-      <p>Connect with a baton token instead. It lasts 30 days; you paste it into Claude once.</p>
-      <div class="then"><button type="button" class="btn" (click)="openTokenForm()"><bt-icon name="key-round" />Use a token instead</button></div>
-    </section>
+    <!-- The chats path: Claude first and selected, or ChatGPT, each with its own steps (D784). -->
+    <fieldset class="choice apps-pick">
+      <legend>Which chat app?</legend>
+      <label class="opt"><input type="radio" name="chat-app" value="claude" [checked]="chatApp() === 'claude'" (change)="chatApp.set('claude')" /><b>Claude</b></label>
+      <label class="opt"><input type="radio" name="chat-app" value="chatgpt" [checked]="chatApp() === 'chatgpt'" (change)="chatApp.set('chatgpt')" /><b>ChatGPT</b></label>
+    </fieldset>
+    @let chatgpt = chatApp() === 'chatgpt';
+    @if (chatgpt && !chatgptOn()) {
+      <!-- Off for the organization: whom to ask in place of the steps, on the Claude connectors pattern. -->
+      @if (session.isAdmin()) {
+        <bt-banner tone="info" [heading]="'The ChatGPT app is off for ' + orgName()">
+          You are an admin. Turn it on from a terminal with admin rights, then say why. Your machines keep working.
+          <div class="commands">
+            <bt-command command="baton login --admin" />
+            <bt-command command='baton org surface chatgpt-app on --reason "Ana and Ben work from ChatGPT too."' />
+          </div>
+        </bt-banner>
+      } @else {
+        <bt-banner tone="info" [heading]="'The ChatGPT app is off for ' + orgName()">{{ chatgptWhom() }} Your devices keep working.</bt-banner>
+      }
+    } @else {
+      @if (chatgpt) {
+        <section aria-labelledby="in-chatgpt-t">
+          <h3 id="in-chatgpt-t">Connect ChatGPT in your chats</h3>
+          <ol class="steps-ol">
+            <li>In ChatGPT, add a custom app with this address:<bt-command [command]="mcpUrl()" /></li>
+            <li>Sign in with your {{ orgName() }} account when ChatGPT opens baton’s sign-in page.</li>
+            <li>In a chat, ask “what is on the baton board?” ChatGPT shows on this page within a minute of your question.</li>
+          </ol>
+          <p class="plan-note">OpenAI documents custom apps for ChatGPT Business, Enterprise and Edu; some Plus and Pro accounts allow them too. <a href="https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt" target="_blank" rel="noopener noreferrer">OpenAI’s help<span class="vh"> (opens in a new tab)</span></a></p>
+        </section>
+      } @else {
+        <section aria-labelledby="in-claude-t">
+          <h3 id="in-claude-t">Connect Claude in your chats</h3>
+          <ol class="steps-ol">
+            <li>Open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li>
+            <li>Name it baton and paste this address:<bt-command [command]="mcpUrl()" /></li>
+            <li>Select <b>Connect</b> and sign in with your {{ orgName() }} account.</li>
+            <li>In a chat, ask “what is on the baton board?” Claude shows on this page within a minute.</li>
+          </ol>
+          <p class="plan-note">It works in claude.ai, the desktop app, Cowork and on your phone. On Claude’s Free plan you can add one custom connector.</p>
+        </section>
+      }
+      @let app = chatgpt ? 'ChatGPT' : 'Claude';
+      <section aria-labelledby="all-tools-t">
+        <h3 id="all-tools-t">Every tool in your chats</h3>
+        <p>To plan, add work and run playbooks from your chats too, paste this address in step {{ chatgpt ? 1 : 2 }} instead: {{ app }} then lists every baton tool, not only those for the board, the inbox, claims and handoffs.</p>
+        <bt-command [command]="mcpAllUrl()" />
+      </section>
+      <div class="banner info note" role="note"><bt-icon name="info" [size]="20" /><div class="grow"><b>What {{ app }} receives</b><span>What baton shows it: names, the parts people claim, reasons, handoff notes, plans and comments, under your {{ chatgpt ? 'OpenAI' : 'Claude' }} account’s terms. Never the contents of your documents.</span></div></div>
+      @if (!chatgpt) {
+        <!-- ChatGPT signs in through OAuth only, so the token path is Claude's alone. -->
+        <section aria-labelledby="fails-t">
+          <h3 id="fails-t">If signing in through Claude fails</h3>
+          <p>Connect with a baton token instead. It lasts 30 days; you paste it into Claude once.</p>
+          <div class="then"><button type="button" class="btn" (click)="openTokenForm()"><bt-icon name="key-round" />Use a token instead</button></div>
+        </section>
+      }
+    }
   }
   @if (secret()) {
     <div sheet-actions><button type="button" class="btn" (click)="doneWithSecret()">I copied it</button></div>

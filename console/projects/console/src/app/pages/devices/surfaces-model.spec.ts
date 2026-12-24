@@ -153,4 +153,9 @@ describe('surfaces model', () => {
     expect(bannerWhom({setting: 'nobody', text: null}, 'Acme', [])).toBe('Ask an Acme admin to turn them on.');
     expect(bannerWhom({setting: 'text', text: 'the IT service desk.'}, 'Acme', admins)).toBe('Acme says whom to ask: the IT service desk.');
   });
+
+  it('asks to turn it on for a surface named in the singular, such as the ChatGPT app', () => {
+    expect(bannerWhom({setting: 'nobody', text: null}, 'Acme', admins, 'it')).toBe('Ask Lea Park or Omar Haddad, Acme’s admins, to turn it on.');
+    expect(bannerWhom({setting: 'nobody', text: null}, 'Acme', [], 'it')).toBe('Ask an Acme admin to turn it on.');
+  });
 });
