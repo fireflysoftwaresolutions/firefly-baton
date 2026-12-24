@@ -510,9 +510,8 @@ class DataRequestWork:
         """The erasure's steps in the design's order: identity, the journal's texts, the sweep, the stored exports;
         answers the pseudonym's number. An erasure a restore lost logs the replaced database's ``member.erased`` entry
         it applied (``erased``), whether or not a request completes with its citation."""
-        # The name identity is about to replace: baton worded it into other members' inbox summaries
-        before = (await self._people.members(org_id, [member_id])).get(member_id)
-        names = [before.display_name] if before is not None and before.display_name else []
+        # Every name identity is about to replace, now and in her history: baton worded them into inbox summaries
+        names = await self._sweep.names(org_id, member_id)
         erased_member = await self._people.erase_member(org_id, member_id)
         left_over = await self._journal.erase_member_texts(org_id, member_id)
         pseudonym = f"former member {erased_member.pseudonym_no}"

@@ -5,8 +5,8 @@
 
 The NFR-6 data set (nfr6_data.sql) holds none of these tables' rows, so this one gives them that scale: one
 organization of 200 people (NFR-6's) among 49 more of 100, with 3 identity links (2 in the others), 20 away periods,
-2 runner subjects, 3 delegations, 5 capabilities, 2 connector watermarks, 2 data requests and 2 project grants of 5
-versions each per person; 300 invitations per organization; the login attempts' cap of 1,000 rows; and in the large
+2 runner subjects, 3 delegations, 5 capabilities, 2 connector watermarks, 2 data requests, 2 project grants of 5
+versions each and 5 earlier versions of the member per person; 300 invitations per organization; the login attempts' cap of 1,000 rows; and in the large
 organization 250,000 texts, 200,000 inbox items (NFR-6's) and 300,000 journal entries of this month, beside 100,000
 of the others. The work that names people is there at NFR-6's scale where it has one: 200,000 work items, 8,000
 handoffs, 20,000 decisions, 30,000 runs of 3 steps each; beside 100,000 item roles, watchers and comments, 30,000
@@ -168,6 +168,12 @@ BEGIN
          CASE WHEN p.large THEN md5('plan-text' || (20000 + p.n * 10 + k * 5 + v))::uuid END,
          gen_random_uuid(), month + v * interval '1 minute', gen_random_uuid(), month + (v + 1) * interval '1 minute'
     FROM people p CROSS JOIN generate_series(1, 2) k CROSS JOIN generate_series(1, 5) v;
+  -- five earlier names of each person, in this month's partition of their history
+  INSERT INTO baton.members_history (org_id, id, kind, status, org_role, display_name, version,
+                                     sys_from_txn, sys_from_at, sys_to_txn, sys_to_at)
+  SELECT p.org_id, p.member_id, 'person', 'active', 'member', 'Earlier name ' || p.n || '.' || v, v,
+         gen_random_uuid(), month + v * interval '1 minute', gen_random_uuid(), month + (v + 1) * interval '1 minute'
+    FROM people p CROSS JOIN generate_series(1, 5) v;
 
   INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, subject_id, trust,
                                      payload, prev_hash, hash, member_id)
@@ -634,6 +640,11 @@ PLANNED = [
             "SELECT",
         ),
         frozenset({"invitations_pkey"}),
+    ),
+    Planned(
+        "erasure: every name she had, now and in her history",
+        lambda org: first_sent(SqlErasureSweep, lambda sweep: sweep.names(org.id, org.member_id), "members_history"),
+        frozenset({"members_pkey", "members_history_pkey"}),
     ),
     Planned(
         "erasure: the invitations she accepted or that name her email",

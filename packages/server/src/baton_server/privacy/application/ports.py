@@ -105,6 +105,12 @@ class Swept:
 
 
 class ErasureSweep(Protocol):
+    async def names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
+        """Every name the member had, now and in each earlier version of her record, read before identity replaces
+        them: baton worded the name of the moment into inbox summaries, and her history keeps each name as long as
+        the inbox keeps a summary that words it (both follow the journal's retention)."""
+        ...
+
     async def sweep(
         self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
     ) -> Swept:
@@ -112,8 +118,8 @@ class ErasureSweep(Protocol):
         erasure"): the member's search documents, the idempotency rows of their tokens and console sessions, their
         ``user@machine`` identities in import maps and reports, replaced by ``pseudonym``, the texts others wrote on
         her data requests, her notices of them and her project grants (body and salt cleared, D707), and ``names``,
-        the member's name as it was before identity erased it, wherever baton worded it into an inbox summary,
-        replaced by ``pseudonym``."""
+        the member's names as ``names`` read them before identity erased them, wherever baton worded one into an
+        inbox summary, replaced by ``pseudonym``."""
         ...
 
 

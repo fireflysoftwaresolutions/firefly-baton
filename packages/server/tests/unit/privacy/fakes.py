@@ -283,14 +283,19 @@ class FakeProfiles:
 class MemorySweep:
     def __init__(self) -> None:
         self.calls: list[tuple[uuid.UUID, str]] = []
-        self.names: list[tuple[str, ...]] = []
+        self.had: dict[uuid.UUID, list[str]] = {}
+        """Every name each member had, as ``names`` reads it from identity's rows and history."""
+        self.given: list[tuple[str, ...]] = []
         """The names each sweep was given to reword in inbox summaries."""
+
+    async def names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
+        return list(self.had.get(member_id, []))
 
     async def sweep(
         self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
     ) -> Swept:
         self.calls.append((member_id, pseudonym))
-        self.names.append(tuple(names))
+        self.given.append(tuple(names))
         return Swept(2, 1, 0, 3)
 
 

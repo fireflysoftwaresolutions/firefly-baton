@@ -6,9 +6,10 @@ and erasure"), in the erasure's unit:
 - in every import whose identity map names the member, the ``user@machine`` identities mapped to them become the
   pseudonym, as keys of the map and wherever the report names them: chain breaks' files, problem lines, and the chain
   names of its private state;
-- in every member's inbox, done or not, the member's name becomes the pseudonym wherever baton worded it into a
-  summary ("Lea Park broke your claim on …", "DOC-3 is no longer yours, changed by Lea Park"): a summary keeps words,
-  not the ids it was written from, so the name identity erased stays there otherwise;
+- in every member's inbox, done or not, each name the member had, now or in an earlier version of her record,
+  becomes the pseudonym wherever baton worded it into a summary ("Lea Park broke your claim on …", "DOC-3 is no
+  longer yours, changed by Lea Park"): a summary keeps words, not the ids it was written from, so the name identity
+  erased stays there otherwise;
 - the texts other people wrote on records about the member (D707, D715, D719), which the erasure of her own texts by
   author does not reach: the reasons on her data requests (an admin's ask on her behalf, an approval, a refusal) and
   their copies on her notices of them; the reasons of her project grants, in every version and in the entries that
@@ -109,6 +110,14 @@ NAMING: Final = (
     "(SELECT 1 FROM jsonb_each(m.identity_map) AS e (identity, target) WHERE e.target ->> 'member' = :member) "
     "ORDER BY m.id FOR UPDATE"
 )
+# Every name she had, now and in each version of her history (one probe of members_history_pkey per partition): the
+# history version that holds a name lasts at least until the summaries worded with it were written, and both follow
+# the journal's retention, so every summary still kept has its name here.
+NAMES: Final = text(
+    "SELECT m.display_name FROM baton.members m WHERE m.org_id = :org_id AND m.id = :member_id "
+    "UNION SELECT h.display_name FROM baton.members_history h WHERE h.org_id = :org_id AND h.id = :member_id "
+    "ORDER BY 1"
+)
 # The rewritten map raises the import's version, so an updateImport based on the map before the erasure answers 412
 # and cannot put an erased identity back (data-model.md, imports.version).
 # Every inbox item whose summary holds one of the names, any member's, done or not: an erasure reads the organization's
@@ -162,6 +171,10 @@ def mapped_to(identity_map: Mapping[str, Any], member: str) -> set[str]:
 
 @repository
 class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]], ErasureSweep):
+    async def names(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[str]:
+        rows = await self._require_session().execute(NAMES, {"org_id": org_id, "member_id": member_id})
+        return [row["display_name"] for row in rows.mappings().all() if row["display_name"]]
+
     async def sweep(
         self, org_id: uuid.UUID, member_id: uuid.UUID, pseudonym: str, names: Collection[str] = ()
     ) -> Swept:
