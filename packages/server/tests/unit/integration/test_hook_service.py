@@ -741,6 +741,35 @@ async def test_the_holders_session_hears_once_per_claim_however_many_replayed_pa
     assert len(world.entries("conflict.after_outage")) == 3, "the journal still names each path"
 
 
+async def test_a_replay_in_three_calls_tells_the_holder_once_per_call_naming_the_files_that_call_carried() -> None:
+    """AC-406: Lea holds interviews/** while Ana's laptop is offline; the CLI replays in three calls, each with edits
+    under it, and Lea's inbox gets one notice per call, naming that call's files, the first three then "and N more"."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    world.clock.advance(minutes=1)
+    lea = await world.session_of("ben")
+    held = await world.coordination.claims.request(
+        lea, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("interviews/**",))
+    )
+    calls = [
+        [*offline_edit("interviews/fr-01.md", 9), *offline_edit("interviews/fr-02.md", 11)],
+        [event for n in range(1, 6) for event in offline_edit(f"interviews/de-0{n}.md", 13 + 2 * n)],
+        [*offline_edit("interviews/it-01.md", 31)],
+    ]
+
+    for buffered in calls:
+        await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *buffered))
+
+    told = [(claim, summary) for _, claim, _, summary in world.inbox.told]
+    assert [claim for claim, _ in told] == [held.claim.id] * 3
+    assert "interviews/fr-01.md" in told[0][1]
+    assert "interviews/de-01.md" not in told[0][1]
+    assert "and 2 more" in told[1][1]
+    assert "interviews/it-01.md" in told[2][1]
+    assert world.claims_store.rows[held.claim.id].state is ClaimState.GRANTED, "she still holds it"
+
+
 async def test_the_holders_session_hears_once_for_each_of_its_claims_the_replay_edited_inside() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
