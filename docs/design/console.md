@@ -2324,7 +2324,7 @@ Inbox
 │ [?] Include NL in the summary?                    Ana Ruiz, EU fee launch            Due tomorrow 12:00 │
 │ [✧] Confirm 3 agent lessons for EU fee launch     Written by Ana's, Ben's and your agents  Since today │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ For your information · Nothing to do; they leave once read ─────────────────────────────────────────┐
+┌ For your information · Nothing to answer; each stays until you mark it done ────────────────────────┐
 │ [↶] Ben handed back Fee elasticity notes          “Out of scope for the Jan 15 proposal.”       Dec 19 │
 │ [@] Ben mentioned you in 3 Fees by country        “@Lea Park the NL volumes are in.”         Yesterday │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────┘
