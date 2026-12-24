@@ -313,10 +313,19 @@ class Representations:
         found = await self._lanes.many(org_id, lane_ids) if lane_ids else {}
         return {lane_id: {"id": encode("lan", lane_id), "label": lane.label} for lane_id, lane in found.items()}
 
-    async def presence(self, principal: Principal, sessions: Sequence[Session], now: dt.datetime) -> dict[str, Any]:
+    async def presence(
+        self,
+        principal: Principal,
+        sessions: Sequence[Session],
+        now: dt.datetime,
+        *,
+        wrote: Collection[uuid.UUID] = (),
+    ) -> dict[str, Any]:
         """``Presence``: per device, its member, its live sessions and the member's work item locks (R27.2). A direct
-        session (the person herself in the console or in a terminal) is listed only while it holds a claim or a lock,
-        as the same read counts them, and a device left with no session and no lock is left out (D726)."""
+        session (the person herself in the console or in a terminal) is listed only while it holds a claim, runs a
+        run, or is in ``wrote`` (it wrote in the last idle_after, ``SessionService.direct_writers``); a work item
+        lock alone lists it not, since the member's locks show on the device entry, and a device left with no session
+        and no lock is left out (D726)."""
         bodies = await self.sessions(principal.org_id, sessions, now)
         members = sorted({s.member_id for s in sessions if s.member_id is not None})
         locks = await self._coordination.member_locks(principal, members)
@@ -328,7 +337,7 @@ class Representations:
         for device_id, indexes in devices.items():
             member_ids = {sessions[i].member_id for i in indexes}
             member_id = next(iter(member_ids)) if len(member_ids) == 1 else None
-            listed = [bodies[i] for i in indexes if _present(sessions[i], bodies[i])]
+            listed = [bodies[i] for i in indexes if _present(sessions[i], bodies[i], wrote)]
             held = [dict(lock) for lock in locks.get(member_id, ())] if member_id is not None else []
             if not listed and not held:
                 continue
@@ -608,10 +617,12 @@ def status_body(block: StatusBlock, names: Names) -> dict[str, Any]:
     }
 
 
-def _present(session: Session, body: Mapping[str, Any]) -> bool:
-    """Whether getPresence lists the session: a direct session, the person herself, only while it holds a claim or a
-    lock (D726)."""
-    return session.host_kind != DIRECT_HOST or bool(body["claims_held"])
+def _present(session: Session, body: Mapping[str, Any], wrote: Collection[uuid.UUID] = ()) -> bool:
+    """Whether getPresence lists the session: a direct session, the person herself, only while it holds a claim,
+    runs a run, or wrote in the last idle_after (``wrote``); a work item lock alone does not list it (D726)."""
+    return (
+        session.host_kind != DIRECT_HOST or bool(body["claims_held"]) or body["run"] is not None or session.id in wrote
+    )
 
 
 def session_body(session: Session, names: Names, extras: SessionExtras, now: dt.datetime) -> dict[str, Any]:

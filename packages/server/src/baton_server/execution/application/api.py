@@ -1095,8 +1095,8 @@ class ExecutionApi:
         """Live sessions of the projects (``reportWho``): each body, the run step it runs as the deprecated words
         (``n. name``) and as its ``RunStepRef`` (:meth:`run_steps_of_sessions`, both null for a session that runs
         none, the run's owner included, D587), and its id. A direct session (the person herself in a terminal or the
-        console) is someone working only while it holds a claim or runs a step, as this read finds them (D726). As
-        of ``moment``, the sessions live then, each as it stood then."""
+        console) is someone working only while it holds a claim, runs a step or wrote in the last idle_after, as this
+        read finds them (D726). As of ``moment``, the sessions live then, each as it stood then."""
         wanted = set(project_ids)
         found = [
             session
@@ -1108,10 +1108,11 @@ class ExecutionApi:
         run_steps = await self.run_steps_of_sessions(principal, [session.id for session in found], moment=moment)
         at = moment.committed_at if moment is not None else await self._clock.now()
         bodies = await self._views.sessions(principal.org_id, found, at, moment=moment)
+        wrote = await self.sessions.direct_writers(principal.org_id, found, at, moment=moment)
         rows: list[tuple[dict[str, Any], str | None, dict[str, Any] | None, uuid.UUID]] = []
         for session, body in zip(found, bodies, strict=True):
             ref = run_steps.get(session.id)
-            if session.host_kind == DIRECT_HOST and ref is None and not body["claims_held"]:
+            if session.host_kind == DIRECT_HOST and ref is None and not body["claims_held"] and session.id not in wrote:
                 continue
             rows.append((body, f"{ref['number']}. {ref['name']}" if ref is not None else None, ref, session.id))
         return rows

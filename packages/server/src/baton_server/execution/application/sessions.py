@@ -55,7 +55,7 @@ from baton_server.execution.domain.sessions import (
 )
 from baton_server.execution.domain.work import ActivityState, Notice, ProgressRun, StepState
 from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
-from baton_server.journal.application.api import AsOf, Journal
+from baton_server.journal.application.api import AsOf, EntryQuery, Journal
 from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -78,6 +78,9 @@ NOTICES_PER_ANSWER = 10
 TOKEN_KIND_SESSION = "session"  # noqa: S105 (a token kind, not a secret)
 TOKEN_KIND_ADMIN = "admin"  # noqa: S105 (a token kind, not a secret)
 VISIBLE_AFTER_END = dt.timedelta(hours=24)
+WRITES_LOOKED_AT = 20
+"""The newest journal entries of a direct session read to tell whether it wrote (``direct_writers``): its own
+lifecycle entries (its start, a state change) come first only a few at a time."""
 CONSOLE_LEASE = dt.timedelta(hours=8)
 
 
@@ -1187,6 +1190,28 @@ class SessionService(ConsoleSessionStarter):
         return await self._notices.pending(org_id, session_id)
 
     # -- presence ----------------------------------------------------------------------------------------------------
+
+    async def direct_writers(
+        self, org_id: uuid.UUID, sessions: Sequence[Session], now: dt.datetime, *, moment: AsOf | None = None
+    ) -> frozenset[uuid.UUID]:
+        """The direct sessions among ``sessions`` (host kind ``direct``, the person herself) that wrote in the last
+        idle_after (the organization's ``idle_after_minutes``) before ``now``: a journal entry names the session
+        whose subject is not the session itself (a take, a comment, a status), so a sign-in that only read, whose
+        calls touch only its own row, never counts. One bounded read per direct session; as of ``moment``, the
+        entries committed by then."""
+        direct = [session for session in sessions if session.host_kind == DIRECT_HOST]
+        if not direct:
+            return frozenset()
+        organization = await self._identity.organization(org_id)
+        since = now - dt.timedelta(minutes=organization.idle_after_minutes)
+        position = moment.position if moment is not None else None
+        wrote: set[uuid.UUID] = set()
+        for session in direct:
+            query = EntryQuery(session_id=session.id, since=since)
+            page = await self._journal.entries(org_id, query, PageRequest(limit=WRITES_LOOKED_AT), position=position)
+            if any(entry.subject_type != "session" and entry.recorded_at >= since for entry in page.items):
+                wrote.add(session.id)
+        return frozenset(wrote)
 
     async def presence(
         self,

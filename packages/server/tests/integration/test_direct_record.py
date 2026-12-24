@@ -547,3 +547,33 @@ async def test_mcp_refuses_a_direct_sessions_token_with_no_challenge_while_rest_
     async with connected(application.url, claude_token, LEGACY) as client:
         who = await client.call_tool("baton_who", {"project": f"{organization.slug}/repo"})
     assert not who.is_error, text_of(who)
+
+
+async def test_a_terminal_session_that_wrote_is_presence_and_someone_working_while_a_reading_sign_in_is_not(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """A direct session that writes with no claim (here a status) is listed by getPresence and reportWho within the
+    organization's idle_after of that write; a console sign-in that only read is still in neither (D726, the rule
+    getPresence states)."""
+    lea = await add_member(baton, organization, "Lea Park")
+    token = await issue(organization, member=lea)
+    sessions = application.bean(SessionService)
+    console = await application.in_unit(
+        organization.id, lea.member_id, lambda: sessions.start_console_session(organization.id, lea.member_id)
+    )
+    terminal = await started(application, token, organization, "direct")
+    handle = encode("ses", terminal)
+    session_token = await issue(organization, kind=TokenKind.SESSION, session_id=terminal, member=lea)
+    async with http(session_token, **{"Idempotency-Key": uuid.uuid4().hex}) as client:
+        posted = await client.post(
+            f"{application.url}/v1/sessions/{handle}/status", json={"text": "Reading the survey answers"}
+        )
+    assert posted.status_code in (200, 201), posted.text
+
+    presence, who, mcp = await presence_and_who(application, token, organization)
+
+    assert handle in presence_sessions(presence)
+    assert handle in who_sessions(who)
+    assert who_sessions(mcp) == who_sessions(who)
+    assert encode("ses", console) not in presence_sessions(presence)
+    assert encode("ses", console) not in who_sessions(who)
