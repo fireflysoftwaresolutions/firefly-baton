@@ -9,7 +9,7 @@ from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
-from baton_server.execution.application.sessions import SessionStartRequest
+from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.execution.domain.sessions import EndReason
 from packages.server.tests.unit.coordination.builders import PROJECT, SOURCE
 from packages.server.tests.unit.execution.fakes import Projects
@@ -292,3 +292,23 @@ async def test_an_unattributed_commit_no_prefix_covers_records_nothing() -> None
 
     assert wire["coordinated"] is True
     assert world.records.commits == []
+
+
+async def test_an_ignored_hint_never_answers_its_sessions_claims_as_lost() -> None:
+    """The hint names Ana's session in the docs repository and the CLI sent that session's token: the commit is her
+    payments session's, so the token is dropped unread and no claim of the docs session comes back as released."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    elsewhere = await elsewhere_of(world)
+    acting = SessionService.acting_in(device_principal("ana"), world.state.sessions[elsewhere])
+    held = await world.coordination.claims.request(
+        acting, ClaimSpec(kind=ResourceKind.PATH, source_id=DOCS, patterns=("docs/**",), mode=Mode.EXCLUSIVE)
+    )
+    commit = monorepo_commit(encode("ses", elsewhere), "docs/a.md")
+    commit["event"] = "commit.intent"
+    commit["held_tokens"] = [{"claim": encode("clm", held.claim.id), "fencing_token": held.claim.fencing_token}]
+
+    wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
+
+    assert wire["lost"] == []
+    assert "your claim" not in wire["text"]

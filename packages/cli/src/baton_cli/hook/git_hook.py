@@ -242,10 +242,14 @@ def _session_hint(environment: Mapping[str, str]) -> dict[str, object]:
 def _held_tokens(
     environment: Mapping[str, str], hint: dict[str, object], paths: list[Path_], repository: Repository
 ) -> list[dict[str, object]]:
+    """The tokens the hinted session holds for these paths: only from the host session's cache when that cache is
+    the session the hint names, so a hint set by ``BATON_SESSION`` never presents another session's tokens."""
     host_kind, host_session = hint.get("host_kind"), hint.get("host_session_id")
     if not isinstance(host_kind, str) or not isinstance(host_session, str):
         return []
     cache = SessionCache.open(data_dir(environment), host_kind, host_session)
+    if cache.session is None or cache.session != hint.get("session"):
+        return []
     entries = tuple(PathEntry(path=path["path"], op="modify") for path in paths)
     return [token.to_json() for token in cache.held_tokens(entries, case_insensitive=repository.case_insensitive)]
 

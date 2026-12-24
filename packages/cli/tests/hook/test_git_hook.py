@@ -12,6 +12,7 @@ import pytest
 from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
 
 from baton_cli.credentials import CredentialStore
+from baton_cli.hook.cache import SessionCache
 from baton_cli.hook.git_hook import PUSH_BATCH, run
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.secrets import device_item
@@ -102,6 +103,49 @@ def test_pre_commit_sends_staged_paths_with_both_sides_of_a_rename_and_deletions
     assert body["batch"] == {"index": 0, "count": 1}
     assert sent[0].headers["authorization"] == "Bearer btn_dev_secret"
     assert capsys.readouterr().err == ""
+
+
+CACHED_SESSION = "ses_01jcachedhostsession00000y"
+
+
+def _host_session_holding_users(environment: dict[str, str]) -> dict[str, str]:
+    """A Claude Code session whose cache is baton session Y, holding src/users.py with fencing token 41."""
+    cache = SessionCache.open(Path(environment["BATON_DATA_DIR"]), "claude-code", "host-1")
+    cache.update(
+        lambda data: data.update(
+            session=CACHED_SESSION, held=[{"claim": "clm_users", "fencing_token": 41, "path": "src/users.py"}]
+        )
+    )
+    return {**environment, "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "host-1"}
+
+
+def test_pre_commit_sends_the_tokens_the_hinted_host_session_holds(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    sent = _events(server, _answer())
+    environment = _host_session_holding_users(signed_in)
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+
+    assert run("pre-commit", [], environment, cwd=str(repository)) == 0
+
+    assert sent[0].body["session_hint"]["session"] == CACHED_SESSION
+    assert sent[0].body["held_tokens"] == [{"claim": "clm_users", "fencing_token": 41}]
+
+
+def test_pre_commit_sends_no_tokens_of_a_host_session_the_hint_does_not_name(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """BATON_SESSION names session X while the host's cache is session Y's: Y's tokens are not X's to present."""
+    sent = _events(server, _answer())
+    environment = {**_host_session_holding_users(signed_in), "BATON_SESSION": "ses_01jnamedbybatonsession000x"}
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+
+    assert run("pre-commit", [], environment, cwd=str(repository)) == 0
+
+    assert sent[0].body["session_hint"]["session"] == "ses_01jnamedbybatonsession000x"
+    assert sent[0].body["held_tokens"] == []
 
 
 def test_a_foreign_exclusive_claim_stops_the_commit_in_enforce(

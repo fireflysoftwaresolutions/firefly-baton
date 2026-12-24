@@ -617,12 +617,15 @@ class HookService:
             )
         policy = await self._coordination.policy_for(principal.org_id, _policy_project(session, source, names))
         checker = self._session_principal(principal, session)
+        # Held tokens are the hinted session's (hooks.md "Git hooks"): read only when the hint names the session the
+        # commit acts in, so an ignored hint's tokens never answer that session's live claims as lost.
+        named = found.resolution is SessionResolution.NAMED
         result = await self._coordination.check(
             checker,
             source_id=source.source_id,
             branch=branch or (session.branch if session else None),
             paths=wire_paths(event),
-            held_tokens=held_tokens(event.get("held_tokens") or []),
+            held_tokens=held_tokens(event.get("held_tokens") or []) if named else [],
         )
         await self._apply_check(checker, session, policy, result, answer, decide=True)
         answer.policy = policy_subset(policy)
