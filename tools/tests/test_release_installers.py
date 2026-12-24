@@ -110,6 +110,15 @@ def test_a_uv_manifest_without_every_platform_is_refused(tmp_path: Path) -> None
         read_uv(tmp_path / "uv.json")
 
 
+def test_a_uv_manifest_whose_base_is_neither_https_nor_loopback_is_refused(tmp_path: Path) -> None:
+    manifest = json.loads(UV_MANIFEST.read_text(encoding="utf-8"))
+    manifest["base"] = "http://example.org/uv"
+    (tmp_path / "uv.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(InstallerError, match=re.escape("base 'http://example.org/uv' is not an https:// URL")):
+        read_uv(tmp_path / "uv.json")
+
+
 def test_check_passes_the_scripts_written_for_the_tags_url_with_the_pinned_uv(tmp_path: Path) -> None:
     _write(tmp_path)
 
@@ -135,6 +144,25 @@ def test_check_refuses_a_script_for_another_base_or_another_uv(
 
     assert checked == 1
     assert "install.sh differs from the script written for 26.12.0 at" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("option", ["--url-base", "--uv-manifest"])
+def test_check_takes_neither_a_url_base_nor_a_uv_manifest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    _write(tmp_path)  # the release's own scripts, which --check alone passes
+    copy = tmp_path / "uv.json"
+    copy.write_text(UV_MANIFEST.read_text(encoding="utf-8"), encoding="utf-8")
+    value = "http://127.0.0.1:8123/v1" if option == "--url-base" else str(copy)
+    command = ["--version", "26.12.0", "--requirements", str(tmp_path / FILE), "--check", str(tmp_path / "out")]
+
+    with pytest.raises(SystemExit) as stopped:
+        main([*command, option, value])
+
+    assert stopped.value.code == 2
+    assert "--check compares with the scripts for the release's GitHub URL: drop --url-base and --uv-manifest" in (
+        capsys.readouterr().err
+    )
 
 
 def test_the_body_is_one_function_called_on_the_last_line(tmp_path: Path) -> None:
