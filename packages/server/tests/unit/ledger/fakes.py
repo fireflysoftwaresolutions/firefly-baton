@@ -406,6 +406,8 @@ class FakeExecution:
     )
     kinds: dict[uuid.UUID, str] = dataclasses.field(default_factory=dict[uuid.UUID, str])
     plans: list[Planned] = dataclasses.field(default_factory=list[Planned])
+    step_run_reads: list[set[uuid.UUID]] = dataclasses.field(default_factory=list[set[uuid.UUID]])
+    """The steps of each ``step_runs`` read, in order: a page of results reads them once."""
 
     async def session(self, principal: Principal, session_id: uuid.UUID) -> ProducingSession | None:
         found = self.sessions.get(session_id)
@@ -423,6 +425,7 @@ class FakeExecution:
         return {s: self.kinds[s] for s in step_ids if s in self.kinds}
 
     async def step_runs(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        self.step_run_reads.append(set(step_ids))
         return {step: run for run, steps in self.runs.items() for step in steps if step in step_ids}
 
     async def planned(

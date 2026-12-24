@@ -155,6 +155,24 @@ def test_a_result_of_a_run_step_names_its_run_and_a_result_of_no_step_names_none
     }
 
 
+def test_a_page_of_results_or_findings_reads_the_runs_of_all_its_steps_at_once(web: Web) -> None:
+    """``Result.run`` of a page, and of a findings page's results, comes from one read of the runs of every step the
+    page names, never one read per result."""
+    run = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e9000000aa")
+    sources = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e9000000ab")
+    web.harness.execution.sites[sources] = web.harness.execution.sites[STEP]
+    web.harness.execution.runs[run] = frozenset({STEP, sources})
+    for step, country in ((STEP, "DE"), (sources, "NL")):
+        statement = f"Heat pump sales in {country} grew by about a tenth in 2025."
+        answer(finding(web, step=encode("stp", step), statement=statement), "recordFinding", 201)
+    before = len(web.harness.execution.step_run_reads)
+    results = answer(web.client.get("/v1/results", headers=bearer("ana")), "listResults", 200)
+    findings = answer(web.client.get("/v1/findings", headers=bearer("ana")), "listFindings", 200)
+    assert [found["run"] for found in results["items"]] == [encode("run", run)] * 2
+    assert [found["result"]["run"] for found in findings["items"]] == [encode("run", run)] * 2
+    assert web.harness.execution.step_run_reads[before:] == [{STEP, sources}, {STEP, sources}]
+
+
 def test_the_same_key_replays_the_first_result(web: Web) -> None:
     first = answer(record(web, key="commit-1"), "recordResult", 201)
     again = record(web, key="commit-1")
