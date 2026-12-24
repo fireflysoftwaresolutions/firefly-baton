@@ -187,7 +187,7 @@ brackets follow devkit's catalog.
 | 1 | `scaffold` [ci] | Release engineer | contracts | uv workspace with the five package skeletons, root tool configuration with the import-linter contracts, CI running lint, type check, unit tests, contract lint, compose with PostgreSQL 17 and Keycloak |
 | 2 | `kernel-and-protocol` [backend] | Backend engineer | 1 | `shared.kernel`, `baton_protocol.paths` (with the property suite), `ids`, `canonical` |
 | 3 | `persistence-base` [database] | Database engineer | 1 | roles, extensions, `shared.persistence` (unit of work with `SET LOCAL`, advisory locks, idempotency store, live writer), first migrations for identity, portfolio and journal tables, RLS test harness |
-| 4 | `identity` [backend] | Backend engineer | 2, 3 | tokens, device flow, console BFF, roles, surface switches, runner exchange |
+| 4 | `identity` [backend] | Backend engineer | 2, 3 | tokens, device flow, console BFF, roles, surface switches (the runner exchange is later, ADR 0041) |
 | 5 | `journal` [backend] | Backend engineer | 2, 3 | append with the chain guard, texts, verify, export, checkpoints, retention and erasure functions |
 | 6 | `portfolio` [backend] | Senior engineer | 4, 5 | projects, sources and bindings, grants, notes, policies, initiatives |
 | 7 | `coordination` [backend] | Backend engineer | 5, 6 | claims, scopes, sweeper, checks, fencing, the 1,000-request concurrency test |

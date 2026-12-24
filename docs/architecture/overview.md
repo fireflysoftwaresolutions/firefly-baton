@@ -77,7 +77,7 @@ Linux containers.
 4. **devkit parity.** Everything the handoff repository holds today imports with its ids and history, and devkit can
    use baton as its backend.
 5. **Every agent surface of the Claude and ChatGPT ecosystems** (D25): local hosts with hooks, MCP-only hosts with
-   OAuth connectors, cloud runners, embedded SDKs.
+   OAuth connectors, cloud sessions, embedded SDKs.
 6. **Any collaborative work, not only code** (R41 to R47): research, documents, data and code, with nothing that
    assumes a git repository; parts of documents and datasets are claimable, and findings cite their sources.
 7. **Every piece of work follows a written, versioned procedure** (R48, R49), and baton behaves the same on every
@@ -152,7 +152,8 @@ People (members, team leads, admins, auditors) use the console and the CLI. Thei
 integration classes (surfaces research): **local hook-capable hosts** (Claude Code everywhere, Codex CLI, IDE and
 app) through the `baton` CLI that the host plugins call and through MCP; **MCP-only hosts** (claude.ai, Claude
 Desktop chat and Cowork, ChatGPT apps, the Claude and OpenAI APIs) through the remote MCP server with OAuth and the
-MCP App board; **cloud runners** (Claude Code on the web, Codex cloud) through repository hooks with a runner token.
+MCP App board; **cloud sessions** (Claude Code on the web, Codex cloud) through repository hooks and the remote MCP server with
+the member's connector token, advise-only and reported (D30; no runner token in v1, R38.22, ADR 0041).
 Git hooks in every clone are the backstop. Integrating systems (devkit, firefly forge, firefly agent bridge, CI)
 use the REST API and the SDK. Keycloak (or another OIDC provider) signs people in and issues MCP OAuth tokens.
 
@@ -240,7 +241,7 @@ Each aggregate is the consistency boundary for its invariants; the repository po
 | Service account | Holds no personal data; never a member; at most 365-day tokens. |
 | Agent | Unique per member, host kind and label. Created on the first session of a new host kind (R1.3). Never has more rights than its member. |
 | Device | Belongs to one member (or a service account); kind `local` (a registered machine), `cloud` (a mapped cloud environment) or `connector` (an OAuth connector such as claude.ai or ChatGPT, R38.6). A lost or revoked device never validates again. |
-| Token | Belongs to one organization and one principal; only the SHA-256 of the secret is stored; kind device, session, runner, delegated, service; a session token names one session and one device; revocation is final and effective on every replica within 5 seconds. |
+| Token | Belongs to one organization and one principal; only the SHA-256 of the secret is stored; kind device, session, delegated, service, connector, admin (`runner` is reserved for later, ADR 0041); a session token names one session and one device; revocation is final and effective on every replica within 5 seconds. |
 | Delegation | A member grants a service account the right to act on their behalf for a set of projects and scopes until an expiry of at most 30 days; it ends when the member is deactivated. |
 
 ### Portfolio
@@ -546,7 +547,7 @@ users.
 | Connector OAuth | Consent phishing; a revoked connector coming back with the next JWT | Per-user registration limited to the vendors' redirect hosts, `baton-claude` a public client (D48); consent text; the revocation watermark on `auth_time` (C-SE-04) | [mcp-auth.md](../../contracts/mcp-auth.md) |
 | MCP App iframe | Script injection in the board; clickjacking a destructive action | Self-contained HTML with a strict CSP and no external origins; every action is a tool call with `destructiveHint` that the host confirms; text rendered as text, never HTML | [mcp-app.md](../../contracts/mcp-app.md) |
 | SSE `/v1/stream` | Seeing events of projects the reader may not see | Every event filtered by the reader's rights at fan-out; reconnect replay applies the same filter | [events.md](../../contracts/events.md) |
-| Cloud runner identity | A forged or replayed workload token; a token from an environment of another organization | Accepted only from environments an admin mapped (issuer, audience, JWKS, environment claim); exchanged once per session for a 12-hour `run` token; without one, a cloud session is advise-only and reported (D30) | [ADR 0009](../adr/0009-identity-tokens-and-authentication.md) |
+| Cloud runner identity (later, ADR 0041; v1 accepts no runner token) | A forged or replayed workload token; a token from an environment of another organization | Accepted only from environments an admin mapped (issuer, audience, JWKS, environment claim); exchanged once per session for a 12-hour `run` token; without one, a cloud session is advise-only and reported (D30) | [ADR 0009](../adr/0009-identity-tokens-and-authentication.md) |
 | Surface families | A surface the organization never approved reaches baton | Claude connectors, the ChatGPT app and API tokens are each off by default; calls through a disabled family answer 403 `surface-disabled` (D31) | [ADR 0009](../adr/0009-identity-tokens-and-authentication.md) |
 | devkit import | Secrets in imported text; poisoned history | Secret scanning with redaction (R32.10); the devkit audit chain is verified before import (R32.6); imported entries carry trust `imported` | [ADR 0015](../adr/0015-devkit-importer-and-backend-contract.md) |
 | Database | An operator rewrites or truncates the journal | Service role without UPDATE, DELETE or TRUNCATE on journal tables and without BYPASSRLS; triggers reject updates; hourly checkpoints exported to a sink with object lock in a separate account (D38); verification against every checkpoint in the sink, not the latest alone (C-BE-26); signed checkpoints next release (OQ-7) | [ADR 0004](../adr/0004-state-tables-and-hash-chained-journal.md), [events.md](../../contracts/events.md#verification) |
@@ -605,7 +606,7 @@ users.
 | OQ-53 Stable part ids | Provider stable ids when the source has them, text forms otherwise; compared by id when both claims carry one | [ADR 0031](../adr/0031-sources-resources-and-part-claims.md) |
 | OQ-56 The Linux watch limit | 50,000 directories per device supported; above 80% of free inotify watches the folder is swept every 5 minutes; `baton doctor` names the `sysctl` | [ADR 0039](../adr/0039-baton-watch-companion.md) |
 | OQ-63 A chat's non-file claims | Lease class `connector`, 60 minutes renewed by calls | [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md) |
-| OQ-64 Runner identity on individual plans | None exists; the exchange is next release | [ADR 0041](../adr/0041-runner-identity-leaves-v1.md) |
+| OQ-64 Runner identity on individual plans | None exists; the exchange is later, once individual plans only (R38.19) is lifted (R38.17) | [ADR 0041](../adr/0041-runner-identity-leaves-v1.md) |
 | OQ-18 Project roles (product answer) | Roles from the owning team plus explicit project grants; default team per organization | [ADR 0011](../adr/0011-multi-tenancy-and-row-level-security.md) |
 | OQ-24 Initiative documents (product answer) | Plans of kind `doc` | [ADR 0015](../adr/0015-devkit-importer-and-backend-contract.md) |
 | OQ-25 Lesson measures (product answer) | Recalls are journal entries; supersede, retire and merge in the API | [events.md](../../contracts/events.md), [openapi.yaml](../../contracts/openapi.yaml) |
@@ -654,7 +655,7 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | Several organizations per deployment | `org_id` on every record and RLS already enforce isolation |
 | Provider lock adapters and change notifications (after v1, D90) | A claim gains an optional `provider_lock` state; `document_aliases` already pairs URIs with provider ids |
 | A server-side fetch worker for fact checks (opt-in, D87) | A fact check's outcomes are already per citation with their observed hash; the worker would be one more runner |
-| The cloud runner identity (ADR 0041) | The exchange, runner environments and tables are in the contracts as `x-baton-release: next` |
+| The cloud runner identity (ADR 0041) | Later, not next release (R38.17): the exchange and runner environments are in the contracts as `x-baton-release: later`; their tables exist, empty |
 
 ## Document map
 
@@ -676,6 +677,11 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | [pyfly-native.md](pyfly-native.md) | pyfly in every layer, and which module serves each need |
 
 ## Changelog
+
+### 2026-12-24: cloud sessions, not cloud runners
+
+- **Changed:** the third integration class is cloud sessions on the member's connector token (D30); the runner token
+  exchange is later, not next release, as the requirements place it (R38.17, R38.22, ADR 0041 as amended).
 
 ### 2026-12-22: the session-start text
 

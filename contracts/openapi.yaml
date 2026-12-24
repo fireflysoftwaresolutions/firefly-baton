@@ -12,8 +12,9 @@ info:
     - **Versioning.** `/v1` in the path; additive changes only. Clients treat unknown fields as ignorable and unknown
       enum values as "other". A breaking change ships as `/v2`, and `/v1` stays at least 6 months with `Deprecation`
       and `Sunset` headers.
-    - **Authentication.** Opaque baton tokens (`Authorization: Bearer btn_<kind>_…`) for devices, sessions, cloud
-      runners, delegations, service accounts, Claude connectors (header tokens) and one-hour admin step-up; the
+    - **Authentication.** Opaque baton tokens (`Authorization: Bearer btn_<kind>_…`) for devices, sessions,
+      delegations, service accounts, Claude connectors (header tokens) and one-hour admin step-up (the `run` kind of
+      cloud runner tokens is reserved: v1 issues and accepts none, R38.22); the
       console's cookie session through the backend for frontend, with the `X-Baton-CSRF` header on every mutating
       call. Tokens are bound to one organization, so paths carry no organization. Another organization's resource
       answers 404 (R1.5). A session token whose session has ended answers 409 `session-ended` on every operation,
@@ -62,8 +63,11 @@ info:
     - **Schema versions.** Definitions live in the registry under `/v1/schemas`; a write names the exact version it
       follows (`template`, `kind_ref`, a playbook reference) and is validated against it, else 422 with each error's
       JSON pointer (R48, ADR 0033). Operations that take no `Idempotency-Key` say why in `x-baton-idempotency`.
-    - **Next release.** An operation marked `x-baton-release: next`, its summary starting "Next release:", is not
-      served in this release: a v1 server answers 404 for it, and clients do not call it yet.
+    - **Next release and later.** An operation marked `x-baton-release: next`, its summary starting "Next release:",
+      is built by the next release; one marked `x-baton-release: later`, its summary starting "Later:", waits for a
+      requirement to be lifted and has no release yet (the runner token exchange and runner environments: only once
+      individual plans only, R38.19, is lifted; R38.17, ADR 0041). Neither is served in this release: a v1 server
+      answers 404 for it, and clients do not call it.
 
     The MCP server (`/mcp`), its OAuth metadata and the MCP App are specified in contracts/mcp.md, contracts/mcp-auth.md
     and contracts/mcp-app.md. The hook protocol is contracts/hooks.md; the event catalog contracts/events.md.
@@ -76,15 +80,15 @@ security:
 - consoleSession: []
 tags:
 - {name: meta, description: Service information and health}
-- {name: auth, description: 'Console sign-in (backend for frontend), device login (RFC 8628), runner token exchange (RFC
-    8693)'}
+- {name: auth, description: 'Console sign-in (backend for frontend), device login (RFC 8628), and, later, the runner
+    token exchange (RFC 8693, ADR 0041)'}
 - {name: organization, description: 'The organization, its settings, surfaces, retention and legal hold'}
 - {name: teams, description: Teams and their leads}
 - {name: members, description: 'Members, invitations, deactivation, merge of import placeholders'}
 - {name: service-accounts, description: 'Service accounts for integrating systems, their tokens and the delegations members
     grant them'}
 - {name: agents, description: Agents (an AI identity acting for one member)}
-- {name: devices, description: 'Devices, their tokens, revocation, runner environments'}
+- {name: devices, description: 'Devices, their tokens, revocation; later, runner environments (ADR 0041)'}
 - {name: projects, description: 'Project registry, sources and bindings, grants, the handoff note, policies'}
 - {name: initiatives, description: Programmes that span projects}
 - {name: items, description: 'Work items: buckets, locks, transitions, dependencies, hierarchy, labels, comments, watchers'}
@@ -799,8 +803,8 @@ paths:
     post:
       operationId: exchangeToken
       tags: [auth]
-      summary: 'Next release: Exchange a platform workload token for a runner token (RFC 8693)'
-      x-baton-release: next
+      summary: 'Later: Exchange a platform workload token for a runner token (RFC 8693)'
+      x-baton-release: later
       description: Accepted only from runner environments an admin mapped (R38.8, D30); the member named by the token must
         be active.
       requestBody:
@@ -3452,8 +3456,8 @@ paths:
     get:
       operationId: listRunnerEnvironments
       tags: [devices]
-      summary: 'Next release: List mapped cloud runner environments'
-      x-baton-release: next
+      summary: 'Later: List mapped cloud runner environments'
+      x-baton-release: later
       parameters:
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
@@ -3484,8 +3488,8 @@ paths:
     post:
       operationId: createRunnerEnvironment
       tags: [devices]
-      summary: 'Next release: Map a cloud runner environment to the organization (R38.8)'
-      x-baton-release: next
+      summary: 'Later: Map a cloud runner environment to the organization (R38.8)'
+      x-baton-release: later
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -3520,8 +3524,8 @@ paths:
     patch:
       operationId: updateRunnerEnvironment
       tags: [devices]
-      summary: 'Next release: Enable, disable or rename a runner environment'
-      x-baton-release: next
+      summary: 'Later: Enable, disable or rename a runner environment'
+      x-baton-release: later
       parameters:
       - {$ref: '#/components/parameters/P_environmentId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -13593,7 +13597,7 @@ paths:
 components:
   securitySchemes:
     batonToken: {type: http, scheme: bearer, bearerFormat: btn_<dev|ses|run|del|svc|con|adm>_<43 base62>_<6 check>, description: 'baton-issued
-        opaque token: device (90 days, sliding), session (12 h), runner (12 h), delegated (30 days), service account
+        opaque token: device (90 days, sliding), session (12 h), runner (12 h; reserved, v1 issues none, ADR 0041), delegated (30 days), service account
         (365 days), connector (30 days, D45) or admin (1 h); only its SHA-256 is stored; admin is a scope of admin tokens
         only'}
     consoleSession: {type: apiKey, in: cookie, name: __Host-baton_session, description: Console session set by /auth/callback

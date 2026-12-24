@@ -413,8 +413,9 @@ CREATE UNIQUE INDEX agents_owner_device_uq
 -- WHERE device_id IS NOT NULL: it infers agents_device_uq in the moments after 0063 commits and before the full key
 -- is built, and the full key after, which also holds the agent on no device.
 
--- Next release (ADR 0041): runner_environments, runner_member_subjects, runner_token_uses and
--- baton_runner_environments_for_issuer are not created by v1 migrations; no individual plan issues a runner identity.
+-- Later (ADR 0041, as amended; R38.17): revision 0002 creates runner_environments, runner_member_subjects and
+-- runner_token_uses with forced row-level security, and nothing in v1 writes them; runner_environments_issuer_ix and
+-- baton_runner_environments_for_issuer are not created by v1 migrations. No individual plan issues a runner identity.
 CREATE TABLE runner_environments (          -- R38.8: cloud environments an admin mapped to the organization
   org_id          uuid NOT NULL REFERENCES organizations (id),
   id              uuid NOT NULL,
@@ -3262,7 +3263,7 @@ and `sys_from_at`: `plan_revisions`, `plan_anchors`, `checks`, `check_citation_o
 `idempotency_keys`, `search_documents` (derived), `client_events`, `watch_client_events`, `inbox_items` (personal
 read state), `active_intervals` (closed intervals are the history), `imports`, `import_records`,
 `device_authorizations`, `console_sessions`, `console_login_attempts`, `console_pending_sign_ins`, `broker_codes`,
-`identity_provider_tests` (24 hours after they end), `person_confirmations`, and the next-release runner tables.
+`identity_provider_tests` (24 hours after they end), `person_confirmations`, and the runner tables, which stay empty in v1 (ADR 0041).
 
 **An `as_of` read.** The request resolves `as_of` to a position `P` and its commit time `C` (for a time `T`: `P =
 max(position) WHERE committed_at <= T`), in one `REPEATABLE READ READ ONLY` transaction whose first statement also
@@ -3842,6 +3843,12 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: the runner tables as v1 has them
+
+- **Fixed:** revision 0002 creates `runner_environments`, `runner_member_subjects` and `runner_token_uses`, empty and
+  with forced row-level security; only `runner_environments_issuer_ix` and `baton_runner_environments_for_issuer`
+  wait. The runner token exchange is later, not next release (R38.17, ADR 0041 as amended). No revision changes.
 
 ### 2026-12-24: lesson anchors on resources
 

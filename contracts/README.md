@@ -5,7 +5,7 @@ Software architect (a contract change is a design decision: say why, update the 
 
 | Contract | What it covers |
 | --- | --- |
-| [openapi.yaml](openapi.yaml) | REST API v1: every resource and operation, schemas, cursor pages, RFC 9457 problems, idempotency keys, ETag and If-Match, security schemes, per-operation authorization (`x-baton-authorization`), the sort order of every list (`x-baton-sort`), `as_of` on every read (`x-baton-as-of` where it does not apply), idempotency without a key (`x-baton-idempotency`), next-release operations (`x-baton-release: next`) |
+| [openapi.yaml](openapi.yaml) | REST API v1: every resource and operation, schemas, cursor pages, RFC 9457 problems, idempotency keys, ETag and If-Match, security schemes, per-operation authorization (`x-baton-authorization`), the sort order of every list (`x-baton-sort`), `as_of` on every read (`x-baton-as-of` where it does not apply), idempotency without a key (`x-baton-idempotency`), operations not served in v1 (`x-baton-release: next` for the next release, `later` for what waits on a lifted requirement) |
 | [mcp.md](mcp.md), [mcp-tools.json](mcp-tools.json) | MCP tools (input and output JSON Schemas, annotations), resources, prompts |
 | [mcp-auth.md](mcp-auth.md) | OAuth 2.1 for MCP connectors with Keycloak; registration per host |
 | [mcp-app.md](mcp-app.md) | The MCP App live board |

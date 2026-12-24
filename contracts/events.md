@@ -63,7 +63,8 @@ Rules for every value:
   scrubs ([ADR 0025](../docs/adr/0025-others-history-and-personal-data-in-shared-records.md)). A catalog lint fails
   on a payload field named `*name*`, `*email*`, `*actor*` or `*_sha256` of a personal value unless it is listed as
   safe (CO-02).
-- `device_label` is set when there is no device record: `web_console`, `connector`, `cloud`, `runner`.
+- `device_label` is set when there is no device record: `web_console`, `connector`, `cloud`, and `runner`, which is
+  reserved: nothing in v1 writes it (ADR 0041).
 
 **Outside the hashed content** each entry row stores `txn_id`, the writing transaction (`baton.txn`). The
 transaction's **journal position** is its row in `journal_transactions`, allocated under the live lock as the last
@@ -261,16 +262,16 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `service_account.created`, `service_account.disabled` | service_account | — | `createServiceAccount`, `updateServiceAccount` |
 | `agent.registered` | agent | `host_kind: str`, `label: str` | `system` (first session, R1.3) |
 | `agent.relabeled` | agent | `label: str` | `updateAgent` |
-| `device.registered` | device | `kind: local\|cloud\|connector`, `platform?: str`, `reused: bool` | `pollDeviceToken`, connector first call, `createConnectorToken`, runner exchange |
+| `device.registered` | device | `kind: local\|cloud\|connector`, `platform?: str`, `reused: bool` | `pollDeviceToken`, connector first call, `createConnectorToken`; later, the runner exchange (ADR 0041) |
 | `device.renamed` | device | — (name is personal data: not in the payload) | `updateDevice` |
 | `device.revoked` | device | `reason: lost\|revoked`, `tokens_revoked: int`, `sessions_ended: int`, `claims_released?: int` (every claim its sessions held, those carried in a pending handoff included; parked claims and member-bound locks are the member's and stay, D323, D343) | `revokeDevice` |
-| `token.issued` | token | `kind: device\|session\|runner\|delegated\|service\|connector\|admin`, `scopes: [str]`, `expires_at: time`, `device?: uuid`, `session?: uuid` | device flow (`kind` device or admin), `startSession`, `createServiceAccountToken`, `createDelegatedToken`, `createConnectorToken`, `exchangeToken` |
+| `token.issued` | token | `kind: device\|session\|runner\|delegated\|service\|connector\|admin`, `scopes: [str]`, `expires_at: time`, `device?: uuid`, `session?: uuid` | device flow (`kind` device or admin), `startSession`, `createServiceAccountToken`, `createDelegatedToken`, `createConnectorToken`; later, `exchangeToken` (`kind` runner is reserved: v1 issues none, ADR 0041) |
 | `token.rotated` | token | `successor: uuid`, `reason?: rotation\|idempotent_replay` (`null` reads as rotation) | `rotateToken`; a replay of a token-issuing call, which revokes the token issued under the key (D54) |
 | `token.revoked` | token | `reason: str` | `revokeToken` |
 | `token.compromise_reported` | token | `usable_from: time` (never before the token's issue), `usable_until: time` (the report, or the revocation on a token already revoked), `entries_marked: int` (the annotation of EC-13) | `revokeToken` with `compromised`; once more on a token already revoked (its member with a recent sign-in, or an admin), the period ending at the revocation and the reason in `texts` (D691) |
 | `person_confirmation.requested`, `person_confirmation.approved`, `person_confirmation.declined`, `person_confirmation.used` | person_confirmation | `operation: str` (the operationId), `device: uuid`, `by?: console\|cli` (on `declined`); the request's body digest stays in the confirmation's row and its summary in `texts`, never here | a device token's person-only write (`requested`), `approvePersonConfirmation`, `declinePersonConfirmation`, the confirmed write (`used`, in its transaction) (D169, ADR 0047) |
 | `delegation.granted`, `delegation.revoked` | delegation | `service_account: uuid`, `scopes: [str]`, `projects: [uuid]`, `expires_at: time` | `createDelegation`, `revokeDelegation` |
-| `runner_environment.mapped`, `runner_environment.changed` | runner_environment | `platform: str`, `issuer: str`, `enabled: bool` | `createRunnerEnvironment`, `updateRunnerEnvironment` |
+| `runner_environment.mapped`, `runner_environment.changed` | runner_environment | `platform: str`, `issuer: str`, `enabled: bool` | later: `createRunnerEnvironment`, `updateRunnerEnvironment` (v1 writes neither, ADR 0041) |
 | `policy.defaults_changed` | org | `policy_version: int`, `changed: [str]` | `putPolicyDefaults` |
 | `import.started`, `import.completed`, `import.abandoned` | import | `source_system: devkit`, `dry_run: bool`, `counts?: {kind: int}`; `import.completed` and `import.abandoned` also `unverified_audit_records: int` (the audit records whose hash or link baton could not check, R6b of the import spec, D339); `import.abandoned` ends an open import that will not complete, keeping its report (D337); `import.started` also `identity_map_sha256: str`, the lowercase hex of `SHA-256("baton-identity-map-v1\n" \|\| JCS(identity_map))` over the map as received (RFC 8785), computed by the server, never taken from the client: the journaled approval of the map (C-MG-02, D125). It verifies only until erasure scrubs the map; a journal export carries it out of the organization, and for a map of one entry it can confirm a guessed `user@machine` | `createImport`, `completeImport`, `abandonImport` (the import's starter or an admin) |
 | `import.map_changed` | import | `dry_run: bool`, `identity_map_sha256: str` (the digest of the new map, computed as `import.started`'s), `added: int`, `removed: int`, `remapped: int` (identities that the new map adds, drops, or maps to another member or device name); never an identity or a `user@machine` string. The journaled approval of the new map, as `import.started` is of the first (C-MG-02) | `updateImport` (the import's starter or an admin) |
@@ -531,6 +532,13 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-24: runner entries are later
+
+- **Changed:** `runner_environment.mapped` and `runner_environment.changed`, `token.issued` of kind `runner` and
+  the runner exchange's `device.registered` are emitted later, not by the next release: the runner token exchange
+  waits until individual plans only (R38.19) is lifted (R38.17, R38.22, ADR 0041). v1 writes none of them, and
+  `device_label` `runner` stays a reserved value. No type changes, so `type_version` stays 1.
 
 ### 2026-12-24: lesson anchors on resources
 

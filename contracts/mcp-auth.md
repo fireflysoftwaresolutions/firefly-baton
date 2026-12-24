@@ -116,9 +116,10 @@ and the watermark still holds) or `registered_client_deleted`, with the client i
 nothing, so baton reads the client's redirect URIs once at its first call to set the connector host and surface. A new sign-in at the vendor
 (a new `auth_time`) is needed to connect again.
 
-baton session, device, runner, delegated and connector tokens (`btn_…`) are also accepted at `/mcp` (header helpers
+baton session, device, delegated and connector tokens (`btn_…`) are also accepted at `/mcp` (header helpers
 of the Claude Code and Codex plugins print session tokens; connector header tokens of claude.ai; operator tokens of
-the Claude API and the OpenAI Responses API). Admin tokens are not accepted at `/mcp`, and no token or JWT accepted
+the Claude API and the OpenAI Responses API). Runner tokens join them later, with the runner exchange; v1 issues none
+(ADR 0041). Admin tokens are not accepted at `/mcp`, and no token or JWT accepted
 here ever carries the `admin` scope ([ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)).
 
 **Device tokens and person-only writes (D169).** A device token counts as its person outside `/mcp` only with a
@@ -253,6 +254,11 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-24: runner tokens are later
+
+- **Changed:** the tokens `/mcp` accepts name no runner token for v1: the runner token exchange is later, once individual
+  plans only (R38.19) is lifted (R38.17, R38.22, ADR 0041).
 
 ### 2026-12-24: a direct session's token at /mcp
 

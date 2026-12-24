@@ -42,3 +42,15 @@ check of 2026-12-21 finds the same for Claude Code: self-hosted environments, wh
 - The Backend engineer removes the exchange route and its tests from v1, or keeps the code unrouted behind the
   release flag; the Database engineer leaves the three runner tables out of the v1 migration chain.
 - The threat model's "cloud runner identity" entry point moves to the next release.
+
+> **Amended** (2026-12-24, D788; the requirements' R38.17 and R38.22): the runner identity is **later**, not next
+> release. It waits until individual plans only (R38.19) is lifted, so no release plans it yet. The four operations
+> of decision 1 are marked `x-baton-release: later`, their summaries start with `Later:`, and v1 still answers 404 for
+> them; `x-baton-release: next` stays for what the next release builds (openapi.yaml, "Next release and later").
+> Decision 1 also said v1 migrations do not create the three runner tables: revision 0002 creates
+> `runner_environments`, `runner_member_subjects` and `runner_token_uses`, with forced row-level security, and
+> nothing in v1 writes them (a member's data export and erasure read `runner_member_subjects`, which is empty). They
+> stay: dropping them now and adding them again later costs two revisions for no gain. Only
+> `runner_environments_issuer_ix` and `baton_runner_environments_for_issuer` are not created. The third integration
+> class of the architecture overview is cloud sessions on the member's connector token (decision 2), not cloud
+> runners with a runner token.
