@@ -65,7 +65,7 @@ async function settle(fixture: {whenStable(): Promise<unknown>}): Promise<void> 
   }
 }
 
-async function open(options: {claimsAnswer?: Claim[]; mapAnswer?: ClaimsMap | 'error' | 'denied'; query?: Record<string, string>; across?: boolean; asOf?: string} = {}) {
+async function open(options: {claimsAnswer?: Claim[]; mapAnswer?: ClaimsMap | 'error' | 'denied'; query?: Record<string, string>; across?: boolean; asOf?: string; items?: Record<string, string>} = {}) {
   TestBed.configureTestingModule({providers: consoleProviders([{path: '**', children: []}])});
   if (options.asOf) await TestBed.inject(Router).navigateByUrl(`/projects/acme/eu-fee-launch/live/in-use?as_of=${options.asOf}`);
   const session = TestBed.inject(ConsoleSession);
@@ -93,6 +93,8 @@ async function open(options: {claimsAnswer?: Claim[]; mapAnswer?: ClaimsMap | 'e
   await settle(fixture);
   if (typeof reply === 'object') answer('/v1/projects/prj_launch/claims-map', reply);
   await settle(fixture);
+  for (const [itemId, title] of Object.entries(options.items ?? {})) answer(`/v1/items/${itemId}`, {id: itemId, title});
+  await settle(fixture);
   const element = fixture.nativeElement as HTMLElement;
   const items = () => [...element.querySelectorAll<HTMLElement>('[role=treeitem]')];
   const item = (id: string) => items().find((one) => one.dataset['id'] === id);
@@ -109,6 +111,15 @@ describe('InUsePage', () => {
   it('answers with the claimed parts in their sources, who waits for what, and the claim that lapses', async () => {
     const {element} = await open();
     expect(visibleText(element.querySelector('.answer'))).toBe('Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 6 things in use in 4 sources');
+  });
+
+  it('names a locked work item by its title, its id as a tag, under Work items and activities', async () => {
+    const lock = claim({id: 'clm_lock_rs', resource: {kind: 'item', branches: '**', item: 'RS-iicqqrfmyp9c'}, resource_key: 'item:RS-iicqqrfmyp9c', queue_length: 0});
+    const {cards} = await open({claimsAnswer: [...claims, lock], items: {'RS-iicqqrfmyp9c': 'Source review for FR fees'}});
+    const work = cards().find((card) => visibleText(card.querySelector('h2')) === 'Work items and activities')!;
+    const row = work.querySelector<HTMLElement>('[role=treeitem]')!;
+    expect(visibleText(row.querySelector('.name'))).toContain('Source review for FR fees');
+    expect(visibleText(row.querySelector('.chip.neutral'))).toBe('RS-iicqqrfmyp9c');
   });
 
   it('shows one card per source, the source and its kind first, never a branch', async () => {

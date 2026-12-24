@@ -130,6 +130,8 @@ export class InUsePage {
   /** The claims over the whole of each repository and folder, which no path shows (D188). */
   protected readonly roots = signal<ReadonlyMap<string, readonly ClaimsMapClaim[]>>(new Map());
   protected readonly claims = signal<ReadonlyMap<string, Claim>>(new Map());
+  /** The titles of the work items locked here, by id, so a lock reads as its item (partsFromClaims). */
+  private readonly itemTitles = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly policy = signal<Policy | null>(null);
   protected readonly loading = signal(true);
   protected readonly slow = signal(false);
@@ -163,7 +165,7 @@ export class InUsePage {
       const parts = partsFromPaths(card.id, entriesOf(nodes, this.claims()), this.noteOf, rootClaimsOf(this.roots().get(card.id) as ClaimsMapClaim[] | undefined, this.claims()), card.name);
       return cardTree(parts, show, find, now, this.zone, this.past());
     }
-    return cardTree(partsFromClaims(card.id, this.placed().get(card.id) ?? []), show, find, now, this.zone, this.past());
+    return cardTree(partsFromClaims(card.id, this.placed().get(card.id) ?? [], this.itemTitles()), show, find, now, this.zone, this.past());
   }
   /** The cards as the map shows them: while a filter is on, only those with a matching part. */
   protected readonly shown = computed<readonly ShownCard[]>(() => {
@@ -314,7 +316,18 @@ export class InUsePage {
           // A claim that ended between the two reads leaves the map at the next read.
         }
       }
+      // Each locked work item by its title; one the reader cannot read keeps its id.
+      const titles = new Map(this.itemTitles());
+      const locked = [...new Set([...claims.values()].flatMap((claim) => (claim.resource.kind === 'item' && claim.resource.item ? [claim.resource.item] : [])))].filter((id) => !titles.has(id));
+      await Promise.all(
+        locked.map((itemId) =>
+          firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId}}))
+            .then((item) => titles.set(itemId, item.title))
+            .catch(() => undefined),
+        ),
+      );
       if (generation !== this.generation) return;
+      this.itemTitles.set(titles);
       this.bindings.set(bindings);
       this.policy.set(policy);
       this.paths.set(paths);

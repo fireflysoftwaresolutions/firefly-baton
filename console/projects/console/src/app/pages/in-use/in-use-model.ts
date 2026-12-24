@@ -169,7 +169,11 @@ const byName = (a: Part, b: Part) => a.name.localeCompare(b.name, 'en', {numeric
  * The parts in use of a source built from its claims, flat, one row each (console.md, In use): each document and its
  * sections as file › part, each dataset and its partitions, then questions, topics and the rest by name.
  */
-export function partsFromClaims(cardId: string, claims: readonly Claim[]): Part[] {
+/**
+ * The parts in use on one card, from its claims. `titles` names the work items the reader can read (id → title), so a
+ * work item lock reads as its item, its id as a tag; one the page could not read keeps its id.
+ */
+export function partsFromClaims(cardId: string, claims: readonly Claim[], titles: ReadonlyMap<string, string> = new Map()): Part[] {
   const documents = new Map<string, {own: Claim[]; parts: Map<string, Claim[]>; deck: boolean}>();
   const datasets = new Map<string, {own: Claim[]; parts: Map<string, Claim[]>}>();
   /** Named parts by their raw name ("question:eu-fees-de"), so a part's id and its link stay the same as its words change. */
@@ -216,7 +220,12 @@ export function partsFromClaims(cardId: string, claims: readonly Claim[]): Part[
     parts.push(...partitions);
   }
   for (const [raw, entry] of [...singles].sort(([a], [b]) => a.localeCompare(b))) {
-    parts.push({id: `${cardId}:named:${raw}`, name: entry.words.label, key: entry.words.key, icon: entry.words.icon, phrase: entry.words.phrase, claims: entry.claims, childCount: 0});
+    const title = entry.claims[0].resource.kind === 'item' ? titles.get(raw) : undefined;
+    if (title) {
+      parts.push({id: `${cardId}:named:${raw}`, name: title, tag: raw, spoken: `${title}, work item`, key: false, icon: entry.words.icon, phrase: entry.words.phrase, claims: entry.claims, childCount: 0});
+    } else {
+      parts.push({id: `${cardId}:named:${raw}`, name: entry.words.label, key: entry.words.key, icon: entry.words.icon, phrase: entry.words.phrase, claims: entry.claims, childCount: 0});
+    }
   }
   return parts;
 }

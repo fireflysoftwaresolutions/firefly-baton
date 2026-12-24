@@ -121,6 +121,15 @@ describe('claims map model', () => {
     expect(parts[4]).toMatchObject({key: false, icon: 'circle-question-mark', phrase: 'question'});
   });
 
+  it('names a work item lock by the item’s title, with its id as a tag, and keeps an unknown one by its id', () => {
+    const lock = (item: string) => claim({id: `clm_${item}`, resource: {kind: 'item', branches: '**', item}});
+    const parts = partsFromClaims('other:work', [lock('RS-iicqqrfmyp9c'), lock('T-ihu5gone0001')], new Map([['RS-iicqqrfmyp9c', 'Source review for FR fees']]));
+    expect(parts.map((part) => [part.name, part.tag ?? null, part.key, part.spoken ?? null])).toEqual([
+      ['Source review for FR fees', 'RS-iicqqrfmyp9c', false, 'Source review for FR fees, work item'],
+      ['T-ihu5gone0001', null, true, null],
+    ]);
+  });
+
   it('draws one pill per holder, then who waits, with parked and intent named', () => {
     expect(pillsOf([leaFees, benWaits]).map((pill) => [pill.mode, pill.label])).toEqual([
       ['exclusive', 'Lea Park'],
