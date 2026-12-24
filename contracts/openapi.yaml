@@ -62,6 +62,8 @@ info:
     - **Schema versions.** Definitions live in the registry under `/v1/schemas`; a write names the exact version it
       follows (`template`, `kind_ref`, a playbook reference) and is validated against it, else 422 with each error's
       JSON pointer (R48, ADR 0033). Operations that take no `Idempotency-Key` say why in `x-baton-idempotency`.
+    - **Next release.** An operation marked `x-baton-release: next`, its summary starting "Next release:", is not
+      served in this release: a v1 server answers 404 for it, and clients do not call it yet.
 
     The MCP server (`/mcp`), its OAuth metadata and the MCP App are specified in contracts/mcp.md, contracts/mcp-auth.md
     and contracts/mcp-app.md. The hook protocol is contracts/hooks.md; the event catalog contracts/events.md.
