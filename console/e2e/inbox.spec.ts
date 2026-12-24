@@ -284,6 +284,8 @@ test.describe('Inbox', () => {
     await signIn(page, '/inbox');
     await expect(page.locator('.answer')).toHaveText('Nothing waits for you');
     await expect(page.getByRole('heading', {name: 'What arrives here'})).toBeVisible();
+    // A screen this short fits the window: nothing scrolls, not even by a pixel.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBe(0);
     await page.route('**/v1/inbox?*', (route) =>
       route.fulfill({status: 500, contentType: 'application/problem+json', body: JSON.stringify({type: 'https://baton.firefly.dev/problems/unavailable', title: 'unavailable', status: 500})}),
     );

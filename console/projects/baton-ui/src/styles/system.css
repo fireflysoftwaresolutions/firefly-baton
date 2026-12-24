@@ -18,7 +18,8 @@ time{white-space:nowrap}
 button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none !important}
 
-.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Visually hidden, read by screen readers; the negative margin keeps its 1 px box from lengthening a page that fits. */
+.vh{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 /* ============================================================ the design system (DESIGN.md)
    Everything below this line is the system: the shell, the page header, controls, identity marks, chips and
