@@ -295,13 +295,13 @@ AC-296	named	Work in progress changes hands only by handing it over
 AC-297	named	An agent assigns the steps of its own run, and no one else's
 AC-298	open	[e2e] A distribution by capability and load is previewed before it applies
 AC-299	open	A stale preview is refused and nothing applies
-AC-300	open	A distribution never touches work in progress
+AC-300	named	A distribution never touches work in progress
 AC-301	open	An agent previews a distribution, and its person applies it
 AC-302	named	[e2e] A member asks to take work, and the accountable accepts
-AC-303	open	A decline needs a reason
+AC-303	named	A decline needs a reason
 AC-304	open	An open plan's work is taken at once
 AC-305	open	With no accountable and no plan, a maintainer decides, and an away decider is skipped
-AC-306	open	Accepting one request withdraws the others
+AC-306	named	Accepting one request withdraws the others
 AC-307	open	Work someone is doing is handed over, not taken
 AC-308	open	What an agent may ask for on its own
 AC-309	named	[e2e] The board shows a plan's items by state, with a lane per person
