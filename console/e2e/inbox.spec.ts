@@ -46,6 +46,35 @@ test.describe('Inbox', () => {
     await expect(sheet.getByRole('button', {name: 'Decline…'})).toBeInViewport({ratio: 1});
   });
 
+  test('opens and closes items where the reader scrolled to, and gives focus to the row of the last one shown', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    const rows = page.locator('.inbox-lists a.row-link');
+    await expect(rows).toHaveCount(15);
+    // A row near the end of the list, scrolled to: the page is far from its top.
+    await rows.nth(12).scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    await rows.nth(12).click();
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet.locator('.sheet-head h2')).toBeFocused();
+    const first = (await rows.nth(12).getAttribute('href'))!;
+    await expect(page).toHaveURL((url) => url.pathname + url.search === first);
+    // The list stays where it was while the sheet shows the item.
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    await expect(rows.nth(12)).toBeInViewport();
+    // j shows the next item; closing gives focus to its row, not to the one first clicked.
+    await page.keyboard.press('j');
+    const next = (await rows.nth(13).getAttribute('href'))!;
+    await expect(page).toHaveURL((url) => url.pathname + url.search === next);
+    await expect(rows.nth(13)).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL((url) => url.pathname + url.search === '/inbox');
+    await expect(rows.nth(13)).toBeFocused();
+    await expect(rows.nth(13)).toBeInViewport();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+  });
+
   test('paints the side column the whole height of a full-page capture, as the screen shows it while scrolling', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'A phone has no side column.');
     await world('full', 'lea');

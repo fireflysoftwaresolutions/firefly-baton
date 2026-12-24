@@ -107,3 +107,12 @@ export function projectMatcher(module: readonly string[]): UrlMatcher {
     return {consumed: segments, posParams: {org: new UrlSegment(org, {}), project: new UrlSegment(rest.join('/'), {})}};
   };
 }
+
+/**
+ * The inbox, with or without an item open in its sheet: `/inbox` and `/inbox/:id` are one route, so opening or
+ * closing an item keeps the page, its loaded list and the reader's place in it.
+ */
+export const inboxMatcher: UrlMatcher = (segments: UrlSegment[]): UrlMatchResult | null => {
+  if (segments[0]?.path !== 'inbox' || segments.length > 2) return null;
+  return {consumed: segments, posParams: segments[1] ? {id: segments[1]} : {}};
+};

@@ -1,0 +1,81 @@
+import {Component} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {Location} from '@angular/common';
+import {provideLocationMocks} from '@angular/common/testing';
+import {NavigationEnd, Router, provideRouter, withInMemoryScrolling} from '@angular/router';
+import {RouterTestingHarness} from '@angular/router/testing';
+import {filter, firstValueFrom} from 'rxjs';
+import {inboxMatcher} from './routes';
+import {provideScreenScroll} from './screen-scroll';
+
+/** A screen taller than the test window, so the window scrolls. */
+@Component({selector: 'bt-tall-page', template: '', styles: ':host { display: block; height: 5000px; }'})
+class Tall {}
+
+describe('the scroll position between screens', () => {
+  let harness: RouterTestingHarness;
+  let router: Router;
+
+  beforeEach(async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(
+          [
+            // A list and its item open in a sheet: one screen, as the console's inbox is.
+            {matcher: inboxMatcher, component: Tall},
+            {path: 'history', component: Tall},
+          ],
+          withInMemoryScrolling({anchorScrolling: 'enabled'}),
+        ),
+        provideScreenScroll(),
+        // Back as the browser's history does it, without leaving the test page.
+        provideLocationMocks(),
+      ],
+    });
+    harness = await RouterTestingHarness.create('/inbox');
+    router = TestBed.inject(Router);
+    // The router listens to Back from its first navigation, as at the console's start.
+    router.initialNavigation();
+    await rendered();
+  });
+
+  afterEach(() => window.scrollTo(0, 0));
+
+  /** Navigates, then waits past the moment the page scrolls, a frame after the navigation ends. */
+  async function go(navigate: () => Promise<unknown>): Promise<number> {
+    const ended = firstValueFrom(router.events.pipe(filter((event) => event instanceof NavigationEnd)));
+    await navigate();
+    await ended;
+    await rendered();
+    return window.scrollY;
+  }
+
+  /** Past the frame after a navigation, when the page scrolls. */
+  async function rendered(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+
+  it('stays where the reader was when only the open item or a query parameter changes', async () => {
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/inbox/inb_a'))).toBe(600);
+    expect(await go(() => harness.navigateByUrl('/inbox/inb_b?tab=done'))).toBe(600);
+    expect(await go(() => harness.navigateByUrl('/inbox'))).toBe(600);
+  });
+
+  it('starts another screen at its top', async () => {
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/history'))).toBe(0);
+  });
+
+  it('leaves a link to an anchor on another screen to the router, which scrolls to the anchor', async () => {
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/history#fees'))).toBe(600);
+  });
+
+  it('comes back to where the reader was on Back', async () => {
+    window.scrollTo(0, 600);
+    expect(await go(() => harness.navigateByUrl('/history'))).toBe(0);
+    expect(await go(async () => TestBed.inject(Location).back())).toBe(600);
+  });
+});

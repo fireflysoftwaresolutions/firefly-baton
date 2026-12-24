@@ -31,8 +31,6 @@ import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
 import {type InboxRowView, type RowFacts, askedToTake, decisionTitle, handoffTitle, inboxAnswer, isWaiting, lessonsLine, sortRows, waitTitle} from './inbox-model';
 
 const RETRY_MS = 10_000;
-/** Navigation state: the list takes focus once it loads, after the last waiting item was answered (D167). */
-const FOCUS_LIST = 'inboxFocusList';
 
 type Tab = 'to-you' | 'sent' | 'done';
 
@@ -77,8 +75,8 @@ export class InboxPage {
   private readonly toasts = inject(Toasts);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
-  /** Set when this page opens after the last answer: the list takes focus once it loads. */
-  private focusList = this.router.currentNavigation()?.extras.state?.[FOCUS_LIST] === true;
+  /** Set after the last answer (D167): the list takes focus once it has loaded again. */
+  private focusList = false;
   protected readonly detail = viewChild(InboxDetail);
 
   protected readonly items = signal<readonly InboxItem[] | null>(null);
@@ -307,12 +305,35 @@ export class InboxPage {
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="/inbox/"]');
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    void this.router.navigateByUrl(link.getAttribute('href')!).then(() => queueMicrotask(() => this.detail()?.focusHeading()));
+    void this.router.navigateByUrl(link.getAttribute('href')!).then(() => this.opened());
   }
 
+  /** Closed by the reader: the list where it was, focus on the item's row, or the next one when it left the list. */
   protected close(): void {
     const tab = this.current();
-    void this.router.navigate(['/inbox'], {queryParams: tab === 'to-you' ? {} : {tab}});
+    const closed = this.id();
+    const order = this.order();
+    void this.router.navigate(['/inbox'], {queryParams: tab === 'to-you' ? {} : {tab}}).then(() => {
+      const at = closed ? order.indexOf(closed) : -1;
+      const nearest = at < 0 ? [] : [...order.slice(at), ...order.slice(0, at).reverse()];
+      afterNextRender(() => this.rowOf(nearest)?.focus(), {injector: this.injector});
+    });
+  }
+
+  /** The sheet shows the item: its heading takes focus, and its row stays in view as the list narrows beside it. */
+  private opened(): void {
+    queueMicrotask(() => this.detail()?.focusHeading());
+    const id = this.id();
+    if (id) afterNextRender(() => this.rowOf([id])?.scrollIntoView({block: 'nearest'}), {injector: this.injector});
+  }
+
+  /** The first row of the list among these items. */
+  private rowOf(ids: readonly string[]): HTMLAnchorElement | null {
+    for (const id of ids) {
+      const row = this.host.nativeElement.querySelector<HTMLAnchorElement>(`.inbox-lists a.row-link[href="${CSS.escape(this.href(id))}"]`);
+      if (row) return row;
+    }
+    return null;
   }
 
   /** j and k: the next or previous item of the list. */
@@ -321,7 +342,7 @@ export class InboxPage {
     if (!order.length) return;
     const index = order.indexOf(this.id() ?? '');
     const next = order[index < 0 ? (by > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, index + by))];
-    void this.router.navigateByUrl(this.href(next)).then(() => queueMicrotask(() => this.detail()?.focusHeading()));
+    void this.router.navigateByUrl(this.href(next)).then(() => this.opened());
   }
 
   protected onChanged(): void {
@@ -343,13 +364,14 @@ export class InboxPage {
     if (next) {
       this.toasts.show(toast);
       await this.router.navigateByUrl(this.href(next));
-      queueMicrotask(() => this.detail()?.focusHeading());
+      this.opened();
       void this.load();
       return;
     }
     this.toasts.show(`${toast} Nothing else waits for you.`);
-    // /inbox is its own route, so the list belongs to the page the router makes next: it takes focus once loaded.
-    await this.router.navigate(['/inbox'], {state: {[FOCUS_LIST]: true}});
+    await this.router.navigate(['/inbox']);
+    this.focusList = true;
+    void this.load();
   }
 
 }

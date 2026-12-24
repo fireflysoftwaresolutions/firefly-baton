@@ -6,6 +6,7 @@ import {routes} from './app.routes';
 import {readOnlyInterceptor} from './core/read-only';
 import {ConsoleSession, csrfInterceptor, readerTimeZone, sessionEndedInterceptor} from './core/session';
 import {ConsoleTitles} from './core/page-title';
+import {provideScreenScroll} from './core/screen-scroll';
 import {LiveStatus} from './shell/live-status';
 
 export const appConfig: ApplicationConfig = {
@@ -14,9 +15,11 @@ export const appConfig: ApplicationConfig = {
     provideRouter(
       routes,
       withComponentInputBinding(),
-      withInMemoryScrolling({anchorScrolling: 'enabled', scrollPositionRestoration: 'enabled'}),
+      // Anchors scroll here; the scroll between screens is the console's own (core/screen-scroll.ts).
+      withInMemoryScrolling({anchorScrolling: 'enabled'}),
       withRouterConfig({paramsInheritanceStrategy: 'always'}),
     ),
+    provideScreenScroll(),
     // Every tab names its screen and its place: Live · EU fee launch · baton.
     {provide: TitleStrategy, useExisting: ConsoleTitles},
     // Below 760 px the connection status leaves the header for a caption line under the page's context line.

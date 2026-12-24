@@ -80,6 +80,25 @@ test.describe('Live, In use', () => {
     await expect(fees).toBeFocused();
   });
 
+  test('opens and closes a claim lower on the map without moving the map', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
+    // The last source's claim, scrolled to: the page is far from its top.
+    const caps = page.getByRole('tree', {name: 'acme/fee-engine'}).getByRole('treeitem', {name: /^caps\//});
+    await caps.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    await caps.click();
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet).toBeVisible();
+    await expect(page).toHaveURL(/claim=/);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(page).not.toHaveURL(/claim=/);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    await expect(caps).toBeInViewport();
+  });
+
   test('breaks a claim, naming what the waiter asked for and what leaves the handoff', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/payments/live/in-use?node=src_payments:src/api&claim=clm_ana_api');

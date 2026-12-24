@@ -2,7 +2,7 @@ import {inject} from '@angular/core';
 import {CanActivateFn, Router, Routes} from '@angular/router';
 import {ConsoleSession} from './core/session';
 import {withIcons} from './core/icons';
-import {projectMatcher} from './core/routes';
+import {inboxMatcher, projectMatcher} from './core/routes';
 import {Shell} from './shell/shell';
 
 /** The console needs a signed-in reader: otherwise sign-in, then back to the same page. */
@@ -39,8 +39,7 @@ export const routes: Routes = withIcons([
       // The console's home is the Inbox (D248). Old addresses go without redirects (D267).
       {path: '', pathMatch: 'full', redirectTo: 'inbox'},
       // You: what waits for you, what you are responsible for, the agents that act for you, your data.
-      {path: 'inbox', title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
-      {path: 'inbox/:id', title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
+      {matcher: inboxMatcher, title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
       {path: 'my-work', title: 'My work · baton', loadComponent: () => import('./pages/my-work/my-work').then((m) => m.MyWorkPage)},
       {path: 'my-agents', title: 'My agents · baton', data: {scope: 'mine'}, loadComponent: () => import('./pages/devices/devices').then((m) => m.DevicesPage)},
       {path: 'my-data', title: 'Your data · baton', data: {scope: 'mine'}, loadComponent: () => import('./pages/data-requests/data-requests').then((m) => m.DataRequestsPage)},
