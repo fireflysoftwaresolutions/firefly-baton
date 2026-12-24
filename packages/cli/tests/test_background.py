@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,10 +15,11 @@ from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
 
 from baton_cli.context import Context
 from baton_cli.credentials import CredentialStore
-from baton_cli.heartbeat import find_host, run
+from baton_cli.heartbeat import run
 from baton_cli.hook.buffer import BufferedEvent, OutageBuffer
 from baton_cli.hook.cache import SessionCache
 from baton_cli.hook.entry import process_alive
+from baton_cli.hook.host import HostWatch, find_host
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.secrets import device_item, session_item
 from baton_cli.hook.spawn import spawn_detached
@@ -139,6 +141,35 @@ def test_an_unreachable_server_is_retried_at_the_next_interval(
 
     assert len(seen) == 2
     assert replays == [server.origin]
+
+
+def test_the_heartbeat_follows_the_real_host_and_stops_within_one_beat_after_it_ends(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    host = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    seen = _beats(server, Reply(204))
+
+    def sleep(_: float) -> None:  # the host ends during the first interval
+        assert host.stdin is not None
+        host.stdin.close()
+        host.wait(timeout=30)
+
+    code = run(live.path, host.pid, sandbox, sleep=sleep, beats=5)
+
+    assert (code, len(seen)) == (0, 1)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows reuses process ids and never reparents")
+def test_a_process_that_started_after_the_heartbeat_never_passes_for_its_host() -> None:
+    """A host starts before its heartbeat: a process with its id that started later took a reused id."""
+    later = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    try:
+        assert HostWatch(later.pid).alive() is False
+        assert HostWatch(os.getpid()).alive() is True
+    finally:
+        assert later.stdin is not None
+        later.stdin.close()
+        later.wait(timeout=30)
 
 
 def test_the_host_is_found_past_shells_launchers_and_python() -> None:

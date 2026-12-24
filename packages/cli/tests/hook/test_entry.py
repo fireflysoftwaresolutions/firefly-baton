@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -148,6 +149,21 @@ def test_session_start_registers_briefs_keeps_the_token_and_starts_the_heartbeat
     assert sent.headers["idempotency-key"] == sent.body["client"]["idempotency_key"]
     assert read_secret(session_item(server.origin, SESSION), signed_in) == "btn_ses_secret"
     assert spawns.commands[0][-5:-2] == ["heartbeat", "--cache", spawns.commands[0][-3]]
+
+
+def test_the_session_start_hands_the_heartbeat_the_host_it_found_past_its_launchers(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook finds the agent host while its launchers (cmd.exe and baton.exe on Windows, a shell) still run: the
+    heartbeat starts after the hook may have exited, and a launcher that is gone by then would stop it at once."""
+    launcher = os.getppid()
+    table = {launcher: (4100, "cmd.exe"), 4100: (4000, "baton.exe"), 4000: (1, "Code.exe")}
+    monkeypatch.setattr("baton_cli.hook.host.process_info", table.get)
+    spawns = Spawns()
+
+    _start(server, repository, signed_in, spawns)
+
+    assert spawns.commands[0][-2:] == ["--parent", "4000"]
 
 
 def _route_event(server: FakeServer, answer: dict[str, Any]) -> list[Recorded]:

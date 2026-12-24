@@ -9,8 +9,6 @@ ends, or when the server no longer knows the session or the token.
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -19,33 +17,13 @@ from typing import Any, cast
 from baton_cli.context import Context
 from baton_cli.hook.entry import problem_slug
 from baton_cli.hook.files import read_json
+from baton_cli.hook.host import HostWatch, find_host, process_info
 from baton_cli.hook.origin import environment_token
 from baton_cli.hook.secrets import device_item, read_secret, session_item
 from baton_cli.hook.transport import Unreachable, call
 
 INTERVAL = 30.0
 BUDGET = 5.0
-_PASS_THROUGH = frozenset(
-    {
-        "sh",
-        "bash",
-        "zsh",
-        "dash",
-        "fish",
-        "ksh",
-        "tcsh",
-        "pwsh",
-        "powershell",
-        "cmd",
-        "conhost",
-        "baton",
-        "python",
-        "python3",
-        "uv",
-        "uvx",
-        "env",
-    }
-)
 
 
 def main(context: Context, *, cache: str, parent: int) -> int:
@@ -69,9 +47,8 @@ def run(
     beats: int | None = None,
 ) -> int:
     """Beat until the host or the session ends; ``beats`` bounds the loop in tests."""
-    from baton_cli.hook.entry import process_alive
-
-    is_alive = alive or process_alive
+    watch = HostWatch(host) if alive is None else None
+    is_alive: Callable[[int], bool] = alive or (lambda _pid: watch is not None and watch.alive())
     seen = -1
     count = 0
     while beats is None or count < beats:
@@ -120,77 +97,6 @@ def _record_server_end(cache_file: Path, session: str) -> None:
 
     cache = SessionCache(cache_file, read_json(cache_file) or {})
     cache.update(lambda data: data.update(server_ended=session) if data.get("session") == session else None)
-
-
-def find_host(parent: int, info: Callable[[int], tuple[int, str] | None]) -> int:
-    """The agent host's process: walk up past shells, launchers and Python from the hook's parent."""
-    pid = parent
-    for _ in range(8):
-        found = info(pid)
-        if found is None:
-            return pid
-        ppid, name = found
-        base = Path(name).name.lower().removesuffix(".exe")
-        if base not in _PASS_THROUGH and not base.startswith("python"):
-            return pid
-        if ppid <= 1:
-            return pid
-        pid = ppid
-    return pid
-
-
-def process_info(pid: int) -> tuple[int, str] | None:
-    """``(parent pid, program name)`` of a process, or None when it is gone."""
-    if sys.platform.startswith("linux"):
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return None
-        name = stat[stat.index("(") + 1 : stat.rindex(")")]
-        return int(stat[stat.rindex(")") + 2 :].split()[1]), name
-    if sys.platform == "win32":
-        return _windows_process_info(pid)
-    command = ["ps", "-o", "ppid=,comm=", "-p", str(pid)]
-    found = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 (fixed arguments)
-    fields = found.stdout.strip().split(None, 1)
-    return (int(fields[0]), fields[1]) if len(fields) == 2 else None
-
-
-def _windows_process_info(pid: int) -> tuple[int, str] | None:
-    if sys.platform != "win32":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    class Entry(ctypes.Structure):
-        _fields_ = (
-            ("dwSize", wintypes.DWORD),
-            ("cntUsage", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_void_p),
-            ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", ctypes.c_long),
-            ("dwFlags", wintypes.DWORD),
-            ("szExeFile", ctypes.c_wchar * 260),
-        )
-
-    kernel: Any = ctypes.windll.kernel32  # type: ignore[attr-defined]
-    snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
-    if snapshot in (-1, 0):
-        return None
-    try:
-        entry = Entry()
-        entry.dwSize = ctypes.sizeof(Entry)
-        ok = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
-        while ok:
-            if entry.th32ProcessID == pid:
-                return int(entry.th32ParentProcessID), str(entry.szExeFile)
-            ok = kernel.Process32NextW(snapshot, ctypes.byref(entry))
-        return None
-    finally:
-        kernel.CloseHandle(snapshot)
 
 
 def replay_if_buffered(context: Context, origin: str) -> None:
