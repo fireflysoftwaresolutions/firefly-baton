@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -38,17 +39,33 @@ def spreadsheet(version: str) -> bytes:
 
 
 @pytest.fixture
-def marketing_share(acme: Acme) -> dict[str, Any]:
-    """The folder source "Marketing share" of the project, bound by Lea, its maintainer (once per run)."""
+def marketing_share(acme: Acme) -> Iterator[dict[str, Any]]:
+    """The folder source "Marketing share" of the project, bound by Lea, its maintainer, for this scenario alone."""
+    with bound_for_the_scenario(acme, {"url": FOLDER, "kind": "folder", "name": "Marketing share"}) as source:
+        yield source
+
+
+@contextmanager
+def bound_for_the_scenario(acme: Acme, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """A source Lea binds to Payments and unbinds afterwards, then checks that Payments has the sources it had.
+
+    A claim that names no source takes the project's single source, so one left bound refuses the claims of the
+    scenarios that run later with 422 "The project has no single source".
+    """
     lea, project = acme.members["lea"], acme.project()
-    bindings = lea.api.call("listBindings", path={"projectId": project.id}).expect(200).body
-    assert isinstance(bindings, list), bindings  # listBindings answers an array
-    for binding in bindings:
-        if binding["source"].get("normalized_url") == FOLDER or binding["source"].get("display_url") == FOLDER:
-            return dict(binding["source"])
-    body = {"url": FOLDER, "kind": "folder", "name": "Marketing share"}
+
+    def sources() -> set[str]:
+        bindings = lea.api.call("listBindings", path={"projectId": project.id}).expect(200).body
+        assert isinstance(bindings, list), bindings  # listBindings answers an array
+        return {binding["id"] for binding in bindings}
+
+    before = sources()
     bound = lea.api.call("bindSource", path={"projectId": project.id}, body=body).expect(201).json()
-    return dict(bound["source"])
+    try:
+        yield dict(bound["source"])
+    finally:
+        lea.api.call("unbindSource", path={"projectId": project.id, "bindingId": bound["id"]}).expect(200, 204)
+        assert sources() == before, "the scenario leaves Payments with the sources it had"
 
 
 @pytest.fixture

@@ -22,7 +22,7 @@ from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, DocumentSeat, Seat, document_seat
 from e2e.scenarios.steps import journal
 from e2e.scenarios.test_document_handoff import claude_connectors, ok, open_session, revoke_connector  # noqa: F401
-from e2e.scenarios.test_watcher import NOTICE_SECONDS, notifications, spreadsheet
+from e2e.scenarios.test_watcher import NOTICE_SECONDS, bound_for_the_scenario, notifications, spreadsheet
 
 FOLDER = "urn:baton:folder:marketing-sync"
 LIBRARY = "https://acme.sharepoint.com/sites/mkt/Shared%20Documents/"
@@ -30,16 +30,16 @@ STUDY = "eu-study.docx"
 
 
 @pytest.fixture
-def synced_share(acme: Acme) -> dict[str, Any]:
-    """The folder source that syncs the marketing library, bound to Payments by Lea (once per run)."""
-    lea, project = acme.members["lea"], acme.project()
-    bindings = lea.api.call("listBindings", path={"projectId": project.id}).expect(200).body
-    assert isinstance(bindings, list), bindings
-    for binding in bindings:
-        if FOLDER in (binding["source"].get("normalized_url"), binding["source"].get("display_url")):
-            return dict(binding["source"])
-    body = {"url": FOLDER, "kind": "folder", "name": "Marketing share", "base_uri": LIBRARY}
-    return dict(lea.api.call("bindSource", path={"projectId": project.id}, body=body).expect(201).json()["source"])
+def synced_share(acme: Acme) -> Iterator[dict[str, Any]]:
+    """The folder source that syncs the marketing library, bound to Payments by Lea for this scenario alone.
+
+    Payments keeps one source otherwise: a claim that names no source takes the project's single one, so a second
+    source left bound would refuse later scenarios' claims with 422 (the binding is undone when the scenario ends).
+    """
+    with bound_for_the_scenario(
+        acme, {"url": FOLDER, "kind": "folder", "name": "Marketing share", "base_uri": LIBRARY}
+    ) as source:
+        yield source
 
 
 @pytest.fixture
