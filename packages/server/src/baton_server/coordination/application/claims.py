@@ -11,12 +11,14 @@ notices as facts in the same transaction.
 from __future__ import annotations
 
 import datetime as dt
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Final
 
 from pyfly.container import service
+from pyfly.data.transaction import Isolation, TransactionTemplate, after_commit, is_transaction_active
 
 from baton_protocol.ids import encode
 from baton_protocol.paths import (
@@ -404,6 +406,28 @@ def _returns_to_holder(claim: Claim, now: dt.datetime) -> bool:
     return claim.session_live and claim.session_lease_end is not None and claim.session_lease_end > now
 
 
+MEETING_EVERY_SECONDS: Final = 300.0
+"""A session meets one claim at most once every 5 minutes in the journal (``claim.met``, D830)."""
+
+
+class MeetingThrottle:
+    """The meetings this replica journaled, by claim and meeting session, forgotten 5 minutes after: hooks check on
+    every edit intent, and an agent that keeps meeting a claim writes one entry for it every 5 minutes."""
+
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+
+    def due(self, claim_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        """Whether this meeting is journaled now; a due one counts as journaled from now on."""
+        now = self._clock()
+        self._last = {key: at for key, at in self._last.items() if now - at < MEETING_EVERY_SECONDS}
+        if (claim_id, session_id) in self._last:
+            return False
+        self._last[(claim_id, session_id)] = now
+        return True
+
+
 @service
 class ClaimService:
     def __init__(
@@ -423,6 +447,7 @@ class ClaimService:
         self._journal = journal
         self._facts = facts
         self._clock = clock
+        self.meetings = MeetingThrottle()
 
     # -- shared steps ----------------------------------------------------------------------------------------------
     async def _flush(self, work: _Work, attribution: Attribution) -> None:
@@ -1070,7 +1095,8 @@ class ClaimService:
         own_branch: str | None = None,
     ) -> CheckResult:
         """Read-only unless ``auto_claim``: one candidate query, then the per-path test (no scope lock); resources
-        that are not paths are checked on their scope's live claims."""
+        that are not paths are checked on their scope's live claims. Another session's claim it meets is journaled
+        after the check's unit, in one of its own (``claim.met``)."""
         if len(paths) > MAX_PATHS_PER_CHECK:
             raise ValidationFailed("At most 10,000 paths per check.", slug=ProblemType.TOO_MANY_PATHS)
         if auto_claim and not principal.has_scope(Scope.CLAIMS):
@@ -1104,8 +1130,42 @@ class ClaimService:
             probe, _ = await self.build(principal, spec, probe=True)
             candidates = await self._reader.scope_claims(principal.org_id, probe.scope, probe)
             answers.append(check_resource(probe, candidates, caller=caller, mode=mode or probe.mode, now=now))
+        await self._journal_meetings(principal, answers)
         lost = await self._lost(principal, held_tokens, now)
         return CheckResult(tuple(answers), lost, tuple(claimed), now, enforcement, viewer_refused)
+
+    async def _journal_meetings(self, principal: Principal, answers: Sequence[PathCheck]) -> None:
+        """``claim.met`` (contention, D830): each claim of another session that a check met in conflict, journaled
+        as the checker, at most once per claim and session every 5 minutes on this replica, in a unit of its own once
+        the check's unit commits: a check reads, and its unit may be read-only."""
+        session_id = principal.session_id
+        if session_id is None:
+            return
+        work = _Work(principal.org_id)
+        for answer in answers:
+            if answer.answer is not PathAnswer.CONFLICT:
+                continue
+            for claim in answer.claims:
+                if claim.holder.session_id == session_id or not self.meetings.due(claim.id, session_id):
+                    continue
+                payload: dict[str, Any] = {"by_session": session_id}
+                if answer.resource is None:
+                    payload["path"] = answer.path
+                work.add(claim.project_id, claim.event("claim.met", payload, writes=False))
+        if not work.events:
+            return
+        attribution = principal.attribution()
+
+        async def journal() -> None:
+            await self._flush(work, attribution)
+
+        async def unit() -> None:
+            await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(journal)
+
+        if not is_transaction_active():  # as pyfly's after_commit runs a callback outside a unit: at once
+            await journal()
+            return
+        await after_commit(unit)
 
     async def _check_paths(
         self,
