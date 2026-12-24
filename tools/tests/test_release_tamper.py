@@ -16,6 +16,10 @@ from tools.release_tamper import ZERO, main
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI_WHEEL = "7564c9afe539fe8da0882f6000b3bf93d2d737b52cbaed1027dd3462d4244304"
+CLI_URL = (
+    "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v26.12.0/"
+    "firefly_baton_cli-26.12.0-py3-none-any.whl"
+)
 HTTPX_WHEEL = "6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1"
 HTTPX_SDIST = "700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593"
 SSE_WHEEL = "1c2b2f0aa9d1d9b4e4d4b1bd51b2c0f2c1e2c3d4e5f60718293a4b5c6d7e8f90"
@@ -28,8 +32,8 @@ def _requirements(
 ) -> str:
     return (
         "# firefly-baton-cli 26.12.0 and every package it and its extras (devkit, watch) install, at the version the\n"
-        f"# the CLI's line reads firefly-baton-cli==26.12.0 --hash=sha256:{CLI_WHEEL}\n"
-        "firefly-baton-cli==26.12.0 \\\n"
+        f"# the CLI's line reads firefly-baton-cli @ <its wheel's URL> --hash=sha256:{CLI_WHEEL}\n"
+        f"firefly-baton-cli @ {CLI_URL} \\\n"
         f"    --hash=sha256:{cli}\n"
         "httpx==0.29.0 \\\n"
         f"    --hash=sha256:{httpx[0]} \\\n"
@@ -46,13 +50,13 @@ def _requirements(
 @pytest.mark.parametrize(
     ("package", "expected", "pin"),
     [
-        ("firefly-baton-cli", _requirements(cli=ZERO), "firefly-baton-cli==26.12.0"),
+        ("firefly-baton-cli", _requirements(cli=ZERO), f"firefly-baton-cli @ {CLI_URL}"),
         ("httpx", _requirements(httpx=(ZERO, ZERO)), "httpx==0.29.0"),
-        ("Firefly_Baton.CLI", _requirements(cli=ZERO), "firefly-baton-cli==26.12.0"),
+        ("Firefly_Baton.CLI", _requirements(cli=ZERO), f"firefly-baton-cli @ {CLI_URL}"),
         ("keyring", _requirements(keyring=(ZERO, ZERO)), "keyring==25.7.0"),
     ],
     ids=[
-        "the CLI's wheel, not the comment that quotes its hash",
+        "the CLI's wheel by its release URL, not the comment that quotes its hash",
         "every file of a dependency, its sibling httpx-sse kept",
         "a name as pip compares it",
         "two hashes on one line",
@@ -94,4 +98,4 @@ def test_help_describes_the_tool() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "usage: release_tamper.py" in result.stdout
-    assert "pipx" in result.stdout
+    assert "--require-hashes" in result.stdout

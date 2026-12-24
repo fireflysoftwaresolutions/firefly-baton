@@ -1,0 +1,256 @@
+#!/bin/sh
+# Install the baton CLI, firefly-baton-cli @@VERSION@@, on macOS or Linux, or upgrade to it:
+#
+#   curl --proto '=https' --tlsv1.2 -fsSL https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | sh
+#
+# tools/release_installers.py wrote this file for one release. It embeds that release's version, the SHA-256 of its
+# firefly-baton-cli-requirements.txt and the SHA-256 of uv @@UV_VERSION@@'s archive for each platform, and checks every
+# file it downloads against them. It installs with uv pip install --require-hashes --only-binary :all:, so every
+# package is checked by hash and baton's own four come from the release, never from an index.
+#
+# Settings, all optional: BATON_INSTALL_DIR, BATON_BIN_DIR, BATON_NO_MODIFY_PATH=1, BATON_PYPI_MIRROR (an https://
+# index for third-party packages), BATON_ACTION=uninstall. Exit codes: 0 installed, already installed or uninstalled;
+# 1 a download failed; 2 a setting has a wrong value; 3 the platform is not served; 4 a hash differs; 5 the install or
+# its check failed, the current install kept; 6 a baton this script did not write is in the way.
+# contracts/packaging.md, "The install scripts", has the details.
+#
+# The whole script is one function, called on the last line, so a download cut short runs nothing.
+
+baton_install() {
+    version="@@VERSION@@"
+    base="@@BASE@@"
+    requirements_sha256="@@REQUIREMENTS_SHA256@@"
+    uv_version="@@UV_VERSION@@"
+    uv_base="@@UV_BASE@@"
+    proto="@@PROTO@@"
+    requirements="firefly-baton-cli-requirements.txt"
+    hosts="github.com and release-assets.githubusercontent.com"
+
+    say() { printf 'baton install: %s\n' "$1"; }
+    fail() { printf 'baton install: %s\n' "$2" >&2; exit "$1"; }
+
+    # No setting of the person's or an agent's may turn off hashes, allow an sdist or name another index: drop every
+    # UV_* and PIP_* variable for this script's own calls, and run uv with --no-config.
+    for name in $(env | sed -n 's/^\(UV_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(PIP_[A-Za-z0-9_]*\)=.*/\1/p'); do
+        unset "$name" 2>/dev/null || :
+    done
+
+    action="${BATON_ACTION:-install}"
+    case "$action" in
+        install | uninstall) ;;
+        *) fail 2 "BATON_ACTION is '$action'; it takes install or uninstall" ;;
+    esac
+    case "${BATON_NO_MODIFY_PATH:-}" in
+        '' | 0 | 1) ;;
+        *) fail 2 "BATON_NO_MODIFY_PATH is '$BATON_NO_MODIFY_PATH'; it takes 1 (never change a profile) or 0" ;;
+    esac
+    mirror="${BATON_PYPI_MIRROR:-}"
+    case "$mirror" in
+        '' | https://?*) ;;
+        *) fail 2 "BATON_PYPI_MIRROR must be an https:// index URL, not '$mirror'" ;;
+    esac
+    [ -n "${HOME:-}" ] || fail 2 "HOME is not set: set it, or set BATON_INSTALL_DIR and BATON_BIN_DIR"
+    root="${BATON_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/firefly-baton}"
+    bin="${BATON_BIN_DIR:-$HOME/.local/bin}"
+    case "$root" in
+        /*) ;;
+        *) fail 2 "BATON_INSTALL_DIR must be an absolute path, not '$root'" ;;
+    esac
+    case "$bin" in
+        /*) ;;
+        *) fail 2 "BATON_BIN_DIR must be an absolute path, not '$bin'" ;;
+    esac
+    # Both go into the line a shell profile gets: no character a shell reads as code there.
+    newline='
+'
+    for setting in "BATON_INSTALL_DIR=$root" "BATON_BIN_DIR=$bin"; do
+        case "${setting#*=}" in
+            *'"'* | *'$'* | *'`'* | *\\* | *"$newline"*)
+                fail 2 "${setting%%=*} may not hold a double quote, a dollar sign, a backtick, a backslash or a line break"
+                ;;
+        esac
+    done
+    launcher="$bin/baton"
+    target="$root/cli/current/bin/baton"
+
+    # The launcher is this script's when it is a symbolic link to <root>/cli/current/bin/baton.
+    ours() { [ -L "$launcher" ] && [ "$(readlink "$launcher")" = "$target" ]; }
+
+    if [ "$action" = uninstall ]; then
+        if [ -x "$target" ]; then
+            "$target" hooks uninstall ||
+                say "baton hooks uninstall failed; the uninstall goes on (baton doctor of another install names the hooks left)"
+        fi
+        if ours; then
+            rm -f "$launcher"
+        fi
+        rm -rf "$root/cli" "$root/uv" "$root/python"
+        rmdir "$root" 2>/dev/null || :
+        say "removed baton from $root; its state and your credentials stay where they are"
+        exit 0
+    fi
+
+    # A baton from uv tool or pipx installed it from an index by name: never write over it.
+    if { [ -e "$launcher" ] || [ -L "$launcher" ]; } && ! ours; then
+        found="$(readlink "$launcher" 2>/dev/null || head -n 1 "$launcher" 2>/dev/null)"
+        case "$found" in
+            */uv/tools/*) remove="uv tool uninstall firefly-baton-cli" ;;
+            */pipx/*) remove="pipx uninstall firefly-baton-cli" ;;
+            *) remove="uv tool uninstall firefly-baton-cli, pipx uninstall firefly-baton-cli or pip uninstall firefly-baton-cli, whichever installed it" ;;
+        esac
+        fail 6 "$launcher is a baton this installer did not write; remove it with $remove, then run this again"
+    fi
+
+    os="$(uname -s 2>/dev/null)"
+    machine="$(uname -m 2>/dev/null)"
+    platform=""
+    case "$os" in
+        Darwin)
+            case "$machine" in
+                arm64 | aarch64) platform="macos-arm64" ;;
+                x86_64)
+                    # a shell under Rosetta on Apple silicon still gets the native uv
+                    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+                        platform="macos-arm64"
+                    else
+                        platform="macos-x86_64"
+                    fi
+                    ;;
+            esac
+            ;;
+        Linux)
+            glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')"
+            # shellcheck disable=SC2086 # the major and the minor version, as two words
+            set -- $glibc
+            if [ "$#" = 2 ] && { [ "$1" -gt 2 ] || { [ "$1" = 2 ] && [ "$2" -ge 31 ]; }; }; then
+                case "$machine" in
+                    x86_64 | amd64) platform="linux-x86_64" ;;
+                    aarch64 | arm64) platform="linux-arm64" ;;
+                esac
+            fi
+            ;;
+    esac
+    case "$platform" in
+        macos-arm64) uv_file="@@UV_FILE_MACOS_ARM64@@" uv_sha256="@@UV_SHA256_MACOS_ARM64@@" ;;
+        macos-x86_64) uv_file="@@UV_FILE_MACOS_X86_64@@" uv_sha256="@@UV_SHA256_MACOS_X86_64@@" ;;
+        linux-x86_64) uv_file="@@UV_FILE_LINUX_X86_64@@" uv_sha256="@@UV_SHA256_LINUX_X86_64@@" ;;
+        linux-arm64) uv_file="@@UV_FILE_LINUX_ARM64@@" uv_sha256="@@UV_SHA256_LINUX_ARM64@@" ;;
+        *) fail 3 "$os $machine is not a system this installer serves: macOS (arm64, x86_64), or Linux (x86_64, arm64) with glibc 2.31 or later; on Windows 11 run install.ps1" ;;
+    esac
+
+    if command -v sha256sum >/dev/null 2>&1; then
+        hasher="sha256sum"
+    elif command -v shasum >/dev/null 2>&1; then
+        hasher="shasum -a 256"
+    else
+        fail 3 "this system has neither sha256sum nor shasum to check downloads with"
+    fi
+    sha256() { $hasher "$1" | cut -d ' ' -f 1; }
+    if command -v curl >/dev/null 2>&1; then
+        download() { curl --proto "$proto" --proto-redir "$proto" --tlsv1.2 -fsSL --retry 3 --output "$2" "$1"; }
+    elif command -v wget >/dev/null 2>&1; then
+        download() { wget --quiet --output-document="$2" "$1"; }
+    else
+        fail 1 "this system has neither curl nor wget to download with; install one, then run this again"
+    fi
+
+    tmp="$(mktemp -d 2>/dev/null || mktemp -d -t baton-install)" || fail 2 "cannot create a temporary folder: set TMPDIR to a folder you can write"
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 130' HUP INT TERM
+
+    # uv, checked against its archive's SHA-256; an archive kept from an earlier run is used when its hash matches.
+    uv_dir="$root/uv/$uv_version"
+    archive="$uv_dir/$uv_file"
+    if [ ! -f "$archive" ] || [ "$(sha256 "$archive")" != "$uv_sha256" ]; then
+        archive="$tmp/$uv_file"
+        download "$uv_base/$uv_file" "$archive" || fail 1 "could not download $uv_base/$uv_file; allow $hosts"
+        got="$(sha256 "$archive")"
+        [ "$got" = "$uv_sha256" ] || fail 4 "uv $uv_version's archive $uv_file has SHA-256 $got, not $uv_sha256; nothing changed"
+    fi
+
+    # The release's requirements file, checked against the SHA-256 this script embeds.
+    download "$base/$requirements" "$tmp/$requirements" || fail 1 "could not download $base/$requirements; allow $hosts"
+    got="$(sha256 "$tmp/$requirements")"
+    [ "$got" = "$requirements_sha256" ] ||
+        fail 4 "$requirements has SHA-256 $got, not $requirements_sha256 as baton $version's installer expects; nothing changed"
+
+    mkdir -p "$uv_dir" "$root/cli" 2>/dev/null || fail 2 "cannot write $root: set BATON_INSTALL_DIR to a folder you can write"
+    if [ "$archive" != "$uv_dir/$uv_file" ]; then
+        mv -f "$archive" "$uv_dir/$uv_file" || fail 2 "cannot write $uv_dir: set BATON_INSTALL_DIR to a folder you can write"
+    fi
+    rm -rf "${uv_dir:?}/bin"
+    if ! { mkdir -p "$uv_dir/bin" && tar -xzf "$uv_dir/$uv_file" -C "$uv_dir/bin" --strip-components 1; }; then
+        fail 5 "could not unpack $uv_dir/$uv_file; nothing else changed"
+    fi
+    uv="$uv_dir/bin/uv"
+
+    venv="$root/cli/$version"
+    runs() { # <environment>: it holds this release's CLI, and baton starts
+        "$1/bin/python" -I -c 'import importlib.metadata as m, sys; sys.exit(m.version("firefly-baton-cli") != sys.argv[1])' "$version" >/dev/null 2>&1 &&
+            "$1/bin/baton" --help >/dev/null 2>&1
+    }
+    # Replaces <link> with a symbolic link to <target> by a rename, so the old one stays until the new one is in place.
+    relink() { # <target> <link>
+        if ln -s "$1" "$2.new-$$" && "$venv/bin/python" -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$2.new-$$" "$2"; then
+            return 0
+        fi
+        rm -f "$2.new-$$"
+        return 1
+    }
+
+    if [ "$(readlink "$root/cli/current" 2>/dev/null)" = "$version" ] && runs "$venv"; then
+        say "baton $version is installed"
+    else
+        previous="$(readlink "$root/cli/current" 2>/dev/null || :)"
+        rm -rf "$venv"
+        UV_PYTHON_INSTALL_DIR="$root/python" "$uv" --no-config venv --quiet --no-project --managed-python --python 3.13 "$venv" ||
+            { rm -rf "$venv"; fail 5 "could not create the Python 3.13 environment of baton $version (uv downloads CPython from $hosts); the current install is kept"; }
+        set -- --require-hashes --only-binary :all: --requirements "$tmp/$requirements"
+        if [ -n "$mirror" ]; then
+            set -- "$@" --default-index "$mirror"
+        fi
+        "$uv" --no-config pip install --python "$venv/bin/python" "$@" ||
+            { rm -rf "$venv"; fail 5 "could not install baton $version (third-party packages come from pypi.org and files.pythonhosted.org, or BATON_PYPI_MIRROR); the current install is kept"; }
+        runs "$venv" || { rm -rf "$venv"; fail 5 "baton $version installed, but it does not run; the current install is kept"; }
+        relink "$version" "$root/cli/current" || fail 5 "could not point $root/cli/current at $version"
+        # The current and the previous version stay: a hook that started from the previous one keeps its files.
+        for old in "$root/cli"/*; do
+            name="$(basename "$old")"
+            case "$name" in
+                current | "$version" | "$previous") ;;
+                [0-9]*) [ -d "$old" ] && [ ! -L "$old" ] && rm -rf "$old" ;;
+            esac
+        done
+        say "installed baton $version in $venv"
+    fi
+
+    if ! ours; then
+        mkdir -p "$bin" 2>/dev/null || fail 2 "cannot write $bin: set BATON_BIN_DIR to a folder you can write"
+        relink "$target" "$launcher" || fail 5 "could not write the launcher $launcher"
+    fi
+    say "the launcher is $launcher"
+
+    case ":${PATH:-}:" in
+        *":$bin:"*) ;;
+        *)
+            line="export PATH=\"$bin:\$PATH\""
+            if [ "${BATON_NO_MODIFY_PATH:-}" = 1 ]; then
+                say "$bin is not on your PATH: add it, or run baton as $launcher"
+            else
+                case "${SHELL:-}" in
+                    */zsh) profile="$HOME/.zshrc" ;;
+                    */bash) profile="$HOME/.bashrc" ;;
+                    *) profile="$HOME/.profile" ;;
+                esac
+                if ! grep -qxF "$line" "$profile" 2>/dev/null; then
+                    printf '\n# the baton CLI (firefly-baton)\n%s\n' "$line" >>"$profile" ||
+                        fail 2 "cannot write $profile: set BATON_NO_MODIFY_PATH=1 and add $bin to your PATH yourself"
+                fi
+                say "added $bin to your PATH in $profile; open a new terminal, or run: $line"
+            fi
+            ;;
+    esac
+    say "next, run: baton doctor"
+}
+
+baton_install "$@"

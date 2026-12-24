@@ -1,18 +1,17 @@
 """Write the CLI's requirements file with every hash of one package changed, for the release's refusal checks.
 
-The release workflow's python job installs the CLI from the requirements file tools/export_requirements.py writes,
-with ``uv tool install`` and with pipx as the install guide gives it, and then proves that the installers that check
-hashes refuse a file whose hash differs. This tool writes that test's input: the same file, byte for byte, except
-that every SHA-256 of one package is zeros. With it, ``uv pip install`` and pipx, with its uv backend and with its pip
-backend, must stop with a hash mismatch that names the package. The job changes the CLI's own wheel, which comes
-from the release's dist/ folder, and httpx, which comes from PyPI, so both sources are checked.
+The release's install scripts install the CLI with ``uv pip install --require-hashes --only-binary :all:`` from the
+requirements file tools/export_requirements.py writes (ADR 0054). The installer tests prove that a file whose hash
+differs stops the install and keeps the current one: their input is this tool's output, the same file, byte for
+byte, except that every SHA-256 of one package is zeros. The tests change the CLI's own wheel, which the file names
+by the release's URL, and httpx, which comes from PyPI, so both sources are checked.
 
 Package names compare as pip compares them (``Firefly_Baton.CLI`` is ``firefly-baton-cli``); a pin whose name only
 starts with the package's (``httpx-sse`` for ``httpx``) stays as it is.
 
 Usage:
   python3 tools/release_tamper.py REQUIREMENTS PACKAGE --out FILE
-  It prints the pins it changed, such as ``httpx==0.29.0``.
+  It prints the pins it changed, such as ``httpx==0.29.0`` or ``firefly-baton-cli @ <its wheel's URL>``.
 Exit codes: 0 written; 1 refused (REQUIREMENTS pins no hash of PACKAGE, so the check would prove nothing; nothing is
 written); 2 a wrong argument.
 """
@@ -27,7 +26,7 @@ from pathlib import Path
 ZERO = "0" * 64
 """The hash every file of the package gets: no file has it, so an installer that checks hashes refuses each one."""
 
-_PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^\s;\\]+)")
+_PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:==(?P<version>[^\s;\\]+)| @ (?P<url>[^\s;\\]+))")
 _HASH = re.compile(r"(?<=--hash=sha256:)[0-9a-f]{64}")
 
 
@@ -50,7 +49,9 @@ def tamper(text: str, package: str) -> tuple[str, list[str]]:
             found = _PIN.match(line)
             inside = found is not None and _canonical(found["name"]) == _canonical(package)
             if found is not None and inside:
-                pins.append(f"{found['name']}=={found['version']}")
+                pins.append(
+                    f"{found['name']} @ {found['url']}" if found["url"] else f"{found['name']}=={found['version']}"
+                )
         if inside:
             line, count = _HASH.subn(ZERO, line)
             changed += count

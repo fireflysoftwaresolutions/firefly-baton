@@ -18,7 +18,7 @@ from typing import Any, cast
 import pytest
 
 from tools.export_requirements import FILE, ExportError, main, parse
-from tools.release_dists import PUBLISHED, ROOT
+from tools.release_dists import PUBLISHED, ROOT, release_base, wheel_name
 
 LOCK = ROOT / "uv.lock"
 CLI = "firefly-baton-cli"
@@ -64,7 +64,12 @@ def _read(path: Path) -> dict[tuple[str, str], set[str]]:
     for line in path.read_text(encoding="utf-8").replace("\\\n", " ").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        name, _, version = line.split(";")[0].split("--hash")[0].strip().partition("==")
+        requirement = line.split("--hash")[0].split(" ; ")[0].strip()
+        if " @ " in requirement:  # one of baton's four, by its wheel's URL: the version is the wheel's
+            name, _, url = requirement.partition(" @ ")
+            version = url.rsplit("/", 1)[1].split("-")[1]
+        else:
+            name, _, version = requirement.partition("==")
         pins[(name, version)] = set(re.findall(r"--hash=sha256:([0-9a-f]{64})", line))
     return pins
 
@@ -110,9 +115,15 @@ def test_the_file_pins_what_uv_lock_pins_for_the_cli_and_its_extras_with_every_h
     assert {"httpx", "keyring", "platformdirs", "watchfiles", "firefly-baton-devkit-import"} <= {n for n, _ in expected}
 
 
-def test_every_line_is_an_exact_pin_with_at_least_one_hash(exported: tuple[Path, dict[str, str]]) -> None:
+def test_every_line_is_an_exact_pin_or_a_baton_wheel_url_with_at_least_one_hash(
+    exported: tuple[Path, dict[str, str]], version: str
+) -> None:
     path, _ = exported
-    line = re.compile(r"^[a-z0-9][a-z0-9._-]*==[^\s;]+( ; [^-][^\n]*?)? +(--hash=sha256:[0-9a-f]{64} *)+$")
+    base = re.escape(release_base(version))
+    line = re.compile(
+        rf"^(?:[a-z0-9][a-z0-9._-]*==[^\s;]+|firefly-baton-[a-z-]+ @ {base}/firefly_baton_[a-z_]+-[^/\s]+\.whl)"
+        r"( ; [^-][^\n]*?)? +(--hash=sha256:[0-9a-f]{64} *)+$"
+    )
     requirements = [
         text
         for text in path.read_text(encoding="utf-8").replace(" \\\n", " ").splitlines()
@@ -165,18 +176,43 @@ def test_a_dist_that_is_not_one_releases_wheels_is_refused(
     assert not (tmp_path / "out" / FILE).exists()
 
 
-def test_the_header_gives_pipx_upgrade_shared_before_the_install(
+def _baton_lines(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8").replace(" \\\n    ", " ")
+    return [line for line in text.splitlines() if line.startswith("firefly-baton-")]
+
+
+def test_requirements_list_the_four_by_url_with_the_wheel_hash(
     exported: tuple[Path, dict[str, str]], version: str
 ) -> None:
-    path, _ = exported
-    commands = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("#   ")]
+    path, digests = exported
+    base = release_base(version)
 
-    # pipx 1.6 and later update their own pip with --pip-args on a new PIPX_HOME, where the file's hashes stop it
-    assert commands == [
-        "#   pipx upgrade-shared",
-        '#   pipx install --pip-args="-c https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/'
-        f'v{version}/{FILE}" "{CLI}[devkit]"',
+    # never `firefly-baton-sdk==…`: an installer would ask an index for a name anyone can register there
+    assert _baton_lines(path) == [
+        f"{name} @ {base}/{wheel_name(name, version)} --hash=sha256:{digests[name]}" for name in sorted(PUBLISHED)
     ]
+
+
+def test_a_url_base_names_the_local_copy_of_the_release(tmp_path: Path, version: str) -> None:
+    digests = _dist(tmp_path / "dist", dict.fromkeys(PUBLISHED, version))
+    local = "http://127.0.0.1:8123/release/"
+
+    assert main(["--dist", str(tmp_path / "dist"), "--out", str(tmp_path / "out"), "--url-base", local]) == 0
+    assert _baton_lines(tmp_path / "out" / FILE) == [
+        f"{name} @ http://127.0.0.1:8123/release/{wheel_name(name, version)} --hash=sha256:{digests[name]}"
+        for name in sorted(PUBLISHED)
+    ]
+
+
+def test_the_header_gives_only_the_hashed_install(exported: tuple[Path, dict[str, str]]) -> None:
+    path, _ = exported
+    text = path.read_text(encoding="utf-8")
+    commands = [line for line in text.splitlines() if line.startswith("#   ")]
+
+    assert commands == [f"#   uv pip install --require-hashes --only-binary :all: -r {FILE}"]
+    # uv tool install checks no hash, and pip in hash mode refuses the CLI's URL beside a constraints file
+    assert "pipx" not in text
+    assert "uv tool" not in text
 
 
 def test_help_prints_the_usage_and_exits_0() -> None:
@@ -189,4 +225,4 @@ def test_help_prints_the_usage_and_exits_0() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "usage: export_requirements.py" in result.stdout
-    assert "pipx" in result.stdout
+    assert "--require-hashes" in result.stdout
