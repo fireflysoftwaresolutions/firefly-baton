@@ -42,7 +42,7 @@ from baton_server.knowledge.application.reports import ReportService
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.references import References
-from baton_server.shared.web.as_of import StateReads
+from baton_server.shared.web.as_of import ReadPositionFilter, StateReads
 from baton_server.work.application.api import WorkApi
 from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.knowledge.test_knowledge_services import (
@@ -230,6 +230,7 @@ async def reports() -> AsyncIterator[Web]:
         ReportOverviewHandler,
         ReportTeamHandler,
         ReportProjectOverviewHandler,
+        ReadPositionFilter,  # refuses as_of on the reports that read only the present (D833)
     )
     async with web_client(*beans, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)

@@ -138,7 +138,17 @@ def test_scopes_budgets_and_past_moments_come_from_the_contract(catalog: Catalog
 
 def test_the_read_only_tools_that_serve_the_present_take_no_as_of(catalog: Catalog) -> None:
     now_only = {tool.name for tool in catalog.tools if tool.read_only and not tool.takes_as_of}
-    assert now_only == {"baton_check", "baton_lessons_recall", "baton_briefing", "baton_distribute", "search", "fetch"}
+    assert now_only == {
+        "baton_check",
+        "baton_lessons_recall",
+        "baton_briefing",
+        "baton_distribute",
+        "baton_inbox",
+        "baton_team_view",
+        "baton_project_overview",
+        "search",
+        "fetch",
+    }
 
 
 def test_resources_templates_and_prompts_are_the_contracts(catalog: Catalog) -> None:

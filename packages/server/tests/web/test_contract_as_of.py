@@ -22,11 +22,7 @@ CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "openapi.yaml"
 AS_OF = "#/components/parameters/AsOf"
 _PARAMETER = re.compile(r"\{[^}]+\}")
 
-WAITING: frozenset[str] = frozenset(
-    {
-        "listInbox",
-    }
-)
+WAITING: frozenset[str] = frozenset()
 """The contract's reads that take ``AsOf`` and refuse it until their contexts read their tables as of a moment."""
 
 

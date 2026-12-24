@@ -46,15 +46,6 @@ def _answer(found: dict[str, Any] | str, at: ReadAt | None = None) -> Response:
     return JSONResponse(found, headers=headers)
 
 
-def _present(as_of: str | None) -> None:
-    """The team view and the project overview read the present; a past moment answers 422."""
-    if parse_as_of(as_of) is not None:
-        raise ValidationFailed(
-            "This report is read at the present; as_of is not kept for it.",
-            errors=[("/query/as_of", "not kept for this read")],
-        )
-
-
 @rest_controller
 @request_mapping("/v1/reports")
 class ReportController:
@@ -64,10 +55,8 @@ class ReportController:
 
     @get_mapping("/team")
     @pre_authorize(READ)
-    async def report_team(
-        self, team: QueryParam[str], format: QueryParam[str | None] = None, as_of: QueryParam[str | None] = None
-    ) -> Response:
-        _present(as_of)
+    async def report_team(self, team: QueryParam[str], format: QueryParam[str | None] = None) -> Response:
+        """The team view reads the present (D833): ``as_of`` answers 422 before the handler (``ReadPositionFilter``)."""
         team_id = query_id(team, "team", "team")
         if team_id is None:
             raise ValidationFailed("Name the team.", errors=[("/query/team", "required")])
@@ -76,9 +65,9 @@ class ReportController:
     @get_mapping("/project-overview")
     @pre_authorize(READ)
     async def report_project_overview(
-        self, project: QueryParam[str], format: QueryParam[str | None] = None, as_of: QueryParam[str | None] = None
+        self, project: QueryParam[str], format: QueryParam[str | None] = None
     ) -> Response:
-        _present(as_of)
+        """The project overview reads the present (D833): ``as_of`` answers 422 before the handler."""
         project_id = query_id(project, "prj", "project")
         if project_id is None:
             raise ValidationFailed("Name the project.", errors=[("/query/project", "required")])
