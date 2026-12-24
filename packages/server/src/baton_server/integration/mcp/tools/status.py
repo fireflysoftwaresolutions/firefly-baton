@@ -713,20 +713,31 @@ class StatusTools(ToolSet):
 
     async def _handoff_requests(self, call: ToolCall, held: Sequence[ClaimView]) -> dict[uuid.UUID, dict[str, Any]]:
         """The newest handoff request the reader received about each held claim since it was granted, open or
-        answered: one read of the received requests' first page (newest first)."""
+        answered: the received requests page by page (newest first), until each held claim has one or a page reaches
+        past the oldest grant, before which no request can be about a held claim."""
         subjects = {f"claim:{typeid('clm', view.claim.id)}": view for view in held}
-        page = await self._kit.ask(ListRequests(call.principal, limit=MAX_LIMIT, direction=RECEIVED))
+        grants = [view.claim.granted_at or view.claim.requested_at for view in held]
+        oldest = min((grant for grant in grants if grant is not None), default=None)
         found: dict[uuid.UUID, dict[str, Any]] = {}
-        for request in _items(page):
-            view = subjects.get(str(request.get("subject")))
-            if view is None or request.get("kind") != HANDOFF or request.get("state") not in ASKING:
-                continue
-            created, granted = parse_time(request.get("created_at")), view.claim.granted_at or view.claim.requested_at
-            if created is None or (granted is not None and created < granted):
-                continue
-            if view.claim.id not in found:  # newest first: the first one kept is the newest
-                found[view.claim.id] = request
-        return found
+        cursor: str | None = None
+        while True:
+            page = await self._kit.ask(ListRequests(call.principal, limit=MAX_LIMIT, cursor=cursor, direction=RECEIVED))
+            items = _items(page)
+            for request in items:
+                view = subjects.get(str(request.get("subject")))
+                if view is None or request.get("kind") != HANDOFF or request.get("state") not in ASKING:
+                    continue
+                created = parse_time(request.get("created_at"))
+                granted = view.claim.granted_at or view.claim.requested_at
+                if created is None or (granted is not None and created < granted):
+                    continue
+                if view.claim.id not in found:  # newest first: the first one kept is the newest
+                    found[view.claim.id] = request
+            cursor = cast("str | None", page.get("next_cursor"))
+            last = parse_time(items[-1].get("created_at")) if items else None
+            past = oldest is None or last is None or last < oldest
+            if cursor is None or len(found) == len(held) or past:
+                return found
 
     async def _handoff_items(self, call: ToolCall, handoffs: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
         """The titles of the first items of each pending handoff that the reader may read, in the handoffs' order:
