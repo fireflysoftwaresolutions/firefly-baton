@@ -330,6 +330,7 @@ CREATE UNIQUE INDEX members_oidc_uq ON members (org_id, oidc_issuer, oidc_subjec
   WHERE oidc_subject IS NOT NULL;
 CREATE UNIQUE INDEX members_email_uq ON members (org_id, lower(email)) WHERE email IS NOT NULL AND status <> 'erased';
 CREATE UNIQUE INDEX members_placeholder_uq ON members (org_id, placeholder_identity) WHERE kind = 'placeholder';
+CREATE INDEX members_oidc_subject_ix ON members (oidc_subject, oidc_issuer) WHERE oidc_subject IS NOT NULL;   -- the sign-in callback's member, before the organization is known (0033)
 
 CREATE TABLE team_members (
   org_id    uuid NOT NULL,
@@ -1414,6 +1415,7 @@ CREATE TABLE plans (
 );
 CREATE UNIQUE INDEX plans_human_uq ON plans (org_id, human_id);
 CREATE INDEX plans_scope_ix ON plans (org_id, project_id, kind, updated_at DESC);
+CREATE INDEX plans_imported_path_ix ON plans (org_id, path_hint) WHERE imported;   -- the importer finds a plan by its file (0025)
 -- current_version doubles as the optimistic-concurrency version of the plan
 
 CREATE TABLE plan_revisions (
@@ -1660,7 +1662,7 @@ CREATE TABLE run_steps (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, run_id) REFERENCES progress_runs (org_id, id),
   UNIQUE (org_id, run_id, number),
-  UNIQUE (org_id, run_id, definition_key, instance),
+  UNIQUE (org_id, run_id, definition_key, instance),   -- the unique index run_steps_definition_uq (0025)
   CHECK (state NOT IN ('done') OR evidence IS NOT NULL),
   CHECK (outcome IS NULL OR state IN ('done', 'skipped'))
 );
@@ -1852,6 +1854,7 @@ CREATE INDEX claims_dataset_ix ON claims (org_id, dataset_namespace, dataset_nam
 CREATE INDEX claims_connector_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'connector';   -- sweeper
 CREATE INDEX claims_item_ix ON claims (org_id, item_id) WHERE kind = 'item' AND state IN ('granted', 'waiting');
 CREATE INDEX claims_ended_ix ON claims (ended_at) WHERE ended_at IS NOT NULL;      -- 30-day cleanup
+CREATE INDEX claims_docs_ix ON claims (org_id, doc_uri text_pattern_ops) WHERE kind IN ('doc', 'doc_part') AND state IN ('granted', 'waiting');   -- a document's live claims by URI prefix (0025)
 
 CREATE TABLE claim_patterns (
   org_id       uuid NOT NULL,
@@ -1936,6 +1939,7 @@ CREATE INDEX results_file_path_ix ON results (org_id, file_path, recorded_at DES
 CREATE INDEX results_file_hash_ix ON results (org_id, file_hash, recorded_at DESC) WHERE file_hash IS NOT NULL;
 -- a session's results in recording order (the pull request check lists its commits)
 CREATE INDEX results_session_ix ON results (org_id, session_id, recorded_at, id) WHERE session_id IS NOT NULL;
+CREATE INDEX results_dataset_ix ON results (org_id, dataset_key, recorded_at DESC, id) WHERE dataset_key IS NOT NULL;   -- a dataset's results, newest first (0033)
 
 CREATE TABLE checks (
   org_id        uuid NOT NULL,
@@ -2226,6 +2230,8 @@ CREATE TABLE lessons (
 CREATE UNIQUE INDEX lessons_human_uq ON lessons (org_id, human_id);
 CREATE INDEX lessons_active_ix ON lessons (org_id, scope_kind, project_id) WHERE status IN ('open', 'dormant', 'prevented');
 CREATE INDEX lessons_created_ix ON lessons (org_id, created_at DESC, id);   -- listLessons, newest first
+CREATE INDEX lessons_recorded_ix ON lessons (org_id, recorded_at DESC, id);   -- the console's lessons by when they happened (0033)
+CREATE INDEX lessons_agent_ix ON lessons (org_id, recorded_by_agent_id, recorded_at DESC, id) WHERE recorded_by_agent_id IS NOT NULL;   -- an agent's lessons (0033)
 -- no GIN indexes on the anchor arrays: recall matches in the replica cache, and array operators are not leakproof,
 -- so the tenant policy would keep such an index from being used
 
@@ -2562,6 +2568,8 @@ CREATE TABLE imports (
   completed_at  timestamptz,
   PRIMARY KEY (org_id, id)
 );
+CREATE UNIQUE INDEX imports_open_uq ON imports (org_id) WHERE state = 'open';   -- one open import per organization (0022)
+CREATE INDEX imports_created_ix ON imports (org_id, created_at DESC, id);       -- listImports, newest first (0022)
 
 CREATE TABLE import_records (
   org_id         uuid NOT NULL,
@@ -2692,6 +2700,7 @@ CREATE TABLE corpus_entries (                  -- R42.4: a versioned list; an en
   CHECK ((uri IS NULL) <> (result_id IS NULL))
 );
 CREATE INDEX corpus_entries_version_ix ON corpus_entries (org_id, source_id, added_in_version, id);
+CREATE INDEX corpus_entries_list_ix ON corpus_entries (org_id, source_id, added_at, id);   -- a corpus's entries in list order (0025)
 -- entries of version v: added_in_version <= v AND (removed_in_version IS NULL OR removed_in_version > v)
 
 CREATE TABLE agent_capabilities (              -- R46.1; capability keys are registry documents of kind capability
@@ -2872,6 +2881,7 @@ CREATE TABLE check_citation_outcomes (         -- R44.4: one row per citation a 
   FOREIGN KEY (org_id, check_id) REFERENCES checks (org_id, id),
   FOREIGN KEY (org_id, citation_id) REFERENCES citations (org_id, id)
 );
+CREATE INDEX check_citation_outcomes_citation_ix ON check_citation_outcomes (org_id, citation_id, check_id);   -- a citation's outcomes (0025)
 ```
 
 A fact check updates `citations.latest_*` of each covered citation in its transaction; the marks `source_changed` and
@@ -2954,6 +2964,7 @@ CREATE TABLE milestones (                      -- R58.5, D142
 );
 CREATE UNIQUE INDEX milestones_name_uq ON milestones (org_id, project_id, name);      -- names arrive NFC-normalized (EC-120)
 CREATE INDEX milestones_next_ix ON milestones (org_id, project_id, due_date, name, id) WHERE state = 'open';
+CREATE INDEX milestones_project_ix ON milestones (org_id, project_id, state, due_date, name, id);   -- listMilestones in its x-baton-sort (0029)
 -- at most 200 per project: counted under the project row's lock
 
 -- Work: a plan's owner, settings and work; items' roles, rank and capability
@@ -3066,12 +3077,16 @@ CREATE UNIQUE INDEX requests_take_open_uq ON requests (org_id, from_member_id, c
 -- the open take requests of a requester in a project, counted against work_limits; and of a unit, withdrawn on accept
 CREATE INDEX requests_take_requester_ix ON requests (org_id, project_id, from_member_id, from_agent_id) WHERE kind = 'take' AND state = 'open';
 CREATE INDEX requests_take_unit_ix ON requests (org_id, subject_ref) WHERE kind = 'take' AND state = 'open';
+-- the open approval requests of a project, oldest first, and the open requests of one unit (0032)
+CREATE INDEX requests_open_approvals_ix ON requests (org_id, project_id, created_at, id) WHERE kind = 'approval' AND state = 'open';
+CREATE INDEX requests_open_subject_ix ON requests (org_id, subject_ref, created_at, id) WHERE state = 'open' AND subject_ref IS NOT NULL;
 ALTER TABLE inbox_items DROP CONSTRAINT inbox_items_kind_check;
 ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_kind_check CHECK (kind IN ('request', 'decision', 'approval', 'mention', 'handoff', 'delegated_item', 'team_assignment', 'contention', 'break', 'session_ended', 'change_not_applied', 'notice', 'assignment', 'consulted', 'informed', 'lock_expiring'));
 
 -- The board's reads and load (R57.12, NFR-17, R59.6)
 CREATE INDEX work_items_board_project_ix ON work_items (org_id, project_id, state, board_rank, id) WHERE project_id IS NOT NULL;
 CREATE INDEX work_items_board_plan_ix ON work_items (org_id, plan_id, state, board_rank, id) WHERE plan_id IS NOT NULL;
+CREATE INDEX work_items_board_team_ix ON work_items (org_id, assignee_team_id, state, board_rank, id) WHERE assignee_team_id IS NOT NULL;
 CREATE INDEX work_items_board_member_ix ON work_items (org_id, assignee_member_id, state, board_rank, id) WHERE assignee_member_id IS NOT NULL;
 CREATE INDEX work_items_milestone_ix ON work_items (org_id, milestone_id, state) WHERE milestone_id IS NOT NULL;
 CREATE INDEX work_items_accountable_ix ON work_items (org_id, accountable_member_id, state) WHERE accountable_member_id IS NOT NULL;
@@ -3079,6 +3094,7 @@ CREATE INDEX work_items_agent_ix ON work_items (org_id, assignee_agent_id, state
 CREATE INDEX work_items_team_ix ON work_items (org_id, assignee_team_id, state) WHERE assignee_team_id IS NOT NULL AND state NOT IN ('done', 'canceled');
 CREATE INDEX run_steps_assignee_ix ON run_steps (org_id, assignee_member_id, state) WHERE state IN ('pending', 'running', 'blocked', 'unverified');
 CREATE INDEX run_steps_agent_ix ON run_steps (org_id, assignee_agent_id, state) WHERE assignee_agent_id IS NOT NULL AND state IN ('pending', 'running', 'blocked', 'unverified');
+CREATE INDEX run_steps_team_ix ON run_steps (org_id, assignee_team_id, state) WHERE assignee_team_id IS NOT NULL AND state IN ('pending', 'running', 'blocked', 'unverified');   -- a team's open steps (0031)
 CREATE INDEX run_steps_member_ix ON run_steps (org_id, assignee_member_id) WHERE assignee_member_id IS NOT NULL;   -- export, every state (0070)
 CREATE INDEX run_steps_accountable_ix ON run_steps (org_id, accountable_member_id) WHERE accountable_member_id IS NOT NULL;   -- export (0070)
 CREATE INDEX progress_runs_plan_ix ON progress_runs (org_id, plan_id, state) WHERE plan_id IS NOT NULL;
@@ -3258,7 +3274,8 @@ SELECT … FROM claims_history h
 History indexes per table: `(org_id, id, sys_to_at)` for point reads and `(org_id, <the table's main list column>,
 sys_to_at)` for lists (claims and work items by `project_id`, sessions by `project_id` and `member_id`, steps by
 `run_id`, results by `project_id`, handoffs by `project_id`); the state tables gain `(org_id, sys_from_at)` only
-where a list reads without a narrower index. The `as_of` reads add, each `(org_id, <column>, sys_to_at)`:
+where a list reads without a narrower index: `claims_as_of_ix`, `sessions_as_of_ix` and `handoffs_as_of_ix`, each
+`(org_id, project_id, sys_from_at)` (0027). The `as_of` reads add, each `(org_id, <column>, sys_to_at)`:
 `work_items_history_plan_id_ix` (0030); `claims_history_scope_ix` on `scope_key` (0037), for a claim queue as of a
 moment; and, built concurrently partition by partition (0043), `work_item_dependencies_history_blocked_id_ix`,
 `work_items_history_milestone_id_ix` (`WHERE milestone_id IS NOT NULL`), `plans_history_human_id_ix`,
@@ -3517,6 +3534,21 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `data_requests` export artifacts | Until downloaded, at most 24 hours after completion (D55) | The download deletes it; the sweeper deletes the rest and journals `data_request.expired`; the member's erasure clears hers (`artifact`, `artifact_ref_hash` and `download_until` set to null) |
 | `data_requests` (finished) | Same as the journal: a `completed` request counted from `completed_at`, a `refused` or `failed` one from `created_at`; legal hold stops removal. Open, approved, and running requests stay | Daily at 03:40 (`DataRequestJobs.retain`), on one replica under the cluster lock `baton.data-request-retention`, per organization: `DELETE … WHERE org_id = $o AND ((state = 'completed' AND completed_at < $cutoff) OR (state IN ('refused', 'failed') AND created_at < $cutoff))`, the cutoff the organization's retention in calendar months before now |
 | `texts` | With their record; erased bodies keep their commitment | Erasure |
+
+The deletes of sessions retention (0057) check every reference to a session, lane, activity or token on its own
+index, `(org_id, <column>)` and `WHERE <column> IS NOT NULL` for a nullable column, each built concurrently:
+`activities_lane_id_ref_ix`, `activities_session_id_ref_ix`, `active_intervals_activity_id_ref_ix`,
+`approvals_approver_session_id_ref_ix`, `checks_ran_by_session_id_ref_ix`, `claims_activity_id_ref_ix`,
+`claims_holder_lane_id_ref_ix`, `claims_holder_session_id_ref_ix`, `comments_session_id_ref_ix`,
+`console_sessions_baton_session_id_ref_ix`, `lanes_session_id_ref_ix`,
+`decisions_asked_by_lane_id_ref_ix`, `decisions_asked_by_session_id_ref_ix`, `handoffs_accepting_session_id_ref_ix`,
+`handoffs_receiver_session_id_ref_ix`, `handoffs_sender_session_id_ref_ix`, `plan_revisions_session_id_ref_ix`,
+`progress_runs_session_id_ref_ix`, `requests_from_session_id_ref_ix`, `results_lane_id_ref_ix`,
+`run_messages_from_lane_id_ref_ix`, `run_messages_from_session_id_ref_ix`, `run_messages_to_lane_id_ref_ix`,
+`run_step_checkpoints_session_id_ref_ix`, `run_steps_assignee_lane_id_ref_ix`, `run_steps_session_id_ref_ix`,
+`session_log_lines_session_id_ref_ix`, `session_notices_session_id_ref_ix`, `sessions_forked_from_session_id_ref_ix`,
+`tokens_family_id_ref_ix`, `tokens_rotated_from_token_id_ref_ix`, `tokens_session_id_ref_ix` and
+`tokens_successor_token_id_ref_ix`.
 
 Erasure of a member (an approved data request) runs in the request's one unit of work, READ COMMITTED, when the
 job takes the request: `MemberErasure.erase` (identity), then the sweep (`SqlErasureSweep`), then the request's own
@@ -3787,6 +3819,15 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-24: every index the migrations leave is named
+
+- **Added:** the 46 indexes of revisions 0022 to 0057 the page left out, each beside its table (the board's team
+  index, a team's open steps, the open approval and subject requests, the as_of indexes of sessions and handoffs,
+  imports, lessons, milestones, corpus entries, citation outcomes, document claims, a dataset's results, the
+  sign-in callback's member) or, for the 33 indexes sessions retention checks its references on, in one list under
+  the retention table. `tools/tests/test_data_model_indexes.py` fails when a migration leaves an index this page
+  does not name.
 
 ### 2026-12-24: a run lets go of its ended session
 
