@@ -38,6 +38,14 @@
 
 <div id="work-filter" class="pop" popover role="dialog" aria-labelledby="work-filter-t">
   <header><div class="t"><h3 id="work-filter-t">Filter the work</h3></div></header>
+  <label class="field">Type
+    <select [value]="type() ?? ''" (change)="setParam('type', $any($event.target).value || null)">
+      <option value="">Every type</option>
+      @for (option of typeOptions(); track option.key) {
+        <option [value]="option.key" [selected]="option.key === type()">{{ option.name }}</option>
+      }
+    </select>
+  </label>
   <label class="field">Milestone
     <select [value]="milestone() ?? ''" (change)="setParam('milestone', $any($event.target).value || null)">
       <option value="">Every milestone</option>

@@ -1,5 +1,6 @@
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
 import {ToastOutlet, type Board, type BoardCard, type Me} from 'baton-ui';
@@ -58,6 +59,12 @@ const takeDat5 = {
   version: 1,
   take: {unit: 'item:DAT-5', for: 'person', decider_basis: 'accountable', passed_over: []},
 };
+/** The organization's work item types, for the board's Type filter. */
+const types = [
+  {key: 'research', name: 'Research', prefix: 'RS'},
+  {key: 'document', name: 'Document', prefix: 'DOC'},
+  {key: 'analysis', name: 'Analysis', prefix: 'DAT'},
+];
 
 const STATES: BoardCard['state'][] = ['ready', 'in_progress', 'blocked', 'in_review', 'done'];
 const LABELS: Record<string, string> = {ready: 'Ready', in_progress: 'In progress', blocked: 'Blocked', in_review: 'In review', done: 'Done'};
@@ -86,10 +93,11 @@ function boardOf(cards: BoardCard[]): Board {
 
 @Component({
   imports: [WorkPage, ToastOutlet],
-  template: `<bt-work-page org="acme" project="eu-fee-launch" [responsible]="responsible()"/><bt-toasts />`,
+  template: `<bt-work-page org="acme" project="eu-fee-launch" [responsible]="responsible()" [type]="type()" /><bt-toasts />`,
 })
 class Host {
   readonly responsible = signal<string | undefined>(undefined);
+  readonly type = signal<string | undefined>(undefined);
 }
 
 /** Answers what the page asks: the board, the project's grants, and each move with `onMove`. */
@@ -102,6 +110,7 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, on
         request.flush(board);
       } else if (url.endsWith(':move')) onMove?.(request);
       else if (url.endsWith('/grants')) request.flush([]);
+      else if (url === '/v1/item-types') request.flush(types);
       else request.flush({items: [], next_cursor: null});
     }
     await fixture.whenStable();
@@ -123,6 +132,7 @@ async function render(board: Board, reader: typeof ben = lea, address: {responsi
   await loading;
   const fixture = TestBed.createComponent(Host);
   fixture.componentInstance.responsible.set(address.responsible);
+  fixture.componentInstance.type.set(address.type);
   await serve(fixture, board, undefined, onBoard);
   const element = fixture.nativeElement as HTMLElement;
   const cardEl = (id: string) => element.querySelector(`[id$="-c-${id}"]`) as HTMLElement;
@@ -232,10 +242,21 @@ describe('WorkPage moves', () => {
 });
 
 describe('WorkPage address', () => {
-  it('opens a shared address with its filters on, asks baton for only what they match, and shows them as chips (AC-310 (in part: the type filter))', async () => {
+  it('opens a shared address with its filters on, asks baton for only what they match, and shows them as chips (AC-310 (in part: that Ben sees only the items he may see, which the server’s board read decides))', async () => {
     let query: URLSearchParams | null = null;
-    const {element} = await render(boardOf([]), ben, {responsible: 'unassigned'}, (request) => (query = request.request.params as unknown as URLSearchParams));
-    expect((query as unknown as {get(name: string): string | null}).get('responsible')).toBe('unassigned');
-    expect([...element.querySelectorAll('.filters-on .chip > span')].map((chip) => chip.textContent)).toEqual(['Responsible: Nobody yet']);
+    const {element} = await render(boardOf([]), ben, {responsible: 'unassigned', type: 'research'}, (request) => (query = request.request.params as unknown as URLSearchParams));
+    const sentQuery = query as unknown as {get(name: string): string | null};
+    expect([sentQuery.get('type'), sentQuery.get('responsible')]).toEqual(['research', 'unassigned']);
+    expect([...element.querySelectorAll('.filters-on .chip > span')].map((chip) => chip.textContent)).toEqual(['Type: Research', 'Responsible: Nobody yet']);
+  });
+
+  it('puts the type a reader filters by into the board’s address (AC-310 (in part: that Ben sees only the items he may see, which the server’s board read decides))', async () => {
+    const {fixture, element} = await render(boardOf([]), lea);
+    const type = [...element.querySelectorAll<HTMLLabelElement>('#work-filter label')].find((label) => label.textContent?.trim().startsWith('Type'))?.querySelector('select');
+    expect([...(type?.options ?? [])].map((option) => option.textContent?.trim())).toEqual(['Every type', 'Analysis', 'Document', 'Research']);
+    type!.value = 'research';
+    type!.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/?type=research');
   });
 });

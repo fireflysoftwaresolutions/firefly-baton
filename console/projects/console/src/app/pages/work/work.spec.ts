@@ -166,6 +166,7 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, on
       if (url === '/v1/board') request.flush(board);
       else if (url.endsWith(':move')) onMove?.(request);
       else if (url.endsWith('/grants')) request.flush(grants);
+      else if (url === '/v1/item-types') request.flush([]);
       else request.flush({items: [], next_cursor: null});
     }
     await fixture.whenStable();

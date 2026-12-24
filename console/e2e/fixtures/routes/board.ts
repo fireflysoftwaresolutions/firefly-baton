@@ -148,6 +148,8 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
     const limits = launch ? workState.limits : {};
     const laneLimits = launch ? workState.laneLimits : {};
     if (mine) cards = cards.filter((card) => card.responsible?.member?.id === members[reader].id);
+    const type = url.searchParams.get('type');
+    if (type) cards = cards.filter((card) => card.type === type);
     const milestone = url.searchParams.get('milestone');
     if (milestone) cards = cards.filter((card) => card.milestone?.id === milestone);
     const responsible = url.searchParams.get('responsible');

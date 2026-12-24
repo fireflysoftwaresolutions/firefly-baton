@@ -81,6 +81,8 @@ export class WorkPage {
   readonly view = input<string | undefined>(undefined);
   readonly milestone = input<string | undefined>(undefined);
   readonly responsible = input<string | undefined>(undefined);
+  /** The item type the board shows only, `type=research`. */
+  readonly type = input<string | undefined>(undefined);
   readonly overdue = input<string | undefined>(undefined);
   readonly blocked = input<string | undefined>(undefined);
 
@@ -132,7 +134,7 @@ export class WorkPage {
   protected readonly shown = computed(() => columnsFrom(this.columns()) ?? columnsFrom(this.remembered()) ?? DEFAULT_COLUMNS);
   protected readonly hidden = computed(() => hiddenColumns(this.shown()));
   private readonly shownCanceled = computed(() => this.shown().has('canceled'));
-  protected readonly filtered = computed(() => !!(this.milestone() || this.responsible() || this.overdue() || this.blocked()));
+  protected readonly filtered = computed(() => !!(this.type() || this.milestone() || this.responsible() || this.overdue() || this.blocked()));
   protected readonly scopeName = computed(() => this.projects.knownName(this.projectKey()) ?? 'this project');
   /** Contributors, maintainers and admins add work; not at a past moment, and not to an archived project. */
   protected readonly canAdd = computed(() => {
@@ -178,11 +180,20 @@ export class WorkPage {
     for (const card of allCards(this.board() ?? ({lanes: []} as unknown as Board))) if (card.milestone) seen.set(card.milestone.id, card.milestone.name);
     return [...seen.entries()].map(([id, name]) => ({id, name}));
   });
+  /** The organization's work item types by name, for the Type filter; the address's type stays offered if the list did not load. */
+  private readonly itemTypes = signal<readonly {readonly key: string; readonly name: string}[]>([]);
+  protected readonly typeOptions = computed(() => {
+    const listed = [...this.itemTypes()].sort((a, b) => a.name.localeCompare(b.name, 'en-US'));
+    const type = this.type();
+    return type && !listed.some((one) => one.key === type) ? [...listed, {key: type, name: kindOf(type).word}] : listed;
+  });
   protected readonly people = computed(() =>
     (this.board()?.lanes ?? []).filter((lane) => lane.kind === 'person' && lane.holder?.member).map((lane) => ({id: lane.holder!.member!.id, name: lane.holder!.member!.display_name})),
   );
   protected readonly filterChips = computed(() => {
     const chips: {label: string; param: string}[] = [];
+    const type = this.type();
+    if (type) chips.push({label: `Type: ${this.typeOptions().find((one) => one.key === type)?.name ?? kindOf(type).word}`, param: 'type'});
     const milestone = this.milestone();
     if (milestone) chips.push({label: `Milestone: ${this.milestones().find((one) => one.id === milestone)?.name ?? 'a milestone'}`, param: 'milestone'});
     const responsible = this.responsible();
@@ -251,6 +262,7 @@ export class WorkPage {
       this.projectKey();
       this.groupBy();
       this.shownCanceled();
+      this.type();
       this.milestone();
       this.responsible();
       this.overdue();
@@ -273,6 +285,7 @@ export class WorkPage {
       untracked(() => void this.router.navigate(workLink(key, 'list'), {queryParams: {view: null, by: null, columns: null}, queryParamsHandling: 'merge', replaceUrl: true}));
     });
     void this.directory.load();
+    void this.loadTypes();
     effect(() => {
       const project = this.record();
       if (!project) return;
@@ -294,6 +307,15 @@ export class WorkPage {
     }
   }
 
+  private async loadTypes(): Promise<void> {
+    try {
+      this.itemTypes.set(await firstValueFrom(this.api.get('/v1/item-types', {})));
+    } catch {
+      // The Type filter then offers only the type the address names.
+      this.itemTypes.set([]);
+    }
+  }
+
   private async load(quiet = false): Promise<void> {
     // Never a read without the project the address names: it would answer for the whole organization.
     const project = this.record();
@@ -306,6 +328,7 @@ export class WorkPage {
       by: this.groupBy(),
       columns: shownCanceled ? '' : 'canceled',
       show_canceled: shownCanceled || undefined,
+      type: this.type(),
       milestone: this.milestone(),
       responsible: this.responsible(),
       overdue: this.overdue() === 'true' || undefined,
@@ -359,7 +382,7 @@ export class WorkPage {
   }
 
   protected clearFilters(): void {
-    void this.router.navigate([], {queryParams: {milestone: null, responsible: null, overdue: null, blocked: null}, queryParamsHandling: 'merge'});
+    void this.router.navigate([], {queryParams: {type: null, milestone: null, responsible: null, overdue: null, blocked: null}, queryParamsHandling: 'merge'});
   }
 
   /** A card's title opens its sheet beside the board (D167): Open the item, Move to… and Give to…. */
