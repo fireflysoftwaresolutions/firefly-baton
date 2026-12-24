@@ -632,17 +632,24 @@ class HookService:
     async def _git_session(
         self, principal: Principal, event: Mapping[str, Any], source_id: uuid.UUID | None
     ) -> GitSession:
-        """R13.4: the hinted session when the caller acts in it (``SessionService.binds``); else the only live
-        session of this member on this device on the event's source (its remote's) and branch; else, with two or more
-        of them, none, and they are the candidates. A caller with no device (a delegated token, the console) never
-        takes on a device's session, and a remote baton does not coordinate has no candidate."""
+        """R13.4: the hinted session when the caller acts in it (``SessionService.binds``) and it works on the
+        commit's own source; else the only live session of this member on this device on that source and branch;
+        else, with two or more of them, none, and they are the candidates. The commit's source (its remote's) decides
+        where it belongs, never the hint: a hinted session on another source is ignored, so a hint cannot move a
+        commit, its check or its paths elsewhere. A caller with no device (a delegated token, the console) never takes
+        on a device's session, and a remote baton does not coordinate has no candidate."""
         hint = (event.get("session_hint") or {}).get("session")
         if isinstance(hint, str):
             try:
                 session = await self._sessions.own(principal, decode(hint, "ses"))
             except (InvalidTypeIdError, NotFound):
                 session = None
-            if session is not None and session.live and self._sessions.binds(principal, session):
+            if (
+                session is not None
+                and session.live
+                and session.source_id == source_id
+                and self._sessions.binds(principal, session)
+            ):
                 return GitSession(session, SessionResolution.NAMED)
         if principal.member_id is None or source_id is None:
             return GitSession(None, SessionResolution.NONE)
