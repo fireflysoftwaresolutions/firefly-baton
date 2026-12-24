@@ -36,10 +36,14 @@ STREAM_TEST = "test_dev_watch_waits_on_the_live_stream"
 @pytest.fixture(scope="module")
 def parity(acme: Acme) -> Project:
     """A project of the Payments team for this suite alone, led by Lea, with Ana and Ben as its contributors."""
+    return own_project(acme, "devkit-parity", "devkit parity")
+
+
+def own_project(acme: Acme, prefix: str, name: str) -> Project:
+    """A new project of the Payments team, made for this suite, so nothing it writes reaches a shared project."""
     lead = acme.members["lea"].api
-    key = f"acme/devkit-parity-{uuid.uuid4().hex[:6]}"
-    body = {"key": key, "name": "devkit parity", "team": acme.team_id}
-    project = lead.call("createProject", body=body).expect(201).json()
+    key = f"acme/{prefix}-{uuid.uuid4().hex[:6]}"
+    project = lead.call("createProject", body={"key": key, "name": name, "team": acme.team_id}).expect(201).json()
     return Project(key, str(project["id"]), "")
 
 
@@ -474,75 +478,87 @@ def test_dev_crew_ask_answer_decide_withdraw_and_messages(acme: Acme, ana: Seat,
         ana.api.call("startRun", body={"goal": "Fee caps", "session": session, "project": parity.id}).expect(201).json()
     )
     run_id = str(run["id"])
-    options = [{"letter": "A", "text": "cap per card"}, {"letter": "B", "text": "cap per merchant"}]
-    asked = (
-        ana.api.call(
-            "createDecision",
-            body={
-                "run": run_id,
-                "question": "Where does the cap apply?",
-                "options": options,
-                "recommended": "A",
-                "mode": "guided",
-            },
+    try:
+        options = [{"letter": "A", "text": "cap per card"}, {"letter": "B", "text": "cap per merchant"}]
+        asked = (
+            ana.api.call(
+                "createDecision",
+                body={
+                    "run": run_id,
+                    "question": "Where does the cap apply?",
+                    "options": options,
+                    "recommended": "A",
+                    "mode": "guided",
+                },
+            )
+            .expect(201)
+            .json()
         )
-        .expect(201)
-        .json()
-    )
-    assert asked["state"] == "open"
-    taken = (
-        acme.members["ana"]
-        .api.call(
-            "decide", path={"decisionId": str(asked["id"])}, body={"chosen": "B", "base_version": asked["version"]}
+        assert asked["state"] == "open"
+        taken = (
+            acme.members["ana"]
+            .api.call(
+                "decide", path={"decisionId": str(asked["id"])}, body={"chosen": "B", "base_version": asked["version"]}
+            )
+            .expect(200)
+            .json()
         )
-        .expect(200)
-        .json()
-    )
-    assert (taken["state"], taken["chosen"]) == ("taken", "B")
-    moot = (
-        ana.api.call(
-            "createDecision",
-            body={"run": run_id, "question": "Name the cap?", "options": options, "recommended": "A", "mode": "guided"},
+        assert (taken["state"], taken["chosen"]) == ("taken", "B")
+        moot = (
+            ana.api.call(
+                "createDecision",
+                body={
+                    "run": run_id,
+                    "question": "Name the cap?",
+                    "options": options,
+                    "recommended": "A",
+                    "mode": "guided",
+                },
+            )
+            .expect(201)
+            .json()
         )
-        .expect(201)
-        .json()
-    )
-    withdrawn = ana.api.call(
-        "withdrawDecision", path={"decisionId": str(moot["id"])}, body={"reason": "no longer applies"}
-    )
-    assert withdrawn.expect(200).json()["state"] == "withdrawn"
-    sent = (
-        ana.api.call(
-            "sendRunMessage",
-            path={"runId": run_id},
-            body={"kind": "question", "to_member": acme.members["ana"].id, "text": "Is the cap in cents?"},
+        withdrawn = ana.api.call(
+            "withdrawDecision", path={"decisionId": str(moot["id"])}, body={"reason": "no longer applies"}
         )
-        .expect(201)
-        .json()
-    )
-    acked = acme.members["ana"].api.call("ackRunMessage", path={"messageId": str(sent["id"])}).expect(200).json()
-    assert str(acked["id"]) == str(sent["id"])
-    assert acked["acknowledged_at"] is not None
-    asked_ben = (
-        ana.api.call(
-            "createRequest",
-            body={
-                "kind": "question",
-                "to_member": acme.members["ben"].id,
-                "project": parity.id,
-                "text": "Cents or units?",
-            },
+        assert withdrawn.expect(200).json()["state"] == "withdrawn"
+        sent = (
+            ana.api.call(
+                "sendRunMessage",
+                path={"runId": run_id},
+                body={"kind": "question", "to_member": acme.members["ana"].id, "text": "Is the cap in cents?"},
+            )
+            .expect(201)
+            .json()
         )
-        .expect(201)
-        .json()
-    )
-    answered = (
-        acme.members["ben"]
-        .api.call("answerRequest", path={"requestId": str(asked_ben["id"])}, body={"text": "Cents."})
-        .expect(200)
-        .json()
-    )
-    assert (answered["state"], answered["answer"]["text"]) == ("answered", "Cents.")
+        acked = acme.members["ana"].api.call("ackRunMessage", path={"messageId": str(sent["id"])}).expect(200).json()
+        assert str(acked["id"]) == str(sent["id"])
+        assert acked["acknowledged_at"] is not None
+        asked_ben = (
+            ana.api.call(
+                "createRequest",
+                body={
+                    "kind": "question",
+                    "to_member": acme.members["ben"].id,
+                    "project": parity.id,
+                    "text": "Cents or units?",
+                },
+            )
+            .expect(201)
+            .json()
+        )
+        answered = (
+            acme.members["ben"]
+            .api.call("answerRequest", path={"requestId": str(asked_ben["id"])}, body={"text": "Cents."})
+            .expect(200)
+            .json()
+        )
+        assert (answered["state"], answered["answer"]["text"]) == ("answered", "Cents.")
+    finally:  # the shared world keeps no open run of this suite
+        ended = acme.members["ana"].api
+        current = ended.call("getRun", path={"runId": run_id}).expect(200).json()
+        body = {"reason": "The parity check of dev crew is over", "base_version": current["version"]}
+        ended.call("endRun", path={"runId": run_id}, body=body).expect(200)
 
 
 @pytest.mark.criteria("AC-155")
@@ -677,18 +693,18 @@ def test_dev_team_standup_report_and_overview_read_the_project(
     }
     assert item["id"] in started
     project = ana.api.call("reportProject", query={"project": parity.id, "days": 7}).expect(200).json()
-    assert parity.id in str(project) or parity.key in str(project)
+    assert (project["scope"]["project"], project["days"]) == (parity.id, 7)
     overview = ana.api.call("reportOverview").expect(200).json()
     assert parity.key in str(overview)
 
 
 @pytest.mark.criteria("AC-155")
-def test_dev_time_and_the_estimate_calibration(ana: Seat, parity: Project) -> None:
+def test_dev_time_and_the_estimate_calibration(acme: Acme, ana: Seat, parity: Project) -> None:
     time = ana.api.call("accountingTime", query={"scope": "project", "id": parity.id}).expect(200).json()
     assert time["scope"] == {"kind": "project", "id": parity.id}
-    calibration = ana.api.call("getCalibration", query={"project": parity.id}).expect(200).json()
-    assert calibration["project"] == parity.id
-    assert calibration["runs_counted"] >= 0
+    fresh = own_project(acme, "devkit-parity-calibration", "devkit parity calibration")  # no run has ended in it
+    calibration = ana.api.call("getCalibration", query={"project": fresh.id}).expect(200).json()
+    assert (calibration["project"], calibration["runs_counted"]) == (fresh.id, 0)
 
 
 @pytest.mark.criteria("AC-155")
@@ -734,7 +750,7 @@ def test_an_initiative_is_created_joined_and_kept(acme: Acme, ana: Seat, parity:
         .json()
     )
     assert updated["current_state"]["text"] == "Payments drafted the export."
-    ledger = acme.project("acme/ledger")
+    ledger = own_project(acme, "devkit-parity-ledger", "devkit parity ledger")  # never the shared acme/ledger
     joined = (
         ana.api.call(
             "joinInitiative",
