@@ -1,5 +1,5 @@
 """Build the agent host integrations: copy the portable skill into both plugins and LICENSE into each zipped one;
-and copy LICENSE and NOTICE beside each package PyPI gets.
+and copy LICENSE and NOTICE beside each package the release ships.
 
 contracts/packaging.md keeps one source of the baton skill (``integrations/skill/baton``) and has the plugin,
 marketplace and skill versions follow the CLI's version (CalVer ``YY.MM.PATCH``), which this script stamps. It is
@@ -8,14 +8,17 @@ safe to run again: a second run changes nothing.
 1. The version is the release part of ``packages/cli/pyproject.toml``'s version: ``26.12.0.dev0`` gives ``26.12.0``
    and the marketplaces pin the tag ``v26.12.0``, the tag that release carries.
 2. It stamps that version into the skill's front matter, both plugin manifests and the Claude Code marketplace, and
-   its tag into both marketplaces' plugin source and the Codex cloud setup script's default ``BATON_REF``.
+   its tag into both marketplaces' plugin source and both cloud setup scripts' ``stamped_ref``, the default
+   ``BATON_REF``. The committed setup scripts keep ``stamped_install_sha256`` empty, so they refuse to run: only the
+   release's zips carry the SHA-256 of the tag's install.sh, which tools/release_bundle.py stamps once the release's
+   install.sh exists.
 3. It copies the repository's ``LICENSE`` into each integration tools/release_bundle.py zips (the skill, both
    plugins, the ChatGPT app and both cloud setups), so every archive and every plugin a marketplace installs carries
    the Apache-2.0 text. The copies are written from the root file, never edited by hand.
 4. It replaces ``skills/baton`` in each plugin with an exact copy of the portable skill (its ``LICENSE`` included),
    removing stale files.
 5. It copies the repository's ``LICENSE`` and ``NOTICE`` beside the ``pyproject.toml`` of each package
-   tools/release_dists.py publishes to PyPI (the protocol, the SDK, the devkit importer and the CLI), whose
+   tools/release_dists.py builds for the release (the protocol, the SDK, the devkit importer and the CLI), whose
    ``license-files`` name both, so every wheel and sdist carries the Apache-2.0 text and the notice that section 4(d)
    has it carry. tools/check_packaging.py refuses a wheel or sdist without either.
 
@@ -47,6 +50,8 @@ CLAUDE_MARKETPLACE = "integrations/claude-code-marketplace/.claude-plugin/market
 CODEX_PLUGIN = "integrations/codex-plugin/.codex-plugin/plugin.json"
 CODEX_MARKETPLACE = "integrations/codex-marketplace/.agents/plugins/marketplace.json"
 CODEX_SETUP = "integrations/codex-cloud/setup.sh"
+CLAUDE_SETUP = "integrations/claude-code-cloud/setup.sh"
+CLOUD_SETUPS = (CLAUDE_SETUP, CODEX_SETUP)
 LICENSE = "LICENSE"
 NOTICE = "NOTICE"
 # The folders tools/release_bundle.py turns into the release's zips: each carries a copy of LICENSE.
@@ -58,15 +63,17 @@ LICENSE_FOLDERS = (
     "integrations/claude-code-cloud",
     "integrations/codex-cloud",
 )
-# The packages tools/release_dists.py publishes to PyPI: each carries copies of LICENSE and NOTICE, its license-files.
-PYPI_PACKAGES = ("packages/protocol", "packages/sdk", "packages/devkit-import", "packages/cli")
+# The packages tools/release_dists.py builds for the release: each carries copies of LICENSE and NOTICE, its
+# license-files.
+RELEASE_PACKAGES = ("packages/protocol", "packages/sdk", "packages/devkit-import", "packages/cli")
 # Each root file and the folders that carry a copy of it.
-ROOT_FILE_COPIES = {LICENSE: (*LICENSE_FOLDERS, *PYPI_PACKAGES), NOTICE: PYPI_PACKAGES}
+ROOT_FILE_COPIES = {LICENSE: (*LICENSE_FOLDERS, *RELEASE_PACKAGES), NOTICE: RELEASE_PACKAGES}
 
 # A PEP 440 version whose release part is CalVer YY.MM.PATCH, with an optional pre-release or development suffix.
 _CALVER = re.compile(r"^(?P<release>\d{2}\.(?:[1-9]|1[0-2])\.\d+)(?:(?:a|b|rc)\d+)?(?:\.dev\d+)?$")
 _SKILL_VERSION = re.compile(r'(?m)^  version: "(?P<value>[^"\n]*)"$')
-_SETUP_REF = re.compile(r'(?m)^BATON_REF="\$\{BATON_REF:-(?P<value>[^}"\n]*)\}"$')
+_SETUP_REF = re.compile(r'(?m)^stamped_ref="(?P<value>[^"\n]*)"$')
+_SETUP_HASH = re.compile(r'(?m)^stamped_install_sha256="(?P<value>[^"\n]*)"$')
 
 
 class BuildError(Exception):
@@ -151,11 +158,15 @@ class TextStamp:
         return text[: found.start("value")] + self.value + text[found.end("value") :]
 
 
-def text_stamps(version: str) -> dict[str, TextStamp]:
-    """Each text file's stamped value for a release version."""
+def text_stamps(version: str) -> dict[str, tuple[TextStamp, ...]]:
+    """Each text file's stamped values for a release version."""
+    setup = (
+        TextStamp('the line `stamped_ref="v…"`', _SETUP_REF, tag(version)),
+        TextStamp('the line `stamped_install_sha256=""` (only the release\'s zip carries the hash)', _SETUP_HASH, ""),
+    )
     return {
-        SKILL_FILE: TextStamp('the front matter\'s `metadata:` `  version: "…"`', _SKILL_VERSION, version),
-        CODEX_SETUP: TextStamp('the line `BATON_REF="${BATON_REF:-v…}"`', _SETUP_REF, tag(version)),
+        SKILL_FILE: (TextStamp('the front matter\'s `metadata:` `  version: "…"`', _SKILL_VERSION, version),),
+        **dict.fromkeys(CLOUD_SETUPS, setup),
     }
 
 
@@ -181,17 +192,20 @@ def _files(folder: Path) -> dict[str, bytes]:
     }
 
 
-def _stamp_text(root: Path, relative: str, stamp: TextStamp) -> list[str]:
+def _stamp_text(root: Path, relative: str, fields: tuple[TextStamp, ...]) -> list[str]:
     path = root / relative
     if not path.is_file():
         raise BuildError(f"{relative}: missing; restore it with `git checkout -- {relative}`")
-    text = path.read_text(encoding="utf-8")
-    current = stamp.read(text)
-    if current is None:
-        raise BuildError(f"{relative}: {stamp.label} is missing; add it back, then run this again")
-    if current == stamp.value:
+    original = text = path.read_text(encoding="utf-8")
+    for stamp in fields:
+        current = stamp.read(text)
+        if current is None:
+            raise BuildError(f"{relative}: {stamp.label} is missing; add it back, then run this again")
+        if current != stamp.value:
+            text = stamp.write(text)
+    if text == original:
         return []
-    path.write_text(stamp.write(text), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     return [relative]
 
 
@@ -235,8 +249,8 @@ def build(root: Path = ROOT) -> list[str]:
     ``root``."""
     version = release_version(cli_version(root))
     changed: list[str] = []
-    for relative, text_stamp in text_stamps(version).items():
-        changed += _stamp_text(root, relative, text_stamp)
+    for relative, text_fields in text_stamps(version).items():
+        changed += _stamp_text(root, relative, text_fields)
     for relative, fields in stamps(version).items():
         document = _read_json(root, relative)
         dirty = False

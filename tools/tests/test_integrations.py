@@ -6,6 +6,7 @@ the CLI's pyproject.toml), changes one thing the way a careless edit would, and 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,9 +20,10 @@ from typing import Any
 import pytest
 import yaml
 
-from tools.build_integrations import PYPI_PACKAGES, BuildError, build, cli_version, release_version
+from tools.build_integrations import RELEASE_PACKAGES, BuildError, build, cli_version, release_version
 from tools.build_integrations import main as build_main
 from tools.check_integrations import ROOT, main, problems
+from tools.release_bundle import stamp_setup
 
 OWNED = (
     "skill",
@@ -46,9 +48,9 @@ def root(tmp_path: Path) -> Path:
     for relative in ("LICENSE", "contracts/packaging.md", "contracts/mcp-tools.json", "packages/cli/pyproject.toml"):
         (copy / relative).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / relative, copy / relative)
-    # It also copies LICENSE and NOTICE beside each package PyPI gets.
+    # It also copies LICENSE and NOTICE beside each package the release ships.
     shutil.copy2(ROOT / "NOTICE", copy / "NOTICE")
-    for package in PYPI_PACKAGES:
+    for package in RELEASE_PACKAGES:
         (copy / package).mkdir(parents=True, exist_ok=True)
         for name in ("LICENSE", "NOTICE"):
             shutil.copy2(ROOT / package / name, copy / package / name)
@@ -280,8 +282,26 @@ def test_every_version_follows_the_cli(root: Path) -> None:
     _cli_version(root, "26.12.4")
     stale = [problem for problem in problems(root) if "26.12.4" in problem]
     # The two plugin manifests, the Claude marketplace's version and tag, the Codex marketplace's tag, the skill,
-    # and the Codex cloud setup script's tag.
-    assert len(stale) == 7, stale
+    # and both cloud setup scripts' tags.
+    assert len(stale) == 8, stale
+    setups = sorted(problem.split(":")[0] for problem in stale if "stamped_ref" in problem)
+    assert setups == ["integrations/claude-code-cloud/setup.sh", "integrations/codex-cloud/setup.sh"]
+
+
+def test_a_committed_cloud_setup_never_carries_the_hash_of_install_sh(root: Path) -> None:
+    """Only the release's zip carries it: a hash in the repository's copy would pass for any release's install.sh."""
+    setup = root / "integrations/claude-code-cloud/setup.sh"
+    text = setup.read_text(encoding="utf-8")
+    setup.write_text(
+        text.replace('stamped_install_sha256=""', f'stamped_install_sha256="{"a" * 64}"'), encoding="utf-8"
+    )
+
+    found = [problem for problem in problems(root) if "stamped_install_sha256" in problem]
+
+    assert len(found) == 1, found
+    assert found[0].startswith('integrations/claude-code-cloud/setup.sh: the line `stamped_install_sha256=""`')
+    assert build(root) == ["integrations/claude-code-cloud/setup.sh"]
+    assert setup.read_text(encoding="utf-8") == text
 
 
 def test_build_stamps_the_cli_version_and_copies_the_skill(root: Path) -> None:
@@ -379,109 +399,120 @@ def _sandbox(tmp_path: Path) -> dict[str, str]:
     }
 
 
-def _baton_hook_installed(checkout: Path, environment: dict[str, str]) -> bool:
-    """A pre-commit hook of baton's: a config hook (git 2.54 or later) or a shim in the checkout (older git)."""
-    configured = subprocess.run(
-        ["git", "config", "--get", "hook.baton-pre-commit.event"], cwd=checkout, env=environment, capture_output=True
-    )
-    shim = checkout / ".git" / "hooks" / "pre-commit"
-    return configured.stdout.strip() == b"pre-commit" or (shim.is_file() and b"baton" in shim.read_bytes())
-
-
-def _installed_cli(environment: dict[str, str]) -> str:
-    listed = subprocess.run(["uv", "tool", "list"], env=environment, capture_output=True, text=True, check=True)
-    return listed.stdout
-
-
-def test_the_codex_cloud_setup_installs_the_cli_and_the_git_hooks_and_runs_again(tmp_path: Path) -> None:
-    environment = _sandbox(tmp_path) | {"BATON_CLI_SRC": str(ROOT / "packages/cli")}
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    subprocess.run(["git", "init", "--quiet"], cwd=checkout, env=environment, check=True)
-    script = str(ROOT / "integrations/codex-cloud/setup.sh")
-    for _ in range(2):
-        done = subprocess.run(["bash", script], cwd=checkout, env=environment, capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr
-    assert f"firefly-baton-cli v{cli_version(ROOT)}" in _installed_cli(environment)
-    assert _baton_hook_installed(checkout, environment)
-    profile = (tmp_path / "home" / ".bashrc").read_text(encoding="utf-8")
-    assert profile.count(f'export PATH="{tmp_path / "bin"}:$PATH"') == 1
-
-
 _RECORDING = 'printf "%s %s\\n" "$(basename "$0")" "$*" >> "$CALLS"\n'
-_STAND_IN_UV = (
+# curl writes the stand-in install.sh to --output and records the URL; install.sh records its settings; baton records.
+_STAND_IN_CURL = (
     "#!/bin/sh\n"
-    + _RECORDING
-    + 'if [ "$1 $2" = "tool dir" ]; then printf "%s\\n" "$HOME/tool-bin"; fi\n'
-    + 'if [ "$1 $2" = "tool install" ]; then\n'
-    + '  mkdir -p "$HOME/tool-bin"; cp "$STAND_INS/baton" "$HOME/tool-bin/baton"\n'
-    + "fi\n"
+    'out=""; while [ "$#" -gt 1 ]; do [ "$1" = --output ] && out="$2"; shift; done\n'
+    'printf "curl %s\\n" "$1" >> "$CALLS"; cp "$STAND_INS/install.sh" "$out"\n'
 )
-_STAND_IN_PYTHON = (
-    "#!/bin/sh\n" + _RECORDING + 'mkdir -p "$HOME/.local/bin"; cp "$STAND_INS/uv" "$HOME/.local/bin/uv"\n'
+_STAND_IN_INSTALL = (
+    "#!/bin/sh\n"
+    'printf "install.sh no-modify-path=%s root=%s bin=%s\\n" "${BATON_NO_MODIFY_PATH:-}" "${BATON_INSTALL_DIR:-}" '
+    '"${BATON_BIN_DIR:-}" >> "$CALLS"\n'
 )
+SETUPS = {"codex": "integrations/codex-cloud/setup.sh", "claude-code": "integrations/claude-code-cloud/setup.sh"}
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the stand-ins are POSIX scripts")
-def test_the_codex_cloud_setup_installs_a_pinned_uv_and_the_release_of_its_tag_from_pypi(tmp_path: Path) -> None:
-    """A version on PyPI never changes once published, unlike a git tag, which can be moved; uv is pinned too, and so
-    is every package the CLI installs, to the versions of the release's requirements file. A local source has none."""
+def _stand_ins(tmp_path: Path) -> tuple[dict[str, str], Path, str]:
+    """A home, stand-ins for curl, the release's install.sh and baton, and the SHA-256 of that install.sh."""
     stand_ins = tmp_path / "stand-ins"
     stand_ins.mkdir()
-    for name, text in (("python3", _STAND_IN_PYTHON), ("uv", _STAND_IN_UV), ("baton", "#!/bin/sh\n" + _RECORDING)):
+    for name, text in (
+        ("curl", _STAND_IN_CURL),
+        ("install.sh", _STAND_IN_INSTALL),
+        ("baton", "#!/bin/sh\n" + _RECORDING),
+    ):
         (stand_ins / name).write_text(text, encoding="utf-8")
         (stand_ins / name).chmod(0o755)
-    on_path = tmp_path / "path"
-    on_path.mkdir()
-    (on_path / "python3").symlink_to(stand_ins / "python3")  # python3 only: uv comes from its pip install
-    calls = tmp_path / "calls.txt"
     home = tmp_path / "home"
     home.mkdir()
+    calls = tmp_path / "calls.txt"
     environment = {
-        "PATH": os.pathsep.join([str(on_path), "/usr/bin", "/bin"]),
+        "PATH": os.pathsep.join([str(stand_ins), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
         "HOME": str(home),
         "CALLS": str(calls),
         "STAND_INS": str(stand_ins),
     }
+    digest = hashlib.sha256((stand_ins / "install.sh").read_bytes()).hexdigest()
+    return environment, calls, digest
 
-    done = subprocess.run(
-        ["bash", str(ROOT / "integrations/codex-cloud/setup.sh")],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
+
+def _setup(tmp_path: Path, host: str, installer_sha256: str | None) -> Path:
+    """The host's setup script as the release's zip carries it, stamped with ``installer_sha256``, or as committed."""
+    text = (ROOT / SETUPS[host]).read_text(encoding="utf-8")
+    if installer_sha256 is not None:
+        text = stamp_setup(text, release_version(cli_version(ROOT)), installer_sha256, SETUPS[host])
+    script = tmp_path / f"{host}-setup.sh"
+    script.write_text(text, encoding="utf-8")
+    return script
+
+
+def _run(script: Path, environment: dict[str, str], cwd: Path, **settings: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(script)], cwd=cwd, env=environment | settings, capture_output=True, text=True, check=False
     )
 
-    assert done.returncode == 0, done.stderr
-    recorded = calls.read_text(encoding="utf-8").splitlines()
-    version = release_version(cli_version(ROOT))
-    requirements = (
-        f"https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v{version}/"
-        "firefly-baton-cli-requirements.txt"
-    )
-    assert "python3 -m pip install --user --quiet uv==0.13.7" in recorded
-    assert f"uv tool install --force --quiet --constraints {requirements} firefly-baton-cli=={version}" in recorded
 
+def _calls(calls: Path) -> list[str]:
+    return calls.read_text(encoding="utf-8").splitlines() if calls.is_file() else []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the setup scripts and the stand-ins are POSIX scripts")
+@pytest.mark.parametrize("host", sorted(SETUPS))
+def test_cloud_setup_runs_install_sh_only_with_its_hash(tmp_path: Path, host: str) -> None:
+    environment, calls, digest = _stand_ins(tmp_path)
+    tag = f"v{release_version(cli_version(ROOT))}"
+    script = _setup(tmp_path, host, digest)
+
+    for _ in range(2):  # safe to run again
+        done = _run(script, environment, tmp_path)
+        assert done.returncode == 0, done.stderr
+
+    recorded = _calls(calls)
+    url = f"https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/{tag}/install.sh"
+    assert recorded.count(f"curl {url}") == 2
+    if host == "codex":
+        assert recorded.count("install.sh no-modify-path=1 root= bin=") == 2
+        assert "baton hooks install --git" in recorded
+        line = f'export PATH="{tmp_path / "home" / ".local" / "bin"}:$PATH"'
+        assert (tmp_path / "home" / ".bashrc").read_text(encoding="utf-8").splitlines().count(line) == 1
+    else:  # run as root before Claude Code starts; the repository's .claude/settings.json carries the hooks
+        assert recorded.count("install.sh no-modify-path=1 root=/opt/firefly-baton bin=/usr/local/bin") == 2
+        assert not [call for call in recorded if call.startswith("baton ")]
+
+    changed = _setup(tmp_path, host, "0" * 64)
     calls.unlink()
-    local = subprocess.run(
-        ["bash", str(ROOT / "integrations/codex-cloud/setup.sh")],
-        cwd=tmp_path,
-        env=environment | {"BATON_CLI_SRC": str(ROOT / "packages/cli")},
-        capture_output=True,
-        text=True,
-    )
+    refused = _run(changed, environment, tmp_path)
 
-    assert local.returncode == 0, local.stderr
-    assert f"uv tool install --force --quiet {ROOT / 'packages/cli'}" in calls.read_text(encoding="utf-8").splitlines()
+    assert refused.returncode == 1
+    assert f"install.sh of {tag} has SHA-256 {digest}, not {'0' * 64}; nothing was installed" in refused.stderr
+    assert _calls(calls) == [f"curl {url}"]  # downloaded, checked, never run
 
 
-def test_the_codex_cloud_setup_says_how_to_recover_from_a_bad_source(tmp_path: Path) -> None:
-    environment = _sandbox(tmp_path) | {"BATON_CLI_SRC": str(tmp_path / "no-such-cli")}
-    script = str(ROOT / "integrations/codex-cloud/setup.sh")
-    done = subprocess.run(["bash", script], cwd=tmp_path, env=environment, capture_output=True, text=True)
-    assert done.returncode == 1
-    assert "could not install the baton CLI" in done.stderr
-    assert "BATON_REF" in done.stderr
+@pytest.mark.skipif(os.name == "nt", reason="the setup scripts and the stand-ins are POSIX scripts")
+@pytest.mark.parametrize("host", sorted(SETUPS))
+def test_cloud_setup_refuses_a_branch_or_an_unstamped_tag(tmp_path: Path, host: str) -> None:
+    environment, calls, digest = _stand_ins(tmp_path)
+    stamped = _setup(tmp_path, host, digest)
+
+    committed = _run(ROOT / SETUPS[host], environment, tmp_path)
+    branch = _run(stamped, environment, tmp_path, BATON_REF="main")
+    other = _run(stamped, environment, tmp_path, BATON_REF="v26.11.0")
+
+    assert committed.returncode == 1
+    assert "this copy of setup.sh carries no SHA-256 of install.sh" in committed.stderr
+    assert branch.returncode == 1
+    assert "BATON_REF must be a release tag" in branch.stderr
+    assert other.returncode == 1
+    assert "BATON_REF v26.11.0 is not the release this script was built for" in other.stderr
+    assert _calls(calls) == []  # nothing was downloaded
+
+    pinned = _run(stamped, environment, tmp_path, BATON_REF="v26.11.0", BATON_INSTALL_SHA256=digest)
+
+    assert pinned.returncode == 0, pinned.stderr
+    url = "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/download/v26.11.0/install.sh"
+    assert f"curl {url}" in _calls(calls)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in baton is a POSIX script")

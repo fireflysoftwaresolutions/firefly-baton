@@ -1,7 +1,7 @@
 """The license copies tools/build_integrations.py writes: every zip of a release carries the repository's LICENSE,
-and every package PyPI gets carries its LICENSE and NOTICE.
+and every package the release ships carries its LICENSE and NOTICE.
 
-The tests build a copy of integrations/ and of the PyPI packages' license files with the root LICENSE and NOTICE and
+The tests build a copy of integrations/ and of the release packages' license files with the root LICENSE and NOTICE and
 the CLI's pyproject.toml, then assert what the copies and the release's archives hold, that a drifting copy is
 rewritten from the root file, that a missing root file stops the build, and that this checkout is already built.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.build_integrations import LICENSE_FOLDERS, PYPI_PACKAGES, ROOT, SKILL_COPIES, BuildError, build, main
+from tools.build_integrations import LICENSE_FOLDERS, RELEASE_PACKAGES, ROOT, SKILL_COPIES, BuildError, build, main
 from tools.release_bundle import BUNDLES, bundle
 from tools.release_dists import PUBLISHED
 
@@ -26,7 +26,7 @@ CHANGELOG = "# Changelog\n\n## [26.12.0] - 2026-12-29\n\n### Added\n\n- The firs
 def root(tmp_path: Path) -> Path:
     copy = tmp_path / "repo"
     shutil.copytree(ROOT / "integrations", copy / "integrations", ignore=shutil.ignore_patterns("__pycache__"))
-    package_files = [f"{package}/{name}" for package in PYPI_PACKAGES for name in ("LICENSE", "NOTICE")]
+    package_files = [f"{package}/{name}" for package in RELEASE_PACKAGES for name in ("LICENSE", "NOTICE")]
     for relative in ("LICENSE", "NOTICE", "packages/cli/pyproject.toml", *package_files):
         (copy / relative).parent.mkdir(parents=True, exist_ok=True)
         if (ROOT / relative).is_file():
@@ -57,7 +57,7 @@ def test_build_copies_the_root_license_into_each_zipped_integration_and_both_ski
 def test_every_archive_of_a_release_carries_the_license(root: Path, tmp_path: Path) -> None:
     _without_license_copies(root)
     build(root)
-    bundle(root, "26.12.0", tmp_path / "out")
+    bundle(root, "26.12.0", tmp_path / "out", "0123456789abcdef" * 4)  # the SHA-256 of install.sh
     license_text = (root / "LICENSE").read_bytes()
     for item in BUNDLES:
         with zipfile.ZipFile(tmp_path / "out" / item.archive("26.12.0")) as archive:
@@ -78,21 +78,22 @@ def test_a_missing_root_license_stops_the_build_with_its_restore_command(root: P
         build(root)
 
 
-def test_the_license_and_notice_go_to_every_package_pypi_gets_and_its_license_files_name_both() -> None:
+def test_the_license_and_notice_go_to_every_package_the_release_ships_and_its_license_files_name_both() -> None:
     projects = {
-        package: tomllib.loads((ROOT / package / "pyproject.toml").read_text())["project"] for package in PYPI_PACKAGES
+        package: tomllib.loads((ROOT / package / "pyproject.toml").read_text())["project"]
+        for package in RELEASE_PACKAGES
     }
     assert sorted(project["name"] for project in projects.values()) == sorted(PUBLISHED)
     for package, project in projects.items():
         assert project["license-files"] == ["LICENSE", "NOTICE"], f"{package}/pyproject.toml"
 
 
-def test_build_copies_the_root_license_and_notice_beside_each_pypi_package(root: Path) -> None:
-    for package in PYPI_PACKAGES:
+def test_build_copies_the_root_license_and_notice_beside_each_package_the_release_ships(root: Path) -> None:
+    for package in RELEASE_PACKAGES:
         for name in ("LICENSE", "NOTICE"):
             (root / package / name).unlink(missing_ok=True)
     changed = build(root)
-    expected = [f"{package}/{name}" for package in PYPI_PACKAGES for name in ("LICENSE", "NOTICE")]
+    expected = [f"{package}/{name}" for package in RELEASE_PACKAGES for name in ("LICENSE", "NOTICE")]
     assert sorted(path for path in changed if path.startswith("packages/")) == sorted(expected)
     for path in expected:
         assert (root / path).read_bytes() == (root / path.rsplit("/", 1)[1]).read_bytes(), path

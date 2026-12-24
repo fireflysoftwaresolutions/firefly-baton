@@ -494,12 +494,17 @@ def _version_problems(root: Path, documents: Mapping[str, Any]) -> Iterator[str]
                 current = None
             if current != stamp.value:
                 yield f"{relative}: {stamp.label} is {current!r}; the CLI's version gives {stamp.value!r}; {FIX_BUILD}"
-    for relative, text_stamp in text_stamps(version).items():
+    for relative, text_fields in text_stamps(version).items():
         path = root / relative
-        current = text_stamp.read(path.read_text(encoding="utf-8")) if path.is_file() else None
-        if current != text_stamp.value:
-            expected = text_stamp.value
-            yield f"{relative}: {text_stamp.label} holds {current!r}; the CLI's version gives {expected!r}; {FIX_BUILD}"
+        text = path.read_text(encoding="utf-8") if path.is_file() else None
+        for text_stamp in text_fields:
+            current = text_stamp.read(text) if text is not None else None
+            if current != text_stamp.value:
+                expected = text_stamp.value
+                yield (
+                    f"{relative}: {text_stamp.label} holds {current!r}; the CLI's version gives {expected!r}; "
+                    f"{FIX_BUILD}"
+                )
 
 
 def _marketplace_problems(root: Path, relative: str, document: Mapping[str, Any]) -> Iterator[str]:
