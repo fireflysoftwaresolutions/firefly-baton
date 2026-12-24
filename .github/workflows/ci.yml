@@ -81,8 +81,8 @@ jobs:
         run: uv run --frozen python tools/check_runbooks.py
       - name: The agent host integrations match contracts/packaging.md (tools/check_integrations.py)
         run: uv run --frozen python tools/check_integrations.py
-      - name: The install and cloud setup scripts (shellcheck)
-        run: shellcheck --shell=sh packaging/installers/install.sh.in && shellcheck integrations/*/setup.sh
+      - name: The install, cloud setup and release scripts (shellcheck)
+        run: shellcheck --shell=sh packaging/installers/install.sh.in && shellcheck integrations/*/setup.sh tools/ci/*.sh
       - name: Tests of the repository tools, the packaging and the dependency rules (the installers job runs the installers')
         run: >-
           uv run --frozen pytest tools packaging --ignore tools/tests/test_release_installers.py

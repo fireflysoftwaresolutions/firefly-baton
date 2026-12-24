@@ -27,8 +27,9 @@
 # Nothing is published until every build job passed, and each publish job waits for a reviewer of its environment.
 # dev release --draft tags main and creates the release as a draft with the CHANGELOG notes (the delivery policy).
 # github-release fills only a draft: that one, or a draft it creates for a tag pushed without one. It stops before it
-# uploads a file when the tag's release is already published, refuses a draft holding a file it did not build, and
-# publishes only once the draft holds exactly the files it uploaded (contracts/packaging.md). With immutable releases
+# uploads a file when the tag's release is already published or GitHub's API cannot say, refuses a draft holding a file
+# it did not build, and publishes only once the draft holds exactly the files it uploaded (tools/ci/release_draft.sh,
+# contracts/packaging.md). With immutable releases
 # on, a published release and its tag can never change: a wrong release is followed by a new patch release.
 # The server ships as the image: it depends on pyfly from a git tag (ADR 0002). No caches: a release is built from the
 # lockfiles alone, never from a cache a pull request could write.
@@ -382,6 +383,12 @@ jobs:
       IDENTITY: https://github.com/${{ github.workflow_ref }}
       ISSUER: https://token.actions.githubusercontent.com
     steps:
+      # tools/ci/release_draft.sh only, in its own folder: nothing of the checkout lands among the release's files.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          sparse-checkout: tools/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-dist
@@ -417,33 +424,12 @@ jobs:
         with:
           subject-path: assets/*
       # dev release --draft created the draft with the CHANGELOG notes; a tag pushed without it gets one here. A
-      # published release can take no file (immutable releases), and a draft must hold no file this run did not build.
-      - name: The tag's release is a draft with no file of its own, or it is created as one
+      # published release can take no file (immutable releases), a draft must hold no file this run did not build,
+      # and an API error stops the job instead of reading as "no release" (tools/ci/release_draft.sh).
+      - name: Fill the tag's draft release with every file, and check that it holds exactly them
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if ! draft="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft 2> /dev/null)"; then
-            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --draft \
-              --title "${TAG}" --notes-file bundle/release-notes.md
-          elif [ "${draft}" != true ]; then
-            echo "::error::${TAG} is already published, and a published release takes no file: release a new patch version"
-            exit 1
-          fi
-          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' > "${RUNNER_TEMP}/present.txt"
-          while IFS= read -r name; do
-            if [ ! -f "assets/${name}" ]; then
-              echo "::error::the draft of ${TAG} holds ${name}, which this run did not build: delete it from the draft"
-              exit 1
-            fi
-          done < "${RUNNER_TEMP}/present.txt"
-      - name: Upload every file to the draft, and check that it holds exactly them
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber assets/*
-          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' | sort > "${RUNNER_TEMP}/uploaded.txt"
-          find assets -maxdepth 1 -type f ! -name '.*' -exec basename {} \; | sort > "${RUNNER_TEMP}/built.txt"
-          diff "${RUNNER_TEMP}/built.txt" "${RUNNER_TEMP}/uploaded.txt"
+        run: bash source/tools/ci/release_draft.sh fill "${GITHUB_REPOSITORY}" "${TAG}" assets bundle/release-notes.md
       - name: Publish the release (immutable from now on)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
