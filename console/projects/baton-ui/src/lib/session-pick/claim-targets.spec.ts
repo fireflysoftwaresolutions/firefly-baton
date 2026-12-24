@@ -41,6 +41,7 @@ const signIn = session({id: 'ses_lea_console', member: lea, host_kind: 'console'
 const ids = (choices: readonly ClaimTarget[]) => choices.map((one) => (one.kind === 'session' ? one.session.id : one.kind));
 
 describe('where accepted claims go', () => {
+  // AC-147: the console inbox preselects the receiver's latest coding session, the one an acceptance keeps.
   it('offers coding sessions first with the latest preselected, never a chat', () => {
     const {choices, preselected} = claimTargets([chat, coding, signIn], 'ses_ana_cc', carried);
     expect(ids(choices)).toEqual(['ses_lea_cc', 'ses_lea_chat']);
