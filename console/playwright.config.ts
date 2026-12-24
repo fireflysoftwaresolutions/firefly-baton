@@ -1,11 +1,20 @@
+import {execFileSync} from 'node:child_process';
 import {defineConfig, devices} from '@playwright/test';
 
 // End-to-end flows of the console. By default against the fixture server (e2e/fixtures/server.ts) through the
 // Angular dev server's proxy; with BATON_E2E_BASE_URL against a running baton server and its built console.
-// BATON_E2E_PORT and BATON_FIXTURE_PORT let two runs work side by side, each with its own servers.
+// Each run starts its own servers on ports free when it starts, so two runs side by side never share the fixture
+// server's data; BATON_E2E_PORT and BATON_FIXTURE_PORT name the ports instead, to reuse servers already running.
+// The ports go into the environment, which the test workers inherit.
 const external = process.env['BATON_E2E_BASE_URL'];
-const consolePort = process.env['BATON_E2E_PORT'] ?? '4280';
-const fixturePort = process.env['BATON_FIXTURE_PORT'] ?? '4281';
+const consolePort = (process.env['BATON_E2E_PORT'] ??= freePort());
+const fixturePort = (process.env['BATON_FIXTURE_PORT'] ??= freePort());
+
+/** A loopback port no process listens on now, found by a short-lived listener the system gives one to. */
+function freePort(): string {
+  const listen = "const s = require('node:net').createServer().listen(0, '127.0.0.1', () => { process.stdout.write(String(s.address().port)); s.close(); });";
+  return execFileSync(process.execPath, ['-e', listen], {encoding: 'utf8'});
+}
 const baseURL = external ?? `http://127.0.0.1:${consolePort}`;
 
 export default defineConfig({
