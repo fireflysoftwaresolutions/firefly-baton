@@ -184,6 +184,8 @@ class TraceService:
             plan = plans.get(human_id)
             if plan is None or not _seen(plan.project_id, plan.initiative_id, visible, readable):
                 continue
+            if ref.type is NodeType.REQUIREMENT and anchor not in plan.anchors:
+                continue  # an id the plan's body never carried is no requirement of it (R26.5)
             label = f"{anchor} of {plan.title}" if anchor else plan.title
             out[ref] = NodeFacts(label, plan.state, plan.id, plan.project_id)
         return out

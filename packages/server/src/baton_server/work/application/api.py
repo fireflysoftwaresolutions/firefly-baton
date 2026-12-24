@@ -111,6 +111,8 @@ class PlanSummary:
     owner_member_id: uuid.UUID | None = None
     open_to_take: bool = False
     default_accountable_member_id: uuid.UUID | None = None
+    anchors: frozenset[str] = frozenset()
+    """The requirement and criterion ids its body carries or once carried (R26.5): the ids ``P-…#R4`` may name."""
 
 
 def _plan_summary(plan: Plan) -> PlanSummary:
@@ -126,6 +128,7 @@ def _plan_summary(plan: Plan) -> PlanSummary:
         owner_member_id=plan.owner_member_id,
         open_to_take=plan.open_to_take,
         default_accountable_member_id=plan.default_accountable_member_id,
+        anchors=frozenset(plan.anchors),
     )
 
 
