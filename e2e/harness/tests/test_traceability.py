@@ -35,7 +35,8 @@ ALSO_COVERED = frozenset({"AC-13", "AC-19", "AC-24", "AC-423", "AC-444", "AC-445
 V1_CRITERIA = REPO_ROOT / "e2e" / "harness" / "v1_criteria.txt"
 # The test files that may name a criterion: the server's and the CLI's tests, the end-to-end suite, the console's specs.
 TEST_FILES = ("packages/*/tests/**/*.py", "e2e/**/*.py", "console/projects/**/*.spec.ts", "console/e2e/**/*.spec.ts")
-_ID = re.compile(r"\bAC-(\d+)\b")
+# An id a test names, unless the test says it proves it only in part: "AC-12 (in part: the export)".
+_ID = re.compile(r"\bAC-(\d+)\b(?! \(in part)")
 _ROW = re.compile(r"^\| (A[CB]-\d+) \|(.*)$")
 _REFERENCE = re.compile(r"`(e2e/[^`:]+\.py)::(\w+)`")
 # Any test the sign-in map names: a file, with ``::name`` for a Python test function.
@@ -191,8 +192,8 @@ def test_every_test_the_sign_in_map_names_exists() -> None:
 
 
 def named_criteria(root: Path = REPO_ROOT) -> set[str]:
-    """Every AC id a test file names: in a criteria marker, a docstring, a test's title or a comment. This file and
-    the map documents do not count."""
+    """Every AC id a test file names: in a criteria marker, a docstring, a test's title or a comment. An id tagged
+    "(in part: …)" does not count, nor do this file and the map documents."""
     found: set[str] = set()
     for pattern in TEST_FILES:
         for path in root.glob(pattern):
@@ -233,11 +234,13 @@ def test_the_v1_list_is_in_order_and_holds_the_ids_the_maps_name() -> None:
 def test_a_test_file_naming_an_id_counts_and_this_file_does_not(tmp_path: Path) -> None:
     root = tmp_path / "repo"  # the root sits inside the temporary folder, so nothing it globs leaves it
     (root / "packages" / "server" / "tests").mkdir(parents=True)
-    (root / "packages" / "server" / "tests" / "test_a.py").write_text('"""AC-7 and AC-70."""\n', encoding="utf-8")
+    tests = root / "packages" / "server" / "tests"
+    (tests / "test_a.py").write_text('"""AC-7 and AC-70."""\n', encoding="utf-8")
+    (tests / "test_b.py").write_text('"""AC-11 (in part: the export): AC-12."""\n', encoding="utf-8")
     (root / "e2e" / "harness" / "tests").mkdir(parents=True)
     (root / "e2e" / "harness" / "tests" / Path(__file__).name).write_text("# AC-8\n", encoding="utf-8")
     (root / "console" / "e2e").mkdir(parents=True)
     (root / "console" / "e2e" / "x.spec.ts").write_text("test('AC-9 shows', () => {});\n", encoding="utf-8")
     (root / "console" / "e2e" / "notes.md").write_text("AC-10\n", encoding="utf-8")
 
-    assert named_criteria(root) == {"AC-7", "AC-70", "AC-9"}
+    assert named_criteria(root) == {"AC-7", "AC-70", "AC-9", "AC-12"}
