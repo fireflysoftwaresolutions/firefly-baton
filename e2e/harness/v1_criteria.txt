@@ -299,11 +299,11 @@ AC-300	named	A distribution never touches work in progress
 AC-301	open	An agent previews a distribution, and its person applies it
 AC-302	named	[e2e] A member asks to take work, and the accountable accepts
 AC-303	named	A decline needs a reason
-AC-304	open	An open plan's work is taken at once
+AC-304	named	An open plan's work is taken at once
 AC-305	open	With no accountable and no plan, a maintainer decides, and an away decider is skipped
 AC-306	named	Accepting one request withdraws the others
-AC-307	open	Work someone is doing is handed over, not taken
-AC-308	open	What an agent may ask for on its own
+AC-307	named	Work someone is doing is handed over, not taken
+AC-308	named	What an agent may ask for on its own
 AC-309	named	[e2e] The board shows a plan's items by state, with a lane per person
 AC-310	open	Filters are part of the board's address
 AC-311	named	[e2e] A WIP limit warns and never blocks
