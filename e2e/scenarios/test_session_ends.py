@@ -10,6 +10,7 @@ The service account writes Ana's weekly research digest, a non-code job, and rea
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -39,18 +40,38 @@ def switch_api_tokens(acme: Acme, *, on: bool, reason: str) -> bool:
 @pytest.fixture
 def delegated_for_ana(acme: Acme) -> Iterator[str]:
     """A delegated token acting for Ana: Omar switches API and SDK tokens on for the digest and creates its service
-    account, Ana delegates to it; the switch goes back as it was at the end."""
+    account, Ana delegates to it. At the end the shared Acme is left as it was: Ana's delegation revoked, the service
+    account disabled, and the switch as it was."""
     was = switch_api_tokens(acme, on=True, reason="The weekly research digest runs on a service account")
+    issued: Delegated | None = None
     try:
-        yield issue_delegated_for_ana(acme)
+        issued = issue_delegated_for_ana(acme)
+        yield issued.token
     finally:
+        if issued is not None:
+            acme.members["ana"].api.call("revokeDelegation", path={"delegationId": issued.delegation}).expect(200)
+            acme.admin.api.call(
+                "updateServiceAccount",
+                path={"serviceAccountId": issued.account},
+                body={"status": "disabled", "reason": "The scenario's service account is done"},
+                if_match=f'"{issued.account_version}"',
+            ).expect(200)
         switch_api_tokens(acme, on=was, reason="The scenario's service account is done")
 
 
-def issue_delegated_for_ana(acme: Acme) -> str:
+@dataclasses.dataclass(frozen=True)
+class Delegated:
+    token: str
+    account: str
+    account_version: int
+    delegation: str
+
+
+def issue_delegated_for_ana(acme: Acme) -> Delegated:
     omar, ana = acme.admin.api, acme.members["ana"].api
     project = acme.project().id
-    account = omar.call("createServiceAccount", body={"name": "Weekly research digest"}).expect(201).json()["id"]
+    created = omar.call("createServiceAccount", body={"name": "Weekly research digest"}).expect(201).json()
+    account = created["id"]
     issued = omar.call(
         "createServiceAccountToken",
         path={"serviceAccountId": account},
@@ -67,7 +88,7 @@ def issue_delegated_for_ana(acme: Acme) -> str:
         },
     ).expect(201)
     token = service.call("createDelegatedToken", path={"delegationId": delegation.json()["id"]}).expect(201)
-    return str(token.json()["token"])
+    return Delegated(str(token.json()["token"]), account, int(created["version"]), delegation.json()["id"])
 
 
 @pytest.fixture

@@ -74,12 +74,15 @@ def test_the_console_moves_a_step_of_a_run_in_another_project_than_a_session_wor
     run = readout(acme.members["ana"].api, acme.project("acme/ledger").id)
     step = run["steps"][0]["id"]
     path = {"runId": run["id"], "stepId": step}
+    try:
+        from_session = in_payments.call("transitionStep", path=path, body={"event": "start"})
 
-    from_session = in_payments.call("transitionStep", path=path, body={"event": "start"})
-
-    assert (from_session.status, from_session.problem) == (409, "run-in-another-project")
-    assert "acme/ledger" in from_session.json()["detail"]
-    assert ana.api.call("getRun", path={"runId": run["id"]}).expect(200).json()["steps"][0]["state"] == "pending"
-    moved = acme.members["ana"].api.call("transitionStep", path=path, body={"event": "start"}).expect(200)
-    assert moved.json()["state"] == "running"
-    acme.members["ana"].api.call("endRun", path={"runId": run["id"]}, body={"reason": "The scenario is over now"})
+        assert (from_session.status, from_session.problem) == (409, "run-in-another-project")
+        assert "acme/ledger" in from_session.json()["detail"]
+        assert ana.api.call("getRun", path={"runId": run["id"]}).expect(200).json()["steps"][0]["state"] == "pending"
+        moved = acme.members["ana"].api.call("transitionStep", path=path, body={"event": "start"}).expect(200)
+        assert moved.json()["state"] == "running"
+    finally:  # the shared Acme keeps no open run of this scenario
+        acme.members["ana"].api.call(
+            "endRun", path={"runId": run["id"]}, body={"reason": "The scenario is over now"}
+        ).expect(200)

@@ -1,6 +1,6 @@
 """AC-188 (R16.11, D51, D575): an auditor gives a reason to read another member's older session, and a team lead who
 is neither admin nor auditor sees only the last 24 hours of it, end to end in an Acme of its own with the criterion's
-people (``organizations.py``): Ida Berg the auditor, Cara Lind who leads the Market research team, and Ana Ruiz.
+people (``organizations.py``): Ida Novak the auditor, Cara Lind who leads the Market research team, and Ana Ruiz.
 
 Ana's two sessions run on her laptop through the real server and end there. The 24-hour window is the database's
 clock, and a scenario cannot wait 30 hours, so the end of S-4 (and its start, an hour before) is moved back by hand
@@ -41,7 +41,7 @@ def market_research(
         console_realm.name,
         {
             "omar": ("Omar Haddad", "admin"),
-            "ida": ("Ida Berg", "auditor"),
+            "ida": ("Ida Novak", "auditor"),
             "cara": ("Cara Lind", "member"),
             "ana": ("Ana Ruiz", "member"),
         },
@@ -95,10 +95,12 @@ def test_an_auditor_gives_a_reason_to_read_an_older_session_and_a_lead_is_told_w
     assert world.member_ids["ana"] in shown or str(decode(world.member_ids["ana"], "mbr")) in shown
     assert entry["payload"]["operation"] == "getSession"
     assert entry["payload"]["reader_role"] == "auditor"
-    assert entry["attribution"]["member"]["display_name"] == "Ida Berg"
+    assert entry["attribution"]["member"]["display_name"] == "Ida Novak"
     assert "refund incident review" in shown
 
     assert opened(cara, s9).expect(200).json()["id"] == s9
     hidden = opened(cara, s4, "refund incident review")
     assert (hidden.status, hidden.problem) == (404, "not-found")  # the console says why (console/e2e/trace.spec.ts)
+    unexplained = opened(cara, s4)  # without a reason either: a lead reads no older session of another member
+    assert (unexplained.status, unexplained.problem) == (404, "not-found")
     assert len(world.journal("ida", "access.member_history_read")) == 1  # Cara's attempt records no read

@@ -35,7 +35,7 @@ PEOPLE: dict[str, tuple[str, str, OrgRole, TeamRole | None]] = {
     "ana": ("Ana María López", "ana@acme.example", "member", "member"),
     "ben": ("Ben Okafor", "ben@acme.example", "member", "member"),
     "lea": ("Lea Novak", "lea@acme.example", "member", "lead"),
-    "ida": ("Ida Berg", "ida@acme.example", "auditor", None),
+    "ida": ("Ida Novak", "ida@acme.example", "auditor", None),
     "cara": ("Cara Silva", "cara@acme.example", "member", "member"),
 }
 
