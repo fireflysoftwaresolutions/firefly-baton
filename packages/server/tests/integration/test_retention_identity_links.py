@@ -3,6 +3,7 @@ data-model.md, "Retention, partitions and erasure"): the nightly ``IdentityLinkR
 7 days ended before the cutoff, used, revoked or expired, and journals each batch as ``retention.state_removed``.
 A link is tracked state, so its last version stays in history for ``as_of`` reads; a legal hold removes nothing.
 A batch reads the organization's ended links on ``identity_links_age_ix`` (revision 0068), never the table whole.
+An organization whose batch is refused keeps its links; the others still run, and the run then ends failed.
 """
 
 from __future__ import annotations
@@ -10,12 +11,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import pytest
+import structlog
 
-from baton_server.identity.application.sign_in_jobs import IdentityLinkRetention
+from baton_server.identity.application.sign_in_jobs import IdentityLinkRetention, IdentityLinkRetentionError
 from baton_server.journal.adapters.persistence import JournalRepository
 from baton_server.journal.application.api import Journal
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
@@ -174,6 +176,55 @@ async def test_a_legal_hold_keeps_every_link_of_its_organization_only(
 
     assert await remaining(baton, organization) == set(dataclasses.astuple(held))
     assert await remaining(baton, other_organization) == {other.inside, other.open}
+
+
+@pytest.fixture
+def uncached_loggers() -> Iterator[None]:
+    """structlog binds a module's logger for good on its first use under pyfly's ``cache_logger_on_first_use``, to
+    the processors configured then, and ``structlog.testing.capture_logs`` reaches only loggers on the processors
+    configured now. The job logs each failed organization through ``sign_in_jobs``' logger, so a first use here, once
+    an app started in this process, would leave the log captures of a later test of that module empty
+    (``test_secret_reseal.py``)."""
+    cached = structlog.get_config()["cache_logger_on_first_use"]
+    structlog.configure(cache_logger_on_first_use=False)
+    yield
+    structlog.configure(cache_logger_on_first_use=cached)
+
+
+@pytest.mark.usefixtures("uncached_loggers")
+async def test_retention_refused_in_one_organization_removes_the_others_links_and_then_ends_failed(
+    baton: BatonDatabase,
+    retention: IdentityLinkRetention,
+    organization: Organization,
+    other_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An organization whose batch the database refuses keeps its links for the next night; the organizations after it
+    in the night's order still lose their ended links, and the run then ends failed, naming only the organizations it
+    could not clean, so a night where every organization fails never reads as a success."""
+    refused, other = sorted([organization, other_organization], key=lambda org: org.id)
+    await keep_three_months(baton, refused)
+    await keep_three_months(baton, other)
+    kept, links = await links_of(baton, refused), await links_of(baton, other)
+    batch = EndedIdentityLinks.remove_past_retention
+
+    async def refusing(ended: EndedIdentityLinks, org_id: uuid.UUID, limit: int) -> tuple[int, Any]:
+        if org_id == refused.id:
+            raise PermissionError("permission denied for table identity_links")
+        return await batch(ended, org_id, limit)
+
+    monkeypatch.setattr(EndedIdentityLinks, "remove_past_retention", refusing)
+
+    with pytest.raises(
+        IdentityLinkRetentionError, match=r"identity link retention failed for 1 of \d+ organizations"
+    ) as ended:
+        await retention.remove_past_retention()
+
+    assert ended.value.failed == (refused.id,)
+    assert str(other.id) not in str(ended.value)
+    assert ended.value.removed == 3  # the other organization's used, revoked and expired links
+    assert await remaining(baton, refused) == set(dataclasses.astuple(kept))
+    assert await remaining(baton, other) == {links.inside, links.open}
 
 
 REASONS = r"""

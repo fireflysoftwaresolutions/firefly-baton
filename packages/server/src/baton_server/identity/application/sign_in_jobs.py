@@ -23,7 +23,8 @@ window of time consecutive runs do not overlap, so each notice and entry is writ
 - **Identity link retention** (nightly, 03:25): the links whose 7 days ended before the organization's journal
   retention go, used, revoked or expired, each batch journaled as ``retention.state_removed`` (a link is tracked: its
   last version stays in history) with the reasons the admins wrote erased (the commitments kept); a legal hold keeps
-  them.
+  them. An organization whose batch fails keeps them for the next night while the others run, and the run then ends
+  failed (``IdentityLinkRetentionError``).
 """
 
 from __future__ import annotations
@@ -395,6 +396,20 @@ class SecretReseal:
 # -- identity link retention (nightly) ---------------------------------------------------------------------------------
 
 
+class IdentityLinkRetentionError(RuntimeError):
+    """The night's identity link retention failed for some organizations: each kept its ended links for the next
+    night, the others' past their retention were removed. Raised once every organization ran, so the scheduler logs
+    the run as failed."""
+
+    def __init__(self, failed: Sequence[uuid.UUID], organizations: int, removed: int) -> None:
+        super().__init__(
+            f"identity link retention failed for {len(failed)} of {organizations} organizations "
+            f"({removed} links removed from the others): {', '.join(str(org_id) for org_id in failed)}"
+        )
+        self.failed = tuple(failed)
+        self.removed = removed
+
+
 @service
 class IdentityLinkRetention:
     """The links whose 7 days ended before each organization's journal retention go, used, revoked or expired, in
@@ -408,11 +423,16 @@ class IdentityLinkRetention:
     @scheduled(cron="25 3 * * *", lock="baton.identity-link-retention", lock_ttl=dt.timedelta(minutes=30))
     async def remove_past_retention(self) -> int:
         """The night's removal, after the journal's own retention; returns the links removed. An organization holds
-        a few links per member, so a night's batches are a handful of index probes on ``identity_links_age_ix``."""
+        a few links per member, so a night's batches are a handful of index probes on ``identity_links_age_ix``.
+
+        An organization whose batch fails is logged and keeps its links for the next night while the others run; once
+        they all ran, :class:`IdentityLinkRetentionError` names the organizations that failed, so the scheduler
+        reports the run as failed and a night where every organization failed never reads as a success."""
         organizations = await _in_unit(
             TransactionSettings.resolver(LINK_RETENTION_REQUEST_ID), self._links.organizations, read_only=True
         )
         removed = 0
+        failed: list[uuid.UUID] = []
         for org_id in organizations:
             settings = TransactionSettings.system(org_id, LINK_RETENTION_REQUEST_ID)
             try:
@@ -423,6 +443,9 @@ class IdentityLinkRetention:
                         break
             except Exception:
                 _log.exception("identity link retention failed", org_id=str(org_id))
+                failed.append(org_id)
+        if failed:
+            raise IdentityLinkRetentionError(failed, len(organizations), removed)
         return removed
 
     async def batch(self, org_id: uuid.UUID) -> int:
