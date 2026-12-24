@@ -110,9 +110,11 @@
 
   <bt-sheet [open]="!!selection() || missing()" (closed)="close()" fill>
     <span sheet-title>{{ missing() ? 'Not in your inbox' : sheetTitle() }}</span>
-    @if (!missing() && detail()?.titleChips()?.length) {
+    <!-- Read once: while the sheet closes its detail is already gone, so nothing may assume it is there. -->
+    @let chips = missing() ? [] : (detail()?.titleChips() ?? []);
+    @if (chips.length) {
       <span sheet-chips class="sheet-chips chips">
-        @for (one of detail()!.titleChips(); track one.group + one.state) {
+        @for (one of chips; track one.group + one.state) {
           <bt-state-chip [group]="$any(one.group)" [state]="$any(one.state)" [label]="one.label" />
         }
       </span>

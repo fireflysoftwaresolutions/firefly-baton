@@ -231,6 +231,21 @@ test.describe('Inbox', () => {
     // "Approve commit 7e8f9a0?" on at most two lines, never its id alone on a third, with the chips under it.
     expect(lines).toBeLessThanOrEqual(2);
     expect(chips.top).toBeGreaterThanOrEqual(title.bottom);
+    // Close stays on the title's line, not pushed under the chips.
+    const close = await sheet.getByRole('button', {name: 'Close'}).evaluate((one) => one.getBoundingClientRect().toJSON() as DOMRect);
+    expect(close.bottom).toBeLessThanOrEqual(chips.top);
+    expect(Math.abs(close.top - title.top)).toBeLessThanOrEqual(4);
+  });
+
+  test('closes an item’s sheet with its chips without an error in the console', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox/inb_approval');
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet.locator('.sheet-head bt-state-chip')).toHaveCount(2);
+    await sheet.getByRole('button', {name: 'Close'}).click();
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(sheet).toBeHidden();
+    expect(consoleErrors).toEqual([]);
   });
 
   test('keeps the sheet title’s state chips apart, so a result’s state and its source read as two', async ({page, world}) => {
