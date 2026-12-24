@@ -12,6 +12,8 @@ def playbook(*checks: dict[str, object]) -> dict[str, object]:
 
 
 def test_a_peer_review_on_another_result_kind_or_below_the_minimum_drops_the_templates() -> None:
+    """AC-275 (in part: the API's rule; the console's editor does not name the problem): a peer review on the outline,
+    or once where the template asks for two, does not keep the document template's peer review."""
     on_the_outline = playbook({"kind": "peer_review", "on": "outline", "min": 2})
     once = playbook({"kind": "peer_review", "on": "document_version", "min": 1})
 
