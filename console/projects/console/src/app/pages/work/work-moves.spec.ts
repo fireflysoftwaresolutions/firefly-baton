@@ -1,5 +1,6 @@
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {HttpHeaders} from '@angular/common/http';
 import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
@@ -8,6 +9,7 @@ import {visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
+import {TimeControl} from '../../core/time-control';
 import {WorkPage} from './work';
 
 // The work board's moves and its address (console.md, Work): a move is the item's own transition, a move to another
@@ -100,6 +102,9 @@ class Host {
   readonly type = signal<string | undefined>(undefined);
 }
 
+/** What a read of a past moment answers with its board: the moment it resolved to and its journal position. */
+let boardHeaders: HttpHeaders | undefined;
+
 /** Answers what the page asks: the board, the project's grants, and each move with `onMove`. */
 async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, onMove?: (request: TestRequest) => void, onBoard?: (request: TestRequest) => void) {
   for (let round = 0; round < 6; round++) {
@@ -107,7 +112,7 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, on
       const url = request.request.url;
       if (url === '/v1/board') {
         onBoard?.(request);
-        request.flush(board);
+        request.flush(board, {headers: boardHeaders});
       } else if (url.endsWith(':move')) onMove?.(request);
       else if (url.endsWith('/grants')) request.flush([]);
       else if (url === '/v1/item-types') request.flush(types);
@@ -118,8 +123,9 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, on
   }
 }
 
-async function render(board: Board, reader: typeof ben = lea, address: {responsible?: string; type?: string} = {}, onBoard?: (request: TestRequest) => void) {
+async function render(board: Board, reader: typeof ben = lea, address: {responsible?: string; type?: string; as_of?: string} = {}, onBoard?: (request: TestRequest) => void) {
   TestBed.configureTestingModule({providers: consoleProviders()});
+  if (address.as_of) await TestBed.inject(Router).navigateByUrl(`/?as_of=${address.as_of}`);
   const session = TestBed.inject(ConsoleSession);
   const signing = session.load();
   const base = me('member');
@@ -238,6 +244,36 @@ describe('WorkPage moves', () => {
     expect(placeOf('DAT-5')).toBe('Ready, Cara Lind');
     expect(visibleText(cardEl('DAT-5'))).toContain('Ben asks to take');
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('You asked to take “DE fee volumes”. Lea Park decides; until then it stays with Cara Lind.');
+  });
+});
+
+describe('WorkPage read-only', () => {
+  afterEach(() => (boardHeaders = undefined));
+
+  /** No way to move a card: no drag, no keyboard pick-up, no Give to on the card, no Move to or Give to in its sheet. */
+  async function expectNoMove(view: Awaited<ReturnType<typeof render>>) {
+    const {fixture, element, cardEl, drag} = view;
+    const cards = [...element.querySelectorAll<HTMLElement>('bt-work-board [id*="-c-"]')];
+    expect(cards.length).toBe(2);
+    expect(cards.filter((one) => one.hasAttribute('draggable') || one.hasAttribute('tabindex') || one.querySelector('.grab'))).toEqual([]);
+    await drag('DOC-3', 'In progress, Ben Okafor');
+    expect(moves()).toEqual([]);
+    cardEl('DOC-3').querySelector<HTMLButtonElement>('.wlink')!.click();
+    await fixture.whenStable();
+    expect([...element.querySelectorAll('bt-sheet [sheet-actions] .btn')].map((one) => visibleText(one as HTMLElement))).toEqual(['Open the item']);
+  }
+
+  it('shows the board of a past moment with its journal position and no way to move, reorder or give a card (AC-335)', async () => {
+    boardHeaders = new HttpHeaders({'Baton-As-Of': '2026-12-20T16:00:00Z', 'Baton-Journal-Position': '1204330'});
+    const view = await render({...boardOf([doc3, dat5]), read_only: true, read_only_reason: 'as_of'} as Board, lea, {as_of: '2026-12-20T16:00:00Z'});
+    expect(TestBed.inject(TimeControl).resolvedMoment()).toBe('Dec 20, 17:00 (journal position 1,204,330)');
+    await expectNoMove(view);
+  });
+
+  it('shows an archived project’s board read-only, with no way to move, reorder or give a card (AC-335)', async () => {
+    const view = await render({...boardOf([doc3, dat5]), read_only: true, read_only_reason: 'archived_project'} as Board, lea);
+    expect(visibleText(view.element.querySelector('.page-head'))).toContain('EU fee launch is archived: its board is read-only');
+    await expectNoMove(view);
   });
 });
 
