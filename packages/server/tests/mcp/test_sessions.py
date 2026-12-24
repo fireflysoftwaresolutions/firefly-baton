@@ -282,3 +282,26 @@ async def test_a_rest_call_with_a_session_token_is_the_sessions_heartbeat(
         read = await rest.get(f"{application.url}/v1/sessions/{session['id']}")
     assert read.status_code == 200, read.text
     assert (read.json()["state"], read.json()["last_seen_at"] > session["last_seen_at"]) == ("active", True)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_a_device_token_naming_its_direct_session_is_refused_and_its_agent_session_still_acts(
+    version: str,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """The person's CLI in a terminal is her direct session on the same device as her coding session: a tool call
+    with the device token that names the direct session answers 403 forbidden with the direct session token's
+    detail; naming the coding session posts as before (contracts/mcp.md "Sessions")."""
+    token = await issue(organization)
+    direct = encode("ses", await start_session(token, organization, host_kind="direct"))
+    agent = encode("ses", await start_session(token, organization))
+    async with connected(application.url, token, version) as client:
+        refused = await client.call_tool("baton_status_post", {"session": direct, "text": "Drafting the Q3 summary"})
+        posted = await client.call_tool("baton_status_post", {"session": agent, "text": "Drafting the Q3 summary"})
+    answer = problem(refused)
+    assert (answer["slug"], answer["status"]) == ("forbidden", 403)
+    assert answer["detail"].startswith("A direct session is the person's own, not an agent's")
+    assert not posted.is_error, text_of(posted)

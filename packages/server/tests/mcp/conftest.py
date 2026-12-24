@@ -198,10 +198,12 @@ def start_session(application: Running) -> Callable[..., Any]:
     """``await start_session(token, org)``: a session started by the server's own session service for the token's
     caller, as ``session.start`` starts one; answers its id."""
 
-    async def started(token: str, org: Organization, *, branch: str = "main") -> uuid.UUID:
+    async def started(
+        token: str, org: Organization, *, branch: str = "main", host_kind: str = "claude-code"
+    ) -> uuid.UUID:
         principal = await application.bean(Authenticator).authenticate_bearer(token, "req-mcp-suite")
         sessions = application.bean(SessionService)
-        request = SessionStartRequest(host_kind="claude-code", host_session_id=uuid.uuid4().hex, branch=branch)
+        request = SessionStartRequest(host_kind=host_kind, host_session_id=uuid.uuid4().hex, branch=branch)
         begun = await application.in_unit(org.id, principal.member_id, lambda: sessions.start(principal, request))
         return begun.session.id
 

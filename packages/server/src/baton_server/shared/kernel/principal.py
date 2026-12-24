@@ -11,7 +11,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable
 
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden
@@ -231,6 +231,14 @@ class SurfaceRefusals(Protocol):
     refusal it got whenever it cannot name anyone, so the refusal never depends on it."""
 
     async def name_contacts(self, refused: Forbidden, request_id: str) -> Forbidden: ...
+
+
+DIRECT_SESSION_REFUSED: Final = (
+    "A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it starts "
+    "its own session."
+)
+"""The ``403`` detail of the person's direct session at ``/mcp`` (contracts/mcp-auth.md "Challenges", D728): for its
+own token, and for a device token that names it as a tool's session."""
 
 
 @runtime_checkable

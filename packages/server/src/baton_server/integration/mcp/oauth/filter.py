@@ -52,6 +52,7 @@ from baton_server.integration.mcp.settings import McpProperties
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, Unauthorized, Unavailable
 from baton_server.shared.kernel.principal import (
+    DIRECT_SESSION_REFUSED,
     CallerAuthenticator,
     DirectSessions,
     Principal,
@@ -76,10 +77,6 @@ ADMIN_KIND = "admin"
 SESSION_KIND = "session"
 MCP_DEVICE_KINDS = frozenset({"device", SESSION_KIND})
 ADMIN_REFUSED = "Admin tokens are not accepted at /mcp."
-DIRECT_SESSION_REFUSED = (
-    "A direct session is the person's own, not an agent's: update the baton CLI and restart the agent, so it starts "
-    "its own session."
-)
 DEFAULT_BODY_LIMIT = 65536
 ENDED = frozenset({ProblemType.TOKEN_EXPIRED, ProblemType.TOKEN_REVOKED, ProblemType.DEVICE_REVOKED})
 

@@ -55,13 +55,22 @@ from baton_server.execution.domain.sessions import (
 from baton_server.execution.domain.work import ActivityState, Notice, ProgressRun, StepState
 from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
 from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
+from baton_server.shared.kernel.principal import (
+    DIRECT_SESSION_REFUSED,
+    OrgRole,
+    Principal,
+    PrincipalKind,
+    ProjectRole,
+    Scope,
+    Surface,
+)
 from baton_server.shared.kernel.text import sanitize_inline
 
 NOTICES_PER_ANSWER = 10
@@ -495,6 +504,7 @@ class SessionService(ConsoleSessionStarter):
         """The session a write acts in or for (D613): one the caller may act in (``binds``); any other, a session of
         the member's on another device included, answers 404 like an unknown id."""
         session = await self.own(principal, session_id, lock=lock)
+        self.refuse_direct_at_mcp(principal, session)
         if not self.binds(principal, session):
             raise NotFound("session")
         return session
@@ -510,18 +520,28 @@ class SessionService(ConsoleSessionStarter):
         return session
 
     @staticmethod
+    def refuse_direct_at_mcp(principal: Principal, session: Session) -> None:
+        """403 for an MCP call with a device token that names its device's direct session (host kind ``direct``):
+        the person herself never acts at ``/mcp``, by her session's token or by the device token (contracts/mcp.md
+        "Sessions", D728). REST, where the CLI in a terminal is that session, is unchanged."""
+        if principal.trust is TrustLevel.MCP_DEVICE and session.host_kind == DIRECT_HOST:
+            raise Forbidden(DIRECT_SESSION_REFUSED)
+
+    @staticmethod
     def binds(principal: Principal, session: Session) -> bool:
         """Whether the caller may act in ``session``, one of its member's (contracts/mcp.md "Sessions"): the session
         token's own session; a session of the device token's device (a connector's sessions run on its connector
-        device); or, for a caller with no session and no device, a deviceless session its own service account
-        started (a delegated token's ``baton_session``, which issues no session token; a service token acting for
-        nobody opens no session, D614). ``own``'s
-        fallback to any session of the caller's member does not bind: a delegated token or a console without a baton
-        session would take on another device's session and its agent, and the journal would name that agent for
-        what it did."""
+        device), except at ``/mcp`` its direct session (``refuse_direct_at_mcp``); or, for a caller with no session
+        and no device, a deviceless session its own service account started (a delegated token's
+        ``baton_session``, which issues no session token; a service token acting for nobody opens no session, D614).
+        ``own``'s fallback to any session of the caller's member does not bind: a delegated token or a console
+        without a baton session would take on another device's session and its agent, and the journal would name
+        that agent for what it did."""
         if principal.session_id is not None:
             return principal.session_id == session.id
         if principal.device_id is not None:
+            if principal.trust is TrustLevel.MCP_DEVICE and session.host_kind == DIRECT_HOST:
+                return False
             return session.device_id == principal.device_id
         return (
             session.device_id is None
@@ -533,6 +553,7 @@ class SessionService(ConsoleSessionStarter):
         """The caller acting in the live session it names, when ``binds`` says it may. Anything else, and a session
         that has ended, answers 404 like an unknown id, and the caller stays as it was."""
         session = await self.own(principal, session_id)
+        self.refuse_direct_at_mcp(principal, session)
         if not self.binds(principal, session) or not session.live:
             raise NotFound("session")
         return self.acting_in(principal, session)
