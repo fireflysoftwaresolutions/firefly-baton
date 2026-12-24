@@ -78,7 +78,7 @@ AC-73	open	The board shows live sessions
 AC-74	open	In use needs no file list
 AC-75	open	The console works by keyboard and passes automated checks
 AC-76	open	People sign in through Keycloak and firefly id
-AC-77	open	Tokens are stored only as hashes
+AC-77	named	Tokens are stored only as hashes
 AC-78	open	A contributor cannot change policy
 AC-79	open	An agent never has more rights than its member
 AC-80	open	Self-approval is refused
