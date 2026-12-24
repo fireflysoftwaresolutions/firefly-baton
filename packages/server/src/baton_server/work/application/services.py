@@ -1608,7 +1608,7 @@ class WorkService:
                 "Nobody can decide this take request now: no maintainer of the project is available.",
                 errors=[("/item", "no decider")],
             )
-        return await inbox.open_take(
+        request = await inbox.open_take(
             principal,
             unit=unit,
             title=item.title,
@@ -1616,6 +1616,26 @@ class WorkService:
             decider=decider,
             take_for=TakeFor.AGENT if for_agent else TakeFor.PERSON,
             note=note,
+        )
+        await self._tell_responsible_of_take(item, requester=member, decider=decider.member_id)
+        return request
+
+    async def _tell_responsible_of_take(self, item: WorkItem, *, requester: uuid.UUID, decider: uuid.UUID) -> None:
+        """The person responsible for the work is told who asked to take it and who decides (AC-305); an agent that
+        is responsible hears in its briefing, never in its person's inbox (R54.3)."""
+        holder = item.assignee_member_id
+        if self._d.inbox is None or holder is None or item.assignee_agent_id is not None:
+            return
+        asker = await self._name_of(item.org_id, requester) or "Someone"
+        decides = await self._name_of(item.org_id, decider) or "a maintainer"
+        await self._d.inbox.notify(
+            item.org_id,
+            member_ids=[holder],
+            kind="notice",
+            ref_type="item",
+            ref_id=item.human_id,
+            summary=f"{asker} asked to take {item.human_id}, which is yours; {decides} decides",
+            project_id=item.project_id,
         )
 
     async def _decider(
