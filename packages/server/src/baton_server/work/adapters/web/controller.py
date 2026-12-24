@@ -303,10 +303,14 @@ def holder_spec(value: AssigneeWrite | str, pointer: str) -> AssigneeSpec:
     """One holder of a request: an ``AssigneeWrite`` object, or a ``mbr_``, ``team_`` or ``agt_`` id."""
     if isinstance(value, str):
         prefix = value.split("_", 1)[0]
-        field = {"mbr": "member_id", "team": "team_id", "agt": "agent_id"}.get(prefix)
-        if field is None:
+        if prefix not in ("mbr", "team", "agt"):
             raise ValidationFailed("Name a member, a team or an agent.", errors=[(pointer, "not a holder")])
-        return AssigneeSpec(**{field: body_id(value, prefix, pointer)})
+        holder = body_id(value, prefix, pointer)
+        return AssigneeSpec(
+            member_id=holder if prefix == "mbr" else None,
+            team_id=holder if prefix == "team" else None,
+            agent_id=holder if prefix == "agt" else None,
+        )
     if value.lane is not None:
         raise ValidationFailed("A lane is responsible only for a step.", errors=[(f"{pointer}/lane", "steps only")])
     return AssigneeSpec(
