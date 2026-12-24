@@ -165,6 +165,8 @@ class _Checks:
 
     async def check(self, principal: Principal, check: CheckSpec, *, auto_claim: bool) -> CheckView:
         principal = await self._claims.in_session(principal, check.session_id)
+        if check.project_id is not None and not await self._may_see(principal, check.project_id):
+            raise NotFound("project")  # a hidden project answers as a missing one (R1.5, R2.9)
         source = check.source_id
         if source is None and check.project_id is not None and check.paths:
             source = await self._projects.single_source(principal.org_id, check.project_id)
@@ -185,6 +187,10 @@ class _Checks:
             own_branch=check.own_branch,
         )
         return await self._views.check(principal, result)
+
+    async def _may_see(self, principal: Principal, project_id: uuid.UUID) -> bool:
+        """Whether the caller may see the project the check names: it exists and the caller holds a role on it."""
+        return principal.can_see_project(project_id) and await self._projects.role_of(principal, project_id) is not None
 
 
 @query_handler
