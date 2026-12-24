@@ -48,6 +48,9 @@ info:
     - **Time.** Server time only; lease ends come with `seconds_remaining` (R4.1).
     - **Text.** Free text comes as `AuthoredText` (text and author); agent-facing text forms are framed as quoted data
       (R6.3).
+    - **Patterns.** Every `pattern` is an ECMA-262 regular expression read with the `u` flag (code points, not UTF-16
+      units); some hold literal code points beyond U+FFFF (`SurfaceContact.text`), which an engine without it cannot
+      compile. A client that cannot compile one leaves that check to the server.
     - **Ids.** TypeID-style (`ses_01jf…`) for platform records; devkit ids for items (`T-…`), plans (`P-…`), lessons
       (`L-…`); project keys (`acme/payments`) resolve with `GET /v1/projects:resolve`. Item ids carry their type's
       prefix of 1 to 3 capital letters (`RS-…` research, `DOC-…` document; ADR 0033).

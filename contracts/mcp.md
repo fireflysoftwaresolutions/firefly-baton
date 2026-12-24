@@ -180,8 +180,16 @@ through any other tool answers 403 `person-required` with `how` the person does 
   part's first line and to `structuredContent.notices` when the tool's schema has it; each notice is delivered once.
 - Errors that are about the call's content (a conflict, a stale token, a forbidden action) are tool results with
   `isError: true` and a `problem` object in `structuredContent` (the REST problem details), never protocol errors;
-  protocol errors are reserved for malformed requests. A refusal only the person can lift says in its text what the
+  protocol errors are reserved for malformed requests. The `problem` is the REST answer's `Problem`
+  ([openapi.yaml](openapi.yaml) `components.schemas.Problem`) as it is, with every extension member the REST answer
+  carries (`conflicts`, `allowed_transitions`, `chain` and `position` of `import-chain-broken`, `run_project`,
+  `organization` and `contact`), so mcp-tools.json declares no problem schema of its own, and a tool's
+  `outputSchema` describes its successful answer only. A refusal only the person can lift says in its text what the
   person does next: the console page and command of `how`, or the confirmation page and its end.
+- Patterns: every `pattern` in mcp-tools.json and openapi.yaml is an ECMA-262 regular expression read with the `u`
+  flag (code points, not UTF-16 units), as Ajv 8 compiles them by default; some hold literal code points beyond
+  U+FFFF (`SurfaceContact.text`), which an engine without the `u` flag cannot compile. A client that cannot compile
+  one leaves the check to the server.
 - Viewers: a call is marked as its REST operation's request is (`x-baton-authorization.viewer: refused`), so a
   viewer's agent gets 403 `forbidden` from every write a viewer may not make; a tool of more than one operation is
   marked by the one its arguments pick (declining or withdrawing stays open to a viewer).
@@ -271,6 +279,8 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
   token answers 403 `forbidden` at `/mcp` (D728, ADR 0017).
 - **Changed:** at `/mcp` a device token no longer acts in its device's direct session: naming it answers 403
   `forbidden` with the direct session token's detail, and an omitted `session` never resolves to it (D731).
+- **Changed:** "Answers" says that a tool error's `problem` is the REST `Problem` as it is and that contract
+  patterns are read with the ECMA-262 `u` flag.
 - **Added:** `baton_handoff_respond.park` (`HandoffAccept.park`, ADR 0046): accepting with it parks every
   session-bound claim for the next session of the accepting member; `park` with `claims_session` or with an action
   other than `accept` answers 422.
