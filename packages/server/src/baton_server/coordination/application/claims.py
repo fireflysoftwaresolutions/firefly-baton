@@ -689,6 +689,10 @@ class ClaimService:
                 dataset.partition,
             )
             claim.enforcement = ClaimEnforcement.ADVISORY
+            if claim.project_id is not None:  # its source, found by its address in the project's bindings (D271)
+                claim.source_id = await self._projects.dataset_source(
+                    principal.org_id, claim.project_id, dataset.namespace, dataset.name
+                )
         elif spec.kind is ResourceKind.NAMED:
             try:
                 claim.named_key = validate_named_resource(spec.named_kind or "", spec.named_name or "")

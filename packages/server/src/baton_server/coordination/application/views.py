@@ -43,8 +43,9 @@ TEXT_LIMIT = 600
 CHECK_TEXT_LIMIT = 1200
 REASON_LIMIT = 500
 OPTIONS = ("wait", "request_handoff", "pick_other_work")
-SOURCED = (ResourceKind.PATH, ResourceKind.DOC, ResourceKind.DOC_PART)
-"""The kinds whose claims name a source: a path's git or folder source, a document's library (``Claim.source``)."""
+SOURCED = (ResourceKind.PATH, ResourceKind.DOC, ResourceKind.DOC_PART, ResourceKind.DATASET)
+"""The kinds whose claims name a source: a path's git or folder source, a document's library, a dataset's dataset
+source (``Claim.source``)."""
 OUTCOMES = {
     Outcome.GRANT: "granted",
     Outcome.RENEWED: "renewed",

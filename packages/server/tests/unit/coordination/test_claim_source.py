@@ -1,6 +1,7 @@
 """``Claim.source``: the source a claimed resource belongs to, with its kind and name, read from the project's live
 bindings when the claim is read (the Security engineer's condition), so a source the project no longer binds stops
-being named; named, item and dataset claims name none (D271), and an answer reads each source once."""
+being named; a dataset claim names the dataset source its project binds at its address (D271); named and item
+claims name none, and an answer reads each source once."""
 
 import uuid
 
@@ -81,21 +82,46 @@ async def test_a_claim_no_binding_places_belongs_to_the_project_its_session_work
     assert (held.claim.project_id, alone.claim.project_id) == (PROJECT, None)
 
 
-async def test_named_and_dataset_claims_name_no_source() -> None:
+async def test_named_claims_name_no_source() -> None:
     world = World()
-    world.store.sources[SOURCE] = SourceInfo(SOURCE, "dataset", frozenset({PROJECT}), "postgres://warehouse/sales")
     named = await world.service.request(
         ANA, ClaimSpec(kind=ResourceKind.NAMED, named_kind="deliverable", named_name="q4-report", project_id=PROJECT)
     )
-    dataset = await world.service.request(
-        BEN,
-        ClaimSpec(
-            kind=ResourceKind.DATASET,
-            dataset=DatasetSpec(namespace="postgres://warehouse", name="sales.orders"),
-            project_id=PROJECT,
-        ),
-    )
     counted = CountedSources(world)
-    views = await views_of(world, counted).views(ANA, [named.claim, dataset.claim])
-    assert [claim_body(view)["source"] for view in views] == [None, None]
+    (view,) = await views_of(world, counted).views(ANA, [named.claim])
+    assert claim_body(view)["source"] is None
     assert counted.source_reads == []
+
+
+ORDERS = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000da7a0")
+"""The project's bound dataset source of the sales orders table."""
+
+
+def orders(project_id: uuid.UUID = PROJECT) -> ClaimSpec:
+    dataset = DatasetSpec(namespace="postgres://warehouse", name="sales.orders")
+    return ClaimSpec(kind=ResourceKind.DATASET, dataset=dataset, project_id=project_id)
+
+
+async def test_a_dataset_claim_names_the_dataset_source_its_project_binds_at_that_address() -> None:
+    """D271: the claim finds its source by its namespace and name in the project's bindings when it is made, and
+    is served from it, checked against the live bindings, as path and document claims are."""
+    world = World()
+    world.store.sources[ORDERS] = SourceInfo(ORDERS, "dataset", frozenset({PROJECT}), "Sales orders")
+    world.store.dataset_sources[(PROJECT, "postgres://warehouse", "sales.orders")] = ORDERS
+    held = (await world.service.request(BEN, orders())).claim
+
+    (view,) = await views_of(world, world.store).views(ANA, [held])
+
+    assert held.source_id == ORDERS
+    assert claim_body(view)["source"] == {"id": encode("src", ORDERS), "kind": "dataset", "name": "Sales orders"}
+
+
+async def test_a_dataset_claim_whose_project_binds_no_such_dataset_names_no_source() -> None:
+    world = World()
+    world.store.sources[ORDERS] = SourceInfo(ORDERS, "dataset", frozenset({OTHER_PROJECT}), "Sales orders")
+    held = (await world.service.request(BEN, orders())).claim
+
+    (view,) = await views_of(world, world.store).views(ANA, [held])
+
+    assert held.source_id is None
+    assert claim_body(view)["source"] is None

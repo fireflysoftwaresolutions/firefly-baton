@@ -54,6 +54,8 @@ class MemoryClaims:
         self.branches: dict[str, set[uuid.UUID]] = {}
         self.single_sources: dict[uuid.UUID, uuid.UUID] = {}
         self.sources: dict[uuid.UUID, SourceInfo] = {SOURCE: SourceInfo(SOURCE, "git", frozenset({PROJECT}))}
+        self.dataset_sources: dict[tuple[uuid.UUID, str, str], uuid.UUID] = {}
+        """(project, namespace, name) -> the project's bound dataset source at that address."""
         self.homes: dict[str, DocumentHome] = {}
 
     def add_session(
@@ -476,6 +478,11 @@ class MemoryClaims:
 
     async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None:
         return self.sources.get(source_id)
+
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        return self.dataset_sources.get((project_id, namespace, name))
 
     async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         bound = sorted(source.id for source in self.sources.values() if project_id in source.project_ids)

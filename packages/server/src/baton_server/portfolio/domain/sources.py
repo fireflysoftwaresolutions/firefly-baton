@@ -217,6 +217,15 @@ def _dataset(url: str) -> str:
     return f"{match['scheme']}://{match['authority'].lower()}/{match['name']}"
 
 
+def dataset_address(namespace: str, name: str) -> str | None:
+    """A dataset's address as a dataset source stores it (``<scheme>://<authority>/<name>``, from an OpenLineage
+    namespace and name); None when the two name no such address."""
+    try:
+        return _dataset(f"{namespace}/{name}")
+    except ValidationFailed:
+        return None
+
+
 def _any_uri(url: str) -> str:
     """Any other URI: with a host, normalized as a document URI; without one (``file:///…``, ``urn:…``, ``doi:…``),
     its scheme in lower case and the rest as written."""

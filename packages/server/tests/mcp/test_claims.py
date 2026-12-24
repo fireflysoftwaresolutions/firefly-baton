@@ -162,3 +162,42 @@ async def test_a_check_reports_another_members_claim_without_claiming(
     assert set(by_path) == {"api/routes.py", "web/page.ts"}
     assert text_of(checked) == body["text"]
     assert len(text_of(checked)) <= 1200
+
+
+async def test_a_dataset_claim_names_the_dataset_source_its_project_binds(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The project binds the warehouse's sales orders table as a dataset source: a claim on that table from a
+    session in the project names it as its source (D271), found by the claim's namespace and name in the project's
+    live bindings."""
+    source = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO sources (org_id, id, kind, normalized_url, display_url) "
+            "VALUES ($1, $2, 'dataset', 'postgres://warehouse.acme.example:5432/sales.public.orders', 'Sales orders')",
+            organization.id,
+            source,
+        )
+        await connection.execute(
+            "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+            "VALUES ($1, $2, $3, $4, '', '(,)')",
+            organization.id,
+            uuid.uuid4(),
+            organization.project_id,
+            source,
+        )
+    token = await issue(organization)
+    dataset = {"namespace": "postgres://warehouse.acme.example:5432", "name": "sales.public.orders"}
+    async with connected(application.url, token, "2026-07-28") as client:
+        opened = await client.call_tool("baton_session", {"project": encode("prj", organization.project_id)})
+        session = (opened.structured_content or {})["session"]["id"]
+        claimed = await client.call_tool(
+            "baton_claim",
+            {"resource": {"kind": "dataset", "dataset": dataset}, "mode": "exclusive", "session": session},
+        )
+    assert not claimed.is_error, text_of(claimed)
+    assert (claimed.structured_content or {})["claim"]["source"] == {
+        "id": encode("src", source),
+        "kind": "dataset",
+        "name": "Sales orders",
+    }

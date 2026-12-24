@@ -342,6 +342,13 @@ class PortfolioApi:
             for source, projects in found
         }
 
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        """The project's bound dataset source a dataset claim names by its namespace and name (D271): the one at that
+        address, else the longest bound object storage prefix over it; None when the project binds neither."""
+        return await self._service.dataset_source(org_id, project_id, namespace, name)
+
     async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
         """The project's git repositories in binding order, for records that need one (a reported merge)."""
         return await self._service.git_sources(org_id, project_id)

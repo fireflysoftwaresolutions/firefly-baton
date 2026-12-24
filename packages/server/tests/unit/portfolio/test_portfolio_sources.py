@@ -312,6 +312,28 @@ async def test_binding_every_kind_records_its_settings(harness: Harness) -> None
     ]
 
 
+async def test_a_dataset_claim_finds_its_projects_bound_dataset_source_by_namespace_and_name(harness: Harness) -> None:
+    """A dataset claim names its dataset as OpenLineage does (a namespace and a name, D271): the project's bound
+    dataset source at that address is its source, or the bound object storage prefix it lies under; a dataset of
+    another project's source, or an address that is no dataset, has none."""
+    payments = await harness.register()
+    research = await harness.register("acme/research")
+    orders = await harness.service.bind_source(
+        principal(ANA), payments, url="postgres://db.acme.example:5432/sales.public.orders", kind="dataset"
+    )
+    surveys = await harness.service.bind_source(
+        principal(ANA), payments, url="s3://research-data/surveys/", kind="dataset"
+    )
+    await harness.service.bind_source(principal(ANA), research, url="warehouse://dw/sales/orders", kind="dataset")
+    find = harness.service.dataset_source
+
+    assert await find(ORG, payments, "postgres://DB.acme.example:5432", "sales.public.orders") == orders.source.id
+    assert await find(ORG, payments, "s3://research-data", "surveys/2026/wave-1.parquet") == surveys.source.id
+    assert await find(ORG, payments, "s3://research-data", "surveys-old/wave-1.parquet") is None
+    assert await find(ORG, payments, "warehouse://dw", "sales/orders") is None
+    assert await find(ORG, payments, "sales", "orders") is None
+
+
 async def test_a_corpus_moves_to_a_new_version_on_each_add_and_remove(harness: Harness) -> None:
     sources = Sources(harness)
     project_id = await harness.register()

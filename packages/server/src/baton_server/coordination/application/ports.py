@@ -417,6 +417,13 @@ class Projects(Protocol):
         ...
 
     async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None: ...
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        """The project's bound dataset source a dataset claim names by its namespace and name (D271); None when the
+        project binds none at that address or over it."""
+        ...
+
     async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source a project's reads default to: its only source; None when it has several (or none)."""
         ...

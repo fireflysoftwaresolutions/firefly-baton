@@ -94,6 +94,11 @@ class PortfolioProjects(Projects):
         found = (await self._portfolio.source_refs(org_id, [source_id])).get(source_id)
         return SourceInfo(found.id, found.kind, found.project_ids, found.name) if found is not None else None
 
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        return await self._portfolio.dataset_source(org_id, project_id, namespace, name)
+
     async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return await self._portfolio.single_source(org_id, project_id)
 

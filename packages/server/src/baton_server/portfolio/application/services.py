@@ -82,6 +82,7 @@ from baton_server.portfolio.domain.sources import (
     Source,
     SourceKind,
     binding_for_path,
+    dataset_address,
     normalize_path_prefix,
     normalize_source_url,
     overlapping,
@@ -503,6 +504,22 @@ class PortfolioService:
         """The project's git repositories, in the order they were bound (the first is where its merges land)."""
         bound = await self._d.bindings.live_for_project(org_id, project_id)
         return [b.source.id for b in bound if b.source.kind is SourceKind.GIT]
+
+    async def dataset_source(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, namespace: str, name: str
+    ) -> uuid.UUID | None:
+        """The project's bound dataset source of a dataset claim (D271): the one at the dataset's address, else the
+        longest bound object storage prefix (an address ending in ``/``) it lies under; None when it binds neither."""
+        address = dataset_address(namespace, name)
+        if address is None:
+            return None
+        bound = [b.source for b in await self._d.bindings.live_for_project(org_id, project_id)]
+        datasets = [source for source in bound if source.kind is SourceKind.DATASET]
+        exact = next((source.id for source in datasets if source.normalized_url == address), None)
+        if exact is not None:
+            return exact
+        prefixes = [s for s in datasets if s.normalized_url.endswith("/") and address.startswith(s.normalized_url)]
+        return max(prefixes, key=lambda source: len(source.normalized_url)).id if prefixes else None
 
     async def sources_with_bindings(
         self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]
