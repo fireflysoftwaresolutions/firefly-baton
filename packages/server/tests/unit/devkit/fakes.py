@@ -130,6 +130,7 @@ class MemoryImports:
             new.started_by_member_id,
             START,
             None,
+            1,
         )
         self.rows[row.id] = row
         return row
@@ -163,6 +164,12 @@ class MemoryImports:
 
     async def save_report(self, org_id: uuid.UUID, import_id: uuid.UUID, report: Mapping[str, Any]) -> None:
         self.rows[import_id] = dataclasses.replace(self.rows[import_id], report=dict(report))
+
+    async def replace_map(self, org_id: uuid.UUID, import_id: uuid.UUID, identity_map: Mapping[str, Any]) -> ImportRow:
+        row = self.rows[import_id]
+        row = dataclasses.replace(row, identity_map=dict(identity_map), version=row.version + 1)
+        self.rows[import_id] = row
+        return row
 
     async def finish(
         self, org_id: uuid.UUID, import_id: uuid.UUID, *, state: str, report: Mapping[str, Any]
@@ -321,6 +328,27 @@ class RecordingJournal:
     async def started(self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, map_sha256: str) -> None:
         self.principals.append(principal)
         self.entries.append(("import.started", import_id, {"dry_run": dry_run, "identity_map_sha256": map_sha256}))
+
+    async def map_changed(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        *,
+        dry_run: bool,
+        map_sha256: str,
+        added: int,
+        removed: int,
+        remapped: int,
+    ) -> None:
+        self.principals.append(principal)
+        payload = {
+            "dry_run": dry_run,
+            "identity_map_sha256": map_sha256,
+            "added": added,
+            "removed": removed,
+            "remapped": remapped,
+        }
+        self.entries.append(("import.map_changed", import_id, payload))
 
     async def ended(
         self,

@@ -19,10 +19,16 @@ from baton_protocol.ids import decode, encode
 from baton_protocol.problems import ProblemType
 from baton_sdk import BatonProblemError
 from baton_server.integration.devkit.appliers import approver_of
-from baton_server.integration.devkit.commands import import_body
 from baton_server.integration.devkit.ports import History, Scope
-from baton_server.integration.devkit.service import ImportService, public
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from baton_server.integration.devkit.service import ImportService, import_body, public
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    Forbidden,
+    NotFound,
+    PreconditionRequired,
+    StaleVersion,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.pagination import PageRequest
 from packages.server.tests.unit.devkit.fakes import (
     ANA_ID,
@@ -909,6 +915,9 @@ class ServiceApi:
             return import_body(await service.complete(caller, import_id))
         if path.endswith(":abandon"):
             return import_body(await service.abandon(caller, import_id))
+        if method == "PATCH":
+            changed = await service.update_map(caller, import_id, json["identity_map"], based_on=json["base_version"])
+            return import_body(changed)
         self.batches += 1
         if self.batches == self.stop_at:
             raise ConnectionError("the connection dropped")
@@ -938,6 +947,7 @@ def test_an_import_stopped_mid_batch_resumes_after_a_new_commit_with_its_batches
     assert (outcome.import_id, outcome.state) == (encode("imp", stopped.id), "completed")
     assert outcome.report["counts"]["audit_record"] == {"created": 45, "updated": 0, "unchanged": 30, "skipped": 0}
     assert len(world.journal.of_type("imported.audit_record")) == 45
+    assert world.journal.of_type("import.map_changed") == []  # the same map: the import keeps it
 
 
 # -- approved plans (D393) -----------------------------------------------------------------------------------------
@@ -1059,3 +1069,151 @@ async def test_an_import_without_lessons_reports_no_reach(world: World) -> None:
         "waiting": {"author_only": 0, "placeholder": 0},
     }
     assert world.targets.audiences == []
+
+
+# -- an open import's identity map (updateImport, D748) ------------------------------------------------------------
+
+NEW_MACHINE = "ana@m-new"
+ODD = "ed~in/x@m"  # an identity whose pointer token is escaped
+
+
+async def test_an_open_import_takes_a_new_map_whole_and_journals_its_digest_and_counts(world: World) -> None:
+    ana = encode("mbr", ANA_ID)
+    first = {ANA: {"member": ana}, "ana@m-old": {"member": ana, "device_name": "old laptop"}}
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=first)
+    new = {ANA: {"member": ana, "device_name": "work"}, NEW_MACHINE: {"member": ana}}
+    changed = await world.service.update_map(principal(), row.id, new, based_on=1)
+    assert (changed.identity_map, changed.version) == (new, 2)
+    assert (await world.service.get(principal(), row.id)).version == 2
+    jcs = '{"ana@m-a1b2c3d4":{"device_name":"work","member":"' + ana + '"},"ana@m-new":{"member":"' + ana + '"}}'
+    digest = hashlib.sha256(b"baton-identity-map-v1\n" + jcs.encode()).hexdigest()
+    # one machine found since, one dropped before any of its records was applied, one renamed device
+    assert world.journal.of_type("import.map_changed") == [
+        {"dry_run": False, "identity_map_sha256": digest, "added": 1, "removed": 1, "remapped": 1}
+    ]
+
+
+async def test_a_batch_after_the_change_imports_the_trail_of_the_machine_the_new_map_names(
+    world: World, tmp_path: Any
+) -> None:
+    trail = audit_records(tmp_path, {f"audit/{NEW_MACHINE}/2026-11.jsonl": chain_lines(2)})
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, trail)
+    assert "the machine it comes from is not in the identity map" in refused.value.detail
+    await world.service.update_map(
+        principal(), row.id, {**OWN, NEW_MACHINE: {"member": encode("mbr", ANA_ID)}}, based_on=1
+    )
+    report = await world.service.batch(principal(), row.id, trail)
+    assert report["counts"]["audit_record"]["created"] == 2
+    assert [entry["original_member"] for entry in world.journal.of_type("imported.audit_record")] == [str(ANA_ID)] * 2
+
+
+@pytest.mark.parametrize(
+    ("dry_run", "applied", "new", "identity"),
+    [
+        (False, "chain", {}, ANA),  # a map that drops a machine whose trail it applied
+        (True, "chain", {}, ANA),  # a dry run meets the refusal the import would
+        (False, "chain", {ANA: {"member": encode("mbr", BEN_ID)}}, ANA),  # or maps it to another member
+        (False, "chain, resent", {}, ANA),  # a later batch that applies nothing new keeps what earlier ones did
+        (False, "an actor", {**OWN, ODD: {"member": encode("mbr", ANA_ID)}}, "ed~0in~1x@m"),  # a pointer token
+        (False, "placeholder", {**OWN, BEN: {"member": encode("mbr", ANA_ID)}}, BEN),  # or gives a placeholder one
+    ],
+)
+async def test_an_identity_whose_records_the_import_applied_keeps_its_member(
+    world: World, tmp_path: Any, dry_run: bool, applied: str, new: dict[str, dict[str, str]], identity: str
+) -> None:
+    admin = principal(admin=True, stepped_up=True)
+    row = await world.service.create(admin, source_ref="r", source_commit=None, dry_run=dry_run, identity_map=OWN)
+    records = without_audit_of(BEN, fixture_records()) if applied == "placeholder" else chain_of(tmp_path, 2)
+    if applied == "an actor":
+        project = copy.deepcopy(next(r for r in fixture_records() if r["kind"] == "project"))
+        records = [{**project, "payload": {**project["payload"], "created_by": ODD}}]
+    await world.service.batch(admin, row.id, records)
+    if applied == "chain, resent":
+        await world.service.batch(admin, row.id, records)
+    with pytest.raises(ValidationFailed) as refused:
+        await world.service.update_map(admin, row.id, new, based_on=1)
+    assert refused.value.extensions["errors"] == [{"pointer": f"/identity_map/{identity}", "message": "applied"}]
+    kept = await world.service.get(admin, row.id)
+    assert (kept.identity_map, kept.version) == (OWN, 1)
+    assert world.journal.of_type("import.map_changed") == []
+
+
+async def test_a_change_names_the_version_it_read(world: World) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    with pytest.raises(PreconditionRequired):
+        await world.service.update_map(principal(), row.id, OWN, based_on=None)
+    await world.service.update_map(principal(), row.id, {}, based_on=1)
+    with pytest.raises(StaleVersion) as stale:
+        await world.service.update_map(principal(), row.id, OWN, based_on=1)
+    current = stale.value.extensions["current"]
+    assert (current["id"], current["version"], current["identity_map"]) == (encode("imp", row.id), 2, {})
+    with pytest.raises(ValidationFailed) as malformed:
+        await world.service.update_map(principal(), row.id, {"no-machine": {"member": "x"}}, based_on=2)
+    assert malformed.value.extensions["errors"] == [{"pointer": "/identity_map", "message": "key"}]
+
+
+@pytest.mark.parametrize(
+    ("who", "new", "refusal"),
+    [
+        (principal(BEN_ID), OWN, NotFound),  # another member
+        (principal(BEN_ID, admin=True), OWN, NotFound),  # an admin's plain device token
+        (principal(), {BEN: {"member": encode("mbr", BEN_ID)}}, Forbidden),  # its starter mapping someone else
+        (principal(admin=True), {BEN: {"member": encode("mbr", BEN_ID)}}, ProblemType.RECENT_SIGN_IN_REQUIRED),
+        (principal(BEN_ID, admin=True, stepped_up=True), {BEN: {"member": encode("mbr", BEN_ID)}}, None),
+    ],
+)
+async def test_its_starter_or_an_admin_with_a_recent_sign_in_changes_the_map_under_create_imports_rules(
+    world: World, who: Any, new: dict[str, dict[str, str]], refusal: Any
+) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=False, identity_map=OWN)
+    if refusal is None:
+        assert (await world.service.update_map(who, row.id, new, based_on=1)).identity_map == new
+        return
+    with pytest.raises(Forbidden if isinstance(refusal, ProblemType) else refusal) as refused:
+        await world.service.update_map(who, row.id, new, based_on=1)
+    if refusal is Forbidden:
+        assert refused.value.slug is ProblemType.FORBIDDEN
+    if isinstance(refusal, ProblemType):
+        assert refused.value.slug is refusal
+    assert (await world.service.get(principal(), row.id)).version == 1
+
+
+async def test_an_ended_import_keeps_its_map(world: World) -> None:
+    row = await world.service.create(principal(), source_ref="r", source_commit=None, dry_run=True, identity_map=OWN)
+    await world.service.abandon(principal(), row.id)
+    with pytest.raises(Conflict) as refused:
+        await world.service.update_map(principal(), row.id, {}, based_on=1)
+    assert refused.value.slug is ProblemType.TRANSITION_NOT_ALLOWED
+
+
+def test_a_resumed_import_maps_the_machine_found_since_and_imports_its_trail(tmp_path: Any) -> None:
+    world = World()
+    root = tmp_path / ".handoff"
+    audit_records(root, {f"audit/{MACHINE}/2026-11.jsonl": chain_lines(3)})
+    api = ServiceApi(world)
+    api.stop_at = 1
+    with pytest.raises(ConnectionError):
+        run_import(api, root, dry_run=False, identity_map=OWN)
+    # The machine has another name since, and devkit wrote its trail under it: the next run maps it too, and stops.
+    audit_records(root, {f"audit/{NEW_MACHINE}/2026-12.jsonl": chain_lines(2, start=10)})
+    ana = encode("mbr", ANA_ID)
+    said: list[str] = []
+    found = {**OWN, NEW_MACHINE: {"member": ana, "device_name": "work laptop"}}
+    api.stop_at = 2
+    with pytest.raises(ConnectionError):
+        run_import(api, root, dry_run=False, identity_map=found, progress=said.append)
+    stopped = next(iter(world.store.rows.values()))
+    assert f"the identity map of {encode('imp', stopped.id)} changes: 2 identities, 1 added, 0 dropped" in said
+    # The run after it names the first machine's device too, at the version the second change left.
+    named = {**found, MACHINE: {"member": ana, "device_name": "home laptop"}}
+    api.stop_at = None
+    outcome = run_import(api, root, dry_run=False, identity_map=named)
+    ended = world.store.rows[stopped.id]
+    assert (outcome.import_id, outcome.state) == (encode("imp", stopped.id), "completed")
+    assert (ended.identity_map, ended.version) == (named, 3)
+    assert outcome.local["audit_trails_not_sent"] == []
+    assert outcome.report["counts"]["audit_record"]["created"] == 5
+    changed = world.journal.of_type("import.map_changed")
+    assert [(entry["added"], entry["removed"], entry["remapped"]) for entry in changed] == [(1, 0, 0), (0, 0, 1)]

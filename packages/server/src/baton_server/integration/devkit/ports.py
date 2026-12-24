@@ -46,6 +46,7 @@ class ImportRow:
     started_by_member_id: uuid.UUID
     created_at: dt.datetime
     completed_at: dt.datetime | None
+    version: int  # raised by updateImport and by the erasure that rewrites the identity map
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +99,10 @@ class ImportStore(Protocol):
         ...
 
     async def save_report(self, org_id: uuid.UUID, import_id: uuid.UUID, report: Mapping[str, Any]) -> None: ...
+
+    async def replace_map(self, org_id: uuid.UUID, import_id: uuid.UUID, identity_map: Mapping[str, Any]) -> ImportRow:
+        """Set the identity map and raise the version by one (updateImport); the caller holds the row's lock."""
+        ...
 
     async def finish(
         self, org_id: uuid.UUID, import_id: uuid.UUID, *, state: str, report: Mapping[str, Any]
@@ -260,10 +265,26 @@ class ImportTargets(Protocol):
 
 
 class ImportJournal(Protocol):
-    """The import's own entries on the organization chain (events.md): ``import.started``, ``import.completed`` or
+    """The import's own entries on the organization chain (events.md): ``import.started``, ``import.map_changed``,
+    ``import.completed`` or
     ``import.abandoned``, and one ``imported.audit_record`` per devkit audit record it imports."""
 
     async def started(self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, map_sha256: str) -> None: ...
+
+    async def map_changed(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        *,
+        dry_run: bool,
+        map_sha256: str,
+        added: int,
+        removed: int,
+        remapped: int,
+    ) -> None:
+        """``import.map_changed``: the new map's digest and how many identities it adds, drops and remaps; never an
+        identity."""
+        ...
 
     async def ended(
         self,

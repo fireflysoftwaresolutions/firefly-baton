@@ -19,7 +19,9 @@ A run that stopped is resumed by the same command, whatever the handoff reposito
 ``createImport`` answers ``import-open`` for an import this member started of the same source, the run resumes it,
 and the server counts every record it already applied as unchanged: the moved commit changes every record's
 ``source_commit``, so each batch has a new body and a new key, and the server's content check, which leaves the
-commit out, finds nothing changed. A dry run keeps nothing to resume from, so a
+commit out, finds nothing changed. When the run maps otherwise than the import it resumes (a name the machine has
+had since, a teammate's trail mapped now), the import takes this run's map first (``updateImport``, D748), so the
+trails the new map names are imported. A dry run keeps nothing to resume from, so a
 stopped one (one whose report shows batches) is abandoned (``abandonImport``) and a new one opened. Another
 member's open import, or one of another source or of the other kind, stops the run with the server's answer, which
 names who started it.
@@ -283,9 +285,9 @@ def _abandon(client: ImportApi, import_id: str) -> None:
 
 def _open(
     client: ImportApi, create: Mapping[str, Any], key: str, say: Callable[[str], None], member: str | None = None
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
     """Open the import, or resume the one an earlier run of the same repository opened and did not complete;
-    -> (the import as opened, the import as it is now).
+    -> (the import as opened, the import as it is now, whether it was resumed after ``import-open``).
 
     The key is made of the opening's body, so it is the same for every run of the same repository at the same
     commit with the same options, and a run that stopped resumes its import and a retried batch applies once. A run
@@ -293,10 +295,11 @@ def _open(
     answers is no longer open, the next key is made of it, and a new import opens. Each key still answers one
     import, so every call stays safe to retry. When the commit moved or an option changed (``refuse_unverified``,
     the identity map), the key is new and the server answers ``import-open``: this member's import of the same
-    source and kind is resumed, with the options it was opened with.
+    source and kind is resumed, with the options it was opened with (``run_import`` then gives it this run's map).
     A dry run that already counted batches is abandoned, and a new one opened, since it kept nothing to go on from."""
     raced = False
     for _ in range(MAX_REOPENS):
+        resumed = False
         try:
             opened = _json(client.request("POST", "/v1/imports", json=create, idempotency_key=key))
         except Exception as error:
@@ -320,15 +323,46 @@ def _open(
                 continue
             if create["dry_run"]:
                 raise
-            opened = {"id": found["id"]}
+            opened, resumed = {"id": found["id"]}, True
         current = _json(client.request("GET", f"/v1/imports/{opened['id']}"))
         if current.get("state") == "open":
             if not (current.get("dry_run") is True and _applied(current.get("report") or {})):
-                return opened, current
+                return opened, current, resumed
             say(f"abandoning the stopped dry run {opened['id']}")
             _abandon(client, str(opened["id"]))
         key = _key(key, str(opened["id"]))
     raise RuntimeError(f"no import opened after {MAX_REOPENS} completed imports of this repository")
+
+
+def _target(entry: Mapping[str, str]) -> dict[str, str]:
+    """An identity map entry as the server answers it: the member and, when it has one, the device name."""
+    out = {"member": str(entry["member"])}
+    if entry.get("device_name"):
+        out["device_name"] = str(entry["device_name"])
+    return out
+
+
+def _remap(
+    client: ImportApi,
+    import_id: str,
+    current: dict[str, Any],
+    mapped: Mapping[str, Mapping[str, str]],
+    say: Callable[[str], None],
+) -> dict[str, Any]:
+    """The resumed import with this run's identity map: it kept the map it was opened with, so when this run maps
+    otherwise, the import takes this run's map whole (``updateImport``), at the version just read; -> the import as
+    it is now. A server that answers no map keeps its own."""
+    if "identity_map" not in current:
+        return current
+    held: Mapping[str, Any] = current["identity_map"] or {}
+    wanted = {identity: _target(target) for identity, target in sorted(mapped.items())}
+    if held == wanted:
+        return current
+    added, dropped = len(wanted.keys() - held.keys()), len(held.keys() - wanted.keys())
+    say(f"the identity map of {import_id} changes: {len(wanted)} identities, {added} added, {dropped} dropped")
+    body = {"identity_map": wanted, "base_version": current["version"]}
+    key = _key(import_id, "map", _canonical(body))
+    return _json(client.request("PATCH", f"/v1/imports/{import_id}", json=body, idempotency_key=key))
 
 
 def run_import(
@@ -379,8 +413,10 @@ def run_import(
             "cannot name); no record past them is sent either"
         )
     key = _key(_canonical(create))
-    opened, current = _open(client, create, key, say, member)
+    opened, current, resumed = _open(client, create, key, say, member)
     import_id = str(opened["id"])
+    if resumed:
+        current = _remap(client, import_id, current, mapped, say)
     if applied := _applied(current.get("report") or {}):
         say(f"resuming {import_id} (started {current.get('created_at') or 'earlier'}, {applied} records counted)")
     local = {

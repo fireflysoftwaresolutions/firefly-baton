@@ -19,6 +19,9 @@ unverified audit records) is never answered.
 One import is open per organization. A second ``createImport`` answers ``import-open`` naming the open one: who
 started it and whether it is a dry run for everyone, its id and source for its starter and admins, so the importer
 resumes its own and names anyone else's (D337). ``abandonImport`` ends an open import that will not complete.
+``updateImport`` replaces an open import's identity map whole, so a resumed import maps the machines found since it
+opened (D748); an identity a record this import applied names keeps the member it had then, or stays unmapped
+(D635), so one machine's audit trail is never split between two members or a member and a placeholder.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from typing import Any
 
 from pyfly.container import Provider, service
 
+from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_protocol.problems import ProblemType
 from baton_server.integration.devkit import chain
@@ -67,6 +71,7 @@ from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, Scope
 from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.kernel.versions import require_version
 
 KINDS = (
     "project",
@@ -151,6 +156,7 @@ def empty_report() -> dict[str, Any]:
             "lessons": {},
             "planned": [],
             "refuse_unverified": False,
+            "applied_identities": [],
         },
     }
 
@@ -161,6 +167,33 @@ def public(report: Mapping[str, Any]) -> dict[str, Any]:
     base.update({key: value for key, value in report.items() if not key.startswith("_")})
     base.pop("_state", None)
     return base
+
+
+def import_body(row: ImportRow) -> dict[str, Any]:
+    """The contract's ``Import``, answered only to its starter and admins: its map is theirs to read."""
+    return {
+        "id": encode("imp", row.id),
+        "source_system": row.source_system,
+        "source_commit": row.source_commit,
+        "dry_run": row.dry_run,
+        "state": row.state,
+        "report": public(row.report),
+        "identity_map": identity_map_body(row.identity_map),
+        "created_at": format_time(row.created_at),
+        "completed_at": format_time(row.completed_at) if row.completed_at is not None else None,
+        "version": row.version,
+    }
+
+
+def identity_map_body(identity_map: Mapping[str, Any]) -> dict[str, Any]:
+    """The contract's ``ImportIdentityMap``: each identity's member and, when it has one, its device name."""
+    out: dict[str, Any] = {}
+    for identity, target in sorted(identity_map.items()):
+        entry = {"member": str(target["member"])}
+        if target.get("device_name"):
+            entry["device_name"] = str(target["device_name"])
+        out[identity] = entry
+    return out
 
 
 IDENTITY_MAP_DOMAIN = b"baton-identity-map-v1\n"
@@ -234,12 +267,7 @@ class ImportService:
         report = empty_report()
         report["chain_breaks"] = _breaks(chain_breaks)
         report["_state"]["refuse_unverified"] = refuse_unverified
-        others = [identity for identity, target in identity_map.items() if _member_of(target) != member_id]
-        if others and not (principal.is_admin() and principal.stepped_up(await self._clock.now())):
-            raise Forbidden(
-                "Mapping identities to other members needs an admin with a recent sign-in.",
-                slug=ProblemType.RECENT_SIGN_IN_REQUIRED if principal.is_admin() else None,
-            )
+        await self._may_map(principal, identity_map, member_id)
         try:
             row = await self._store.open(
                 NewImport(principal.org_id, uuid7(), source_ref, source_commit, dry_run, dict(identity_map), member_id)
@@ -251,6 +279,18 @@ class ImportService:
         await self._store.save_report(principal.org_id, row.id, report)
         await self._journal.started(_imported(principal), row.id, dry_run=dry_run, map_sha256=map_sha256(identity_map))
         return dataclasses.replace(row, report=report)
+
+    async def _may_map(
+        self, principal: Principal, identity_map: Mapping[str, Mapping[str, str]], member_id: uuid.UUID
+    ) -> None:
+        """A member maps every identity to themself; mapping one to another member needs an admin with a recent
+        sign-in (C-MG-02)."""
+        others = [identity for identity, target in identity_map.items() if _member_of(target) != member_id]
+        if others and not (principal.is_admin() and principal.stepped_up(await self._clock.now())):
+            raise Forbidden(
+                "Mapping identities to other members needs an admin with a recent sign-in.",
+                slug=ProblemType.RECENT_SIGN_IN_REQUIRED if principal.is_admin() else None,
+            )
 
     async def _import_open(self, principal: Principal, taken: Conflict) -> Conflict:
         """``import-open`` with ``open_import``: everyone learns who started it and whether it is a dry run; only its
@@ -285,6 +325,43 @@ class ImportService:
     async def page(self, principal: Principal, request: PageRequest) -> Page[ImportRow]:
         member_id = self._require_scope(principal)
         return await self._store.page(principal.org_id, request, started_by=None if principal.is_admin() else member_id)
+
+    # -- the identity map ----------------------------------------------------------------------------------------
+
+    async def update_map(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        identity_map: Mapping[str, Mapping[str, str]],
+        *,
+        based_on: int | None,
+    ) -> ImportRow:
+        """updateImport (D748): the open import's map, replaced whole under createImport's rules, at the version the
+        caller read. Its starter changes it with any token of theirs; another member's import only an admin with the
+        admin token and a recent sign-in, as for abandonImport. Batches applied before keep what they applied; an
+        identity a record they applied names keeps the member it had then, or stays unmapped (422 at its pointer).
+        Journaled ``import.map_changed`` with the new map's digest and what it adds, removes and remaps."""
+        member_id = self._require_scope(principal)
+        admin = principal.is_admin() and principal.stepped_up(await self._clock.now())
+        row = await self._own(principal, import_id, for_update=True, admin=admin)
+        if row.state != "open":
+            raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "The import is no longer open.")
+        require_version(row.version, based_on, representation=import_body(row))
+        _check_map(identity_map)
+        await self._may_map(principal, identity_map, member_id)
+        _keeps_applied(row, identity_map)
+        changed = await self._store.replace_map(principal.org_id, import_id, dict(identity_map))
+        added, removed, remapped = _map_changes(row.identity_map, identity_map)
+        await self._journal.map_changed(
+            _imported(principal),
+            import_id,
+            dry_run=row.dry_run,
+            map_sha256=map_sha256(identity_map),
+            added=added,
+            removed=removed,
+            remapped=remapped,
+        )
+        return changed
 
     # -- batches -----------------------------------------------------------------------------------------------
 
@@ -414,10 +491,12 @@ class ImportService:
         applied: list[AppliedRecord] = []
         audit: list[tuple[dict[str, Any], bytes]] = []
         seen: dict[str, tuple[int, bytes]] = {}
+        named: set[str] = set()
         for record in checked:
             outcome = await self._apply(row, batch, record, latest, seen, applied, audit, report)
             _count(report, record["kind"], outcome)
             if outcome in ("created", "updated"):
+                named |= _named(record)
                 report["older_than_retention"] += _older(record, cutoff)
                 if row.dry_run and record["kind"] in REPLAYED:
                     planned.append(record)
@@ -435,6 +514,8 @@ class ImportService:
             ]
         if applied:
             await self._store.add_records(applied)
+        state = report["_state"]
+        state["applied_identities"] = sorted(named.union(state.get("applied_identities") or ()))
         await self._reach(batch.principal, report)
 
     async def _reach(self, principal: Principal, report: dict[str, Any]) -> None:
@@ -573,6 +654,56 @@ def _check_map(identity_map: Mapping[str, Any]) -> None:
             raise ValidationFailed("An identity map key is user@machine.", errors=[("/identity_map", "key")])
         if not isinstance(target, Mapping) or not isinstance(target.get("member"), str):
             raise ValidationFailed("Each identity maps to {member, device_name}.", errors=[("/identity_map", "value")])
+
+
+def _named(record: Mapping[str, Any]) -> set[str]:
+    """The identities an applied record names: its people, and for an audit record the machine whose trail it is."""
+    found = identities_of(record)
+    if record["kind"] == "audit_record":
+        found.add(machine_of(record))
+    return found
+
+
+def _keeps_applied(row: ImportRow, identity_map: Mapping[str, Mapping[str, str]]) -> None:
+    """An identity a record this import applied names keeps the member the map gave it then, or stays unmapped if
+    it was (a placeholder's records stay the placeholder's): one machine's audit trail is one member's (D635)."""
+    applied = (row.report.get("_state") or {}).get("applied_identities") or ()
+    moved = [
+        identity
+        for identity in applied
+        if _target_member(row.identity_map.get(identity)) != _target_member(identity_map.get(identity))
+    ]
+    if moved:
+        raise ValidationFailed(
+            "Records this import applied name these identities: each keeps the member it had then, or stays unmapped.",
+            errors=[(f"/identity_map/{_token(identity)}", "applied") for identity in moved],
+        )
+
+
+def _token(key: str) -> str:
+    """A map key as one JSON pointer token (RFC 6901)."""
+    return key.replace("~", "~0").replace("/", "~1")
+
+
+def _target_member(target: Mapping[str, str] | None) -> str | None:
+    return str(target["member"]) if target is not None else None
+
+
+def _device_name(target: Mapping[str, str]) -> str | None:
+    return target.get("device_name") or None
+
+
+def _map_changes(old: Mapping[str, Mapping[str, str]], new: Mapping[str, Mapping[str, str]]) -> tuple[int, int, int]:
+    """(added, removed, remapped): the identities the new map adds, drops, or maps to another member or device
+    name."""
+    kept = old.keys() & new.keys()
+    remapped = sum(
+        1
+        for identity in kept
+        if (_target_member(old[identity]), _device_name(old[identity]))
+        != (_target_member(new[identity]), _device_name(new[identity]))
+    )
+    return len(new.keys() - old.keys()), len(old.keys() - new.keys()), remapped
 
 
 def _breaks(breaks: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

@@ -1,7 +1,7 @@
 """The ``imports`` operations as commands and queries on pyfly's buses, and their handlers: each command one READ
 COMMITTED unit (an import batch is one transaction of at most 500 records, data-model.md), each query a read-only
 one. The answers are the contract's ``Import``, ``ImportPage`` and ``ImportReport``; ``abandonImport`` answers the
-``Import`` it ended."""
+``Import`` it ended, ``updateImport`` the ``Import`` with its new map and version."""
 
 from __future__ import annotations
 
@@ -14,27 +14,12 @@ from pyfly.container import service
 from pyfly.cqrs import Command, CommandHandler, Query, QueryHandler, command_handler, query_handler
 from pyfly.data import Isolation, transactional
 
-from baton_protocol.canonical import format_time
-from baton_protocol.ids import encode
 from baton_server.integration.devkit.ports import ImportRow
-from baton_server.integration.devkit.service import ImportService, public
+from baton_server.integration.devkit.service import ImportService, import_body
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 
 type Body = dict[str, Any]
-
-
-def import_body(row: ImportRow) -> Body:
-    return {
-        "id": encode("imp", row.id),
-        "source_system": row.source_system,
-        "source_commit": row.source_commit,
-        "dry_run": row.dry_run,
-        "state": row.state,
-        "report": public(row.report),
-        "created_at": format_time(row.created_at),
-        "completed_at": format_time(row.completed_at) if row.completed_at is not None else None,
-    }
 
 
 @dataclass(frozen=True)
@@ -60,6 +45,14 @@ class CompleteImport(Command[Body]):
 class AbandonImport(Command[Body]):
     principal: Principal
     import_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UpdateImport(Command[ImportRow]):
+    principal: Principal
+    import_id: uuid.UUID
+    identity_map: Mapping[str, Mapping[str, str]]
+    based_on: int | None
 
 
 @dataclass(frozen=True)
@@ -131,6 +124,20 @@ class AbandonImportHandler(CommandHandler[AbandonImport, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: AbandonImport) -> Body:
         return import_body(await self._imports.abandon(command.principal, command.import_id))
+
+
+@command_handler
+@service
+class UpdateImportHandler(CommandHandler[UpdateImport, ImportRow]):
+    def __init__(self, imports: ImportService) -> None:
+        super().__init__()
+        self._imports = imports
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateImport) -> ImportRow:
+        return await self._imports.update_map(
+            command.principal, command.import_id, command.identity_map, based_on=command.based_on
+        )
 
 
 @query_handler

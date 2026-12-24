@@ -20,6 +20,7 @@ from baton_server.integration.devkit.commands import (
     GetImportHandler,
     ImportBatchHandler,
     ListImportsHandler,
+    UpdateImportHandler,
 )
 from baton_server.integration.devkit.controller import ImportController
 from baton_server.integration.devkit.service import AUDIT_FILE, ImportService
@@ -45,6 +46,7 @@ BEANS = (
     AbandonImportHandler,
     GetImportHandler,
     ListImportsHandler,
+    UpdateImportHandler,
 )
 ANA = principal()
 READER = replace(ANA, scopes=frozenset({Scope.READ}))
@@ -241,6 +243,68 @@ async def test_an_abandoned_import_answers_its_report_and_makes_room_for_another
     again = web.client.post(path, headers=bearer("ana", **{"Idempotency-Key": "ab-2"}))
     assert answer(again, "abandonImport", 409)["type"].endswith("/transition-not-allowed")
     assert opened(web, "open-again")["state"] == "open"
+
+
+async def test_an_open_import_changes_its_map_at_the_version_it_read_and_answers_its_etag(web: Web) -> None:
+    created = opened(web)
+    assert (created["identity_map"], created["version"]) == (OPEN["identity_map"], 1)
+    path = f"/v1/imports/{created['id']}"
+    ana = encode("mbr", ANA_ID)
+    new = {"ana@m-a1b2c3d4": {"member": ana, "device_name": "work laptop"}, "ana@m-new": {"member": ana}}
+    headers = bearer("ana", **{"Idempotency-Key": "map-1", "If-Match": '"1"'})
+    response = web.client.patch(path, json={"identity_map": new}, headers=headers)
+    changed = answer(response, "updateImport", 200)
+    assert (changed["identity_map"], changed["version"], response.headers["etag"]) == (new, 2, '"2"')
+    replay = web.client.patch(path, json={"identity_map": new}, headers=headers)
+    assert (replay.headers["idempotency-replayed"], replay.json()) == ("true", changed)
+    stale = web.client.patch(
+        path, json={"identity_map": {}, "base_version": 1}, headers=bearer("ana", **{"Idempotency-Key": "map-2"})
+    )
+    problem = answer(stale, "updateImport", 412)
+    assert (problem["type"].endswith("/stale-version"), problem["current"]["version"]) == (True, 2)
+    unversioned = web.client.patch(path, json={"identity_map": {}}, headers=bearer("ana", **{"Idempotency-Key": "m3"}))
+    assert answer(unversioned, "updateImport", 428)["type"].endswith("/precondition-required")
+    assert answer(web.client.get(path, headers=bearer("ana")), "getImport", 200)["identity_map"] == new
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"member": "ana"},  # not a member id
+        {"member": encode("mbr", ANA_ID), "device": "laptop"},  # a field the contract does not have
+        {"member": encode("mbr", ANA_ID), "device_name": "x" * 201},  # a device name past 200 characters
+        {"member": encode("mbr", ANA_ID), "device_name": None},  # a device name that is not a string
+    ],
+)
+async def test_a_map_entry_the_contract_does_not_allow_is_refused(web: Web, entry: dict[str, str]) -> None:
+    created = opened(web)
+    response = web.client.patch(
+        f"/v1/imports/{created['id']}",
+        json={"identity_map": {"ana@m-a1b2c3d4": entry}, "base_version": 1},
+        headers=bearer("ana", **{"Idempotency-Key": "bad-map"}),
+    )
+    answer(response, "updateImport", 422)
+
+
+async def test_a_map_past_2000_identities_is_refused(web: Web) -> None:
+    created = opened(web)
+    ana = {"member": encode("mbr", ANA_ID)}
+    response = web.client.patch(
+        f"/v1/imports/{created['id']}",
+        json={"identity_map": {f"ana@m-{n}": ana for n in range(2001)}, "base_version": 1},
+        headers=bearer("ana", **{"Idempotency-Key": "huge"}),
+    )
+    answer(response, "updateImport", 422)
+
+
+async def test_another_member_cannot_see_or_change_an_import_s_map(web: Web) -> None:
+    created = opened(web)
+    response = web.client.patch(
+        f"/v1/imports/{created['id']}",
+        json={"identity_map": {}, "base_version": 1},
+        headers=bearer("ben", **{"Idempotency-Key": "bens"}),
+    )
+    answer(response, "updateImport", 404)
 
 
 def test_the_body_and_the_service_check_chain_break_files_with_the_contracts_one_pattern() -> None:

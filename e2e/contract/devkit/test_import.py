@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from baton_import import ImportOutcome, importer, plan_import, run_import
+from baton_import import ImportOutcome, audit, importer, plan_import, run_import
 from e2e.contract.devkit.support import ContractClient, copy_fixture, every, import_fixture, read
 from e2e.harness.api import Answer, Api
 from e2e.harness.console import Console
@@ -29,6 +29,7 @@ from e2e.harness.world import Acme
 
 ANA = "ana@m-a1b2c3d4"
 BEN = "ben@m-e5f6g7h8"
+ANA_SINCE = "ana@m-f9g0h1j2"  # a name devkit gave Ana's machine after her import stopped
 
 
 @dataclass
@@ -527,3 +528,42 @@ def test_a_stopped_import_resumes_after_devkit_committed_to_the_repository(
     assert again.import_id != resumed.import_id
     changed = {k: c for k, c in again.report["counts"].items() if c.get("created") or c.get("updated")}
     assert changed == {}
+
+
+def _december_of(root: Path, machine: str, count: int) -> None:
+    """``count`` devkit audit records of ``machine``'s December, each linked to the one before it."""
+    lines, prev = [], ""
+    for n in range(1, count + 1):
+        user, host = machine.split("@")
+        record: dict[str, Any] = {
+            "v": 2,
+            "id": f"01AUDDEC{n:018d}",
+            "action": "task.update",
+            "time": f"2026-12-0{n}T10:00:00Z",
+            "actor": {"user": user, "host": host},
+            "prev": prev,
+        }
+        record["hash"] = audit.digest(record)
+        lines.append(json.dumps(record, separators=(",", ":")) + "\n")
+        prev = record["hash"]
+    path = root / "audit" / machine / "2026-12.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+def test_a_stopped_import_resumes_with_the_name_devkit_gave_the_machine_since_and_imports_its_trail(
+    imported: Imported, tmp_path: Path
+) -> None:
+    root = copy_fixture(tmp_path / ".handoff", machines=(ANA,))
+    with pytest.raises(ConnectionError):
+        run_import(Dropping(imported.api, 0), root, dry_run=False, member=imported.ana_id, machines=[ANA])
+    _december_of(root, ANA_SINCE, 2)
+    client = ContractClient(imported.api)
+    resumed = run_import(client, root, dry_run=False, member=imported.ana_id, machines=[ANA, ANA_SINCE])
+    assert resumed.state == "completed"
+    assert [a.status for a in client.answers if a.operation == "updateImport"] == [200]
+    assert resumed.local["audit_trails_not_sent"] == []
+    assert resumed.report["counts"]["audit_record"]["created"] == 2
+    held = read(imported.api, "getImport", importId=resumed.import_id)
+    mine = {"member": imported.ana_id}
+    assert (held["identity_map"], held["version"]) == ({ANA: mine, ANA_SINCE: mine}, 2)

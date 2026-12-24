@@ -1,6 +1,6 @@
 """Request bodies of the ``imports`` operations, as contracts/openapi.yaml defines them (unknown fields refused):
-``ImportCreate`` and ``ImportBatch``. A record's payload is the importer's (``baton_import``); the service checks it
-by kind."""
+``ImportCreate``, ``ImportUpdate`` and ``ImportBatch``. A record's payload is the importer's (``baton_import``); the
+service checks it by kind."""
 
 from __future__ import annotations
 
@@ -40,6 +40,18 @@ class ImportCreateBody(Strict):
     identity_map: dict[str, dict[str, str]] = Field(default_factory=dict[str, dict[str, str]])
     chain_breaks: Annotated[list[ChainBreakBody], Field(max_length=2000)] = Field(default_factory=list[ChainBreakBody])
     refuse_unverified: bool = False
+
+
+class IdentityTargetBody(Strict):
+    """An ``ImportIdentityMap`` entry: the member an identity maps to, and its device's name."""
+
+    member: Annotated[str, StringConstraints(pattern=r"^mbr_[0-9a-hjkmnp-tv-z]{26}$")]
+    device_name: Annotated[str, StringConstraints(max_length=200)] = ""  # absent unless sent: wire() leaves it out
+
+
+class ImportUpdateBody(Strict):
+    identity_map: Annotated[dict[str, IdentityTargetBody], Field(max_length=2000)]
+    base_version: Annotated[int, Field(ge=1)] | None = None
 
 
 class ChangelogLineBody(Strict):

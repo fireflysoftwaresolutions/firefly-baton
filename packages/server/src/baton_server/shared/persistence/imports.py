@@ -7,7 +7,8 @@ and answers ``Conflict`` with the ``import-open`` slug, and ``open_import`` read
 can name it (D337). A record is applied at most once per source version (the primary key): ``add_records`` inserts
 ``ON CONFLICT DO NOTHING``, and ``latest`` reads each source id's highest version from the same key.
 ``chain_heads`` reads how far the organization's imports took each devkit audit chain, from their reports' private
-state, so a later import's chain check starts there (C-MG-04).
+state, so a later import's chain check starts there (C-MG-04). ``replace_map`` sets an open import's identity map and
+raises its version (updateImport), as the erasure sweep raises it when it rewrites the map.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ def _row(model: ImportModel) -> ImportRow:
         started_by_member_id=model.started_by_member_id,
         created_at=model.created_at,
         completed_at=model.completed_at,
+        version=model.version,
     )
 
 
@@ -170,6 +172,19 @@ class SqlImports(Repository[ImportModel, tuple[uuid.UUID, uuid.UUID]], ImportSto
         )
         if result.rowcount != 1:  # type: ignore[attr-defined]
             raise LookupError(f"import {import_id} does not exist")
+
+    async def replace_map(self, org_id: uuid.UUID, import_id: uuid.UUID, identity_map: Mapping[str, Any]) -> ImportRow:
+        """The new identity map, and the version one higher; the service read the row under its lock."""
+        model = await self._require_session().scalar(
+            update(ImportModel)
+            .where(ImportModel.org_id == org_id, ImportModel.id == import_id)
+            .values(identity_map=dict(identity_map), version=ImportModel.version + 1)
+            .returning(ImportModel)
+            .execution_options(synchronize_session=False, populate_existing=True)
+        )
+        if model is None:
+            raise LookupError(f"import {import_id} does not exist")
+        return _row(model)
 
     async def finish(
         self, org_id: uuid.UUID, import_id: uuid.UUID, *, state: str, report: Mapping[str, Any]

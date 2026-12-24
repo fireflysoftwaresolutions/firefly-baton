@@ -1,5 +1,6 @@
 """The import's own journal entries, on the organization chain (contracts/events.md, "imports"): ``import.started``
-with the SHA-256 of the identity map the admin approved (C-MG-02), ``import.completed`` or ``import.abandoned`` with
+with the SHA-256 of the identity map the admin approved (C-MG-02), ``import.map_changed`` with the digest of the map
+that replaced it and its counts (D748), ``import.completed`` or ``import.abandoned`` with
 the counts and the audit records baton could not verify (D337, D339), and one ``imported.audit_record`` per devkit
 audit record imported: its original id, hash, previous hash, action, time, whether baton checked its hash and its
 link, and the member or placeholder its machine identity maps to, never the identity text (G-2). Each is attributed
@@ -36,6 +37,26 @@ class JournalImports(ImportJournal):
     async def started(self, principal: Principal, import_id: uuid.UUID, *, dry_run: bool, map_sha256: str) -> None:
         payload = {"source_system": "devkit", "dry_run": dry_run, "identity_map_sha256": map_sha256}
         await self._record(principal, [EntryDraft("import.started", "import", import_id, payload)])
+
+    async def map_changed(
+        self,
+        principal: Principal,
+        import_id: uuid.UUID,
+        *,
+        dry_run: bool,
+        map_sha256: str,
+        added: int,
+        removed: int,
+        remapped: int,
+    ) -> None:
+        payload = {
+            "dry_run": dry_run,
+            "identity_map_sha256": map_sha256,
+            "added": added,
+            "removed": removed,
+            "remapped": remapped,
+        }
+        await self._record(principal, [EntryDraft("import.map_changed", "import", import_id, payload)])
 
     async def ended(
         self,

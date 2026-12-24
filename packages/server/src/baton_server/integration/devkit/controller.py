@@ -1,14 +1,24 @@
-"""``/v1/imports`` (tag ``imports``, ADR 0015): open an import, send its batches, complete or abandon it, read it
-and list them. The mutating operations go through the command gateway (one unit with the idempotency key, retried
-whole on a transient database failure); authorization follows each operation's ``x-baton-authorization``, and the
-service checks who may map whom (C-MG-02)."""
+"""``/v1/imports`` (tag ``imports``, ADR 0015): open an import, change its identity map, send its batches, complete or
+abandon it, read it and list them. The mutating operations go through the command gateway (one unit with the
+idempotency key, retried whole on a transient database failure); authorization follows each operation's
+``x-baton-authorization``, and the service checks who may map whom (C-MG-02)."""
 
 from __future__ import annotations
 
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
-from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
+from pyfly.web import (
+    Body,
+    Header,
+    PathVar,
+    QueryParam,
+    Valid,
+    get_mapping,
+    patch_mapping,
+    post_mapping,
+    request_mapping,
+)
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -19,17 +29,25 @@ from baton_server.integration.devkit.commands import (
     GetImport,
     ImportBatch,
     ListImports,
+    UpdateImport,
 )
-from baton_server.integration.devkit.models import ImportBatchBody, ImportCreateBody
+from baton_server.integration.devkit.models import ImportBatchBody, ImportCreateBody, ImportUpdateBody
+from baton_server.integration.devkit.ports import ImportRow
+from baton_server.integration.devkit.service import import_body
+from baton_server.shared.kernel.versions import etag
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
-from baton_server.shared.web.representation import json_answer, path_id
+from baton_server.shared.web.representation import based_on, json_answer, path_id
 
 IMPORT = "hasPermission('scope:import')"
 
 
 def _created(body: dict[str, object]) -> Answer:
     return Answer(body, 201)
+
+
+def _versioned(row: ImportRow) -> Answer:
+    return Answer(import_body(row), 200, {"ETag": etag(row.version)})
 
 
 @rest_controller
@@ -56,6 +74,24 @@ class ImportController:
     async def get_import(self, import_id: PathVar[str]) -> Response:
         query = GetImport(current_principal(), path_id(import_id, "imp", "import"))
         return json_answer(await self._queries.query(query))
+
+    @patch_mapping("/imports/{import_id}")
+    @pre_authorize(IMPORT)
+    async def update_import(
+        self,
+        request: Request,
+        import_id: PathVar[str],
+        body: Valid[Body[ImportUpdateBody]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        identity_map = {identity: target.wire() for identity, target in body.identity_map.items()}
+        command = UpdateImport(
+            current_principal(),
+            path_id(import_id, "imp", "import"),
+            identity_map,
+            based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, _versioned)
 
     @post_mapping("/imports/{import_id}/batches")
     @pre_authorize(IMPORT)

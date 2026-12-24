@@ -50,6 +50,11 @@ class ContractClient:
         elif path.endswith(":abandon"):
             import_id = path.split("/")[3].removesuffix(":abandon")
             answer = self.api.call("abandonImport", path={"importId": import_id}, idempotency_key=idempotency_key)
+        elif method == "PATCH" and path.startswith("/v1/imports/"):
+            import_id = path.split("/")[3]
+            answer = self.api.call(
+                "updateImport", path={"importId": import_id}, body=json, idempotency_key=idempotency_key
+            )
         else:
             raise AssertionError(f"the importer called {method} {path}, which is not an import operation")
         self.answers.append(answer)

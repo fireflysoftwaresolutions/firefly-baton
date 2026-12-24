@@ -103,8 +103,11 @@ NAMING: Final = (
     "(SELECT 1 FROM jsonb_each(m.identity_map) AS e (identity, target) WHERE e.target ->> 'member' = :member) "
     "ORDER BY m.id FOR UPDATE"
 )
+# The rewritten map raises the import's version, so an updateImport based on the map before the erasure answers 412
+# and cannot put an erased identity back (data-model.md, imports.version).
 REWRITE: Final = text(
-    "UPDATE baton.imports SET identity_map = :identity_map, report = :report WHERE org_id = :org_id AND id = :id"
+    "UPDATE baton.imports SET identity_map = :identity_map, report = :report, version = version + 1 "
+    "WHERE org_id = :org_id AND id = :id"
 ).bindparams(bindparam("identity_map", type_=JSONB), bindparam("report", type_=JSONB))
 
 

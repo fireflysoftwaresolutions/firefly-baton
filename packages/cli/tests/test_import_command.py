@@ -73,6 +73,7 @@ def test_a_dry_run_shows_the_plan_and_mapping_then_reports_without_writing(
     assert code == 0
     assert created["dry_run"] is True
     assert created["identity_map"] == {identity: {"member": MEMBER, "device_name": "ana-mbp"}}
+    assert api.calls("updateImport") == []  # the import it opened holds the map it sent: nothing to change
     assert f"{identity}  ->  {MEMBER}" in err
     assert "holds" in err.splitlines()[0]
     assert out.startswith(f"Dry run of {IMPORT} in {len(api.calls('importBatch'))} batches: nothing was written.\n")
