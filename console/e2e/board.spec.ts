@@ -8,14 +8,14 @@ test.describe('Live', () => {
     await signIn(page, '/projects/acme/eu-fee-launch/live');
     await expect(page.getByRole('heading', {level: 1, name: 'Live'})).toBeVisible();
     await expect(page).toHaveTitle('Live · EU fee launch · baton');
-    await expect(page.locator('.page-head .context')).toHaveText('4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country');
+    await expect(page.locator('.page-head .context')).toHaveText('5 people and 7 agents in EU fee launch; Ben waits for 3 Fees by country');
     // People and In use are the two views of one moment (D263); the Inbox is the only list of what waits (D250).
     // Lea herself holds the launch checklist from a terminal: a seventh thing in use, and no agent (D726).
-    await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link')).toHaveText(['People4', 'In use7']);
+    await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link')).toHaveText(['People5', 'In use8']);
     await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
     // The reader's own person first (D526), then people in someone's way, then by name; never by activity or output.
     const people = page.getByRole('region', {name: 'People'});
-    await expect(people.locator('article > header h3')).toHaveText(['Lea Park (you)', 'Ben Okafor', 'Ana Ruiz', 'Cara Lind']);
+    await expect(people.locator('article > header h3')).toHaveText(['Lea Park (you)', 'Ben Okafor', 'Ana Ruiz', 'Cara Lind', 'Tom Nguyen']);
     // The holder is amber, and every agent names its person.
     await expect(people.getByRole('button', {name: /^3 Fees by country, section of EU fee report\.docx, exclusive, advisory, held by you/})).toHaveCSS('background-color', 'rgb(255, 179, 74)');
     await expect(people.getByRole('img', {name: 'Codex, working for Ben Okafor'})).toBeVisible();
@@ -61,7 +61,7 @@ test.describe('Live', () => {
   test('lists the person herself in a terminal by her name and place, with her circle, and counts no agent for her (D726)', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');
-    await expect(page.locator('.page-head .context')).toHaveText('4 people and 6 agents in EU fee launch; Ben waits for 3 Fees by country');
+    await expect(page.locator('.page-head .context')).toHaveText('5 people and 7 agents in EU fee launch; Ben waits for 3 Fees by country');
     const lea = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Lea Park (you)'})});
     const terminal = lea.locator('.row-item').filter({hasText: 'Lea Park in a terminal on lea-mbp'});
     await expect(terminal).toHaveCount(1);
@@ -151,7 +151,8 @@ test.describe('Live', () => {
   });
 
   test('offers Connect in your chats to a member with no agent yet, and opens its steps', async ({page, world, consoleErrors}) => {
-    await world('full', 'tom');
+    // Omar, an admin, has run only his own baton commands on omar-mbp: no agent acts for him.
+    await world('full', 'omar');
     await signIn(page, '/projects/acme/eu-fee-launch/live');
     await expect(page.getByRole('region', {name: 'People'})).toBeVisible();
     await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);

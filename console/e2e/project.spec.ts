@@ -16,7 +16,7 @@ test.describe('Project pages', () => {
     await expect(page.locator('.page-head .idline')).toHaveText('Active Owned by the Payments team · Maintained by Lea Park · Due dates in Madrid time', {useInnerText: true});
     await expect(page.getByRole('navigation', {name: 'Project'})).toHaveCount(0);
     await expect(page.getByRole('region', {name: 'Where it stands'})).toContainText('2 of 10 done');
-    await expect(page.getByRole('region', {name: 'Right now'})).toContainText('4 people and 6 agents');
+    await expect(page.getByRole('region', {name: 'Right now'})).toContainText('5 people and 7 agents');
     await expect(page.getByRole('region', {name: 'In the way'})).toContainText('In progress holds 4, over its limit of 3.');
     await expect(page.getByRole('link', {name: 'Open Live'})).toHaveAttribute('href', '/projects/acme/eu-fee-launch/live');
     await expect(page.locator('.who-list')).toHaveCount(0);
@@ -63,7 +63,7 @@ test.describe('Project pages', () => {
     await world('full', 'lea');
     await signIn(page, `${BASE}/settings/sources`);
     const rows = page.locator('.sources-list .row-item');
-    await expect(rows.filter({hasText: 'Pricing'}).first()).toContainText('2 sections of EU fee report.docx');
+    await expect(rows.filter({hasText: 'Pricing'}).first()).toContainText('3 sections of EU fee report.docx');
     await expect(rows.filter({hasText: 'EU fee benchmarks'})).toContainText('Research corpus, version 3');
     await expect(rows.filter({hasText: 'acme/fee-engine'})).toContainText('GitHub repository');
     await page.getByRole('button', {name: 'Add a source'}).click();

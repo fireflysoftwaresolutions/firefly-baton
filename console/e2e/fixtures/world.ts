@@ -166,6 +166,7 @@ export const DEVICES = {
   'ben-xps': {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local', platform: 'Windows 11'},
   'ben-claude': {id: 'dev_claude_ben', name: 'Claude', kind: 'connector', platform: 'Claude Desktop'},
   'ben-chatgpt': {id: 'dev_chatgpt_ben', name: 'ChatGPT', kind: 'connector', platform: 'chatgpt.com'},
+  'tom-claude': {id: 'dev_claude_tom', name: 'Claude', kind: 'connector', platform: 'claude.ai'},
   'cara-web': {id: 'dev_cara_web', name: 'cara-web', kind: 'cloud', platform: 'Linux'},
 } satisfies Record<string, DeviceRef>;
 
@@ -191,6 +192,7 @@ export const AGENTS = {
   'ben-codex': agentOn('ben', 'codex', DEVICES['ben-xps'], 'Codex'),
   'ben-cowork': agentOn('ben', 'claude', DEVICES['ben-claude'], 'Claude Cowork'),
   'ben-chatgpt': agentOn('ben', 'chatgpt', DEVICES['ben-chatgpt'], 'ChatGPT'),
+  'tom-cowork': agentOn('tom', 'claude', DEVICES['tom-claude'], 'Claude Cowork'),
   'cara-code': agentOn('cara', 'claude_code', DEVICES['cara-web'], 'Claude Code'),
 } satisfies Record<string, AgentRef & {member: AgentRef['member']; device: DeviceRef}>;
 export type AgentKey = keyof typeof AGENTS;
@@ -418,7 +420,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     part: part ?? null,
   });
   const seeds: SessionSeed[] = [
-    // EU fee launch at 10:42: 4 people and 6 agents, one session each (AC-430): Lea 1, Ana 2, Ben 2 and Cara 1.
+    // EU fee launch at 10:42: 5 people and 7 agents, one session each (AC-430): Lea 1, Ana 2, Ben 2, Tom 1 and Cara 1.
     {
       id: 'ses_lea_cowork',
       who: 'lea',
@@ -492,6 +494,20 @@ export function buildWorld(reader: Person = 'lea'): World {
       lanes: ['stp_01jfb0q4z6x8n2m4k6h8g0s006'],
       place: place('src_benchmarks', 'corpus', 'EU fee benchmarks'),
       leaseMinutes: 58,
+    },
+    {
+      // Tom's Claude Cowork stopped calling baton while it held the recommendation: the stuck claim of a writer.
+      id: 'ses_tom_cowork',
+      who: 'tom',
+      agent: 'tom-cowork',
+      app: 'Claude Cowork',
+      project: launch,
+      state: 'stale',
+      branch: null,
+      startedMinutesAgo: 70,
+      lastSeenSecondsAgo: 780,
+      place: place('src_pricing', 'documents', 'Pricing', {kind: 'document', label: 'EU fee report.docx'}),
+      leaseMinutes: 8,
     },
     {
       id: 'ses_cara_caps',
@@ -600,7 +616,7 @@ export function buildWorld(reader: Person = 'lea'): World {
   const report = `${pricing}/EU fee report.docx`;
   const section = (heading: string): Claim['resource'] => ({kind: 'doc_part', document: 'EU fee report.docx', uri: report, part: {scheme: 'heading', path: [heading], label: heading}, branches: '**'});
   const claimSeeds: ClaimSeed[] = [
-    // EU fee launch: 8 claims in 4 sources. Lea's Cowork holds two sections of the report and Ben waits for one.
+    // EU fee launch: 9 claims in 4 sources. Lea's Cowork holds two sections of the report and Ben waits for one.
     {id: 'clm_lea_market', session: 'ses_lea_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 38, token: 91, connector: true, advisory: true, resource: section('2 Market size')},
     {id: 'clm_lea_fees', session: 'ses_lea_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 30, token: 92, connector: true, advisory: true, queueLength: 1, resource: section('3 Fees by country')},
     {id: 'clm_ben_fees', session: 'ses_ben_volumes', patterns: [], mode: 'exclusive', state: 'waiting', queuePosition: 1, requestedMinutesAgo: 11, advisory: true, reason: 'Paste the EU volumes table into the fees section.', resource: section('3 Fees by country')},
@@ -609,6 +625,7 @@ export function buildWorld(reader: Person = 'lea'): World {
     {id: 'clm_ana_topic', session: 'ses_ana_claude', patterns: [], mode: 'intent', leaseMinutes: 78, grantedMinutesAgo: 20, token: 95, connector: true, resource: {kind: 'named', named: 'topic:interchange-caps', branches: '**'}},
     // Lea herself in a terminal on lea-mbp, outside any agent, holds the launch checklist (host_kind direct, D726).
     {id: 'clm_lea_checklist', session: 'ses_lea_terminal', patterns: [], mode: 'exclusive', leaseMinutes: 120, grantedMinutesAgo: 15, token: 96, advisory: true, resource: {kind: 'doc', document: 'Launch checklist.docx', uri: `${pricing}/Launch checklist.docx`, branches: '**'}},
+    {id: 'clm_tom_reco', session: 'ses_tom_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 8, grantedMinutesAgo: 55, token: 97, connector: true, advisory: true, reason: 'Draft the recommendation.', resource: section('4 Recommendation')},
     {id: 'clm_cara_caps', session: 'ses_cara_caps', patterns: ['src/fees/caps/**'], mode: 'exclusive', leaseMinutes: 1, grantedMinutesAgo: 90, token: 15, source: 'github.com/acme/fee-engine'},
 
     // The study: a section of a document, a dataset partition, questions and a deck, held through Claude Cowork.

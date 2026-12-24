@@ -30,7 +30,7 @@ test.describe('Live, In use', () => {
     await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link', {name: /^In use/})).toHaveAttribute('aria-current', 'page');
     // What needs the lead comes first (D695): Cara's session stopped sending heartbeats, so her claim is named before
     // the wait and the count, and before the lead scrolls to acme/fee-engine.
-    await expect(page.locator('.answer')).toHaveText('Cara’s claim on src/fees/caps/** lapses at 10:43; Ben waits for 3 Fees by country; 7 things in use in 4 sources');
+    await expect(page.locator('.answer')).toHaveText('Cara’s claim on src/fees/caps/** lapses at 10:43, and 1 more lapses; Ben waits for 3 Fees by country; 8 things in use in 4 sources');
     const cards = page.locator('section.card.src');
     await expect(cards.locator('h2')).toHaveText(['Pricing', 'EU fee benchmarks', 'acme-analytics', 'Pricing share', 'acme/fee-engine']);
     await expect(cards.first().locator('.meta')).toHaveText('SharePoint library; edits in other apps are not stopped');
@@ -108,33 +108,47 @@ test.describe('Live, In use', () => {
     await signIn(page, '/projects/acme/eu-fee-launch/live/in-use');
     const views = page.getByRole('navigation', {name: 'Show'});
     // The view switch counts the parts the view lists, as the tabs count theirs.
-    const attention = views.getByRole('link', {name: 'Needs attention, 2 parts'});
-    await expect(attention).toHaveText('Needs attention 2');
+    const attention = views.getByRole('link', {name: 'Needs attention, 3 parts'});
+    await expect(attention).toHaveText('Needs attention 3');
     await attention.click();
     await expect(page).toHaveURL(/show=attention/);
     await expect(page.locator('section.card.src h2')).toHaveText(['Pricing', 'acme/fee-engine']);
-    // Ben waits for 3 Fees by country; Cara's session stopped, so her claim lapses; Raj's live claim is not listed.
+    // Ben waits for 3 Fees by country; Tom's Cowork and Cara's session stopped, so their claims lapse, the writer's
+    // section listed before the code; Raj's live claim is not listed.
     const fees = page.getByRole('treeitem', {name: 'EU fee report.docx › 3 Fees by country, section'});
     await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
+    const reco = page.getByRole('treeitem', {name: 'EU fee report.docx › 4 Recommendation, section'});
+    await expect(reco.locator('.away-tag')).toHaveText('lapses at 10:50');
     const engine = page.getByRole('tree', {name: 'acme/fee-engine'});
     const caps = engine.getByRole('treeitem', {name: 'caps/'});
     await expect(caps.locator('.away-tag')).toHaveText('lapses at 10:43');
     await expect(engine.getByRole('treeitem', {name: 'page.tsx'})).toHaveCount(0);
     await expect(engine.getByRole('treeitem', {name: 'pricing/'})).toHaveCount(0);
     await expectAccessible(page);
-    // Lea frees both: she releases the section Ben waits for, and breaks Cara's stuck claim.
+    // Lea frees all three: she releases the section Ben waits for, then breaks Tom's and Cara's stuck claims.
     await fees.click();
     const feesSheet = page.getByRole('dialog', {name: '3 Fees by country'});
     await feesSheet.getByRole('button', {name: 'Release'}).click();
     await expect(page.getByRole('status', {name: 'Notifications'})).toContainText('Ben Okafor holds');
     if (isMobile) await page.keyboard.press('Escape');
+    await reco.click();
+    const recoSheet = page.getByRole('dialog', {name: '4 Recommendation', exact: true});
+    await expect(recoSheet.locator('bt-banner')).toContainText('Tom Nguyen’s Claude Cowork was last seen at 10:29. The claim lapses by itself at 10:50, in 8 min.');
+    await recoSheet.getByRole('button', {name: 'Break claim…'}).click();
+    const recoDialog = page.getByRole('dialog', {name: /^Break Tom Nguyen’s claim/});
+    await recoDialog.getByLabel(/^Reason/).fill('Tom’s Cowork stopped and the recommendation is due today.');
+    await recoDialog.getByRole('button', {name: 'Break claim'}).click();
+    await expect(recoSheet).toContainText('it was broken');
+    if (isMobile) await page.keyboard.press('Escape');
     await caps.click();
-    const capsSheet = page.getByRole('dialog', {name: 'src/fees/caps/**'});
+    const capsSheet = page.getByRole('dialog', {name: 'src/fees/caps/**', exact: true});
     await capsSheet.getByRole('button', {name: 'Break claim…'}).click();
     const dialog = page.getByRole('dialog', {name: /^Break Cara Lind’s claim/});
     await dialog.getByLabel(/^Reason/).fill('Cara’s session stopped and the caps are needed today.');
     await dialog.getByRole('button', {name: 'Break claim'}).click();
     await expect(page.getByRole('status', {name: 'Notifications'})).toContainText('Claim broken.');
+    // The toast of Tom's break may still show: the sheet saying the claim ended is this break's own answer.
+    await expect(capsSheet).toContainText('it was broken');
     if (isMobile) await page.keyboard.press('Escape');
     await expect(page.locator('.sources-map > .nothing')).toHaveText('Nothing needs attention: nobody waits, and every holder’s session is live. Show all parts');
     await expect(views.getByRole('link', {name: 'Needs attention', exact: true})).toHaveAttribute('aria-current', 'page');
