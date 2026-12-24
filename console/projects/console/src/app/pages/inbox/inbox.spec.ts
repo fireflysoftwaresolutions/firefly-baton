@@ -96,6 +96,8 @@ describe('InboxPage', () => {
     expect(visibleText(element.querySelector('.page-head .context'))).toMatch(/^3 things wait for you/);
   });
 
+  // AC-286 (R37.12): the request past its due time is marked overdue; the server's part is in
+  // packages/server/tests/integration/test_step_approval_criteria.py.
   it('keeps a step approval past its due time open and says it is overdue, in warning ink (D123)', async () => {
     const late = {...item('inb_step8', 'approval', 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008', 'Approve step 8 of EU fee benchmarks: Review and approve', '2026-12-19T09:31:00Z'), ends_at: '2026-12-20T16:00:00Z'};
     const {element} = await render([late]);
