@@ -529,9 +529,20 @@ class WorkService:
         await self._d.search.upsert(item.org_id, item_document(item))
 
     async def _notify_watchers(self, principal: Principal, item: WorkItem, summary: str) -> None:
+        """The watchers (the informed people) and the working members of each informed team who may see the item's
+        project are told (R54.3); a team viewer never is (ADR 0048)."""
         if self._d.inbox is None:
             return
-        watchers = await self._d.watches.watchers(item.org_id, item.id)
+        watchers = list(await self._d.watches.watchers(item.org_id, item.id))
+        teams = sorted(h.team_id for h in item.informed if h.kind is HolderKind.TEAM and h.team_id is not None)
+        members: set[uuid.UUID] = set()
+        for team_id in teams:
+            members |= set(await self._d.directory.team_members(item.org_id, team_id, working=True))
+        if members and item.project_id is not None:
+            readers = await self._d.portfolio.members_with_role(
+                item.org_id, item.project_id, ProjectRole.VIEWER, among=members
+            )
+            watchers += sorted(set(readers) - set(watchers))
         if watchers:
             await self._d.inbox.notify(
                 item.org_id,
