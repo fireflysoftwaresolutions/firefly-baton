@@ -187,7 +187,7 @@ test.
 | AC-218 | [`e2e/scenarios/test_chat_first.py::test_a_chat_agent_does_research_through_mcp_alone`](../../e2e/scenarios/test_chat_first.py) | written | AI engineer (Rama-Kandra) |
 | AC-219 | [`e2e/scenarios/test_watcher.py::test_a_save_under_someone_elses_claim_is_recorded_and_warned_within_ten_seconds`](../../e2e/scenarios/test_watcher.py) | written | DevEx engineer (Kid) |
 | AC-224 | missing: no operation changes a published version; a publication naming version 1 again answers 422 `validation`, the criterion says 409 | missing | Backend engineer (Tank) |
-| AC-228 | [`e2e/scenarios/test_journal_reads.py::test_two_replicas_answer_one_journal_list_alike`](../../e2e/scenarios/test_journal_reads.py) | written, waits: the journal refuses `as_of` and answers no `Baton-Journal-Position` | Backend engineer (Tank) |
+| AC-228 | [`e2e/scenarios/test_journal_reads.py::test_two_replicas_answer_one_journal_list_alike`](../../e2e/scenarios/test_journal_reads.py) | written | Database engineer (Dozer) |
 | AC-231 | [`e2e/scenarios/test_journal_reads.py::test_the_state_agrees_with_the_journal_and_a_changed_holder_is_found`](../../e2e/scenarios/test_journal_reads.py) | written | Backend engineer (Tank), Database engineer (Dozer) |
 | AC-232 | missing: `getItem` takes no `as_of`, so an item read before it existed answers today's item | missing | Senior engineer (Neo) |
 | AC-236 | missing: needs a replica killed between its claim and its commit, which the harness cannot do yet | missing | Backend engineer (Tank) |
@@ -195,7 +195,7 @@ test.
 | AC-253 | missing: a resumed host session gets a new session token; nothing proves the held claim keeps its token after a restart | missing | DevEx engineer (Kid), Backend engineer (Tank) |
 | AC-258 | [`e2e/scenarios/test_chat_first.py::test_a_researcher_who_works_only_in_claude_gets_a_handed_off_section_in_her_chat`](../../e2e/scenarios/test_chat_first.py); the accept line naming who keeps waiting: `console/projects/baton-ui/src/lib/session-pick/claim-targets.spec.ts` | written | Backend engineer (Tank), Frontend engineer (Trinity) |
 | AC-259 | [`e2e/scenarios/test_chat_first.py::test_a_chat_session_adopts_parked_claims_that_are_not_git_paths`](../../e2e/scenarios/test_chat_first.py) | written | Backend engineer (Tank) |
-| AC-270 | [`e2e/scenarios/test_chat_first.py::test_a_chat_keeps_a_section_claim_while_its_member_drafts`](../../e2e/scenarios/test_chat_first.py); waits for the sweeper to end a connector claim at its own lease end, so its waiter is granted (the Database engineer's fix; the calls' renewal is in) | written, waits | Database engineer (Dozer) |
+| AC-270 | [`e2e/scenarios/test_chat_first.py::test_a_chat_keeps_a_section_claim_while_its_member_drafts`](../../e2e/scenarios/test_chat_first.py) | written | Database engineer (Dozer) |
 | AC-276 | later: the result and request run links and the approver's own inputs it shows are later (D630, D658) | later | Product owner (Councillor Hamann) |
 | AC-281 | missing: a run's fixed-by line is later (D630, D658); the rest of the criterion stays v1 and its scenario is not written yet | missing | QA engineer (Mouse) |
 | AC-294 | [`e2e/scenarios/test_who_does_what.py::test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank) |

@@ -26,7 +26,7 @@ from e2e.harness.errors import FeatureMissingError
 from e2e.harness.keycloak import ConsoleRealm, decode_jwt_claims
 from e2e.harness.mcp_client import PROTOCOL_VERSIONS, McpReference, ToolAnswer, challenge, connect
 from e2e.harness.postgres import BatonDatabase
-from e2e.harness.waiting import ConditionTimeoutError, eventually
+from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, ChatSeat, Seat, chat_seat, disconnect
 from e2e.scenarios.steps import claim, journal, kept_alive, only, start_session
 
@@ -555,7 +555,6 @@ async def ends_in(database: BatonDatabase, claim: uuid.UUID, interval: dt.timede
 
 
 @pytest.mark.criteria("AC-270")
-@pytest.mark.waits_for("connector-claim-expiry")
 async def test_a_chat_keeps_a_section_claim_while_its_member_drafts(
     acme: Acme, ben: Seat, cara_chat: ChatSeat, baton_database: BatonDatabase
 ) -> None:
@@ -621,12 +620,7 @@ async def test_a_chat_keeps_a_section_claim_while_its_member_drafts(
                     current = ben.api.call("getClaim", path={"claimId": queued["id"]}).expect(200).json()
                     return current if current["state"] == "granted" else None
 
-                try:
-                    eventually(granted_to_ben, timeout=10, what="Ben's waiting claim to be granted")
-                except ConditionTimeoutError as timed_out:
-                    raise FeatureMissingError(
-                        "the sweeper does not end a connector claim at its own lease end yet"
-                    ) from timed_out
+                eventually(granted_to_ben, timeout=10, what="Ben's waiting claim to be granted")
             assert ben.api.call("getClaim", path={"claimId": held["id"]}).expect(200).json()["state"] == "expired"
         finally:
             # The by-hand ends never stay behind: the server ends the claim itself (its own write and history
