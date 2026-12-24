@@ -86,8 +86,10 @@ def _remember_accepted(context: Context, claims: list[Any], session: str) -> int
 
 
 def _accepted_text(context: Context, handoff: Any, *, named: str | None) -> str:
-    """Where the carried claims went: the session baton chose or the one named, and those parked for later."""
-    claims = list(handoff.get("claims") or [])
+    """Where the carried claims went: the session baton chose or the one named, and those parked for later. A claim
+    a revocation released before the accept is named in state released with its old token (D356): it went nowhere,
+    so it is neither counted nor kept."""
+    claims = [claim for claim in handoff.get("claims") or [] if claim.get("state") != "released"]
     parked = [claim for claim in claims if claim.get("lease_class") == "parked"]
     session = handoff.get("accepting_session") or named
     moved = [claim for claim in claims if claim not in parked]

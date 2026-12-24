@@ -56,6 +56,30 @@ def test_accepting_a_handoff_into_an_agent_session_gives_that_session_the_new_to
     assert stored[CLAIM]["fencing_token"] == 3107
 
 
+def test_an_accept_keeps_no_claim_a_revocation_released_from_the_handoff(baton: Baton, api: ApiServer) -> None:
+    """The handoff names the claim a lost device released before the accept, in state released with its old token
+    (D356): it moved nowhere, so the accept neither counts it nor keeps it for the CLI or the session's hooks."""
+    cache = SessionCache.open(baton.data, "claude-code", "host-session-1")
+    cache.update(lambda data: data.update(session=SESSION, held=[]))
+    released = {
+        **carried_claim(),
+        "id": "clm_01jfb0q4z6x8n2m4k6h8g0f2d5",
+        "resource_key": "chapters/3/**",
+        "state": "released",
+        "fencing_token": 2900,
+    }
+    api.answer("acceptHandoff", {"id": HANDOFF, "state": "accepted", "claims": [carried_claim(), released]})
+
+    code, out, _ = baton("handoff", "accept", HANDOFF, "--session", SESSION)
+
+    assert code == 0
+    assert out == f"Accepted {HANDOFF}: 1 claims with new tokens in {SESSION}.\n"
+    held = SessionCache.open(baton.data, "claude-code", "host-session-1").data["held"]
+    assert [entry["claim"] for entry in held] == [CLAIM]
+    stored = json.loads((baton.data / "claims.json").read_text(encoding="utf-8"))
+    assert list(stored) == [CLAIM]
+
+
 def test_accepting_with_park_sends_no_session(baton: Baton, api: ApiServer) -> None:
     parked = {**carried_claim(), "lease_class": "parked"}
     api.answer(
