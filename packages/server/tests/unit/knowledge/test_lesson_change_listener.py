@@ -1,6 +1,6 @@
 """What a replica's lesson cache listener does with each notification of ``baton_lessons_changed`` (D798): it empties
 that organization's cached lessons, every organization's after a lost LISTEN connection, and ignores a payload that
-names no organization."""
+names no organization; a read that began before a change keeps nothing it read."""
 
 import uuid
 
@@ -23,7 +23,7 @@ def listener() -> tuple[LessonChangeListener, ReplicaLessonCache]:
 
 async def cached(cache: ReplicaLessonCache) -> None:
     for org_id in (ACME, GLOBEX):
-        await cache.put(org_id, KEY, [])
+        await cache.put(org_id, KEY, [], since=await cache.changes(org_id))
 
 
 async def test_a_change_empties_the_cached_lessons_of_its_organization_only() -> None:
@@ -45,3 +45,24 @@ async def test_a_payload_that_names_no_organization_empties_nothing() -> None:
     await cached(cache)
     await found.changed("baton_lessons_changed", "not-an-organization")
     assert (await cache.get(ACME, KEY), await cache.get(GLOBEX, KEY)) == ((), ())
+
+
+async def test_a_read_that_began_before_a_change_of_its_organization_keeps_nothing_it_read() -> None:
+    """The read saw the lessons before a write committed; the write's notification came while it ran."""
+    found, cache = listener()
+    acme, globex = await cache.changes(ACME), await cache.changes(GLOBEX)
+    await found.changed("baton_lessons_changed", str(ACME))
+    await cache.put(ACME, KEY, [], since=acme)
+    await cache.put(GLOBEX, KEY, [], since=globex)
+    assert (await cache.get(ACME, KEY), await cache.get(GLOBEX, KEY)) == (None, ())
+    await cache.put(ACME, KEY, [], since=await cache.changes(ACME))  # a read that began after it
+    assert await cache.get(ACME, KEY) == ()
+
+
+async def test_a_read_that_began_before_a_reconnect_keeps_nothing_it_read_for_any_organization() -> None:
+    found, cache = listener()
+    acme, globex = await cache.changes(ACME), await cache.changes(GLOBEX)
+    await found.changed(*RECONNECTED)
+    await cache.put(ACME, KEY, [], since=acme)
+    await cache.put(GLOBEX, KEY, [], since=globex)
+    assert (await cache.get(ACME, KEY), await cache.get(GLOBEX, KEY)) == (None, None)

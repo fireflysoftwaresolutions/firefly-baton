@@ -95,9 +95,9 @@ async def test_a_lesson_written_through_one_replica_empties_the_others_lesson_ca
     application: Running, organization: Organization, other_replica: tuple[ReplicaLessonCache, LessonChangeListener]
 ) -> None:
     cache, _ = other_replica
-    await cache.put(organization.id, KEY, [])
+    await cache.put(organization.id, KEY, [], since=await cache.changes(organization.id))
     unrelated = uuid.uuid4()
-    await cache.put(unrelated, KEY, [])
+    await cache.put(unrelated, KEY, [], since=await cache.changes(unrelated))
 
     written: list[Lesson] = []
 
@@ -110,7 +110,7 @@ async def test_a_lesson_written_through_one_replica_empties_the_others_lesson_ca
     await emptied(cache, organization.id)
     assert await cache.get(unrelated, KEY) == ()  # another organization's lessons stay cached
 
-    await cache.put(organization.id, KEY, [])
+    await cache.put(organization.id, KEY, [], since=await cache.changes(organization.id))
 
     async def confirm() -> None:
         lesson = written[0]

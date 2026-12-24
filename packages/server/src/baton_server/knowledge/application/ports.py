@@ -102,7 +102,16 @@ class RecallMarks(Protocol):
 
 class LessonCache(Protocol):
     async def get(self, org_id: uuid.UUID, key: str) -> Sequence[Lesson] | None: ...
-    async def put(self, org_id: uuid.UUID, key: str, lessons: Sequence[Lesson]) -> None: ...
+    async def changes(self, org_id: uuid.UUID) -> int:
+        """How many times the organization's lessons changed on this replica, every organization's emptying
+        included: a fill reads it before it reads the lessons, and passes it to ``put``."""
+        ...
+
+    async def put(self, org_id: uuid.UUID, key: str, lessons: Sequence[Lesson], *, since: int) -> None:
+        """Keep what a fill read, unless the organization's lessons changed since it read ``changes`` (``since``):
+        a read that began before a lesson write committed may hold old lessons, so it keeps nothing."""
+        ...
+
     async def evict(self, org_id: uuid.UUID) -> None: ...
     async def clear(self) -> None:
         """Every organization's entries: notifications may have been missed while the LISTEN connection was down."""

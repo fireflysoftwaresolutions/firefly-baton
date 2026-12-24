@@ -681,6 +681,7 @@ class LessonService:
     # -- recall --------------------------------------------------------------------------------------------------
 
     async def _candidates(self, principal: Principal, project_id: uuid.UUID | None) -> Sequence[Lesson]:
+        since = await self._d.cache.changes(principal.org_id)  # before any read the fill depends on
         initiatives = await self._d.portfolio.initiatives(principal)
         scoped = (
             sorted(i for i, access in initiatives.items() if project_id in access.project_ids) if project_id else []
@@ -690,7 +691,7 @@ class LessonService:
         if cached is not None:
             return cached
         found = await self._d.lessons.active(principal.org_id, [project_id] if project_id else [], scoped)
-        await self._d.cache.put(principal.org_id, key, found)
+        await self._d.cache.put(principal.org_id, key, found, since=since)
         return found
 
     async def recall(

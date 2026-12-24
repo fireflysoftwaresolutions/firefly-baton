@@ -5,6 +5,7 @@ import dataclasses
 import datetime as dt
 import json
 import uuid
+from collections.abc import Collection, Sequence
 from typing import Any
 
 import pytest
@@ -21,7 +22,7 @@ from baton_server.knowledge.application.lessons import LessonDeps, LessonService
 from baton_server.knowledge.application.ports import Contribution, SessionFacts, StepToResume
 from baton_server.knowledge.application.reports import ReportService
 from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT
-from baton_server.knowledge.domain.lessons import LessonAnchors, LessonStatus
+from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
@@ -380,6 +381,26 @@ async def test_the_active_lessons_are_cached_per_organization_and_evicted_on_cha
     assert await harness.cache.get(uuid.uuid4(), f"{harness.project}:") is None
     await harness.lesson(files=["src/**"])
     await harness.recall(ANA, ANA_SESSION, "src/a.py")
+    assert harness.lessons_repo.active_reads == 2
+
+
+async def test_a_recall_whose_read_raced_a_lesson_change_does_not_cache_what_it_read(harness: Harness) -> None:
+    """A lesson write committed while the recall read the active lessons, and its notification emptied the cache
+    meanwhile: what the read found may be old, so the next recall reads again."""
+    await harness.lesson()
+    read = harness.lessons_repo.active
+
+    async def changed_meanwhile(
+        org_id: uuid.UUID, project_ids: Collection[uuid.UUID], initiative_ids: Collection[uuid.UUID]
+    ) -> Sequence[Lesson]:
+        found = await read(org_id, project_ids, initiative_ids)
+        await harness.cache.evict(org_id)
+        return found
+
+    harness.lessons_repo.active = changed_meanwhile
+    await harness.recall(BEN, BEN_SESSION)
+    harness.lessons_repo.active = read
+    await harness.recall(BEN, BEN_SESSION)
     assert harness.lessons_repo.active_reads == 2
 
 
