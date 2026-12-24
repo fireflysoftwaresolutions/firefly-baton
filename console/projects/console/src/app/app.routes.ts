@@ -94,6 +94,11 @@ export const routes: Routes = withIcons([
       {path: 'org/sign-in', title: 'Sign-in · baton', loadComponent: () => import('./pages/sign-in-settings/sign-in-settings').then((m) => m.SignInSettingsPage)},
       {path: 'org/work-types', title: 'Work types · baton', data: {tab: 'types'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
       {path: 'org/work-types/playbooks', title: 'Work types · baton', data: {tab: 'playbooks'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
+      // The editor's routes before org/work-types/:key and the playbook's page, which would read new as a key or a namespace.
+      {path: 'org/work-types/new', title: 'Add a type · baton', data: {kind: 'new-type'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
+      {path: 'org/work-types/playbooks/new', title: 'Publish a playbook · baton', data: {kind: 'new-playbook'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
+      {path: 'org/work-types/playbooks/:namespace/:name/publish', title: 'Publish a playbook version · baton', data: {kind: 'playbook'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
+      {path: 'org/work-types/:key/publish', title: 'Publish a template version · baton', data: {kind: 'type'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
       // Before org/work-types/:key, which would read registry as a work type.
       {path: 'org/work-types/registry', title: 'Work types · baton', data: {tab: 'registry'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
       {path: 'org/work-types/playbooks/:namespace/:name', title: 'Playbook · baton', data: {kind: 'playbook'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},

@@ -1,4 +1,5 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
+import {Router} from '@angular/router';
 import {page} from 'vitest/browser';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {ItemType, Playbook, PlaybookSummary, SchemaVersion} from 'baton-ui';
@@ -63,6 +64,115 @@ async function signIn(role: 'admin' | 'member'): Promise<void> {
 
 const lists = {'/v1/item-types': [brief, research], '/v1/playbooks': {items: [summary('market-research', 'baton', 1, 'Market and desk research'), vendor.summary], next_cursor: null}};
 
+/** The page's actions: its buttons and button links, by their words. */
+const actions = (element: HTMLElement) => [...element.querySelectorAll('.page-actions .btn, .defs-actions .btn, .def-actions .btn')].map((one) => visibleText(one as HTMLElement));
+
+/** Types into a field as a person does: the value, then the input event. */
+function typeInto(field: HTMLInputElement | HTMLTextAreaElement | null, value: string): void {
+  field!.value = value;
+  field!.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+async function withProjects(...projects: ReturnType<typeof project>[]): Promise<void> {
+  const loaded = TestBed.inject(Projects).load();
+  answer('/v1/projects', {items: projects, next_cursor: null});
+  await loaded;
+}
+
+describe('Acting on Work types (AC-271)', () => {
+  it('offers an admin Add a type and no project playbook', async () => {
+    await signIn('admin');
+    await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market'}));
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    await serve(fixture, lists);
+    expect(actions(fixture.nativeElement as HTMLElement)).toEqual(['Add a type…']);
+  });
+
+  it('offers a maintainer Publish a playbook for each project she maintains, and no action on the types', async () => {
+    await signIn('member');
+    await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market'}), project('acme/payments', 'Payments', {your_role: 'contributor'}));
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    await serve(fixture, lists);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(actions(element)).toEqual(['Publish a playbook for market-study-eu…']);
+    expect(element.querySelector('.defs-actions a.btn')?.getAttribute('href')).toBe('/org/work-types/playbooks/new?project=prj_market');
+    expect(element.querySelector('dialog')).toBeNull();
+  });
+
+  it('fills a new type’s key from its name and checks the prefix as it is typed', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders([{path: 'org/work-types/new', children: []}])});
+    const signedIn = TestBed.inject(ConsoleSession).load();
+    answer('/v1/me', me('admin'));
+    await signedIn;
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    await serve(fixture, lists);
+    const element = fixture.nativeElement as HTMLElement;
+    (element.querySelector('.defs-actions button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    const dialog = element.querySelector('dialog.add-type') as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+    typeInto(dialog.querySelector('#type-name'), 'Field study');
+    await fixture.whenStable();
+    expect((dialog.querySelector('#type-key') as HTMLInputElement).value).toBe('field-study');
+    const go = dialog.querySelector('button[type=submit]') as HTMLButtonElement;
+    typeInto(dialog.querySelector('#type-prefix'), 'RS');
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('#type-prefix-check'))).toBe('RS is already Research’s prefix.');
+    expect(go.disabled).toBe(true);
+    typeInto(dialog.querySelector('#type-prefix'), 'P');
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('#type-prefix-check'))).toBe('P is reserved for plans; pick another.');
+    typeInto(dialog.querySelector('#type-prefix'), 'FS');
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('#type-prefix-check'))).toBe('FS is free.');
+    expect(go.disabled).toBe(false);
+    go.click();
+    await fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/org/work-types/new?name=Field%20study&key=field-study&prefix=FS');
+  });
+
+  it('offers an admin Publish a new version of a type, and a member nothing', async () => {
+    const typePage = {
+      '/v1/item-types/research': research,
+      '/v1/schemas/item-type/research/versions': {items: [version('baton:item-type/research@1', 1, {namespace: 'baton', published_by: null})], next_cursor: null},
+      '/v1/playbooks/baton/single-step': {summary: summary('single-step', 'baton', 1, 'One step'), digest: 'd', document: {}},
+    };
+    await signIn('admin');
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'type');
+    fixture.componentRef.setInput('key', 'research');
+    await serve(fixture, typePage);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(actions(element)).toEqual(['Publish a new version…']);
+    expect(element.querySelector('.def-actions a.btn')?.getAttribute('href')).toBe('/org/work-types/research/publish');
+  });
+
+  it('offers a project playbook’s maintainer Publish a new version, and none to a contributor', async () => {
+    const page = {'/v1/playbooks/org/vendor-due-diligence': {...vendor, summary: {...vendor.summary, project: 'prj_market'}}, '/v1/item-types/research': research};
+    await signIn('member');
+    await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market'}));
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'playbook');
+    fixture.componentRef.setInput('namespace', 'org');
+    fixture.componentRef.setInput('name', 'vendor-due-diligence');
+    await serve(fixture, page);
+    const element = fixture.nativeElement as HTMLElement;
+    expect(actions(element)).toEqual(['Publish a new version…']);
+    expect(element.querySelector('.def-actions a.btn')?.getAttribute('href')).toBe('/org/work-types/playbooks/org/vendor-due-diligence/publish');
+  });
+
+  it('offers a contributor of the playbook’s project nothing', async () => {
+    await signIn('member');
+    await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market', your_role: 'contributor'}));
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'playbook');
+    fixture.componentRef.setInput('namespace', 'org');
+    fixture.componentRef.setInput('name', 'vendor-due-diligence');
+    await serve(fixture, {'/v1/playbooks/org/vendor-due-diligence': {...vendor, summary: {...vendor.summary, project: 'prj_market'}}, '/v1/item-types/research': research});
+    expect(actions(fixture.nativeElement as HTMLElement)).toEqual([]);
+  });
+});
+
 describe('Types and playbooks', () => {
   // AC-271 (in part: the admins' and maintainers' actions): a member reads every type and has no action on it.
   it('lists the kinds of work with what done needs and where each comes from, read only for a member', async () => {
@@ -72,15 +182,15 @@ describe('Types and playbooks', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 kinds of work: 1 built in and 1 of Acme’s');
     expect([...element.querySelectorAll('nav.tabs a')].map((link) => visibleText(link))).toEqual(['Work item types 2', 'Playbooks 2', 'Registry']);
-    expect(visibleText(element.querySelector('bt-banner'))).toContain('You can read every type and playbook');
+    expect(visibleText(element.querySelector('bt-banner'))).toContain('Only Acme admins add types and publish templates and kinds. Maintainers publish playbooks for their projects.');
     const rows = [...element.querySelectorAll('.defs .row-item')].map((row) => [...row.querySelectorAll('.cell')].map((cell) => visibleText(cell)));
     expect(rows).toEqual([
-      ['Market brief', 'MB', '1 approval by a lead', 'Acme, version 3'],
-      ['Research', 'RS', 'A fact check of each finding', 'Built in'],
+      ['Market brief', 'MB', 'Version 3', '1 approval by a lead', 'Acme'],
+      ['Research', 'RS', 'Version 1', 'A fact check of each finding', 'Built in'],
     ]);
     expect(element.querySelector('.defs a.row-link')?.getAttribute('href')).toBe('/org/work-types/market-brief');
-    // Publishing waits for the editor (D187): no action on the page.
-    expect(element.querySelector('.btn.primary')).toBeNull();
+    // No add, publish or withdraw action for a member.
+    expect(actions(element)).toEqual([]);
     await expectNoAxeViolations(element);
   });
 

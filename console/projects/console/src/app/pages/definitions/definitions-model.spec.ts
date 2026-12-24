@@ -83,7 +83,7 @@ describe('definitions model', () => {
 
   it('names where a definition comes from: built in, or the organization’s with its version, and hidden ones', () => {
     expect(fromWords(type('research'), 'Acme')).toBe('Built in');
-    expect(fromWords(type('market-brief', {built_in: false, version: 3}), 'Acme')).toBe('Acme, version 3');
+    expect(fromWords(type('market-brief', {built_in: false, version: 3}), 'Acme')).toBe('Acme');
     expect(fromWords(type('spike', {hidden: true}), 'Acme')).toBe('Built in, hidden');
     expect(refParts('org:playbook/vendor-due-diligence@2')).toEqual({namespace: 'org', kind: 'playbook', name: 'vendor-due-diligence', version: 2});
     expect(refParts('not a ref')).toBeNull();

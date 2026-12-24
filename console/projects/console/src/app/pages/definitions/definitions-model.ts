@@ -72,9 +72,9 @@ export function doneNeeds(type: Pick<ItemType, 'required_checks' | 'required_app
   return needs.length ? capitalize(listOf(needs)) : 'Its done-when criteria';
 }
 
-/** "Built in", "Acme, version 3", "Built in, hidden". */
-export function fromWords(type: Pick<ItemType, 'built_in' | 'version' | 'hidden'>, organization: string): string {
-  const from = type.built_in ? 'Built in' : `${organization}, version ${type.version}`;
+/** "Built in", "Acme", "Built in, hidden": the template's version has its own column. */
+export function fromWords(type: Pick<ItemType, 'built_in' | 'hidden'>, organization: string): string {
+  const from = type.built_in ? 'Built in' : organization;
   return type.hidden ? `${from}, hidden` : from;
 }
 

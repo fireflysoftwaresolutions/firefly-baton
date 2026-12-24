@@ -2,7 +2,7 @@
    The design system's parts for types and playbooks, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
    Role tokens and the --space-* scale only. */
 /* ------------------------------------------------------------ types and playbooks */
-.defs{--cols:minmax(0,1.3fr) 5rem minmax(0,1.4fr) minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
+.defs{--cols:minmax(0,1.3fr) 5rem 6.5rem minmax(0,1.4fr) minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
 .defs-pb{--cols:minmax(0,1.6fr) minmax(0,1fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
 /* The Registry: a document's reference, kind, where it comes from and its version, then its reference to copy. */
 .defs-reg{--cols:minmax(0,2fr) 9rem 7rem minmax(0,1.2fr) var(--layout-control);--cols-phone:minmax(0,1fr) var(--layout-control)}
@@ -47,3 +47,25 @@ ol.row-list,ul.row-list{margin:0;padding:0;list-style:none}
 /* A card's reference is a key whose end, the version, matters: it wraps rather than being cut (DESIGN.md, Rows). */
 .card > header .meta.key{font:var(--type-code);overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
 .card.list > .lead{padding:0 var(--space-4) var(--space-3);color:var(--muted)}
+
+/* ------------------------------------------------------------ the definition editor */
+/* The page's actions under the tabs: Add a type, Publish a playbook for a project, Publish a new version. */
+.defs-actions,.def-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-bottom:var(--space-4)}
+.start-from{display:flex;align-items:center;gap:var(--space-2)}
+/* The document beside its check; on a phone the check comes first, so its problems are read before the document. */
+.editor{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:var(--space-4);align-items:start}
+.editor-doc .doc-area{display:grid;grid-template-columns:auto minmax(0,1fr);border-top:1px solid var(--line);height:min(36rem,65vh)}
+.editor-doc .gutter{margin:0;padding:var(--space-3) var(--space-2);overflow:hidden;font:var(--type-code);color:var(--muted);text-align:right;background:var(--sunken);user-select:none}
+.editor-doc textarea{margin:0;padding:var(--space-3);border:0;border-radius:0 0 var(--radius-md) 0;resize:none;font:var(--type-code);background:var(--surface);color:var(--text);white-space:pre;overflow:auto;height:100%;min-height:0}
+.editor-doc textarea:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+@media (max-width:759px){
+  .editor{grid-template-columns:minmax(0,1fr)}
+  .editor-doc .doc-area{height:28rem}
+}
+/* Add a type's fields, each with its line under it, and the prefix's check as it is typed. */
+.add-type{width:min(32rem,calc(100vw - 2 * var(--space-4)))}
+.add-type .field{display:grid;gap:var(--space-1)}
+.add-type .key{font:var(--type-code)}
+.check-line{display:flex;gap:var(--space-2);align-items:center}
+.check-line.ok{color:var(--success-ink)}
+.check-line.error{color:var(--danger-ink)}

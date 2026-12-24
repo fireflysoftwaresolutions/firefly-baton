@@ -1,5 +1,5 @@
 import {Component, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
-import {RouterLink} from '@angular/router';
+import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, Rows, Skeleton, Tip, Toasts, type ItemType, type PlaybookSummary, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
@@ -24,11 +24,12 @@ import {
   typesInOrder,
   type RegistryKind,
 } from './definitions-model';
+import {keyFrom, prefixCheck} from './editor-model';
 
 /**
  * Types and playbooks (console.md, R16.14): which kinds of work and which procedures the organization has, and what
  * each needs before done, and the Registry: every document of every kind, for the people who read schemas (R48.3).
- * Read only: publishing a new version waits for the editor (D187).
+ * Everyone reads it; an admin adds a type, and a maintainer publishes a playbook for a project she maintains (AC-271).
  */
 @Component({
   selector: 'bt-definitions-page',
@@ -65,6 +66,26 @@ export class DefinitionsPage {
   /** The choice the list shown answers: a refused read sets the box back to it, so the box and the list agree. */
   private shownLatest = true;
   protected readonly kindFilter = signal<RegistryKind | null>(null);
+  private readonly router = inject(Router);
+  /** The projects the reader maintains, where she may publish a playbook. */
+  protected readonly maintained = computed(() => this.projects.all().filter((one) => one.your_role === 'maintainer' && one.status === 'active'));
+  /** "acme/market-study-eu" → "market-study-eu": the project's own part of its key. */
+  protected readonly shortKey = (key: string) => key.split('/').pop() ?? key;
+  /** Add a type: its name, the key filled from the name until the reader edits it, and the prefix checked as typed. */
+  protected readonly addType = viewChild<ElementRef<HTMLDialogElement>>('addTypeDialog');
+  protected readonly newName = signal('');
+  protected readonly newKey = signal('');
+  private readonly keyEdited = signal(false);
+  protected readonly newPrefix = signal('');
+  protected readonly prefixState = computed(() => prefixCheck(this.newPrefix(), this.types() ?? []));
+  protected readonly keyProblem = computed(() => {
+    const key = this.newKey();
+    if (!key) return this.newName().trim() ? 'Write a key that starts with a letter.' : null;
+    if (!/^[a-z][a-z0-9-]{0,39}$/.test(key)) return 'Use lowercase letters, digits and hyphens, starting with a letter.';
+    const taken = (this.types() ?? []).find((type) => type.key === key);
+    return taken ? `${key} is already ${taken.name}’s key.` : null;
+  });
+  protected readonly canAdd = computed(() => !!this.newName().trim() && !!this.newKey() && !this.keyProblem() && this.prefixState().ok);
   protected readonly fromFilter = signal<'baton' | 'org' | null>(null);
 
   protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'Your organization');
@@ -114,6 +135,32 @@ export class DefinitionsPage {
       // The Registry loads on its tab; Only the latest version reads it again (toggleLatest).
       if (this.tab() === 'registry') untracked(() => void this.loadRegistry(this.latestOnly()));
     });
+  }
+
+  protected openAddType(): void {
+    this.newName.set('');
+    this.newKey.set('');
+    this.keyEdited.set(false);
+    this.newPrefix.set('');
+    this.addType()?.nativeElement.showModal();
+  }
+
+  protected nameTyped(name: string): void {
+    this.newName.set(name);
+    if (!this.keyEdited()) this.newKey.set(keyFrom(name));
+  }
+
+  protected keyTyped(key: string): void {
+    this.keyEdited.set(true);
+    this.newKey.set(key);
+  }
+
+  /** The editor writes the template next, starting from another type's (console.md, Add a type). */
+  protected async continueAdd(event: Event): Promise<void> {
+    event.preventDefault();
+    if (!this.canAdd()) return;
+    this.addType()?.nativeElement.close();
+    await this.router.navigate(['/org/work-types/new'], {queryParams: {name: this.newName().trim(), key: this.newKey(), prefix: this.newPrefix()}});
   }
 
   /** Copies a registry reference: agents and the CLI name versions that way. */

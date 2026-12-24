@@ -16,7 +16,8 @@ type Shown =
 /**
  * One work item type or one playbook (console.md, a type's page): what it asks for, in the template's order, or its
  * steps with who does each and where each outcome leads; and its versions, newest first, a withdrawn one with its
- * fix. Read only (D187).
+ * fix. An admin publishes a new version of a type or of the organization's playbooks; a maintainer, of her project's
+ * playbooks (AC-271).
  */
 @Component({
   selector: 'bt-definition-page',
@@ -25,6 +26,9 @@ type Shown =
   template: `
     <header bt-page-header [heading]="heading()" [trail]="orgTrail()" [context]="context()" [busy]="!shown() && !failure()"></header>
     <bt-definition-tabs [current]="kind() === 'type' ? 'types' : 'playbooks'" />
+    @if (publishLink(); as link) {
+      <div class="toolbar def-actions"><a class="btn" [routerLink]="link"><bt-icon name="file-pen-line" />Publish a new version…</a></div>
+    }
     @if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="failure.status === 404 ? 'No such ' + (kind() === 'type' ? 'type' : 'playbook') : 'baton could not load it'">
         {{ failure.status === 404 ? 'It may have another name, or the address is wrong.' : 'Types and playbooks in use keep working. Try again in a moment.' }}
@@ -141,6 +145,17 @@ export class DefinitionPage {
     if (!summary) return '';
     const own = summary.project ? this.projects.all().find((project) => project.id === summary.project)?.key : null;
     return `baton playbook start ${summary.name} --project ${own ?? this.projects.lastProjectKey() ?? '<project>'}`;
+  });
+  /** Where Publish a new version opens the editor, for a reader who may publish this definition; null otherwise. */
+  protected readonly publishLink = computed(() => {
+    const shown = this.shown();
+    if (!shown) return null;
+    if (shown.kind === 'type') return this.session.isAdmin() ? ['/org/work-types', shown.type.key, 'publish'] : null;
+    const summary = shown.playbook.summary;
+    if (summary.namespace !== 'org') return null;
+    const project = summary.project ? this.projects.all().find((one) => one.id === summary.project) : null;
+    const may = this.session.isAdmin() || project?.your_role === 'maintainer';
+    return may ? ['/org/work-types/playbooks', summary.namespace, summary.name, 'publish'] : null;
   });
   protected readonly heading = computed(() => {
     const shown = this.shown();

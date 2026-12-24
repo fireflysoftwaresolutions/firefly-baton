@@ -1,0 +1,42 @@
+<header bt-page-header [heading]="heading()" [trail]="trail()" [context]="context()" [busy]="!base() && !failure()"></header>
+
+@if (failure()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not open the editor">
+    Types and playbooks in use keep working. Try again in a moment.
+    <a actions class="btn" [routerLink]="back()">Back</a>
+  </bt-banner>
+} @else if (!base()) {
+  <section class="card editor-doc" btSkeleton><p>{{ '{' }} "title": "A kind of work", "fields": [] {{ '}' }}</p></section>
+} @else {
+  @if (isNew()) {
+    <div class="toolbar">
+      <label class="field start-from" for="start-from">Start from
+        <select id="start-from" (change)="pickStart($any($event.target).value)">
+          @for (one of starts(); track one.value) {
+            <option [value]="one.value" [selected]="one.value === startFrom()">{{ one.label }}</option>
+          }
+        </select>
+      </label>
+    </div>
+  }
+  <div class="editor">
+    <section class="card editor-doc" aria-labelledby="doc-label">
+      <header><div class="t"><h2 class="title" id="doc-label">Document</h2><p class="meta">JSON, checked as you type</p></div></header>
+      <div class="doc-area">
+        <pre class="gutter" aria-hidden="true" #gutter>{{ numbers() }}</pre>
+        <textarea
+          id="doc"
+          aria-labelledby="doc-label"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          wrap="off"
+          [value]="text()"
+          (input)="edit($any($event.target).value)"
+          (scroll)="gutter.scrollTop = $any($event.target).scrollTop"
+        ></textarea>
+      </div>
+    </section>
+  </div>
+}
+
