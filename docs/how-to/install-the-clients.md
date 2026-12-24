@@ -171,7 +171,7 @@ All settings are optional environment variables, which the script reads when it 
 
 | Variable | Effect |
 | --- | --- |
-| `BATON_INSTALL_DIR` | Installs to this folder instead of the default |
+| `BATON_INSTALL_DIR` | Installs to this folder instead of the default. Name a new or empty folder, or the one that already holds baton's installation: a folder with other files in it, such as your home folder, stops the install before it writes anything, so that removing baton later never deletes those files |
 | `BATON_BIN_DIR` | Writes the `baton` command to this folder instead of the default |
 | `BATON_NO_MODIFY_PATH=1` | Never changes your shell's profile or your user `Path` |
 | `BATON_PYPI_MIRROR` | An `https://` address of your organization's PyPI mirror, for the packages that are not baton's; every file is still checked by its hash, and baton's own files still come from the release |
@@ -221,7 +221,7 @@ that removes it and the install command
 | Exit code | What it means | What to do |
 | --- | --- | --- |
 | 1 | A download failed | Allow the host the message names, then run the command again |
-| 2 | A setting has a wrong value | Correct the variable the message names; `BATON_PYPI_MIRROR` must start with `https://` |
+| 2 | A setting has a wrong value, or `BATON_INSTALL_DIR` names a folder that holds other files | Correct the variable the message names: `BATON_PYPI_MIRROR` must start with `https://`, and `BATON_INSTALL_DIR` must name a new or empty folder |
 | 3 | The computer's system or processor is not one the release serves | Use an x86_64 or arm64 computer with macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later |
 | 4 | The hash of uv or of the requirements file differs; nothing changed | Run the command again; when it fails the same way, do not work around it, and tell your baton administrator |
 | 5 | The install, or its check, failed; the release you had is kept | Read the error the script printed before it stopped, then run the command again |

@@ -441,6 +441,34 @@ def test_uninstall_of_a_folder_the_installer_did_not_write_stops_with_exit_2_and
         assert (place.home / name / "theirs.txt").is_file()
 
 
+@pytest.mark.parametrize(
+    "theirs",
+    [("cli/theirs.txt", "uv/theirs.txt", "python/theirs.txt"), (".zshrc",)],
+    ids=["the person's own cli, uv and python", "one hidden file"],
+)
+def test_install_into_a_folder_with_other_files_stops_with_exit_2_and_writes_nothing(
+    site: Site, place: Place, theirs: tuple[str, ...]
+) -> None:
+    # BATON_INSTALL_DIR set to the home folder: a marker written there would let a later uninstall remove its own
+    # cli, uv and python
+    for name in theirs:
+        (place.home / name).parent.mkdir(parents=True, exist_ok=True)
+        (place.home / name).write_text("the person's file\n", encoding="utf-8")
+    before = sorted(path.relative_to(place.home) for path in place.home.rglob("*"))
+
+    result = _install(site.first.scripts, place, BATON_INSTALL_DIR=str(place.home))
+
+    assert result.returncode == 2, result.stdout + result.stderr
+    refusal = (
+        "holds files and no baton installation (neither cli/current nor .baton-install): set BATON_INSTALL_DIR to "
+        "an empty or new folder; nothing was written"
+    )
+    assert refusal in result.stderr
+    if POSIX:  # Windows PowerShell writes the error in the console's code page, which may not hold "í"
+        assert f"baton install: {place.home} {refusal}" in result.stderr
+    assert sorted(path.relative_to(place.home) for path in place.home.rglob("*")) == before
+
+
 @pytest.mark.skipif(
     not POSIX, reason="a stand-in uname is a POSIX script; install.ps1 reads the architecture from .NET"
 )
@@ -596,6 +624,17 @@ def test_the_cli_installs_from_the_release_runs_and_uninstalls(site: Site, place
     assert state.is_dir()
 
 
+def test_install_into_an_empty_folder_installs(site: Site, place: Place) -> None:
+    place.root.mkdir()  # made for it beforehand, as a cloud setup makes /opt/firefly-baton
+
+    result = _install(site.first.scripts, place)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _current(place) == site.first.version
+    assert (place.root / ".baton-install").is_file()
+    assert subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False).returncode == 0
+
+
 def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site, place: Place, tmp_path: Path) -> None:
     first, second = site.first, site.second
     assert _install(first.scripts, place).returncode == 0
@@ -619,6 +658,9 @@ def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site,
         assert _current(place) == first.version
         assert subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False).returncode == 0
 
+    # A release before the marker wrote no .baton-install: the current link alone makes the folder baton's, so the
+    # upgrade goes on, and writes the marker.
+    (place.root / ".baton-install").unlink()
     # A hook that started from the first version while the upgrade runs keeps its files.
     hook = subprocess.Popen(
         [
@@ -640,10 +682,11 @@ def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site,
     assert _version_of(place.python(second.version)) == second.version
     assert (place.root / "cli" / first.version).is_dir()  # the previous version stays until the next upgrade
     assert not stale.exists()
+    assert (place.root / ".baton-install").is_file()
     launched = subprocess.run([str(place.launcher), "--help"], capture_output=True, check=False)
     assert launched.returncode == 0
 
-    # A release before the marker wrote no .baton-install: the current link alone makes the folder baton's.
+    # The uninstall of such a folder goes through its current link too.
     (place.root / ".baton-install").unlink()
     removed = _install(second.scripts, place, BATON_ACTION="uninstall")
 
@@ -725,3 +768,18 @@ def test_uninstall_removes_what_a_failed_first_install_left(site: Site, place: P
 
     assert removed.returncode == 0, removed.stdout + removed.stderr
     assert not place.root.exists()
+
+
+def test_running_the_command_again_after_a_failed_first_install_installs(
+    site: Site, place: Place, tmp_path: Path
+) -> None:
+    changed = tmp_path / "httpx.txt"
+    assert tamper([str(site.first.files / FILE), "httpx", "--out", str(changed)]) == 0
+    failed = _install(_scripts(site, "first-httpx-changed-again", site.first, changed), place)
+    assert failed.returncode == 5, failed.stdout + failed.stderr
+    assert _current(place) == ""  # only the marker makes the folder baton's
+
+    again = _install(site.first.scripts, place)
+
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _current(place) == site.first.version

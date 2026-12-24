@@ -99,6 +99,17 @@ baton_install() {
         exit 0
     fi
 
+    # Nor install into such a folder when it holds anything else: the marker written there would let an uninstall
+    # remove that folder's own cli, uv and python. An empty folder, or one with the current link or the marker, is
+    # taken. The globs list every entry, hidden ones too, without a program that may be missing.
+    if [ -d "$root" ] && [ ! -L "$root/cli/current" ] && [ ! -f "$marker" ]; then
+        for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+            if [ -e "$entry" ] || [ -L "$entry" ]; then
+                fail 2 "$root holds files and no baton installation (neither cli/current nor .baton-install): set BATON_INSTALL_DIR to an empty or new folder; nothing was written"
+            fi
+        done
+    fi
+
     # A baton from uv tool or pipx installed it from an index by name: never write over it.
     if { [ -e "$launcher" ] || [ -L "$launcher" ]; } && ! ours; then
         found="$(readlink "$launcher" 2>/dev/null || head -n 1 "$launcher" 2>/dev/null)"

@@ -143,6 +143,13 @@ function Install-FireflyBaton {
             return
         }
 
+        # Nor install into such a folder when it holds anything else: the marker written there would let an uninstall
+        # remove that folder's own cli, uv and python. An empty folder, or one with the current junction or the
+        # marker, is taken.
+        if ((Test-Path -LiteralPath $root -PathType Container) -and -not (Get-LinkLeaf $current) -and -not (Test-Path -LiteralPath $marker -PathType Leaf) -and @(Get-ChildItem -LiteralPath $root -Force).Count -gt 0) {
+            Stop-Install 2 "$root holds files and no baton installation (neither cli/current nor .baton-install): set BATON_INSTALL_DIR to an empty or new folder; nothing was written"
+        }
+
         # A baton.exe from uv tool or pipx installed it from an index by name: never write over it.
         if ((Test-Path -LiteralPath $launcher) -and -not (Test-OurLauncher)) {
             Stop-Install 6 "$launcher is a baton this installer did not write; remove it with uv tool uninstall firefly-baton-cli or pipx uninstall firefly-baton-cli, whichever installed it, then run this again"
