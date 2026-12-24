@@ -60,6 +60,8 @@ export class DefinitionsPage {
   /** A change of Only the latest version could not load: the list shown stays, and this says so. */
   protected readonly registryNotice = signal<string | null>(null);
   private readonly latestBox = viewChild<ElementRef<HTMLInputElement>>('latestBox');
+  /** Each read of the registry's number: only the last one's answer or failure counts. */
+  private registryRequest = 0;
   protected readonly kindFilter = signal<RegistryKind | null>(null);
   protected readonly fromFilter = signal<'baton' | 'org' | null>(null);
 
@@ -136,6 +138,7 @@ export class DefinitionsPage {
 
   /** Every page of listSchemas: the registry holds a bounded set of documents, so the page counts them all. */
   private async loadRegistry(latest: boolean): Promise<void> {
+    const request = ++this.registryRequest;
     this.registryBusy.set(true);
     this.registryNotice.set(null);
     try {
@@ -148,13 +151,13 @@ export class DefinitionsPage {
         all.push(...page.items);
         cursor = page.next_cursor;
       } while (cursor);
-      // An answer to an earlier choice never replaces the list of the last one.
-      if (this.latestOnly() === latest) {
+      // An answer to an earlier request never replaces the list of the last one, even when it asked the same thing.
+      if (request === this.registryRequest) {
         this.registry.set(all);
         this.registryFailure.set(null);
       }
     } catch (error) {
-      if (this.latestOnly() !== latest) return;
+      if (request !== this.registryRequest) return;
       if (this.registry()) {
         // The list shown stays, and so does the choice it answers: it is no longer busy.
         this.latestOnly.set(!latest);
@@ -167,7 +170,7 @@ export class DefinitionsPage {
         this.registryFailure.set(toApiError(error));
       }
     } finally {
-      if (this.latestOnly() === latest) this.registryBusy.set(false);
+      if (request === this.registryRequest) this.registryBusy.set(false);
     }
   }
 

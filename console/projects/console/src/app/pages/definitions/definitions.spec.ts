@@ -236,6 +236,26 @@ describe('Types and playbooks', () => {
       expect(element.querySelector('.defs-reg')?.getAttribute('aria-busy')).toBeNull();
     });
 
+    it('takes only the last request’s answer: an older failure after latest, back and latest again changes nothing', async () => {
+      const {fixture, element, rows} = await openRegistry();
+      const only = () => [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
+      for (let click = 0; click < 3; click++) {
+        only().click();
+        await fixture.whenStable();
+      }
+      const [first, back, last] = schemaReads();
+      expect([first, back, last].map((one) => one.request.params.get('latest'))).toEqual(['false', 'true', 'false']);
+      unavailable(first);
+      await settleAll(fixture);
+      back.flush({items: latest, next_cursor: null});
+      last.flush({items: [...latest, withdrawn], next_cursor: null});
+      await settleAll(fixture);
+      expect(only().checked).toBe(false);
+      expect(element.querySelector('.reg-failed')).toBeNull();
+      expect(rows().map((row) => row[0])).toContain('org:item-type/market-brief@2');
+      expect(element.querySelector('.defs-reg')?.getAttribute('aria-busy')).toBeNull();
+    });
+
     it('shows the list of the last choice when two answers arrive out of order', async () => {
       const {fixture, element, rows} = await openRegistry();
       const only = () => [...element.querySelectorAll('label.check')].find((one) => visibleText(one) === 'Only the latest version')!.querySelector('input') as HTMLInputElement;
