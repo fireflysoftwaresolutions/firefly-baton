@@ -34,3 +34,22 @@ def test_a_call_that_tells_a_client_its_session_ended_declares_409_session_ended
 
     assert "409" in operation["responses"]
     assert "session-ended" in operation.get("x-baton-problems", [])
+
+
+def test_every_confirmable_operation_lists_both_person_problems() -> None:
+    # A write that takes a person confirmation answers person-confirmation-required without a valid one, and
+    # person-required when its summary cannot name every change (ADR 0047, the PersonConfirmation header).
+    confirmable = {
+        operation_id: operation
+        for operation_id, operation in _operations().items()
+        if {"$ref": "#/components/parameters/PersonConfirmation"} in operation.get("parameters", [])
+    }
+    missing = {
+        operation_id: sorted(
+            {"person-required", "person-confirmation-required"} - set(operation.get("x-baton-problems", []))
+        )
+        for operation_id, operation in confirmable.items()
+    }
+
+    assert confirmable
+    assert {operation_id: slugs for operation_id, slugs in missing.items() if slugs} == {}

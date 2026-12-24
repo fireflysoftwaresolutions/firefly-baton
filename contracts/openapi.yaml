@@ -3074,7 +3074,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
-      x-baton-problems: [person-confirmation-required]
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [work]
         roles: the agent's member; through a session or connector token, only its own calling agent
@@ -3593,7 +3593,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
-      x-baton-problems: [person-confirmation-required]
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [work]
         roles: 'an admin, or a lead of the owning team (R58.1); never through a token an agent holds (403 person-required)'
@@ -5620,7 +5620,7 @@ paths:
         scopes: [work]
         roles: contributor; refused while another member holds the lock except labels and links (R24.4)
         viewer: refused
-      x-baton-problems: [reason-required, item-locked, person-confirmation-required]
+      x-baton-problems: [reason-required, item-locked, person-confirmation-required, person-required]
   /v1/items/{itemId}/transitions:
     post:
       operationId: transitionItem
@@ -8448,7 +8448,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
-      x-baton-problems: [person-confirmation-required]
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [work]
         roles: the run's owner
@@ -10475,7 +10475,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
-      x-baton-problems: [person-confirmation-required]
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
@@ -10630,7 +10630,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
-      x-baton-problems: [person-confirmation-required]
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [inbox]
         roles: 'a member or lead of the team, never a team viewer, or an agent of one for itself or its person (R37.1,
