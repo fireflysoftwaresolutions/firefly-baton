@@ -428,6 +428,8 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 @media (pointer:coarse){.btn,.iconbtn,.pill,button.chip{min-height:var(--layout-target-touch)}}
 dialog.drawer{position:fixed;inset:0 auto 0 0;margin:0;height:100dvh;max-height:none;width:min(300px,86vw);border-radius:0;border-width:0 1px 0 0;background:var(--sunken)}
 dialog.drawer .side{display:flex;position:static;height:auto;border:0;background:transparent}
+/* The phone's menu is for fingers: every link is a 44 px target. */
+dialog.drawer .side a{min-block-size:var(--layout-target-touch)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 
 /* ============================================================ shared parts on the system

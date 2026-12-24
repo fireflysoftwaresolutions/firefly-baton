@@ -29,6 +29,10 @@ test.describe('Journeys', () => {
     const box = (await drawer.boundingBox())!;
     expect(box.x).toBe(0);
     expect(box.width).toBeLessThanOrEqual(300);
+    // Every link of the menu is a 44 px touch target.
+    const heights = await drawer.getByRole('link').evaluateAll((links) => links.filter((link) => link.getClientRects().length).map((link) => Math.round(link.getBoundingClientRect().height)));
+    expect(heights.length).toBeGreaterThan(5);
+    expect(heights.filter((height) => height < 44)).toEqual([]);
   });
 
   test('a lead gives a step to someone else: Inbox, Work, Give to…', async ({page, world, isMobile}) => {
