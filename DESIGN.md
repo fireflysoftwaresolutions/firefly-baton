@@ -292,7 +292,7 @@ hover to show the rest, it takes two balanced lines, and only a line longer than
 ### Navigation
 
 Three groups in the order of a working day: **Now** (Board, My work, Inbox), the **project** (Overview, Work, Plans,
-Claims map, Trace, Lessons, Policy) and the **organization** (Teams, Members, Devices and connectors, Data requests,
+Claims map, Trace, Lessons, Policy) and the **organization** (Teams, Members, Agents and devices, Data requests,
 Types and playbooks). The pages of one record sit under its header as **page tabs**: a project's Overview,
 Milestones, Members, Sources and Settings; a plan's Who does what, The plan and Changes; the inbox's To you, Done and
 Sent by you; Types, Playbooks and Registry. Project and organization headings are disclosure buttons; the organization group starts
@@ -327,7 +327,7 @@ Each view answers one question:
 | Teams | Which teams does Acme have, who leads each, and what do they own? |
 | A team | Who is in it, with which agents, what can each do, and how much room do they have? |
 | Members | Who is in Acme, in which team, with which devices and agents? |
-| Devices and connectors | Which machines and chats act for me? |
+| My agents | Which agents act for me, and on which computer or in which chat? |
 | Data requests | What does baton hold about me, and what happens to it? |
 | Types and playbooks | Which kinds of work and steps does Acme define? |
 | Choose an organization | In which of my organizations do I work now? |

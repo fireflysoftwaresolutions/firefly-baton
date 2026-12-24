@@ -240,7 +240,7 @@ never says it told anyone.
 | Not allowed | 403 on the project | **You cannot see acme/ledger. Ask its team lead for access.** |
 | Signed out | 401 on `baton_board` | **Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept.** |
 | Surface off | 403 `surface-disabled` | **Claude connectors are off for Acme.** **Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your Claude Code and Codex sessions keep working.** (ChatGPT: **ChatGPT is turned off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn it on.**) |
-| Connector token ended | 401 with a connector token past its end | **Your baton connector token ended on Jan 19.** **Make a new one in baton's Devices page and paste it into Claude's connector settings. Your Claude Code and Codex sessions keep working.** |
+| Connector token ended | 401 with a connector token past its end | **Your baton connector token ended on Jan 19.** **Make a new one in baton's My agents, under Connect in your chats, and paste it into Claude's connector settings. Your Claude Code and Codex sessions keep working.** |
 | Many people | More than 4 people inline | 4 shown, then **Show all 7 people** (a button that expands in place); never shown when every person is already listed |
 | Long text | A reason or context over 3 lines | Folded to 3 lines (a fixed 60 px height, so it never runs into the next line) with a **Show all** button (`aria-expanded`) that opens it in place, still plain text |
 | Grant while quiet (R38.7) | A queued request was granted while the chat was quiet | Under the context line, once per notice: **You got src/a.py at 10:12 while this chat was quiet.** |
@@ -252,7 +252,7 @@ never says it told anyone.
 The board appears only after a member has added baton's connector to their own Claude account (R40), so the states
 before that live elsewhere, in this order:
 
-1. **The console's Devices page** has the **Connect Claude** panel ([console.md](console.md#my-agents-and-the-organizations-agents-and-devices)):
+1. **The console's My agents** has the **Connect Claude** panel under **Connect in your chats** ([console.md](console.md#my-agents-and-the-organizations-agents-and-devices)):
    **In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector.** (the menu path of
    Claude's help page as verified for v1, ADR 0023; the release check, R38.16, records whether the phone app can add
    one), the name and the MCP URL to copy, **Select Connect and sign in with your Acme account.**, and step 4, **In a
@@ -269,7 +269,7 @@ before that live elsewhere, in this order:
    connector token (30 days, scopes in plain words, shown once) and says where to paste it in Claude's connector
    settings as a fixed `Authorization` header. When it ends, the board shows the connector token ended state above.
 5. **Claude connectors off** (the default, D31): a member sees the admins by name (**Ask Omar Haddad or Lea Park,
-   Acme's admins, to turn on Claude connectors.**); an admin sees, on Devices, the commands to copy, because the v1
+   Acme's admins, to turn on Claude connectors.**); an admin sees, on Organization, Agents and devices, the commands to copy, because the v1
    console does not switch surfaces (R16.4).
 6. **The first board** after connecting (`reader.first_time`: the member never held or waited for a claim and has no
    session outside a chat), adds one line under the context line: **Connected as Tom Nguyen to Acme's baton. Try “who

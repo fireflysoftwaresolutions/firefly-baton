@@ -600,10 +600,13 @@ the whole width (sidebar and content), sticky under the header. It is the first 
 
 - Size and place: a full-width shell row, rendered with the page's first paint from the URL's `as_of` (never inserted
   after load, which would push the content down), absent (0 px, not hidden) at now; 48 px tall from 760 px up (padding 8 px
-  and the content gutter of 32 px, the 20 px `history` icon, the sentence, two 32 px buttons on the right); below 760
-  px it wraps, the sentence on top and the buttons on their own 44 px row (88 to 112 px). The shell exposes its
-  rendered height as `--layout-as-of` (`0px` at now) and adds it to every sticky offset: `scroll-padding-top`, the
-  sidebar's top and height, sticky toolbars, and the side sheet's top inset.
+  and the content gutter of 32 px, the 20 px `history` icon, the sentence, two 32 px buttons on the right). Below 760
+  px only one 48 px line is sticky: the `history` icon, **As of Dec 20, 17:00** in strong text, and **Back to now** (a
+  44 px target) at the line's end. The sentence (**This is EU fee launch as it was then; nothing here can be
+  changed.**) and **Pick another moment** sit below that line, outside the sticky part, and scroll away with the page
+  head, so while the reader scrolls, the header and the banner take 104 px of a phone's height, not 165. The shell exposes the sticky part's height as `--layout-as-of` (`0px` at now, 48 px on a phone) and adds it
+  to every sticky offset: `scroll-padding-top`, the sidebar's top and height, sticky toolbars and board heads, and the
+  side sheet's top inset.
 - Look: `--info-bg` with `--info-ink`, a 1 px bottom border in `--claim-shared-edge`, never amber (amber is the
   holder) and never a warning: showing the past is a choice, not a problem.
 - Copy: **As of Dec 20, 17:00 (journal position 1,204,330). This is EU fee launch as it was then; nothing here can
@@ -803,7 +806,7 @@ the answer whenever no session of that member on that device reported the save o
 
 #### The agent line: capabilities and surfaces
 
-Where a session or an agent is named in full (the session sheet, a step of a run, a trace node, the Devices sheet),
+Where a session or an agent is named in full (the session sheet, a step of a run, a trace node, a computer's sheet in My agents),
 the line under the attribution says what the agent can do and where it runs (R46.4), in words, never as chips (they
 are facts, not states):
 
@@ -3595,7 +3598,7 @@ Approve only if you just ran baton login and your terminal shows this code:
 | Expired | **This code expired at 10:51. Run baton login again for a new one.** |
 | Wrong code | **No sign-in waits for WDJB-MJHX. Check the code in your terminal.** with the field kept |
 | Locked after 5 failures | **This code is locked after 5 tries. Run baton login again for a new one.** |
-| Already used | **This code was already used at 10:43. If that was not you, revoke the device in Devices.** [Open devices] |
+| Already used | **This code was already used at 10:43. If that was not you, revoke the device in My agents.** [Open My agents] |
 
 Admin rights for a terminal (`baton login --admin`, R16.10, ADR 0024). The same page, when the request's purpose is
 `admin`:
@@ -3870,7 +3873,7 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | Decision | Taken | Why |
 | --- | --- | --- |
 | Comments and watching in the console's item view (D42) | Comment (with mentions), edit and delete one's own comment, and watch and unwatch | D26 puts comments, mentions and watchers in v1; R24.4 allows them on locked items; they are not item edits (R16.6 keeps those for the next release); without them a person would need the CLI to reply to a mention |
-| A **Connect Claude** panel on the Devices page (D41) | Steps, the MCP URL to copy, plan notes | R40: each member adds the connector to their own account; the console is where they find the URL |
+| A **Connect Claude** panel in My agents, under Connect in your chats (D41) | Steps, the MCP URL to copy, plan notes | R40: each member adds the connector to their own account; the console is where they find the URL |
 | Trace explorer as an outline, not a node-link graph (D43) | Nested list with plain-word relations | Readable by screen readers and on phones; a graph view can come next release |
 | Board sorted with the reader's own person first, then who is in someone's way, then by name (D526) | No activity sort | Principle 6 and R36.2: no ranking of people |
 | Six console-only flows (D62) | The connector token, Lessons to confirm, the fresh sign-in, admin rights for a terminal, the history access reason, and Merge into a member | Each is the only way through for an action that accepted ADRs require (ADR 0023 to 0026) |
