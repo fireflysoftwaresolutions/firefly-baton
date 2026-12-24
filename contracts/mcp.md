@@ -277,6 +277,12 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-24: a lesson's prevention kind beside its text
+
+- **Changed:** `$defs` `LessonRecall.prevention_kind` and `prevention_ref` are the kind and reference the lesson
+  names, if any: an imported lesson may name a kind beside its prevention text, and the recall sends it then too;
+  a text form shows them only when `prevention` is null (D223, D228).
+
 ### 2026-12-24: a step approval that cannot count is forbidden
 
 - **Changed:** `baton_step_approve`, as `answerRequest` on a step approval request, answers `forbidden` (403) with

@@ -7804,9 +7804,9 @@ export interface components {
             title: string;
             /** @description The lesson's prevention as authored text; null only for an imported lesson whose prevention is a kind, named in prevention_kind (D223, D228) */
             prevention: components["schemas"]["AuthoredText"] | null;
-            /** @description The kind of prevention an imported lesson names when it has no prevention text (D223, D228); null for a lesson whose prevention is a text. Text forms show it through sanitize_inline(), as a label */
+            /** @description The kind of prevention the lesson names, if any: an imported lesson may name one beside its prevention text, or instead of it (D223, D228); null when it names none. A text form shows it through sanitize_inline(), as a label, only when prevention is null */
             prevention_kind: string | null;
-            /** @description The reference that kind comes with when the import has one (D228), else null; text forms show it through sanitize_inline(), as a label */
+            /** @description The reference the lesson's prevention kind comes with, if any (D228); null when it has none. A text form shows it with the kind, through sanitize_inline(), as a label */
             prevention_ref: string | null;
             /** @enum {string} */
             anchor_kind: "file" | "command" | "error" | "activity" | "stack" | "resource";
