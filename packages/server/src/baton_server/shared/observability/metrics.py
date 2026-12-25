@@ -35,6 +35,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import tempfile
 import time
 import uuid
@@ -268,13 +269,15 @@ def share_across_workers(workers: int) -> str | None:
     an earlier start of a container's process): each directory's name carries its launcher's pid, and the name's
     random end and its owner-only mode keep another user of the host from making or reading it.
 
-    When the operator sets ``PROMETHEUS_MULTIPROC_DIR``, that directory serves, and the files a stopped server left in
-    it are removed first: their counts would add to the new workers', and their workers' health would count for the
-    new replica."""
+    When the operator sets ``PROMETHEUS_MULTIPROC_DIR``, that directory serves, made owner-only when it does not exist,
+    and the files a stopped server left in it are removed first: their counts would add to the new workers', and their
+    workers' health would count for the new replica. A directory another user owns or can write is refused
+    (:func:`_refuse_unless_own`)."""
     chosen = os.environ.get(MULTIPROCESS_DIRECTORY)
     if chosen:
         directory = Path(chosen)
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _refuse_unless_own(directory)
         for pattern in ("*.db", f"{HEALTH_FILE_PREFIX}*", f".{HEALTH_FILE_PREFIX}*"):
             for stale in directory.glob(pattern):
                 stale.unlink(missing_ok=True)
@@ -287,6 +290,25 @@ def share_across_workers(workers: int) -> str | None:
     os.environ[MULTIPROCESS_DIRECTORY] = made
     atexit.register(_remove_own_directory, made, launcher)
     return made
+
+
+def _refuse_unless_own(directory: Path) -> None:
+    """Refuse an operator-chosen directory that another user owns or can write: another user could read its metric
+    files, or add files whose counts the scrape sums. On Windows file modes say nothing of this, and nothing is
+    checked."""
+    if os.name == "nt":
+        return
+    status = directory.stat()
+    if status.st_uid != os.getuid():
+        raise ValueError(
+            f"{MULTIPROCESS_DIRECTORY} {directory} belongs to another user: choose a directory of this user's, or "
+            "leave it unset"
+        )
+    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ValueError(
+            f"{MULTIPROCESS_DIRECTORY} {directory} is writable by other users (mode {stat.S_IMODE(status.st_mode):o}): "
+            "make it 0700, or leave it unset"
+        )
 
 
 def _remove_directories_of_gone_launchers(temporary: Path) -> None:

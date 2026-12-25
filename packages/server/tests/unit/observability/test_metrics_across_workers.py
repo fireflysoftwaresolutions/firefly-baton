@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -220,3 +221,23 @@ def test_servers_on_one_host_keep_their_own_directories_and_a_start_removes_a_cr
         for launcher in (first, second):
             launcher.kill()
             launcher.wait()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners and modes")
+def test_an_operator_chosen_directory_is_made_owner_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    chosen = tmp_path / "metrics"
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(chosen))
+    assert share_across_workers(2) == str(chosen)
+    assert stat.S_IMODE(chosen.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners and modes")
+def test_an_operator_chosen_directory_other_users_can_write_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = tmp_path / "metrics"
+    shared.mkdir()
+    shared.chmod(0o770)  # another member of the group could add files the scrape sums
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(shared))
+    with pytest.raises(ValueError, match=r"PROMETHEUS_MULTIPROC_DIR .*metrics is writable by other users"):
+        share_across_workers(2)
