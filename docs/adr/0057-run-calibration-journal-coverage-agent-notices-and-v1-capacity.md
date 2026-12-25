@@ -57,8 +57,10 @@
    free 4-vCPU runner (D987) and measures one replica of 4 workers there, sharing the host with PostgreSQL and the
    load generator, which makes it a pessimistic measure: 100 a second sustained with NFR-1's latencies and no failure
    gates the release (measured: one-path p99 78 ms, a 100,000-path push in 4.1 s). The 250 a second burst share runs
-   on the same runner for one minute and is reported, not gated, until a larger runner is bought, which is the
-   developer's cost decision. The target for the burst is at most 12 ms of CPU per one-path check (4 workers at 12 ms
+   on the same runner for one minute and stays reported, not gated (D1022): the free runner shares its 4 vCPUs with
+   PostgreSQL and the load generator, so a burst verdict there measures the runner more than the server. The one-path
+   checks at 100 a second and the 100,000-path push gate the release; gating the burst needs a larger runner, which is
+   a cost and a new decision. The target for the burst is at most 12 ms of CPU per one-path check (4 workers at 12 ms
    serve about 330 a second; 250 is 75% of it).
 
 ## Options considered

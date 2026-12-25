@@ -209,7 +209,8 @@ is judged against its row of the [budget table](../architecture/overview.md#perf
 The server is one replica of a v1 deployment: 4 workers. For one minute the check also sends it 250 claim checks a
 second, its share of the check burst of 500 a second on two replicas, and judges every one-path check of that minute
 against the same budget. The runner shares its 4 vCPUs with PostgreSQL and the load, so the burst's verdicts are
-reported with the others but block no release
+reported with the others but block no release; the one-path checks at 100 a second and the `pre-push` of 100,000
+paths do. Gating the burst needs a larger runner
 ([ADR 0057](../adr/0057-run-calibration-journal-coverage-agent-notices-and-v1-capacity.md)).
 
 Run the same check on a quiet machine before you ask for a run on GitHub:
