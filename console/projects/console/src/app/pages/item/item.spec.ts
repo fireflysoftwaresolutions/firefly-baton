@@ -1,5 +1,6 @@
 import {Component, input, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
 import {page, userEvent} from 'vitest/browser';
 import {LiveAnnouncer, ToastOutlet, Tips, Toasts, isCut, type Comment, type WorkItem} from 'baton-ui';
@@ -242,6 +243,44 @@ describe('ItemPage', () => {
     expect(articles[0].querySelector('.mention bt-icon')).not.toBeNull();
     expect(articles[0].querySelector('.own')).toBeNull();
     expect([...articles[1].querySelectorAll('.own button')].map((button) => spokenText(button))).toEqual(['Edit your comment', 'Delete your comment']);
+  });
+
+  it('scrolls to the comment a link names once the comments have rendered, and only then: comments read again leave the reader where they are', async () => {
+    // A link from the inbox or a fresh load: the navigation ended before the item and its comments loaded, so the
+    // router found no cmt_2 to scroll to. Room below the page lets the comment reach the window's top.
+    document.body.style.paddingBottom = '3000px';
+    try {
+      TestBed.configureTestingModule({providers: consoleProviders([{path: '**', children: []}])});
+      const loading = TestBed.inject(ConsoleSession).load();
+      http().expectOne('/v1/me').flush(me());
+      await loading;
+      await TestBed.inject(Router).navigateByUrl('/items/T-ihu5cyodam75#cmt_2');
+      const fixture = TestBed.createComponent(Host);
+      await serve(fixture, refunds);
+      await settle(fixture);
+      const comment = (fixture.nativeElement as HTMLElement).querySelector('li#cmt_2') as HTMLElement;
+      expect(Math.round(comment.getBoundingClientRect().top)).toBe(0);
+      // The reader reads on; a live event reads the item and its comments again.
+      window.scrollTo(0, 0);
+      TestBed.inject(LiveStream).connect();
+      FakeEventSource.last!.open();
+      requested.length = 0;
+      FakeEventSource.last!.send('comment.added', {id: 'evt_1', type: 'io.firefly.baton.comment.added', batonposition: 1_204_913, data: {}});
+      await vi.waitFor(
+        async () => {
+          // A new answer, as the server's always is, with the same comments.
+          await serve(fixture, refunds, {'/v1/items/T-ihu5cyodam75/comments': {items: comments.map((one) => ({...one})), next_cursor: null}});
+          expect(requested.some((url) => url.startsWith('/v1/items/T-ihu5cyodam75/comments'))).toBe(true);
+        },
+        {timeout: 5_000, interval: 50},
+      );
+      await settle(fixture);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(window.scrollY).toBe(0);
+    } finally {
+      document.body.style.removeProperty('padding-bottom');
+      window.scrollTo(0, 0);
+    }
   });
 
   it('posts a comment, and keeps the text when posting fails', async () => {

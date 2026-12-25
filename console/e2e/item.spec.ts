@@ -1,7 +1,16 @@
-import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
+import {expect, expectAccessible, expectLandedOn, realServer, signIn, test} from './support.ts';
 
 test.describe('A work item', () => {
   test.skip(realServer, 'The work item flows run on the fixture world until the server seeds the same moment.');
+
+  test('lands on the comment a link names on a fresh load, below the top bar, once the comments have loaded', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    // A fresh load of a link to Lea's comment on Refunds API: the item and its comments load after the navigation.
+    await page.goto('/items/T-ihu5cyodam75#cmt_approved');
+    await expectLandedOn(page.locator('li#cmt_approved'));
+    expect(consoleErrors).toEqual([]);
+  });
 
   test('opens a section of the report: who does what, its work and results, and what it waits on', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');

@@ -1,7 +1,7 @@
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
-import {expect, request as apiRequest, test as base, type APIResponse, type Browser, type BrowserContext, type Cookie, type Page} from '@playwright/test';
+import {expect, request as apiRequest, test as base, type APIResponse, type Browser, type BrowserContext, type Cookie, type Locator, type Page} from '@playwright/test';
 import type {Person} from './fixtures/world.ts';
 import type {Scenario} from './fixtures/server.ts';
 
@@ -475,6 +475,23 @@ export async function settled(page: Page): Promise<void> {
   await page.waitForFunction(() =>
     document.getAnimations().every((animation) => animation.playState !== 'running' || animation.effect?.getComputedTiming().iterations === Infinity),
   );
+}
+
+/**
+ * The page scrolled to the anchor: it starts just below the sticky top bar, where the reader sees it whole, or as
+ * near to it as the page can scroll when the anchor is close to the page's end.
+ */
+export async function expectLandedOn(anchor: Locator): Promise<void> {
+  await expect(anchor).toBeAttached();
+  const where = () =>
+    anchor.evaluate((element) => {
+      const bar = document.querySelector('header.top')!.getBoundingClientRect().bottom;
+      const top = element.getBoundingClientRect().top;
+      const atTheEnd = window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 1;
+      if (top < bar - 1) return `under the top bar, at ${top} px above its edge at ${bar} px`;
+      return top <= bar + 48 || (atTheEnd && top < window.innerHeight) ? 'landed' : `not scrolled to: at ${top} px, the page at ${window.scrollY} px`;
+    });
+  await expect.poll(where).toBe('landed');
 }
 
 /**

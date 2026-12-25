@@ -1,5 +1,6 @@
-import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
-import {RouterLink} from '@angular/router';
+import {ViewportScroller} from '@angular/common';
+import {Component, DestroyRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
   CopyDetails,
@@ -121,6 +122,10 @@ export class ItemPage {
   private readonly toasts = inject(Toasts);
   private readonly announcer = inject(LiveAnnouncer);
   private readonly injector = inject(Injector);
+  private readonly router = inject(Router);
+  private readonly scroller = inject(ViewportScroller);
+  /** The item whose comments last rendered, so a link's anchor is reached once for each item. */
+  private commentsRenderedFor: string | null = null;
   /** A past moment the reader looks at: reads ask for it, and the page offers no action (R51.7). */
   protected readonly time = inject(TimeControl);
   private readonly composer = viewChild<MentionComposer>('composer');
@@ -271,6 +276,18 @@ export class ItemPage {
     effect(() => {
       const key = this.item()?.project?.key;
       if (key) untracked(() => this.projects.follow(key));
+    });
+    // The router scrolls to a link's anchor a frame after the navigation ends, before the item and its comments have
+    // loaded, so a link to a comment from the inbox, the search or a fresh load found nothing to scroll to: the page
+    // scrolls to the address's anchor once the item's comments have rendered. Comments read again after a post, an
+    // edit or a live event leave the reader where they are.
+    afterRenderEffect(() => {
+      if (!this.comments()) return;
+      const id = this.id();
+      if (id === this.commentsRenderedFor) return;
+      this.commentsRenderedFor = id;
+      const anchor = this.router.parseUrl(this.router.url).fragment;
+      if (anchor) this.scroller.scrollToAnchor(anchor);
     });
     const subscription = this.live
       .on('item.', 'comment.', 'activity.', 'result.', 'approval.')
