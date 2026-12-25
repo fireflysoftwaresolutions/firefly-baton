@@ -1688,6 +1688,27 @@ class ClaimService:
         return len(work.notices)
 
     # -- P10 handoffs ----------------------------------------------------------------------------------------------
+    async def lock_scopes_of_claims(
+        self,
+        org_id: uuid.UUID,
+        claim_ids: Collection[uuid.UUID],
+        *,
+        park: tuple[uuid.UUID, uuid.UUID] | None = None,
+    ) -> frozenset[str]:
+        """A proposal's first locks, before it writes any row (the lock order of shared/persistence/locks.py): the
+        park key of ``park`` (member, project) when the handoff is accepted at once, then the scopes of the claims it
+        carries, read without a lock and locked in one call; returns the scopes it locked. The handoff row names the
+        sending session, so inserting it first would hold that session's row while waiting for a scope that the
+        session's end or revocation holds before it locks the row. A claim's scope never changes, so the carry that
+        follows locks no new scope. Unknown ids lock nothing: the carry answers them 404."""
+        if park is not None:
+            await self._scopes.lock_park(org_id, *park)
+        found = await self._reader.many(org_id, list(dict.fromkeys(claim_ids)))
+        names = sorted({claim.scope for claim in found.values()})
+        if names:
+            await self._scopes.open(org_id, names)
+        return frozenset(names)
+
     async def carry(
         self, principal: Principal, claim_ids: Sequence[uuid.UUID], handoff_id: uuid.UUID, expires_at: dt.datetime
     ) -> list[Claim]:

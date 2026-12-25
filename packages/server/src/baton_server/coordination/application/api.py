@@ -514,6 +514,17 @@ class CoordinationApi:
         return await self.claims.extend_by_move(principal, source_id=source_id, moves=moves)
 
     # Handoffs (P10)
+    async def lock_scopes_of_claims(
+        self,
+        org_id: uuid.UUID,
+        claim_ids: Collection[uuid.UUID],
+        *,
+        park: tuple[uuid.UUID, uuid.UUID] | None = None,
+    ) -> frozenset[str]:
+        """A proposal locks the park key of ``park`` (member, project) when it is accepted at once, then the scopes
+        of the claims it carries, before it writes any row; returns the scopes it locked."""
+        return await self.claims.lock_scopes_of_claims(org_id, claim_ids, park=park)
+
     async def carry(
         self, principal: Principal, claim_ids: Sequence[uuid.UUID], handoff_id: uuid.UUID, expires_at: dt.datetime
     ) -> list[Claim]:

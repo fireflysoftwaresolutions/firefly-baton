@@ -351,7 +351,8 @@ class HandoffService:
     # -- propose -------------------------------------------------------------------------------------------------
 
     async def propose(self, principal: Principal, spec: HandoffSpec) -> Handoff:
-        """UC-8 steps 1 to 4 (P10 carry): the handoff row first (the carried claims reference it), then the claims
+        """UC-8 steps 1 to 4 (P10 carry): the carried claims' scopes are locked before any row is written (the park
+        key first when it is accepted at once), then the handoff row (the carried claims reference it), the claims
         follow its window, the proposal is journaled and the receivers are told."""
         require_scope(principal, Scope.HANDOFFS)
         member = _member(principal)
@@ -373,6 +374,11 @@ class HandoffService:
         own_locks = [lock.claim_id for lock in locks.values() if lock.holder_member_id == member]
         claim_ids = tuple(dict.fromkeys([*(held.claim_id for held in spec.claims), *own_locks]))
         window = window_of(spec.window_hours or await self._projects.window_hours(org_id, project_id))
+        if claim_ids:
+            # The handoff row names the sending session: a session end or a revocation holds these scopes and then
+            # locks that session's row, so the scopes come before the row is inserted (locks.py's order).
+            park = (member, project_id) if spec.accept_now and project_id is not None else None
+            await self._coordination.lock_scopes_of_claims(org_id, claim_ids, park=park)
         context = await self._store_context(principal, spec.context)
         now = await self._clock.now()
         sender = principal.attribution()
