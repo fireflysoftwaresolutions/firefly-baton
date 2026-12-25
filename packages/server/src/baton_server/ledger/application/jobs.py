@@ -1,12 +1,12 @@
 """The recorder of pushed commits (contracts/hooks.md "Pushed commits", ADR 0028 "Jobs").
 
-``record`` runs every second on every replica without a job lock, as the claim sweep does: it reads the
-organizations with a queued commit in a resolver unit, then records each organization's queued commits in units of
+``record`` runs every second on every worker of every replica without a job lock, as the claim sweep does: it reads
+the organizations with a queued commit in a resolver unit, then records each organization's queued commits in units of
 at most 500 (``PushedCommits.record_queued``). Each unit first takes the organization's recorder lock, so two
-replicas record one organization's commits one unit after the other, and a run ends once a unit finds fewer than 500
-commits left: every commit queued before that unit began is recorded by then, by this run or another. A unit that
-fails or stops is rolled back whole and its commits stay queued for the next run; a failure in one organization is
-logged and the next one goes on.
+workers, of one replica or of two, record one organization's commits one unit after the other, and a run ends once a
+unit finds fewer than 500 commits left: every commit queued before that unit began is recorded by then, by this run or
+another. A unit that fails or stops is rolled back whole and its commits stay queued for the next run; a failure in one
+organization is logged and the next one goes on.
 """
 
 from __future__ import annotations
