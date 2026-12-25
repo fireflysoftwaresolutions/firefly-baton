@@ -4,8 +4,8 @@
 - a break-glass admin without a second factor is refused ``second-factor-required``;
 - with ``amr`` holding ``otp`` they get a 1-hour break-glass session, journaled, and every admin is told;
 - a choice from the chooser keeps no second factor, so it is refused too;
-- a deployment provider identity is linked in ``member_identities`` at the first sign-in of a member found through
-  ``members.oidc_*``, and then found there;
+- a member is found through her linked deployment provider identity only, never her member's ``oidc_*``, and each
+  sign-in is recorded on that identity;
 - a new identity with a member's verified email joins nobody (``link-required``);
 - a member who signs in the old way to follow their own open identity link gets a link-only session while the
   provider is required; another member's link, or one expired, gets none (D296).
@@ -179,14 +179,16 @@ class Gated(World):
             BatonProperties(profile="test", public_url="https://baton.example.org"),
             self.projects,
             self.facts,
+            self.identities,  # type: ignore[arg-type]
             Policies(policy),
             Providers(status),  # type: ignore[arg-type]
-            self.identities,  # type: ignore[arg-type]
             self.notices,
             self.links,  # type: ignore[arg-type]
         )
 
-    def admin(self, role: OrgRole = OrgRole.ADMIN) -> Member:
+    def admin(self, role: OrgRole = OrgRole.ADMIN, *, linked: bool = True) -> Member:
+        """Ana, with her deployment provider identity linked as the backfill of ``member_identities`` links it,
+        unless ``linked`` is False."""
         member = Member(
             ORG,
             ANA,
@@ -200,6 +202,8 @@ class Gated(World):
             oidc_subject="sub-ana",
         )
         self.state.members[ANA] = member
+        if linked:
+            self.identities.rows.append(deployment_identity(member))
         return member
 
     def journaled(self) -> list[str]:
@@ -279,24 +283,36 @@ async def test_while_the_provider_is_off_the_requirement_signs_in_everyone_as_be
     assert signed.session.purpose is SessionPurpose.FULL
 
 
-async def test_a_member_found_through_members_oidc_is_linked_once_and_then_found_by_identity() -> None:
+async def test_each_sign_in_is_recorded_on_the_linked_deployment_identity_and_links_nothing_more() -> None:
     world = Gated(required=False)
     world.admin()
+    (identity,) = world.identities.rows
 
     first = await world.sign_in()
-    world.state.members[ANA] = dataclasses.replace(world.state.members[ANA], oidc_issuer=None, oidc_subject=None)
     second = await world.sign_in()
 
-    (identity,) = world.identities.rows
-    assert (identity.member_id, identity.provider_id, identity.issuer, identity.subject) == (
-        ANA,
-        None,
-        ISSUER,
-        "sub-ana",
-    )
+    assert world.identities.rows == [identity]
     assert first.session.identity_id == second.session.identity_id == identity.id
     assert world.identities.signed_in == [identity.id, identity.id]
-    assert world.journaled().count("member.identity_linked") == 1
+    assert "member.identity_linked" not in world.journaled()
+
+
+async def test_a_member_whose_deployment_identity_is_unlinked_is_not_found_through_her_member_row() -> None:
+    """Ana's member row still names her deployment provider identity in ``oidc_issuer`` and ``oidc_subject``, but
+    an admin unlinked it: the sign-in finds nobody, opens no session and links nothing."""
+    world = Gated(required=False)
+    world.identities.rows.append(
+        dataclasses.replace(
+            deployment_identity(world.admin(linked=False)), unlinked_at=START, unlinked_reason=UnlinkReason.ADMIN
+        )
+    )
+
+    refused = await refusal(world)
+
+    assert (refused.code, refused.reason) == (ProblemType.INVITATION_REQUIRED.value, RefusalReason.NOT_A_MEMBER)
+    assert not await world.service.admits(ORG, world.claims("nonce"))
+    assert world.state.console == {}
+    assert [row.linked for row in world.identities.rows] == [False]
 
 
 async def test_a_new_identity_with_a_members_verified_email_joins_nobody() -> None:
@@ -326,7 +342,7 @@ async def test_a_new_identity_with_a_members_verified_email_joins_nobody() -> No
 
 async def test_a_choice_from_the_chooser_keeps_no_second_factor_and_is_refused_while_required() -> None:
     world = Gated(required=True, break_glass=[ANA])
-    world.identities.rows.append(deployment_identity(world.admin()))
+    world.admin()
     started = await world.service.start("/board")
     attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)
     pending = await world.service.hold(attempt, world.claims(attempt.nonce, amr=("otp",)))
@@ -343,7 +359,7 @@ async def test_a_choice_opens_no_session_once_its_deployment_identity_is_unlinke
     """The choice reads Ana's deployment provider identity, not her member's ``oidc_issuer`` and ``oidc_subject``:
     an admin who unlinks that identity after the chooser listed Acme leaves the choice nothing to open."""
     world = Gated(required=False)
-    linked = deployment_identity(world.admin())
+    linked = deployment_identity(world.admin(linked=False))
     world.identities.rows.append(dataclasses.replace(linked, unlinked_at=START, unlinked_reason=UnlinkReason.ADMIN))
     started = await world.service.start("/board")
     attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)

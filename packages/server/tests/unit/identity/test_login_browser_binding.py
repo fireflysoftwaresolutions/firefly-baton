@@ -20,7 +20,7 @@ from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, L
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.shared.kernel.errors import Unauthorized
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations, deployment_identity
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG, World
 from packages.server.tests.unit.shared.clock import START
 
@@ -110,6 +110,8 @@ async def _started(world: World) -> tuple[str, str]:
         oidc_subject="sub-ana",
     )
     world.state.members[member.id] = member
+    linked = deployment_identity(member)
+    world.state.identities[linked.id] = linked
     started = await world.service.start("/board")
     state = started.location.split("state=")[1].split("&")[0]
     world.provider.claims = world.claims(world.attempts.rows[state].nonce)

@@ -126,12 +126,10 @@ class ConsoleStarter:
 
 
 class World:
-    def __init__(
-        self, clock: FixedClock | None = None, attempts: LoginAttemptStore | None = None, *, chooser: bool = False
-    ) -> None:
-        """``attempts`` replaces the in-memory store (``self.attempts``) with another, such as PostgreSQL's.
-        ``chooser`` gives the service the in-memory ``member_identities`` (``self.identities``) that the organization
-        chooser reads, so each member who may choose needs their deployment provider identity there."""
+    def __init__(self, clock: FixedClock | None = None, attempts: LoginAttemptStore | None = None) -> None:
+        """``attempts`` replaces the in-memory store (``self.attempts``) with another, such as PostgreSQL's. The
+        service finds members only through the in-memory ``member_identities`` (``self.identities``), so a member a
+        test adds signs in once their deployment provider identity is linked there (``deployment_identity``)."""
         self.clock = clock or FixedClock()
         self.state = MemoryIdentity()
         self.identities = SignInIdentities(self.state)
@@ -166,8 +164,7 @@ class World:
             BatonProperties(profile="test", public_url="https://baton.example.org"),
             projects=self.projects,
             facts=self.facts,
-            # the console sign-in's reads and links only
-            identities=cast("MemberIdentityRepository", self.identities) if chooser else None,
+            identities=cast("MemberIdentityRepository", self.identities),  # the console sign-in's reads and links only
         )
 
     def claims(self, nonce: str, **changes: object) -> IdTokenClaims:

@@ -38,7 +38,7 @@ NORTHWIND = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e82")  # Lea is no membe
 async def chooser() -> AsyncIterator[Chooser]:
     """Lea is an active member of Acme, Firefly Studio and Harbor Studio, her deployment provider identity linked in
     each; Northwind is another organization here."""
-    world = SignInWorld(chooser=True)
+    world = SignInWorld()
     for org_id, slug, name in (
         (FIREFLY, "firefly-studio", "Firefly Studio"),
         (HARBOR, "harbor-studio", "Harbor Studio"),

@@ -116,16 +116,6 @@ class Members:
         member = self.state.members.get(member_id)
         return member if member is not None and member.org_id == org_id else None
 
-    async def find_by_oidc(self, org_id: uuid.UUID, issuer: str, subject: str) -> Member | None:
-        return next(
-            (
-                m
-                for m in self.state.members.values()
-                if (m.org_id, m.oidc_issuer, m.oidc_subject) == (org_id, issuer, subject)
-            ),
-            None,
-        )
-
     async def find_by_email_sha256(self, org_id: uuid.UUID, digest: bytes) -> Member | None:
         import hashlib
 

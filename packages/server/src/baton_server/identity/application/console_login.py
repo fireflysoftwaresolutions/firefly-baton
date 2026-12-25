@@ -134,16 +134,17 @@ class ConsoleLoginService:
         properties: BatonProperties,
         projects: ProjectDirectory,
         facts: FactPublisher,
+        identities: MemberIdentityRepository,
         policies: SignInPolicyRepository | None = None,
         providers: IdentityProviderRepository | None = None,
-        identities: MemberIdentityRepository | None = None,
         notices: MemberNotices | None = None,
         links: IdentityLinkRepository | None = None,
     ) -> None:
-        """``policies``, ``providers``, ``identities``, ``notices`` and ``links`` are the application's (always
-        registered): a slice without them signs in as before organization providers, through ``members.oidc_*``
-        only, and has no organization chooser, which reads ``member_identities`` (ADR 0049 decision 3). ``projects``
-        and ``facts`` tell the contexts that a person who joined a team holds a role in its projects, so they are
+        """``identities`` (``member_identities``) is the only link from a deployment provider identity to a member
+        (ADR 0049 decision 3), so it is required. ``policies``, ``providers``, ``notices`` and ``links`` are the
+        application's (always registered): a slice without them signs in as before organization providers, with no
+        requirement of the organization's own provider, no break-glass and no link-only session. ``projects`` and
+        ``facts`` tell the contexts that a person who joined a team holds a role in its projects, so they are
         required: without them a join would skip that re-check unseen."""
         self._provider = provider
         self._attempts = attempts
@@ -248,7 +249,7 @@ class ConsoleLoginService:
     async def admits(self, org_id: uuid.UUID, claims: IdTokenClaims) -> bool:
         """Read only, in a unit bound to ``org_id``: whether the person may sign in there (D160): an active member, an
         open invitation or admin binding for them, or the organization's auto-join group."""
-        existing = await self._members.find_by_oidc(org_id, claims.issuer, claims.subject)
+        existing, _ = await self._existing(org_id, claims)
         if existing is not None:
             return existing.active
         email = claims.email if claims.email_verified else None
@@ -324,18 +325,13 @@ class ConsoleLoginService:
         return SignedIn(session, cookie, csrf, attempt.return_to, joined_via is not None)
 
     async def _existing(self, org_id: uuid.UUID, claims: IdTokenClaims) -> tuple[Member | None, MemberIdentity | None]:
-        """The member a deployment provider identity links to: through ``member_identities`` (provider null), else
-        through ``members.oidc_*`` until the contract migration removes them (ADR 0049 decision 3)."""
-        linked = (
-            await self._identities.find(org_id, None, claims.issuer, claims.subject)
-            if self._identities is not None
-            else None
-        )
-        if linked is not None:
-            member = await self._members.get(org_id, linked.member_id)
-            if member is not None:
-                return member, linked
-        return await self._members.find_by_oidc(org_id, claims.issuer, claims.subject), None
+        """The member a deployment provider identity links to, with that link: a linked row of ``member_identities``
+        (provider null) only, so an identity an admin unlinked links nobody (ADR 0049 decision 3)."""
+        linked = await self._identities.find(org_id, None, claims.issuer, claims.subject)
+        if linked is None:
+            return None, None
+        member = await self._members.get(org_id, linked.member_id)
+        return (member, linked) if member is not None else (None, None)
 
     async def _deployment_gate(
         self, org_id: uuid.UUID, member: Member | None, claims: IdTokenClaims | None, *, return_to: str | None
@@ -394,9 +390,7 @@ class ConsoleLoginService:
         joined_via: str | None,
     ) -> uuid.UUID | None:
         """The member's deployment provider identity, recorded as signed in now (D308): linked already, or linked now
-        for a member found through ``members.oidc_*`` or who just joined (``member.identity_linked``)."""
-        if self._identities is None:
-            return None
+        for a member who just joined (``member.identity_linked``)."""
         if linked is None:
             via = {"invitation": LinkedVia.INVITATION, "group": LinkedVia.GROUP, "bootstrap": LinkedVia.BOOTSTRAP}
             linked = MemberIdentity(
@@ -460,14 +454,10 @@ class ConsoleLoginService:
                 ref_id=encode("mbr", member.id),
             )
 
-    async def _member_for(
-        self, org_id: uuid.UUID, claims: IdTokenClaims
-    ) -> tuple[Member, str | None, uuid.UUID | None]:
-        """The member, how they joined (None when they were one already), and the team they joined: an invitation's,
-        the default team for the bootstrap admin or the provider's group; None when they joined none."""
-        existing = await self._members.find_by_oidc(org_id, claims.issuer, claims.subject)
-        if existing is not None:
-            return existing, None, None
+    async def _member_for(self, org_id: uuid.UUID, claims: IdTokenClaims) -> tuple[Member, str, uuid.UUID | None]:
+        """The member a deployment provider identity no member holds joins as, how they joined, and the team they
+        joined: an invitation's, the default team for the bootstrap admin or the provider's group; None when they
+        joined none."""
         email = claims.email if claims.email_verified else None
         invitation = await self._invitations.find_open_for(
             org_id, email=email, issuer=claims.issuer, subject=claims.subject
@@ -518,6 +508,7 @@ class ConsoleLoginService:
 
     @staticmethod
     def _new_member(org_id: uuid.UUID, claims: IdTokenClaims, role: OrgRole, now: dt.datetime) -> Member:
+        """The person who joins; ``_deployment_identity`` links their identity in ``member_identities``."""
         name = " ".join((claims.name or (claims.email or "").split("@")[0] or "member").split())[:120] or "member"
         return Member(
             org_id=org_id,
@@ -528,8 +519,6 @@ class ConsoleLoginService:
             display_name=name,
             created_at=now,
             email=claims.email if claims.email_verified else None,
-            oidc_issuer=claims.issuer,
-            oidc_subject=claims.subject,
         )
 
     # -- choosing an organization (D160) ------------------------------------------------------------------------
@@ -540,10 +529,7 @@ class ConsoleLoginService:
         return await self._memberships(claims.issuer, claims.subject)
 
     async def _memberships(self, issuer: str, subject: str) -> Sequence[IdentityMembership]:
-        """``member_identities`` decides, never ``members.oidc_*``: an identity an admin unlinked reaches no
-        organization; without the identities (a slice without organization providers) there is none to choose."""
-        if self._identities is None:
-            return ()
+        """``member_identities`` decides: an identity an admin unlinked reaches no organization."""
         return await self._identities.memberships_for_identity(issuer, subject)
 
     async def hold(self, attempt: LoginAttempt, claims: IdTokenClaims) -> PendingSignInView:
@@ -581,13 +567,10 @@ class ConsoleLoginService:
     async def open_chosen(self, cookie: str, choice: Choice) -> SignedIn | None:
         """In the chosen organization's unit: the deployment provider identity still links that active person, then
         the pending sign-in is taken (single use) and the console session opens with the secrets derived for this
-        organization; None when another choice took the pending sign-in first."""
+        organization, naming that identity, on which the sign-in is recorded as the callback records one (D308), so
+        the suspension window counts it; None when another choice took the pending sign-in first."""
         member = await self._members.get(choice.org_id, choice.member_id)
-        linked = (
-            await self._identities.find(choice.org_id, None, choice.issuer, choice.subject)
-            if self._identities is not None
-            else None
-        )
+        linked = await self._identities.find(choice.org_id, None, choice.issuer, choice.subject)
         if (
             member is None
             or not member.active
@@ -616,8 +599,10 @@ class ConsoleLoginService:
             auth_time=taken.auth_time,
             secrets_of=chosen_session_secrets(cookie, choice.org_id),
             purpose=purpose,
+            identity_id=linked.id,
         )
         await self._sessions.add(session)
+        await self._identities.record_sign_in(choice.org_id, linked.id)
         return SignedIn(session, session_cookie, csrf, taken.return_to, joined=False)
 
     async def retried_choice(self, cookie: str, slug: str) -> RetriedChoice | None:

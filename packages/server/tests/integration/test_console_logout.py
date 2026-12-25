@@ -18,6 +18,7 @@ import httpx
 import pytest
 
 from baton_server.execution.application.sessions import SessionService
+from baton_server.identity.adapters.persistence.sign_in import SqlMemberIdentities
 from baton_server.identity.application.console_login import ConsoleLoginService
 from baton_server.identity.application.ports import ConsoleSessionStore
 from baton_server.identity.domain.console import ConsoleSession, IdTokenClaims, LoginAttempt
@@ -25,6 +26,7 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.ids import uuid7
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_delegated_session import laptop_session
+from packages.server.tests.integration.test_sign_in_repositories import identity
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
     Running,
     application,
@@ -104,15 +106,10 @@ async def test_a_step_up_sign_in_ends_the_replaced_sign_ins_work_session_and_ope
     organization: Organization,  # noqa: F811
     baton: Any,
 ) -> None:
-    issuer, subject = "https://id.example.org/realms/baton", f"sub-{organization.member_id.hex[:8]}"
-    async with baton.transaction("baton_app", organization.id) as connection:
-        await connection.execute(
-            "UPDATE members SET oidc_issuer = $3, oidc_subject = $4 WHERE org_id = $1 AND id = $2",
-            organization.id,
-            organization.member_id,
-            issuer,
-            subject,
-        )
+    # the deployment provider's issuer, as ``identity`` links her deployment provider identity
+    issuer, subject = "https://id.baton.test/realms/baton", f"sub-{organization.member_id.hex[:8]}"
+    linked = identity(organization, organization.member_id, subject)
+    await application.in_unit(organization.id, organization.member_id, lambda: SqlMemberIdentities().add(linked))
     replaced, _ = await console_sign_in(application, organization)
     store, logins = application.bean(ConsoleSessionStore), application.bean(ConsoleLoginService)
 

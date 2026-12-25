@@ -53,7 +53,7 @@ class Chooser:
 async def chooser() -> AsyncIterator[Chooser]:
     """Ana belongs to Acme and Harbor Studio, both active, and to Northwind, where her membership is deactivated; her
     deployment provider identity is linked in each, as the backfill of ``member_identities`` links it."""
-    world = SignInWorld(chooser=True)
+    world = SignInWorld()
     for org_id, slug, name in ((HARBOR, "harbor-studio", "Harbor Studio"), (NORTHWIND, "northwind", "Northwind")):
         organization, _ = Organization.found(
             org_id=org_id, slug=slug, name=name, default_team_id=uuid.uuid4(), now=START

@@ -21,7 +21,7 @@ from baton_server.identity.application.ports import ConsoleSessionStore, Organiz
 from baton_server.identity.domain.console import secret_hash
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations, deployment_identity
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG
 from packages.server.tests.unit.identity.test_console_login import World as SignInWorld
 from packages.server.tests.unit.shared.clock import START
@@ -37,7 +37,8 @@ class Browser:
 
 
 async def _browser(public_url: str) -> AsyncIterator[Browser]:
-    """Ana is an active member of Acme, the deployment's one organization, served at ``public_url``."""
+    """Ana is an active member of Acme, the deployment's one organization, served at ``public_url``; her deployment
+    provider identity is linked, as the backfill of ``member_identities`` links it."""
     world = SignInWorld()
     member = Member(
         org_id=ORG,
@@ -52,6 +53,8 @@ async def _browser(public_url: str) -> AsyncIterator[Browser]:
         oidc_subject="sub-ana",
     )
     world.state.members[member.id] = member
+    linked = deployment_identity(member)
+    world.state.identities[linked.id] = linked
     overrides = {
         ConsoleLoginService: world.service,
         OrganizationRepository: Organizations(world.state),

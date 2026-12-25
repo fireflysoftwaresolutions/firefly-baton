@@ -136,7 +136,7 @@ def test_a_login_names_its_organization_by_slug_only() -> None:
 
 
 def _member_of_two(world: World) -> None:
-    """Ana in Acme and Harbor Studio, her deployment provider identity linked in both; ``world`` has the chooser."""
+    """Ana in Acme and Harbor Studio, her deployment provider identity linked in both."""
     harbor, _ = Organization.found(
         org_id=HARBOR, slug="harbor-studio", name="Harbor Studio", default_team_id=uuid.uuid4(), now=START
     )
@@ -170,7 +170,7 @@ async def _callback(
 
 
 async def test_a_step_up_of_a_person_of_several_organizations_renews_its_own_organizations_session() -> None:
-    world = World(chooser=True)
+    world = World()
     _member_of_two(world)
     assert isinstance(await _callback(world, step_up=False), PendingSignInView)
     world.pending.rows.clear()
@@ -185,7 +185,7 @@ async def test_a_step_up_of_a_person_of_several_organizations_renews_its_own_org
 
 
 async def test_a_plain_sign_in_with_a_live_session_still_asks_for_the_organization() -> None:
-    world = World(chooser=True)
+    world = World()
     _member_of_two(world)
     signed = await world.service.sign_in(HARBOR, LoginAttempt.start(return_to="/", now=START), world.claims("n"))
     assert isinstance(await _callback(world, step_up=False, replaces=signed.cookie), PendingSignInView)

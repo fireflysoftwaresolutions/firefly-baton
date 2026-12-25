@@ -583,11 +583,6 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
         row = await self._require_session().scalar(select(MemberModel).where(*criteria))
         return _mapper.project(row, Member) if row is not None else None
 
-    async def find_by_oidc(self, org_id: uuid.UUID, issuer: str, subject: str) -> Member | None:
-        return await self._one(
-            MemberModel.org_id == org_id, MemberModel.oidc_issuer == issuer, MemberModel.oidc_subject == subject
-        )
-
     async def find_by_email(self, org_id: uuid.UUID, email: str) -> Member | None:
         """Email compared case-insensitively, as ``members_email_uq`` keys it."""
         return await self._one(MemberModel.org_id == org_id, func.lower(MemberModel.email) == email.lower())
