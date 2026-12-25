@@ -2579,7 +2579,9 @@ paths:
       summary: Merge an import placeholder into a real member (R32.3)
       description: 'Cannot be undone. Needs an admin signed in within the last 15 minutes or an admin token (403
         recent-sign-in-required otherwise, ADR 0024); 409 transition-not-allowed when memberId is not a placeholder or into
-        is not an active person. previewMemberMerge counts what moves.'
+        is not an active person. previewMemberMerge counts what moves. Nothing is rewritten: from the merge on, every
+        record that names the placeholder reads as the member it merged into (MemberRef), and a placeholder merges
+        once, into a person, so one step resolves it. Lessons still waiting for confirmation stay so.'
       parameters:
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -19774,6 +19776,9 @@ components:
         former: {type: boolean}
       required: [id, display_name]
       additionalProperties: false
+      description: 'A member as a record names them, resolved at read: a placeholder merged into a member
+        (mergeMember) names that member, its id and display_name, never itself (R16.12, R32.3); former is true for a
+        member who left or was erased, and an erased member''s display_name is the pseudonym the erasure wrote'
     MemberTeam:
       type: object
       properties:

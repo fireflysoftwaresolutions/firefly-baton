@@ -1145,7 +1145,7 @@ export interface paths {
         put?: never;
         /**
          * Merge an import placeholder into a real member (R32.3)
-         * @description Cannot be undone. Needs an admin signed in within the last 15 minutes or an admin token (403 recent-sign-in-required otherwise, ADR 0024); 409 transition-not-allowed when memberId is not a placeholder or into is not an active person. previewMemberMerge counts what moves.
+         * @description Cannot be undone. Needs an admin signed in within the last 15 minutes or an admin token (403 recent-sign-in-required otherwise, ADR 0024); 409 transition-not-allowed when memberId is not a placeholder or into is not an active person. previewMemberMerge counts what moves. Nothing is rewritten: from the merge on, every record that names the placeholder reads as the member it merged into (MemberRef), and a placeholder merges once, into a person, so one step resolves it. Lessons still waiting for confirmation stay so.
          */
         post: operations["mergeMember"];
         delete?: never;
@@ -8213,6 +8213,7 @@ export interface components {
             /** @description The whole email address to find; compared after NFC normalization, case folding and trimming */
             email: string;
         };
+        /** @description A member as a record names them, resolved at read: a placeholder merged into a member (mergeMember) names that member, its id and display_name, never itself (R16.12, R32.3); former is true for a member who left or was erased, and an erased member's display_name is the pseudonym the erasure wrote */
         MemberRef: {
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;

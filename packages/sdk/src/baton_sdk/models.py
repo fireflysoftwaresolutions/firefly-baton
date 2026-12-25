@@ -2827,6 +2827,8 @@ class MemberPage(TypedDict):
 
 
 class MemberRef(TypedDict):
+    """A member as a record names them, resolved at read: a placeholder merged into a member (mergeMember) names tha..."""
+
     id: str
     display_name: str
     former: NotRequired[bool]

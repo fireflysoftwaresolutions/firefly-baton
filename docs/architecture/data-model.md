@@ -313,7 +313,8 @@ CREATE TABLE members (
   subject_hash  bytea CHECK (subject_hash IS NULL OR octet_length(subject_hash) = 32),  -- random once erased,
                                                                 -- history too (D382)
   placeholder_identity text,                                    -- 'user@machine' of an unmapped import identity
-  merged_into_member_id uuid,
+  merged_into_member_id uuid,                                   -- the person a merged placeholder became (R32.3); every
+                                                                -- reference to the placeholder reads as that member
   time_zone     text NOT NULL DEFAULT 'UTC',
   pseudonym_no  integer,
   created_at    timestamptz NOT NULL DEFAULT now(),

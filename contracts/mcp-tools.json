@@ -7502,7 +7502,8 @@
     "id",
     "display_name"
    ],
-   "additionalProperties": false
+   "additionalProperties": false,
+   "description": "A member as a record names them, resolved at read: a placeholder merged into a member (mergeMember) names that member, its id and display_name, never itself (R16.12, R32.3); former is true for a member who left or was erased, and an erased member's display_name is the pseudonym the erasure wrote"
   },
   "Notice": {
    "type": "object",
