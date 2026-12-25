@@ -351,7 +351,10 @@ async def test_a_choice_from_the_chooser_keeps_no_second_factor_and_is_refused_w
     with pytest.raises(SignInRefused) as raised:
         await world.service.open_chosen(pending.cookie, choice)
 
-    assert raised.value.reason is RefusalReason.SECOND_FACTOR_REQUIRED
+    assert (raised.value.code, raised.value.reason) == (
+        ProblemType.PROVIDER_REQUIRED.value,
+        RefusalReason.PROVIDER_REQUIRED,
+    ), "a break-glass admin's choice too: she signs in with the organization named"
     assert world.state.console == {}
 
 

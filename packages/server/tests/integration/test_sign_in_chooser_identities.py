@@ -15,6 +15,7 @@ repositories, and each policy is read under the tenant policy in its organizatio
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from typing import Any
@@ -122,6 +123,24 @@ async def pending_sign_in(served: Running, issuer: str, subject: str) -> Pending
     return await in_unit(TransactionSettings.resolver("req-chooser"), hold)
 
 
+class SecondFactor(DeploymentProvider):
+    """The deployment provider's answers for a person whose sign-in finished its second step (``amr`` ``otp``)."""
+
+    async def exchange(self, code: str, *, code_verifier: str, redirect_uri: str) -> IdTokenClaims:
+        claims = await super().exchange(code, code_verifier=code_verifier, redirect_uri=redirect_uri)
+        return dataclasses.replace(claims, amr=("pwd", "otp"))
+
+
+async def console_purposes_of(baton: Any, org: Organization, member_id: uuid.UUID) -> list[str]:
+    async with baton.transaction("baton_app", org.id) as connection:
+        rows = await connection.fetch(
+            "SELECT purpose FROM console_sessions WHERE org_id = $1 AND member_id = $2 ORDER BY created_at",
+            org.id,
+            member_id,
+        )
+    return [row["purpose"] for row in rows]
+
+
 async def console_sessions_of(baton: Any, org: Organization, member_id: uuid.UUID) -> int:
     async with baton.transaction("baton_app", org.id) as connection:
         return await connection.fetchval(
@@ -219,3 +238,51 @@ async def test_one_ordinary_membership_beside_a_required_one_signs_in_straight_t
     assert "baton_signin" not in signed.cookies
     assert await console_sessions_of(baton, harbor, anas[harbor.id]) == 1
     assert await console_sessions_of(baton, acme, anas[acme.id]) == 0
+
+
+async def test_a_crafted_choice_of_an_organization_that_requires_its_provider_is_refused(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ada, an admin of Acme and its break-glass admin, and Ben, a member of Acme, are both in Lumen and Harbor Studio
+    too. Each signs in through the deployment provider without naming an organization, Ada with a second factor,
+    and posts a choice of Acme, which the chooser never listed; then each chooses Lumen. Ada gets a break-glass
+    session in Acme only by naming it."""
+    acme, harbor, lumen = organization, await create_organization(baton), await create_organization(baton)
+    subjects = {name: f"sub-{name}-{uuid.uuid4().hex[:8]}" for name in ("ada", "ben")}
+    ada = await ana_in(application, baton, acme, harbor, lumen, subject=subjects["ada"])
+    ben = await ana_in(application, baton, lumen, acme, harbor, subject=subjects["ben"])
+    await require_provider(application, acme, ada[acme.id])
+    now = await in_unit(TransactionSettings.resolver("req-ada-provider"), application.bean(DatabaseClock).now)
+    logins = application.bean(ConsoleLoginService)
+
+    async def sign_in(browser: httpx.AsyncClient, name: str, **login: str) -> httpx.Response:
+        email = f"{name}-{uuid.uuid4().hex[:8]}@example.org"
+        monkeypatch.setattr(logins, "_provider", SecondFactor(subjects[name], email, now))
+        started = await browser.get("/auth/login", params={"provider": "deployment", "return_to": "/board"} | login)
+        state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
+        return await browser.get("/auth/callback", params={"code": f"{name}-code", "state": state})
+
+    for name, anas in (("ada", ada), ("ben", ben)):
+        async with httpx.AsyncClient(base_url=application.url) as browser:
+            pending = await sign_in(browser, name)
+            assert pending.headers["location"].startswith("/choose-organization"), pending.headers["location"]
+            csrf = {"X-Baton-CSRF": browser.cookies["baton_csrf"]}
+            listed = await browser.get("/auth/organizations")
+            crafted = await browser.post(f"/auth/organizations/{acme.slug}:choose", headers=csrf)
+            chosen = await browser.post(f"/auth/organizations/{lumen.slug}:choose", headers=csrf)
+
+        assert [item["slug"] for item in listed.json()["items"]] == sorted([harbor.slug, lumen.slug]), name
+        assert crafted.status_code == 403, crafted.text
+        assert crafted.json()["type"].endswith("/provider-required"), f"{name}: {crafted.text}"
+        assert await console_purposes_of(baton, acme, anas[acme.id]) == [], name
+        assert chosen.status_code == 200, f"{name}: {chosen.text}"
+        assert await console_purposes_of(baton, lumen, anas[lumen.id]) == ["full"], name
+
+    async with httpx.AsyncClient(base_url=application.url) as browser:
+        named = await sign_in(browser, "ada", organization=acme.slug)
+
+    assert named.headers["location"] == "/board", named.headers["location"]
+    assert await console_purposes_of(baton, acme, ada[acme.id]) == ["break_glass"]

@@ -339,16 +339,17 @@ class ConsoleLoginService:
     ) -> tuple[SessionPurpose, str | None]:
         """The session a deployment provider sign-in may open in the organization, and the second factor of a
         break-glass one; ``SignInRefused`` while the organization requires its provider and this is no break-glass
-        admin with a second factor (``claims`` None: a chooser's choice, which keeps no second factor). A member who
-        follows their own open identity link (``consoleLogin?link=``, which returns to ``/link/<id>``) gets a
-        link-only session instead (ADR 0049 decision 3)."""
+        admin with a second factor. A chooser's choice (``claims`` None) keeps no second factor, so it is refused
+        ``provider-required`` before the break-glass check, a break-glass admin's too, who names the organization
+        instead (ADR 0049 decision 4). A member who follows their own open identity link (``consoleLogin?link=``,
+        which returns to ``/link/<id>``) gets a link-only session instead (ADR 0049 decision 3)."""
         policy = await self._requirement(org_id)
         if policy is None:
             return SessionPurpose.FULL, None
         member_id = member.id if member is not None else None
         if member is not None and await self._follows_link(org_id, member, return_to):
             return SessionPurpose.LINK_ONLY, None
-        if member is None or not member.active or member.id not in policy.break_glass_admins:
+        if claims is None or member is None or not member.active or member.id not in policy.break_glass_admins:
             raise SignInRefused(
                 "This organization signs in through its own provider.",
                 slug=ProblemType.PROVIDER_REQUIRED,
@@ -356,7 +357,7 @@ class ConsoleLoginService:
                 member_id=member_id,
             )
         amr, acr = self._second_factor
-        factor = second_factor_of(claims, amr_values=amr, acr_values=acr) if claims is not None else None
+        factor = second_factor_of(claims, amr_values=amr, acr_values=acr)
         if factor is None or member.org_role is not OrgRole.ADMIN:
             raise SignInRefused(
                 "A break-glass sign-in needs a second factor; sign in again and finish its second step.",
