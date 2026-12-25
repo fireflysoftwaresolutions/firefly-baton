@@ -205,6 +205,7 @@ class OptionBody(Strict):
 class DecisionCreateBody(Strict):
     run: str | None = None
     project: str | None = None
+    initiative: str | None = None
     question: Annotated[str, Field(min_length=1, max_length=300)]
     options: Annotated[list[OptionBody], Field(min_length=2, max_length=4)]
     recommended: Literal["A", "B", "C", "D"]

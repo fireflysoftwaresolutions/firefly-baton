@@ -20,8 +20,10 @@ from baton_server.execution.application.ports import (
     ActivityRepository,
     ActivityWork,
     DecisionRepository,
+    DecisionsSeen,
     IdentityGateway,
     InboxGateway,
+    InitiativeReaders,
     ItemDirectory,
     LedgerGateway,
     MessageRepository,
@@ -57,6 +59,7 @@ from baton_server.execution.domain.work import (
     RunState,
     Step,
     StepState,
+    asked_in,
 )
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.ledger.application.api import EvidenceKind
@@ -165,9 +168,12 @@ class RunService:
         activity_work: ActivityWork | None = None,
         identity: IdentityGateway | None = None,
         run_work: RunWork | None = None,
+        initiatives: InitiativeReaders | None = None,
     ) -> None:
         """``identity`` names the asker of a waiting decision a refused run end quotes; without it, unknown.
-        ``run_work`` admits the plan a run starts in; the application always wires it."""
+        ``run_work`` admits the plan a run starts in, and ``initiatives`` says who reads an initiative and may ask in
+        it; the application always wires both. Without ``initiatives`` a reader reads no initiative."""
+        self._initiatives = initiatives
         self._identity = identity
         self._run_work = run_work
         self._procedures = procedures
@@ -1265,10 +1271,16 @@ class RunService:
         addressee_member_id: uuid.UUID | None,
         approves_step_ids: tuple[uuid.UUID, ...] = (),
         due_at: dt.datetime | None = None,
+        initiative_id: uuid.UUID | None = None,
     ) -> Decision:
         """Mode defaults to the run's; auto takes the recommendation at once, guided waits in its person's inbox
         (R28.7, R37.3). Steps it names need an approval before the run ends done (R28.4). ``due_at``, when the
-        answer is needed by, is checked against the database's time and shown, never enforced (D748)."""
+        answer is needed by, is checked against the database's time and shown, never enforced (D748). A decision is
+        asked in a run, a project or an initiative (``initiative_id``, AC-135), whose rules ``_asked_in_initiative``
+        checks before anything is stored."""
+        asked_in(run_id, project_id, initiative_id)
+        if initiative_id is not None:
+            await self._asked_in_initiative(principal, initiative_id, addressee_member_id)
         run = await self.run(principal, run_id) if run_id is not None else None
         if run is None and approves_step_ids:
             raise ValidationFailed("Only a decision of a run approves steps.", errors=[("/approves_steps", "no run")])
@@ -1296,24 +1308,50 @@ class RunService:
             asked_by_session_id=principal.session_id,
             asked_by_lane_id=principal.lane_id,
             due_at=due_at,
+            initiative_id=initiative_id,
         )
         if run is not None and approves_step_ids:
             based_on = run.revision
             run.require_approvals(approves_step_ids)
             await self._runs.save(run, based_on)
         await self._decisions.add(decision)
-        await self._record(principal, decision.project_id, events)
+        await self._record_decision(principal, decision, events)
         if decision.waiting:
             await self._inbox.decision_waiting(decision, "A decision waits for you; the options are on it.")
         return decision
+
+    async def _asked_in_initiative(
+        self, principal: Principal, initiative_id: uuid.UUID, addressee_member_id: uuid.UUID | None
+    ) -> None:
+        """Asking in an initiative takes a contributor or maintainer role in one of its member projects: 404 for an
+        initiative the caller cannot see, as for an unknown one, 403 without the role. Its addressee reads one of its
+        member projects, else 422 at /addressee, so the inbox never marks an item with an initiative its reader
+        cannot open."""
+        if self._initiatives is None:
+            raise RuntimeError("the runs were built without the initiatives' readers")
+        await self._initiatives.require_member(principal, initiative_id)
+        if addressee_member_id is not None and not await self._initiatives.read_by(
+            principal.org_id, addressee_member_id, initiative_id
+        ):
+            raise ValidationFailed(
+                "The addressee of a decision asked in an initiative reads one of its projects.",
+                errors=[("/addressee", "reads none of the initiative's projects")],
+            )
+
+    async def _record_decision(self, principal: Principal, decision: Decision, events: Sequence[EntryDraft]) -> None:
+        """A decision's entries go to the chain of the initiative it was asked in, with no project; any other
+        decision's to its project's chain, or the organization's."""
+        if decision.initiative_id is None:
+            await self._record(principal, decision.project_id, events)
+        elif events:
+            chain = ChainRef.initiative(decision.initiative_id)
+            await self._journal.record(principal.org_id, chain, events, principal.attribution(), project_id=None)
 
     async def decision(self, principal: Principal, decision_id: uuid.UUID, *, moment: AsOf | None = None) -> Decision:
         """The decision the reader may see now; as of ``moment``, as it stood then (404 ``did_not_exist_as_of`` when
         it was asked after it)."""
         decision = await self._decisions.get(principal.org_id, decision_id)
-        if decision is None or not self._may_see_decision(
-            principal, decision, await self._sessions.visible_projects(principal)
-        ):
+        if decision is None or not await self._sees_decision(principal, decision):
             raise NotFound("decision")
         if moment is None:
             return decision
@@ -1322,10 +1360,28 @@ class RunService:
             raise NotFound.did_not_exist("decision", moment.committed_at)
         return past
 
+    async def _sees_decision(self, principal: Principal, decision: Decision) -> bool:
+        if decision.initiative_id is None:
+            return self._may_see_decision(principal, decision, await self._sessions.visible_projects(principal))
+        return self._may_see_decision(principal, decision, frozenset(), await self._readable_initiatives(principal))
+
+    async def _readable_initiatives(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return await self._initiatives.readable(principal) if self._initiatives is not None else frozenset()
+
     @staticmethod
-    def _may_see_decision(principal: Principal, decision: Decision, visible: frozenset[uuid.UUID]) -> bool:
+    def _may_see_decision(
+        principal: Principal,
+        decision: Decision,
+        visible: frozenset[uuid.UUID],
+        initiatives: frozenset[uuid.UUID] = frozenset(),
+    ) -> bool:
+        """Its addressee sees it. A decision asked in an initiative is seen by whoever reads one of its member
+        projects now (``initiatives``, the initiatives the reader may read); any other as ``sees`` decides by its
+        project (``visible``, the reader's projects) and its asker."""
         if principal.member_id is not None and principal.member_id == decision.addressee_member_id:
             return True
+        if decision.initiative_id is not None:
+            return decision.initiative_id in initiatives
         return sees(principal, decision.project_id, decision.question.author_member_id, visible)
 
     async def decide(
@@ -1341,7 +1397,7 @@ class RunService:
         now = await self._clock.now()
         events = decision.decide(letter=letter, by=principal.member_id, as_person=as_person, now=now)
         await self._decisions.save(decision, based_on)
-        await self._record(principal, decision.project_id, events)
+        await self._record_decision(principal, decision, events)
         await self._inbox.decision_answered(decision)
         return decision
 
@@ -1359,7 +1415,7 @@ class RunService:
         based_on = decision.version
         events = decision.withdraw(TextField("reason", reason, principal.member_id))
         await self._decisions.save(decision, based_on)
-        await self._record(principal, decision.project_id, events)
+        await self._record_decision(principal, decision, events)
         await self._inbox.decision_answered(decision)
         return decision
 
@@ -1374,10 +1430,14 @@ class RunService:
         addressee_member_id: uuid.UUID | None,
         moment: AsOf | None = None,
     ) -> Page[Decision]:
-        """The decisions the reader may see; as of ``moment``, those of then, as they stood."""
+        """The decisions the reader may see; as of ``moment``, those of then, as they stood. With neither a project
+        nor a run, the decisions of initiatives are read only for the initiatives the reader may read and for the
+        reader as their addressee, so the list reads no other initiative's."""
         visible = await self._require_visible(principal, project_id)
         if run_id is not None:
             await self.run(principal, run_id, moment=moment)
+        in_initiatives = project_id is None and run_id is None
+        initiatives = await self._readable_initiatives(principal) if in_initiatives else frozenset[uuid.UUID]()
         found = await self._decisions.list(
             principal.org_id,
             page,
@@ -1386,8 +1446,11 @@ class RunService:
             project_id=project_id,
             states=(state,) if state else None,
             moment=moment,
+            seen=DecisionsSeen(initiatives, principal.member_id) if in_initiatives else None,
         )
-        return Page([d for d in found.items if self._may_see_decision(principal, d, visible)], found.next_cursor)
+        return Page(
+            [d for d in found.items if self._may_see_decision(principal, d, visible, initiatives)], found.next_cursor
+        )
 
     # -- messages ----------------------------------------------------------------------------------------------------
 

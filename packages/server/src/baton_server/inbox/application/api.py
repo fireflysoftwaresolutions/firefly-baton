@@ -304,11 +304,13 @@ class InboxApi:
         reason_author_member_id: uuid.UUID | None = None,
         waiting_since: dt.datetime | None = None,
         ends_at: dt.datetime | None = None,
+        initiative_id: uuid.UUID | None = None,
     ) -> Sequence[InboxItem]:
         """``reason``: a person's text for a reassignment or a break, with its author, kept beside the summary as
         ``InboxItem.reason`` (D258). ``waiting_since`` and ``ends_at``: since when someone waits on the members for
         it and when what it is about ends, as the record gives them (a handoff's expiry), which order the inbox
-        (D196); a lock warning's end comes from its group key."""
+        (D196); a lock warning's end comes from its group key. ``initiative_id``: the initiative of the record it is
+        about, with no project (AC-135)."""
         return await self.service.notify(
             org_id,
             member_ids=member_ids,
@@ -323,6 +325,7 @@ class InboxApi:
             reason_author_member_id=reason_author_member_id,
             waiting_since=waiting_since,
             ends_at=ends_at,
+            initiative_id=initiative_id,
         )
 
     @app_event_listener

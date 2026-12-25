@@ -616,6 +616,7 @@ class Decisions:
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
         moment: Any = None,
+        seen: Any = None,  # every decision: the service's own rule leaves out those its reader may not see
     ) -> Page[Decision]:
         found = [
             d

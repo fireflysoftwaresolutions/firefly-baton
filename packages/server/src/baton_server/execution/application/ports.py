@@ -436,7 +436,20 @@ class DecisionRepository(Protocol):
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
         moment: AsOf | None = None,
-    ) -> Page[Decision]: ...
+        seen: DecisionsSeen | None = None,
+    ) -> Page[Decision]:
+        """Newest first; with ``seen``, the decisions of initiatives are only those it names (``listDecisions``)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionsSeen:
+    """The decisions of initiatives a reader's list holds (``listDecisions``): those of ``initiatives``, one of whose
+    member projects the reader reads now, and those of any other initiative addressed to ``member_id``. Decisions of
+    runs and projects are listed as they are without it, and the reader's rule decides them."""
+
+    initiatives: frozenset[uuid.UUID] = frozenset()
+    member_id: uuid.UUID | None = None
 
 
 class MessageRepository(Protocol):
@@ -655,6 +668,25 @@ class ProjectResolver(Protocol):
 
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
         """404 when the caller may not see the project, 403 below contributor, 409 when it is archived."""
+        ...
+
+
+class InitiativeReaders(Protocol):
+    """What a decision asked in an initiative needs of the portfolio and identity (AC-135): who may read an
+    initiative now, and who may ask in one."""
+
+    async def readable(self, principal: Principal) -> frozenset[uuid.UUID]:
+        """The initiatives the caller may read now: those with a member project it may see."""
+        ...
+
+    async def require_member(self, principal: Principal, initiative_id: uuid.UUID) -> None:
+        """404 when the caller may not see the initiative, as for an unknown one; 403 without a contributor or
+        maintainer role in one of its member projects, which a change of its records takes (R22.2)."""
+        ...
+
+    async def read_by(self, org_id: uuid.UUID, member_id: uuid.UUID, initiative_id: uuid.UUID) -> bool:
+        """Whether a member, an active person, may read the initiative now, by the rule ``readable`` applies to the
+        caller; False for any other member (a placeholder, a former member)."""
         ...
 
 

@@ -1257,6 +1257,14 @@ class DecisionState(StrEnum):
 
 
 LETTERS = ("A", "B", "C", "D")
+ONE_PLACE = "A decision is asked in a run, a project or an initiative."
+
+
+def asked_in(run_id: uuid.UUID | None, project_id: uuid.UUID | None, initiative_id: uuid.UUID | None) -> None:
+    """A decision is asked in a run, a project or an initiative (AC-135): an initiative excludes both others. A run's
+    decision is asked in the run's own project, which only the run can tell."""
+    if initiative_id is not None and (run_id is not None or project_id is not None):
+        raise ValidationFailed(ONE_PLACE, errors=[("/initiative", "with a run or a project")])
 
 
 @dataclass(slots=True, eq=False)
@@ -1272,6 +1280,8 @@ class Decision(AggregateRoot[uuid.UUID]):
     created_at: dt.datetime
     run_id: uuid.UUID | None = None
     project_id: uuid.UUID | None = None
+    initiative_id: uuid.UUID | None = None
+    """The initiative it was asked in, with no run and no project; its journal entries go to the initiative's chain."""
     addressee_member_id: uuid.UUID | None = None
     approves_step_ids: tuple[uuid.UUID, ...] = ()
     state: DecisionState = DecisionState.OPEN
@@ -1303,7 +1313,9 @@ class Decision(AggregateRoot[uuid.UUID]):
         asked_by_session_id: uuid.UUID | None = None,
         asked_by_lane_id: uuid.UUID | None = None,
         due_at: dt.datetime | None = None,
+        initiative_id: uuid.UUID | None = None,
     ) -> tuple[Decision, list[EntryDraft]]:
+        asked_in(run_id, project_id, initiative_id)
         letters = [letter for letter, _ in options]
         if not 2 <= len(options) <= 4 or letters != list(LETTERS[: len(options)]):
             raise ValidationFailed("2 to 4 options lettered A, B, C, D in order.", errors=[("/options", "letters")])
@@ -1332,6 +1344,7 @@ class Decision(AggregateRoot[uuid.UUID]):
             created_at=now,
             run_id=run_id,
             project_id=project_id,
+            initiative_id=initiative_id,
             addressee_member_id=addressee_member_id,
             approves_step_ids=approves_step_ids,
             asked_by_session_id=asked_by_session_id,
@@ -1345,6 +1358,8 @@ class Decision(AggregateRoot[uuid.UUID]):
             "mode": mode.value,
             "addressee": addressee_member_id,
         }
+        if initiative_id is not None:
+            opened["initiative"] = initiative_id
         if due_at is not None:
             opened["due_at"] = due_at
         events = [EntryDraft("decision.opened", "decision", decision_id, opened, (decision.question,))]

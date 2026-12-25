@@ -33,7 +33,7 @@ from baton_server.inbox.domain.mentions import mention_handles
 from baton_server.inbox.domain.requests import TEXT_LIMIT, Addressee, Request, RequestKind, RequestState
 from baton_server.inbox.domain.values import parse_enum
 from baton_server.journal.application.api import AsOf, Journal
-from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.api import InitiativeSummary, PortfolioApi
 from baton_server.shared.kernel.assignment import DIRECT_HOST, PERSON_NOT_AGENT, Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -99,6 +99,8 @@ class InboxItemView:
     item: InboxItem
     project_key: str | None
     taken_by: Person | None
+    initiative: InitiativeSummary | None = None
+    """The initiative the item is about, as it stands now; None for an item of a project or of neither."""
 
 
 def require_scope(principal: Principal, scope: Scope) -> None:
@@ -202,11 +204,13 @@ class InboxService:
         reason_author_member_id: uuid.UUID | None = None,
         waiting_since: dt.datetime | None = None,
         ends_at: dt.datetime | None = None,
+        initiative_id: uuid.UUID | None = None,
     ) -> list[InboxItem]:
         """One inbox item per member (R37.5); team fan-outs share ``group_key`` (R37.1). ``reason`` is the text a
         person gave for a reassignment or a break, with its author: stored once as a text every item of the call
         references, never placed in ``summary`` (D258). ``waiting_since`` and ``ends_at`` order the items (D196):
-        since when someone waits on the members for it, and when what it is about is due or ends."""
+        since when someone waits on the members for it, and when what it is about is due or ends.
+        ``initiative_id``: the initiative of the record it is about, for an item about no project (AC-135)."""
         chosen = InboxKind(kind)
         now = await self._d.clock.now()
         recipients = [member for member in dict.fromkeys(member_ids) if member != exclude]
@@ -232,6 +236,7 @@ class InboxService:
                 reason=stored,
                 waiting_since=waiting_since,
                 ends_at=ends_at,
+                initiative_id=initiative_id,
             )
             await self._d.inbox.add(item)
             added.append(item)
@@ -321,12 +326,15 @@ class InboxService:
         projects = await self._d.portfolio.projects(
             principal.org_id, {i.project_id for i in page.items if i.project_id}
         )
+        marked = {i.initiative_id for i in page.items if i.initiative_id}
+        initiatives = await self._d.portfolio.initiative_summaries(principal.org_id, marked) if marked else {}
         people = await self._people(principal.org_id, [i.taken_by_member_id for i in page.items])
         views = [
             InboxItemView(
                 item,
                 projects[item.project_id].key if item.project_id is not None and item.project_id in projects else None,
                 people.get(item.taken_by_member_id) if item.taken_by_member_id else None,
+                initiatives.get(item.initiative_id) if item.initiative_id is not None else None,
             )
             for item in page.items
         ]

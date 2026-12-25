@@ -92,6 +92,8 @@ class InboxItem(AggregateRoot[uuid.UUID]):
     """Since when someone waits on the member for it (D196); None for items nobody waits on, and once done."""
     ends_at: dt.datetime | None = None
     """When what it is about is due or ends on its own (D196); None when nothing ends, and once done."""
+    initiative_id: uuid.UUID | None = None
+    """The initiative a record of which the item is about (a decision asked in one), with no project."""
 
     @classmethod
     def new(
@@ -109,6 +111,7 @@ class InboxItem(AggregateRoot[uuid.UUID]):
         reason: TextField | None = None,
         waiting_since: dt.datetime | None = None,
         ends_at: dt.datetime | None = None,
+        initiative_id: uuid.UUID | None = None,
     ) -> InboxItem:
         """``waiting_since`` and ``ends_at`` as the record the item is about gives them; a lock warning's end is its
         lease end, read from its group key when the caller names none."""
@@ -119,7 +122,7 @@ class InboxItem(AggregateRoot[uuid.UUID]):
             ends_at = lock_warning_end(group_key)
         return cls(
             uuid7(), org_id, member_id, chosen, ref_type, ref_id, project_id, summary, now, group_key,
-            reason=reason, waiting_since=waiting_since, ends_at=ends_at,
+            reason=reason, waiting_since=waiting_since, ends_at=ends_at, initiative_id=initiative_id,
         )  # fmt: skip
 
     @property

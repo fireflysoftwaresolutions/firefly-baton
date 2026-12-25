@@ -983,6 +983,7 @@ def decision_body(decision: Decision, names: Names) -> dict[str, Any]:
         "id": encode("dec", decision.id),
         "run": _id("run", decision.run_id),
         "project": _id("prj", decision.project_id),
+        "initiative": _id("ini", decision.initiative_id),
         "question": names.text(decision.question, 300),
         "options": [
             # an option is its question author's text, framed as theirs as every authored text is (R6.3)

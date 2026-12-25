@@ -175,6 +175,13 @@ class InboxBodies:
                 "project": {"id": encode("prj", view.item.project_id), "key": view.project_key}
                 if view.item.project_id is not None and view.project_key is not None
                 else None,
+                "initiative": {
+                    "id": encode("ini", view.initiative.id),
+                    "slug": view.initiative.slug,
+                    "name": view.initiative.name,
+                }
+                if view.initiative is not None
+                else None,
                 "summary": view.item.summary,
                 "reason": authored(view.item.reason, book, REASON_LIMIT) if view.item.reason is not None else None,
                 "created_at": format_time(view.item.created_at),

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -72,6 +72,7 @@ from baton_server.execution.application.ports import (
     CheckpointRepository,
     ClientEventLog,
     DecisionRepository,
+    DecisionsSeen,
     ItemRuns,
     LaneRepository,
     MemberSessions,
@@ -128,7 +129,7 @@ from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.models import SessionNoticeModel
-from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.pages import bound, cursor_of, page_of, position, sort
 from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of, page_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 
@@ -2357,6 +2358,7 @@ def _decision_values(decision: Decision) -> dict[str, Any]:
         "id": decision.id,
         "run_id": decision.run_id,
         "project_id": decision.project_id,
+        "initiative_id": decision.initiative_id,
         "question_text_id": required_text_id(decision.question, "decisions.question_text_id"),
         "options": [{"letter": letter, "text": label} for letter, label in decision.options],
         "recommended": decision.recommended,
@@ -2390,6 +2392,7 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
                 created_at=model.created_at,
                 run_id=model.run_id,
                 project_id=model.project_id,
+                initiative_id=model.initiative_id,
                 addressee_member_id=model.addressee_member_id,
                 approves_step_ids=tuple(model.approves_step_ids),
                 state=DecisionState(model.state),
@@ -2475,8 +2478,14 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
         project_id: uuid.UUID | None = None,
         states: tuple[str, ...] | None = None,
         moment: Moment | None = None,
+        seen: DecisionsSeen | None = None,
     ) -> Page[Decision]:
-        """Newest first by ``(created_at, id)``; as of ``moment``, the decisions that matched then, as they stood."""
+        """Newest first by ``(created_at, id)``; as of ``moment``, the decisions that matched then, as they stood.
+
+        With ``seen`` and neither a run nor a project, the decisions of initiatives are those ``seen`` names. Each kind
+        is its own read after the cursor: the decisions of runs and projects; those of the reader's initiatives, which
+        walk ``decisions_initiative_ix`` (in its order for one initiative); and those addressed to the reader in any
+        other initiative. The page is the newest of the three."""
 
         def criteria(root: Any) -> list[Any]:
             found: list[Any] = [root.org_id == org_id]
@@ -2490,6 +2499,29 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
                 found.append(root.state.in_(list(states)))
             return found
 
+        if seen is None or run_id is not None or project_id is not None:
+            return await self._newest_first(org_id, page, criteria, moment)
+        initiatives = sorted(seen.initiatives)
+        reads: list[Callable[[Any], Sequence[Any]]] = [lambda root: [*criteria(root), root.initiative_id.is_(None)]]
+        if initiatives:
+            reads.append(lambda root: [*criteria(root), root.initiative_id.in_(initiatives)])
+        if seen.member_id is not None and addressee_member_id in (None, seen.member_id):
+
+            def addressed(root: Any) -> Sequence[Any]:
+                other = [root.initiative_id.not_in(initiatives)] if initiatives else []
+                return [
+                    *criteria(root),
+                    root.addressee_member_id == seen.member_id,
+                    root.initiative_id.is_not(None),
+                    *other,
+                ]
+
+            reads.append(addressed)
+        return _newest_of([await self._newest_first(org_id, page, read, moment) for read in reads], page.limit)
+
+    async def _newest_first(
+        self, org_id: uuid.UUID, page: PageRequest, criteria: Callable[[Any], Sequence[Any]], moment: Moment | None
+    ) -> Page[Decision]:
         if moment is not None:
             rows, cursor = await keyset_as_of(
                 self._require_session(),
@@ -2510,6 +2542,19 @@ class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], Decis
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         decisions = {decision.id: decision for decision in await self._decisions(org_id, window.items)}
         return page_of(window, lambda model: decisions[model.id], sort_property="created_at")
+
+
+def _newest_of(pages: Sequence[Page[Decision]], limit: int) -> Page[Decision]:
+    """One page of pages read after the same cursor: their ``limit`` newest decisions by ``(created_at, id)``, and a
+    cursor after the last of them when any page had more, or the pages hold more than one page's worth."""
+    if len(pages) == 1:
+        return pages[0]
+    newest = sorted((decision for found in pages for decision in found.items), key=lambda decision: decision.id)
+    newest.sort(key=lambda decision: decision.created_at, reverse=True)  # stable: the id breaks a tie, ascending
+    kept = newest[:limit]
+    if not kept or (len(newest) <= limit and all(found.next_cursor is None for found in pages)):
+        return Page(kept, None)
+    return Page(kept, cursor_of([kept[-1].created_at], kept[-1].id))
 
 
 def _message_values(message: RunMessage) -> dict[str, Any]:

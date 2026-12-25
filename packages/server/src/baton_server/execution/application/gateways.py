@@ -23,6 +23,7 @@ from baton_server.execution.application.ports import (
     GitSource,
     IdentityGateway,
     InboxGateway,
+    InitiativeReaders,
     ItemDirectory,
     KnowledgeGateway,
     LedgerGateway,
@@ -65,10 +66,10 @@ from baton_server.ledger.application.api import EvidenceKind, LedgerApi, StepEvi
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import PinnedPlaybook, RegistryApi
 from baton_server.shared.kernel.assignment import WorkLimits
-from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.pagination import PageRequest
-from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.shared.kernel.principal import Principal, PrincipalKind, ProjectRole, Scope, Surface
 from baton_server.shared.kernel.work_units import RunItem
 from baton_server.work.application.api import ItemDirectory as WorkItemDirectory
 from baton_server.work.application.api import PlanSummary, WorkApi
@@ -164,6 +165,37 @@ class PortfolioProjects(ProjectResolver):
         self, org_id: uuid.UUID, project_id: uuid.UUID, *, among: Collection[uuid.UUID] | None = None
     ) -> frozenset[uuid.UUID]:
         return await self._portfolio.get().leads_of(org_id, project_id, among=among)
+
+
+@component
+class PortfolioInitiatives(InitiativeReaders):
+    """Lazy, as the other gateways: the portfolio decides who reads an initiative, identity a member's role."""
+
+    def __init__(self, portfolio: Provider[PortfolioApi], identity: Provider[IdentityApi]) -> None:
+        self._portfolio = portfolio
+        self._identity = identity
+
+    async def readable(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return frozenset(await self._portfolio.get().initiatives(principal))
+
+    async def require_member(self, principal: Principal, initiative_id: uuid.UUID) -> None:
+        await self._portfolio.get().require_initiative(principal, initiative_id, write=True)
+
+    async def read_by(self, org_id: uuid.UUID, member_id: uuid.UUID, initiative_id: uuid.UUID) -> bool:
+        """The member as a reader of the organization with their organization role, which no token limits."""
+        role = (await self._identity.get().people_roles(org_id)).get(member_id)
+        if role is None:
+            return False
+        reader = Principal(
+            org_id=org_id,
+            kind=PrincipalKind.MEMBER,
+            scopes=frozenset({Scope.READ}),
+            trust=TrustLevel.SYSTEM,
+            surface=Surface.LOCAL,
+            member_id=member_id,
+            org_role=role,
+        )
+        return initiative_id in await self.readable(reader)
 
 
 @component
@@ -439,6 +471,7 @@ class InboxDecisions(InboxGateway):
             summary=summary,
             project_id=decision.project_id,
             ends_at=decision.due_at,
+            initiative_id=decision.initiative_id,
         )
 
     async def decision_answered(self, decision: Decision) -> None:

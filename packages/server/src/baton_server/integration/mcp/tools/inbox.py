@@ -93,16 +93,25 @@ def decision_text(decision: Mapping[str, Any]) -> str:
     return lines.text()
 
 
+def initiative_label(initiative: object) -> str:
+    """ " in initiative Refunds": the initiative an inbox item is about (``InboxItem.initiative``), its name in its
+    slot; nothing for an item of a project or of neither."""
+    if not isinstance(initiative, Mapping):
+        return ""
+    return f" in initiative {name(cast('Mapping[str, Any]', initiative).get('name'))}"
+
+
 def inbox_text(page: Mapping[str, Any], budget: int, claims: Mapping[str, Mapping[str, Any]] | None = None) -> str:
     """The inbox page. ``summary`` is baton's own words, in its slot; the reason a person gave (``reason``,
     ``AuthoredText``, D258) follows it framed with its author, never inside baton's sentence. An item about a claim
     (a break, a lapse, contention) names the source the claim is in, from ``claims`` (the claim ids of the page's
-    items to their ``Claim``)."""
+    items to their ``Claim``); an item about a record of an initiative (a decision asked in one) names the
+    initiative there."""
     items = cast("list[Mapping[str, Any]]", page.get("items") or [])
     lines = Lines(budget).add(f"{len(items)} inbox items." if items else "Your inbox is empty.")
     for item in items:
         actions = ", ".join(name(action) for action in cast("list[Any]", item.get("actions") or []))
-        where = source_label((claims or {}).get(str(item.get("ref"))))
+        where = source_label((claims or {}).get(str(item.get("ref")))) or initiative_label(item.get("initiative"))
         lines.add(
             f"- {name(item.get('kind'))} {name(item.get('ref'))}: {name(item.get('summary'))}"
             + (f" (actions: {actions})" if actions else "")

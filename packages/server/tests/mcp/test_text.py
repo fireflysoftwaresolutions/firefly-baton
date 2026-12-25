@@ -716,6 +716,31 @@ def test_a_claims_source_and_a_lapsing_claims_inbox_line_keep_the_source_name_in
     assert " (in " not in rendered.split("\n")[2]
 
 
+@settings(max_examples=60)
+@given(hostile)
+def test_an_inbox_line_names_the_initiative_its_item_is_about_in_its_slot(initiative: str) -> None:
+    """An item about a decision asked in an initiative names the initiative where an item names where it is; an item
+    of a project names no initiative."""
+    inbox = {
+        "items": [
+            {
+                "id": "inb_1",
+                "kind": "decision",
+                "ref": "dec_01jfb0q4z6x8n2m4k6h8g0f2d4",
+                "summary": "A decision waits for you; the options are on it.",
+                "actions": ["open"],
+                "project": None,
+                "initiative": {"id": "ini_01jfb0q4z6x8n2m4k6h8g0f2d4", "slug": "refunds", "name": initiative},
+            },
+            {"id": "inb_2", "kind": "request", "ref": "req_1", "summary": "A question", "actions": ["answer"]},
+        ]
+    }
+    rendered = inbox_text(inbox, 6000)
+    assert_safe(rendered, authored_texts=0, lines=3)
+    assert rendered.split("\n")[1].endswith(f" (in initiative {name(initiative)})")
+    assert " (in " not in rendered.split("\n")[2]
+
+
 def test_a_person_confirmation_says_where_the_person_approves_it_and_not_to_send_it_again() -> None:
     rendered = problem_text(
         {

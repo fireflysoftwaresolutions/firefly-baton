@@ -997,6 +997,7 @@ class CreateDecisionHandler(CommandHandler[CreateDecision, Body]):
             addressee_member_id=command.addressee_member_id,
             approves_step_ids=command.approves_step_ids,
             due_at=command.due_at,
+            initiative_id=command.initiative_id,
         )
         return (await self._views.decisions(command.principal.org_id, [decision]))[0]
 

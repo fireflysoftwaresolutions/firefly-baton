@@ -425,6 +425,7 @@ def _item(row: InboxItemModel, texts: Mapping[uuid.UUID, TextField]) -> InboxIte
         reason=texts.get(row.reason_text_id) if row.reason_text_id is not None else None,
         waiting_since=row.waiting_since,
         ends_at=row.ends_at,
+        initiative_id=row.initiative_id,
     )
 
 
@@ -470,6 +471,7 @@ class SqlInbox(Repository[InboxItemModel, tuple[uuid.UUID, uuid.UUID]], InboxRep
                 reason_text_id=text_id(item.reason, "inbox_items.reason_text_id"),
                 waiting_since=item.waiting_since,
                 ends_at=item.ends_at,
+                initiative_id=item.initiative_id,
             )
         )
 
