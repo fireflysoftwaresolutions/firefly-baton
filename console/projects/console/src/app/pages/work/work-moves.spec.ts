@@ -365,6 +365,46 @@ describe('WorkPage lanes', () => {
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Gave “Fee table summary” back to Ben Okafor.');
   });
 
+  it('undoes a card dragged across to In progress, Nobody yet whole: back to Ready and to Ben, and says both', async () => {
+    const {fixture, element, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), lea);
+    await drag('DOC-3', 'In progress, Nobody yet');
+    await giveReason('Ben moved to the pricing study');
+    // In progress goes back to Ready by release, which needs no reason.
+    const started = [
+      {event: 'release', to: 'ready', needs_reason: false},
+      {event: 'submit', to: 'in_review', needs_reason: false},
+      {event: 'block', to: 'blocked', needs_reason: true},
+    ] as BoardCard['moves'];
+    await serve(fixture, boardOf([doc3, dat5]), (request) => request.flush({item: {}, card: {...doc3, state: 'in_progress', responsible: null, version: 4, moves: started}, take_request: null, warnings: []}));
+    expect(placeOf('DOC-3')).toBe('In progress, Nobody yet');
+    const toast = element.querySelector('bt-toasts [role=status]')!;
+    expect(visibleText(toast.querySelector('.msg'))).toBe('Moved “Fee table summary” to In progress, Nobody yet. Ben Okafor is told.');
+    (toast.querySelector('.btn.undo') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...doc3, version: 5}, take_request: null, warnings: []});
+    });
+    expect(sent).toEqual({base_version: 4, event: 'release', responsible: {member: 'mbr_ben'}, assignment_reason: 'Undo of the move to Nobody yet: Ben moved to the pricing study'});
+    expect(placeOf('DOC-3')).toBe('Ready, Ben Okafor');
+    expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Gave “Fee table summary” back to Ben Okafor, in Ready.');
+  });
+
+  it('offers no Undo for a card dragged across to Nobody yet when its column cannot go back without a reason', async () => {
+    const inProgress = card('DOC-3', 'Fee table summary', ben, {state: 'in_progress', moves: [{event: 'submit', to: 'in_review', needs_reason: false}] as BoardCard['moves']});
+    const {fixture, element, placeOf, drag, giveReason} = await render(boardOf([inProgress, dat5]), lea);
+    await drag('DOC-3', 'In review, Nobody yet');
+    await giveReason('Ben moved to the pricing study');
+    // In review goes back to In progress only by asking for changes, which needs its own reason.
+    const reviewed = [{event: 'request_changes', to: 'in_progress', needs_reason: true}] as BoardCard['moves'];
+    await serve(fixture, boardOf([inProgress, dat5]), (request) => request.flush({item: {}, card: {...inProgress, state: 'in_review', responsible: null, version: 4, moves: reviewed}, take_request: null, warnings: []}));
+    expect(placeOf('DOC-3')).toBe('In review, Nobody yet');
+    const toast = element.querySelector('bt-toasts [role=status]')!;
+    expect(visibleText(toast.querySelector('.msg'))).toBe('Moved “Fee table summary” to In review, Nobody yet. Ben Okafor is told.');
+    expect(toast.querySelector('.btn.undo')).toBeNull();
+  });
+
   it('opens Move to from a card’s sheet on a phone, where the sheet is modal, and reaches Nobody yet’s dialog from it', async () => {
     await page.viewport(390, 844);
     try {

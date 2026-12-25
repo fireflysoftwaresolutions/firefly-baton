@@ -64,11 +64,14 @@ interface PendingMove {
   readonly back?: GiveBack;
 }
 
-/** Giving a card back by Undo: to whom, the start of the reason that names it an undo, and the toast after. */
+/**
+ * Giving a card back by Undo: to whom, the start of the reason that names it an undo, and the toast after, which names
+ * the column the card went back to when the move had changed it too.
+ */
 interface GiveBack {
   readonly responsible: AssigneeWrite;
   readonly reason: string;
-  readonly toast: string;
+  readonly toast: (column: string | null) => string;
 }
 
 /** The longest reason baton keeps for an assignment (R54.4). */
@@ -489,7 +492,7 @@ export class WorkPage {
       if (!transition) return;
       request.event = transition.event;
       if (transition.needs_reason) {
-        const to = this.boardColumns().find((one) => one.key === move.to.column)?.label ?? move.to.column;
+        const to = this.columnLabel(move.to.column);
         needsReason = {heading: `Move “${card.title}” to ${to}?`, lead: `${to} needs a reason, shown on the item.`, label: 'Reason', action: `Move to ${to}`};
       }
     }
@@ -508,7 +511,7 @@ export class WorkPage {
         const own = !!card.responsible?.member && card.responsible.member.id === this.readerId();
         needsReason ??= own
           ? {heading: `Hand back “${card.title}”?`, lead: `It goes back to nobody, and anyone in ${scope} can ask to take it.`, label: 'Why, shown to the people it changes', action: 'Hand it back'}
-          : this.toNobody(card.title, holder, card.responsible?.member ? holder.split(' ')[0] : holder, lane?.label ?? 'Nobody yet', scope, this.assigneeOf(this.board()?.lanes.find((one) => one.key === move.from.lane)));
+          : this.toNobody(card.title, holder, card.responsible?.member ? holder.split(' ')[0] : holder, lane?.label ?? 'Nobody yet', scope, this.assigneeOf(this.board()?.lanes.find((one) => one.key === move.from.lane)), move.to.column !== move.from.column ? this.columnLabel(move.to.column) : null);
       }
     }
     if (needsReason) {
@@ -533,19 +536,19 @@ export class WorkPage {
 
   /**
    * Moving a card someone has to Nobody yet asks first, like any move that takes a card from its responsible (D1045):
-   * "Move Fee cap tests for DE and NL to Nobody yet?", and the toast names who is told. Its Undo gives the card back
-   * to them with the move's own reason, named as an undo.
+   * "Move Fee cap tests for DE and NL to Nobody yet?", and the toast names who is told, and the column when the drag
+   * changed it too (`column`). Its Undo gives the card back to them with the move's own reason, named as an undo.
    */
-  private toNobody(title: string, holder: string, short: string, nobody: string, scope: string, from: AssigneeWrite | null): Omit<PendingMove, 'move' | 'request'> {
+  private toNobody(title: string, holder: string, short: string, nobody: string, scope: string, from: AssigneeWrite | null, column: string | null): Omit<PendingMove, 'move' | 'request'> {
     return {
-      back: from ? {responsible: from, reason: `Undo of the move to ${nobody}: `, toast: `Gave “${title}” back to ${holder}.`} : undefined,
+      back: from ? {responsible: from, reason: `Undo of the move to ${nobody}: `, toast: (back) => `Gave “${title}” back to ${holder}${back ? `, in ${back}` : ''}.`} : undefined,
       heading: `Move ${title} to ${nobody}?`,
       lead: `It waits in ${nobody}; anyone in ${scope} can ask to take it.`,
       detail: `${holder} is told, with your reason.`,
       label: 'Why, shown to the people it changes',
       action: `Move it to ${nobody}`,
       safe: `Keep it with ${short}`,
-      toast: `Moved “${title}” to ${nobody}. ${holder} is told.`,
+      toast: `Moved “${title}” to ${column ? `${column}, ` : ''}${nobody}. ${holder} is told.`,
     };
   }
 
@@ -561,6 +564,11 @@ export class WorkPage {
     return lane.holder?.member ? {member: lane.holder.member.id} : null;
   }
 
+  /** A column's name on this board: "In progress". */
+  private columnLabel(column: string): string {
+    return this.boardColumns().find((one) => one.key === column)?.label ?? column;
+  }
+
   private apiCard(id: string) {
     const board = this.board();
     return board ? allCards(board).find((card) => card.id === id) : undefined;
@@ -570,7 +578,7 @@ export class WorkPage {
    * Shows the move at once, sends it, and confirms it with Undo; a refusal puts the card back and says why. `back`
    * is the Undo of a move that took the card from someone: it gives the card back with its own request and toast.
    */
-  private async send(move: WorkMove, request: MoveRequest, toast?: string, back?: {readonly request: Pick<MoveRequest, 'responsible' | 'assignment_reason'>; readonly toast: string}): Promise<void> {
+  private async send(move: WorkMove, request: MoveRequest, toast?: string, back?: {readonly request: Pick<MoveRequest, 'responsible' | 'assignment_reason'>; readonly toast: GiveBack['toast']}): Promise<void> {
     const before = this.board();
     if (!before) return;
     this.board.set(this.moved(before, move));
@@ -598,8 +606,17 @@ export class WorkPage {
       const message = toast ?? moveMessage(move, this.boardColumns(), this.lanes(), this.cards());
       const words = warning && !message.includes(warning) ? `${message} ${warning}` : message;
       if (back) {
+        // A move that changed the column too goes back whole, column and person in one move, when the card's state
+        // machine allows the way back without a reason; otherwise it has no Undo, as undoOf.
+        const moved = move.to.column !== move.from.column;
+        const event = moved ? answer.card.moves.find((one) => one.to === move.from.column && !one.needs_reason)?.event : undefined;
+        if (moved && !event) {
+          this.toasts.show(words);
+          return;
+        }
         const reverse: WorkMove = {card: move.card, from: move.to, to: move.from, how: move.how};
-        this.toasts.undoable(words, () => void this.send(reverse, {base_version: answer.card.version, ...back.request}, back.toast));
+        const giveBack = {base_version: answer.card.version, ...(event ? {event} : {}), ...back.request};
+        this.toasts.undoable(words, () => void this.send(reverse, giveBack, back.toast(event ? this.columnLabel(move.from.column) : null)));
         return;
       }
       const undo = this.undoOf(move, answer.card.moves);
