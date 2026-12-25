@@ -38,6 +38,8 @@ export interface Given {
 const FIND_FROM = 8;
 /** The shortest reason the API takes for a give that replaces someone (assignment_reason, minLength 10). */
 const REASON_MIN = 10;
+/** The longest reason the API takes (assignment_reason, maxLength 500). */
+const REASON_MAX = 500;
 
 const first = (name: string) => name.split(/\s+/)[0] ?? name;
 /** "4 of 5 open": open work of what a person takes on at once; "nothing open" for none, never "0 of 0". */
@@ -106,7 +108,11 @@ let next = 0;
             <li>{{ line }}</li>
           }
         </ul>
-        <label class="field"><span>{{ why() }}</span><textarea [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea></label>
+        <div class="field">
+          <label [for]="id + '-why'">{{ why() }}</label>
+          <textarea [id]="id + '-why'" [value]="reason()" [maxLength]="reasonMax" [attr.aria-describedby]="id + '-count'" (input)="reason.set($any($event.target).value)"></textarea>
+          <span class="counter" [id]="id + '-count'" [attr.data-short]="!reasoned()">{{ counter() }}</span>
+        </div>
         @if (error(); as error) {
           <p class="error-line" role="alert"><bt-icon name="circle-x" /> <span>{{ error }}</span></p>
         }
@@ -171,6 +177,14 @@ export class GiveDialog {
   private readonly short = (to: Given['to']) => (to.kind === 'team' ? `the ${to.name}` : first(to.name));
   /** A give that replaces someone waits for its reason, as long as the API asks for it (R16.19, R54.4). */
   protected readonly reasoned = computed(() => !this.subject().holder || this.reason().trim().length >= REASON_MIN);
+  protected readonly reasonMax = REASON_MAX;
+  /** Under the reason, as ReasonDialog says it: "4 more characters" while the give waits for it, then "488 left". */
+  protected readonly counter = computed(() => {
+    const length = this.reason().trim().length;
+    const missing = this.subject().holder ? REASON_MIN - length : 0;
+    if (missing > 0) return `${missing} more ${missing === 1 ? 'character' : 'characters'}`;
+    return `${REASON_MAX - length} left`;
+  });
 
   protected readonly consequences = computed(() => {
     const to = this.target();

@@ -51,7 +51,7 @@ describe('GiveDialog', () => {
     expect(dialog.querySelector('input[type="search"]')).toBeNull();
     const go = dialog.querySelector<HTMLButtonElement>('button.primary')!;
     expect([text(go), go.disabled]).toEqual(['Give it', true]);
-    expect(text(dialog.querySelector('label.field span'))).toBe('Why, shown to Raj and the person you choose');
+    expect(text(dialog.querySelector('textarea')!.labels![0])).toBe('Why, shown to Raj and the person you choose');
     expect(text(dialog.querySelector('.actions button:not(.primary)'))).toBe('Keep it with Raj');
     await expectNoAxeViolations(fixture.nativeElement);
   });
@@ -73,7 +73,7 @@ describe('GiveDialog', () => {
       'Raj Mehta is away until Jan 6 and sees your reason when back.',
       'Cara Lind finds it in the inbox. Cara has 2 of 4 open, 3 after this.',
     ]);
-    expect(text(dialog.querySelector('label.field span'))).toBe('Why, shown to Raj and Cara');
+    expect(text(dialog.querySelector('textarea')!.labels![0])).toBe('Why, shown to Raj and Cara');
     const reason = dialog.querySelector('textarea')!;
     reason.value = 'Raj is away until Jan 6 and the tests are due Jan 12.';
     reason.dispatchEvent(new Event('input'));
@@ -87,6 +87,28 @@ describe('GiveDialog', () => {
       reason: 'Raj is away until Jan 6 and the tests are due Jan 12.',
       toast: 'Given to Cara Lind. Raj sees your reason when back.',
     });
+  });
+
+  it('says how many more characters the reason needs while the give waits for it, then how many are left (WCAG 3.3.2)', async () => {
+    const {fixture, dialog} = await open();
+    dialog.querySelector<HTMLInputElement>('input[value="person:cara"]')!.click();
+    await fixture.whenStable();
+    const reason = dialog.querySelector('textarea')!;
+    const go = dialog.querySelector<HTMLButtonElement>('button.primary')!;
+    const counter = () => text(document.getElementById(reason.getAttribute('aria-describedby') ?? '')!);
+    expect([counter(), go.disabled]).toEqual(['10 more characters', true]);
+    for (const [typed, said, waits] of [
+      ['DE tests', '2 more characters', true],
+      ['DE tests!', '1 more character', true],
+      ['DE tests due', '488 left', false],
+    ] as const) {
+      reason.value = typed;
+      reason.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+      expect([counter(), go.disabled]).toEqual([said, waits]);
+    }
+    expect(reason.maxLength).toBe(500);
+    await expectNoAxeViolations(fixture.nativeElement);
   });
 
   it('gives to a team’s lane, where the first of its people to take it holds it', async () => {
