@@ -437,6 +437,48 @@ def test_a_member_whose_subject_no_identity_can_hold_fails_the_revision_which_na
     } <= columns
 
 
+async def subject_another_member_holds(database: BatonDatabase) -> tuple[Organization, uuid.UUID, uuid.UUID]:
+    """Gil signed in and is linked to ``sub-gil``; Ida's row, from an older import, names the same subject in its
+    columns and has no identity."""
+    org = await create_organization(database)
+    async with database.transaction("baton_app", org.id) as connection:
+        gil = await person(connection, org, "Gil Moreau", "gil@acme.test", None)
+        await connection.execute(LINK, org.id, gil, ISSUER, "sub-gil")
+        ida = await person(connection, org, "Ida Lind", "ida@acme.test", "sub-gil")
+    return org, gil, ida
+
+
+async def deployment_links(database: BatonDatabase, org: Organization, subject: str) -> list[uuid.UUID]:
+    async with database.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT member_id FROM baton.member_identities WHERE org_id = $1 AND provider_id IS NULL "
+            "AND issuer = $2 AND subject = $3 ORDER BY linked_at",
+            org.id,
+            ISSUER,
+            subject,
+        )
+    return [row["member_id"] for row in rows]
+
+
+def test_a_member_whose_subject_another_members_identity_holds_fails_the_revision_and_is_linked_to_nothing(
+    database_factory: Callable[..., BatonDatabase],
+) -> None:
+    """Ida's columns name the subject Gil's identity holds: the revision never links her to it, so a sign-in with
+    that subject keeps finding Gil alone; it stops naming Ida before the columns go."""
+    database = database_factory("baton_revision_0089_taken_subject", BEFORE)
+    org, gil, ida = database.run(subject_another_member_holds(database))
+
+    completed = upgrade(database, "0089")
+
+    assert completed.returncode != 0
+    assert str(ida) in completed.stdout + completed.stderr
+    assert str(gil) not in completed.stdout + completed.stderr
+    assert database.run(deployment_links(database, org, "sub-gil")) == [gil]
+    version, columns, lookup = database.run(still_at_0088(database))
+    assert (version, lookup is not None) == ("0088", True)
+    assert ("baton.members", "oidc_subject") in columns
+
+
 async def revision_waits(database: BatonDatabase, deadline: float) -> None:
     """Until the revision's transaction is waiting, for a lock or between its attempts at it."""
     loop = asyncio.get_running_loop()

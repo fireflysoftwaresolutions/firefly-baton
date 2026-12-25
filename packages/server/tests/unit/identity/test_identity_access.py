@@ -408,6 +408,29 @@ async def test_a_delegation_needs_the_api_tokens_surface() -> None:
     assert refused.value.code == "surface-disabled"
 
 
+async def test_revoking_another_members_delegation_needs_a_fresh_admin_sign_in() -> None:
+    """Bea, an admin, ends Ana's delegation to forge only with a console sign-in under 15 minutes old: a stale one
+    answers recent-sign-in-required and the delegation stays live."""
+    world = Directory()
+    world.state.organizations[ORG].surfaces[Surface.API_TOKENS] = True
+    account = ServiceAccount(ORG, uuid.uuid4(), "forge", True, ANA, START)
+    world.state.service_accounts[account.id] = account
+    ana = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(minutes=1))
+    granted = await world.delegation_service.create(
+        ana, service_account_id=account.id, scopes=frozenset({Scope.READ}), project_ids=[uuid.uuid4()], days=7
+    )
+    stale = world.as_member(BEA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=20))
+
+    with pytest.raises(Forbidden) as refused:
+        await world.delegation_service.revoke(stale, granted.delegation.id)
+
+    assert refused.value.code == "recent-sign-in-required"
+    assert world.state.delegations[granted.delegation.id].revoked_at is None
+    fresh = world.as_member(BEA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1))
+    revoked = await world.delegation_service.revoke(fresh, granted.delegation.id)
+    assert revoked.delegation.revoked_at is not None
+
+
 # -- the history access reason (D51) ----------------------------------------------------------------------------------
 
 
