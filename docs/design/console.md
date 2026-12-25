@@ -29,10 +29,10 @@ launch** (`acme/eu-fee-launch`), owned by the Payments team, with a mixed team a
 
 - **People and their agents** (each agent always named with its person, by its own label): Lea Park (lead of the
   Payments team, writing and review, an organization admin in the prototypes) with **Claude Cowork**, her chat agent
-  through her Claude connector, and **Claude Code on lea-mbp**; her second computer, lea-studio, has run only her own
+  through her Claude connector, a label she chose, and **Claude Code on lea-mbp**; her second computer, lea-studio, has run only her own
   CLI, so it holds no agent. Ana Ruiz (research) with her chat agent, labelled only "Claude" and so named **Claude in
   claude.ai**, and **Claude Code** and **Codex on ana-mbp**; ana-studio holds no agent. Ben Okafor (data analysis) with
-  **Codex on ben-xps** and **Claude Cowork** through his Claude connector in Claude Desktop. Cara Lind (lead of the
+  **Codex on ben-xps** and **Claude Cowork**, the label he gave his chat agent through his Claude connector. Cara Lind (lead of the
   Ledger team, software) with Claude Code on the web, stale; Raj Mehta (Ledger team, software, away until Jan 6); Tom
   Nguyen (a Payments member with no agent); Omar Haddad (admin); Ida Novak (auditor); and `ana@old-mac`, a placeholder
   the devkit import made for a name it could not match. The Payments team is Lea (its lead), Ana, Ben and Tom, and
@@ -77,6 +77,15 @@ live session, active or idle. Every screen counts **agents**, never devices or s
 its own label, the same everywhere (**Lea Park · Claude Cowork**); a chat agent whose label is empty or only its
 host's product name ("Claude") is named by its app (**Claude in claude.ai**, D284), and a renamed agent keeps its
 place and its counts under the new name.
+
+A chat through the Claude connector is named by its session's surface, never by the host baton guesses (D1039):
+claude.ai in a browser, Claude Desktop's chat and Cowork share one connector (D791), so baton cannot tell them apart,
+and every such chat has the surface claude.ai. The console therefore never says Cowork for a session or an app. Where
+a sentence names such a session it says **your Claude chat** (another person's: **Ben Okafor's Claude chat**), true on
+all three; the chat board names its own session **This chat**; a list of choices names the session by its agent,
+as everywhere (**Claude in claude.ai, active now**, or the agent's own label). **Claude Cowork** in the demo world is
+a label Lea and Ben chose for their chat agents, shown as any label is; a fixture carries it as the agent's label,
+never as its app or surface.
 
 ## Contents
 
@@ -754,7 +763,7 @@ pill, so the bar reads like a sentence.
 - **The document's address** (provider and library) shows in the claim sheet, never in the bar: **In the library
   Pricing (SharePoint), `EU fee report.docx`.** A claim made by provider id and one made by URI are the same document
   and show the same name.
-- **Lease text for a chat or Cowork session** (ADR 0040): a claim that is not a git path, held by a connector session,
+- **Lease text for a Claude chat** (ADR 0040): a claim that is not a git path, held by a connector session,
   lasts 60 minutes after the session's last call and renews when the session calls baton with less than half left.
   The bar computes its text from the claim's own `lease_end`: **until 11:41 (60 min after its last call)**; a git path
   claim of a chat still lapses with the session (**until 10:52, 10 min after its last call**).
@@ -837,7 +846,7 @@ Ana Ruiz · Codex on ana-mbp
   the whole list. Others read the first sentence only (D113). An agent sets its own with the connector's
   `baton_agent_set`, never another agent's.
 - **Runs on** lists its surfaces by their product names: Claude Code, Codex CLI, Codex cloud, Claude Code on the web,
-  claude.ai, Claude Desktop, Cowork, ChatGPT.
+  claude.ai, ChatGPT. A chat through the Claude connector is claude.ai, wherever the person opened it (D1039).
 - On the board's session lines, where space is short, the capabilities follow the agent and device as quiet text:
   **Codex on ana-mbp · code, review**. The surface the session runs on is already its name; the other surfaces are in
   the session sheet.
@@ -874,8 +883,8 @@ When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md wit
 assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for src/api/users.py, now behind you.
 ```
 
-The line under the chat choice says what is true of every chat surface, Cowork included, which edits local folders
-but not the reader's checkout: **A chat does not work in your checkout. Its claims end 10 minutes after its last call
+The line under the chat choice says what is true of every Claude chat, in a browser, in Claude Desktop or in
+Cowork, which edits local folders but not the reader's checkout: **A chat does not work in your checkout. Its claims end 10 minutes after its last call
 to baton.** It is shown when the handoff carries path claims in a git source.
 
 - **The outcome line** under the choices follows the choice and names each waiter who stays behind the claims, from
@@ -897,10 +906,10 @@ to baton.** It is shown when the handoff carries path claims in a git source.
 
 #### Claims that are not git paths (D93, D96, R35.12)
 
-Claims on documents and their parts, datasets, questions, topics, deliverables and folder paths can go to a chat or
-a Cowork session, because those sessions work on them through baton. The rule the choices follow (ADR 0040):
-non-file claims go to the latest active coding session in the project, otherwise to the latest active chat or
-Cowork session, otherwise they park; git path claims keep the coding-session rule above. The console sends the
+Claims on documents and their parts, datasets, questions, topics, deliverables and folder paths can go to a Claude
+chat, because a chat works on them through baton. The rule the choices follow (ADR 0040):
+non-file claims go to the latest active coding session in the project, otherwise to the latest active Claude
+chat, otherwise they park; git path claims keep the coding-session rule above. The console sends the
 session picked, so the preselected choice is what the server would pick.
 
 Ben accepts Lea's handoff in EU fee launch (his only live session there is Claude Cowork):
@@ -911,7 +920,7 @@ Give the claims to
      Your latest session in EU fee launch, and it can work on documents and questions.
  ( ) Your next session in EU fee launch
      baton parks them for you until 18:42 (EU fee launch's maximum hold of 8 hours).
-When you accept, your Cowork session holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de until
+When you accept, your Claude chat holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de until
 11:42, and longer while it keeps working on them. No one waits for them.
 ```
 
@@ -920,27 +929,27 @@ When you accept, your Cowork session holds 3 Fees by country in EU fee report.do
   while it keeps working on them.**
 - **Mixed handoff, only a chat live** (D96; AC-260's case, not the fixture's moment: a handoff in Payments carries
   `src/api/users.py` and the section Rollout/Plan of `rollout.docx`, and the receiver's only live session there is a
-  claude.ai chat): the first choice splits by kind and is preselected:
+  Claude chat): the first choice splits by kind and is preselected:
 
   ```text
   Give the claims to
    (•) Split them: code waits for your next coding session, the section goes to this chat
        src/api/users.py parks for your next coding session in Payments, until 18:42. Rollout/Plan in
-       rollout.docx goes to your claude.ai chat now.
+       rollout.docx goes to your Claude chat now.
    ( ) Claude in claude.ai, active now
        All of them. A chat does not work in your checkout: its claim on src/api/users.py ends 10 minutes after
        its last call to baton.
-  When you accept, your claude.ai chat holds Rollout/Plan in rollout.docx with a new token, and baton parks
+  When you accept, your Claude chat holds Rollout/Plan in rollout.docx with a new token, and baton parks
   src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.
   ```
 
-  The toast says where each went: **Accepted. Your claude.ai chat holds Rollout/Plan in rollout.docx; src/api/users.py
+  The toast says where each went: **Accepted. Your Claude chat holds Rollout/Plan in rollout.docx; src/api/users.py
   is parked for your next coding session in Payments, until 18:42.**
-- **No live session at all:** the claims park for **your next session in EU fee launch, a chat or Cowork session
+- **No live session at all:** the claims park for **your next session in EU fee launch, a chat
   included** (only the code claims of a mixed handoff wait for a coding session); the line says until when.
-- **Toasts** name the session and the parts: **Accepted. Your Cowork session holds 3 Fees by country in EU fee
+- **Toasts** name the session and the parts: **Accepted. Your Claude chat holds 3 Fees by country in EU fee
   study.docx and Question: eu-fees-de now.**
-- **The chat board** uses the same choices and lines, with **This Cowork session** or **This chat** for the session the
+- **The chat board** uses the same choices and lines, with **This chat** for the session the
   board runs in.
 
 ### Fresh sign-in before actions that affect other people
@@ -1262,7 +1271,7 @@ States:
 | Reconnecting (stale) | Context **Showing what baton knew at 10:41:52. Reconnecting…**; a warning banner **Live updates paused** **Live shows what baton knew at 10:41:52 and catches up when the connection is back. Your agents keep working.** Rows stay as they were; nothing is dimmed |
 | Error | A danger banner **baton could not load Live** **Your agents keep working. Live tries again in 10 seconds.** with **Retry now** |
 | A past moment | The [time control](#time-control-a-past-moment)'s banner; context **At Dec 20, 17:00: 3 people and 3 agents in EU fee launch**; wait notes without their links; rows read **Active at 17:00**; pills read **held since 16:20**; no session sheet action |
-| Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Cowork session, which can accept them |
+| Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Claude chat, which can accept them |
 | Session went stale | Its row shows the stale ring and **No heartbeat for 3 min; its claim lapses at 10:50** in warning ink |
 | One agent with three sessions (EC-150, Payments) | Ana runs three Claude Code conversations on ana-mbp: her card lists three **Claude Code on ana-mbp** rows, each with its own activity, then **Codex on ana-mbp**; the context still reads **4 people and 6 agents in Payments** |
 | A session runs two steps (EC-147, Payments) | Lea's Claude Code on lea-mbp runs steps 3 and 4 of its own run through two sub-agents: its row reads **Page the ledger export, step 3 of 5 and 1 more**; under it, **export pager · Step 3 of 5** and **docs writer · Write the docs, step 4 of 5**; the session sheet lists both |
@@ -1271,7 +1280,7 @@ States:
 | A sub-agent with no step and no scope | **↳ fact finder · Same place · No step named · since 10:38** |
 | The step's agent works in another project (AC-431) | Ben's only Claude Cowork session is in Fee pricing study. In EU fee launch Ben's card lists only **Codex on ben-xps**, no row reads **Fact check** or **step 6 of 8**, and the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**. In Fee pricing study his **Claude Cowork** row reads **Fact check**, with no step. The Run view still names **Ben Okafor · Claude Cowork** on step 6 |
 | A running step no live session runs (AC-432) | Step 8, **Review and approve**, is given to Lea as a person and waits for her approval in the console. No row or line reads **Review and approve** or **not working now**; Lea's **Claude Cowork** row reads **Drafting 3 Fees by country**, with no step; the approval is in her Inbox and on the Run view |
-| The step's session ends (EC-149) | Ben's Claude Cowork session ends before step 6 closes: its row leaves (the live region says **Ben Okafor's Claude Cowork session ended.**), the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**, and no line takes its place. The Run view shows step 6 unverified, and names its responsible and its last checkpoint |
+| The step's session ends (EC-149) | Ben's Claude Cowork session ends before step 6 closes: its row leaves (the live region says **Ben Okafor's Claude chat ended.**), the context reads **4 people and 5 agents in EU fee launch; Ben waits for 3 Fees by country**, and no line takes its place. The Run view shows step 6 unverified, and names its responsible and its last checkpoint |
 | Permission denied | **EU fee launch is visible to its team only. Ask Lea Park, its lead, for access.** (a project of visibility `team`) |
 | Empty: new organization | **Nothing to show yet.** **Add a project and its sources, then connect Claude or an agent to work in them.** with **New project** (admins and team leads) and **Connect Claude**; under them, quieter: **Coming from devkit? `baton import devkit <handoff repository>` brings its projects and their history.** |
 | Hooks inactive (Payments) | A session whose `hooks_state` is inactive shows **hooks off: edits are not checked** in `--warning-ink` with the `warning` icon (EC-36) |
@@ -1417,7 +1426,7 @@ The claim's sheet holds the part and where it is, the claim (kind, held by with 
 who waits with their reason, **Advisory claims keep agents that ask from colliding; an edit made in another app is
 not stopped.**, and Ask for a handoff and Break…. A stale holder's sheet leads with a warning banner, **Its session
 stopped sending heartbeats** **Cara Lind's Claude Code on the web was last seen at 10:33. The claim lapses by itself
-at 10:43, in 1 min.**, then Ask Cara and Break…; a chat or Cowork session, which renews by its calls (ADR 0040),
+at 10:43, in 1 min.**, then Ask Cara and Break…; a Claude chat, which renews by its calls (ADR 0040),
 heads it **Its session stopped calling baton** instead: a claim on a connector lease, or one held through a connector
 device. Payments (`pay`) shows one repository card, its paths as the tree.
 
@@ -2043,9 +2052,15 @@ Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
   volumes, which Ben Okafor's Codex is computing.**); **Open the item**, **Move to…** and **Give to…**.
 - **Moves** (R57.7, R57.9): drag; or Space to pick a focused card up, the arrows to move it, Space to drop, Escape to
   put it back (Enter opens the sheet); or the card's Move to menu with three groups: **Column** (only what its state
-  machine allows from its state: from In progress, Ready, Blocked, In review, Done), **Give to** (the people lanes,
-  when lanes are people) and **Place** (top of its column). A move that replaces a responsible asks first in the Give
-  to… dialog with the person chosen, **Ana Ruiz is told, with your reason.** and **Ben Okafor finds it in the inbox.
+  machine allows from its state: from In progress, Ready, Blocked, In review, Done), **Give to** (when lanes are
+  people, the lanes in the board's order, the card's own left out: **Nobody yet**, the project's teams, then its
+  people by name; D1033) and **Place** (top of its column). Picking a team or a person opens the Give to… dialog with
+  it chosen. **Nobody yet** is the unassigned lane's one name, from the server's lane label to the menu (D1040; never
+  Unassigned). Moving a card someone has to Nobody yet, by the menu or a drag, asks first: **Move Fee cap tests for DE
+  and NL to Nobody yet?**, **It waits in Nobody yet; anyone in EU fee launch can ask to take it.**, **Raj Mehta is
+  told, with your reason.**, the reason, **Keep it with Raj** and the primary **Move it to Nobody yet**; the toast
+  **Moved “Fee cap tests for DE and NL” to Nobody yet. Raj Mehta is told.** offers Undo. A move that replaces a
+  responsible asks first in the Give to… dialog with the person chosen, **Ana Ruiz is told, with your reason.** and **Ben Okafor finds it in the inbox.
   Ben has 3 of 5 open, 4 after this.**, the reason field (10 to 500 characters), **Keep it with Ana** and **Give it to
   Ben**. Blocking asks **Block Interview two DE acquirers?** with **What is it waiting for?** and **Block it**. Moving a card
   into your own lane when you may not assign it to yourself leaves it where it was, adds **Lea asks to take** and says
@@ -2416,6 +2431,7 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
 | Lea, the owner | As above, with Distribute… and the take request card |
 | Ben, a contributor | Context **Lea Park owns it and decides who does what**; no Distribute; Ask to take it, Take it on the team's work, Hand back… on his own |
 | Ben asked to take a step | **You asked** in the row; the card in the aside |
+| Approved, then revised (the approval reset, AC-101) | The approval line reads **A draft again: version 4 changed the text approved at version 2, so it needs a new approval.** in place of **A draft: no version is approved yet.** The server clears the approved version on the reset, so the line comes from the newest revision that reset an approval (its `approval_reset_from`) with no approval after it. Plans' context ends **; EU fee launch plan is a draft again**, and version 4's row in Changes ends **, the approval of version 2 no longer holds**. A new approval replaces the line with **Approved at version 5 by …** |
 | Superseded | Info banner: **This plan is superseded** **Its open work moved to EU fee launch, phase 2, with the reason “Split the launch from the study.” Nothing here changes.** [Open phase 2] |
 | Loading | The list and the people card in the skeleton tone |
 | Error | **Who does what could not load** **Nothing changed. The work board still shows each item with its responsible.** [Retry] |
@@ -2643,7 +2659,7 @@ that one first.**, with **Open it**.
 | Done tab empty | **Nothing marked done yet.** |
 | Already answered elsewhere | **You accepted this from your terminal at 09:02.** and the item moves to Done |
 | Expired | **This handoff expired at 02:00. Its claims went back to Ana Ruiz.** (state chip Expired) |
-| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you “Europe section” with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and Question: eu-fees-de as bars (advisory on the section), the context, and **Give the claims to** with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: **Accepted. Your Cowork session holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de now.** |
+| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you “Europe section” with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and Question: eu-fees-de as bars (advisory on the section), the context, and **Give the claims to** with his Claude chat preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: **Accepted. Your Claude chat holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de now.** |
 | Approved elsewhere (plan) | **You approved version 5 from your terminal at 11:02.** and the request moves to Done |
 | A step approval (D115, as Lea in EU fee launch on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: **Uses 1 finding whose source changed: DE fees.** first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), **You wrote none of its inputs.** and then the peer review of `EU fee report.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
 | A step approval answered elsewhere | **You approved step 8 from your Claude chat at 15:52.** and the request moves to Done; the Run view shows step 8 Done |
@@ -3003,7 +3019,7 @@ Remove Ana Ruiz from Acme?
 | State | Copy |
 | --- | --- |
 | Done | Toast: **Ana Ruiz removed. Lea Park holds Ana Ruiz's 2 claims and the lock on Refunds API.** |
-| Which session gets the claims | Computed by R35.12's rule for an accept that names no session: the successor's latest active coding session in the project, named in the line (**Ana Ruiz's 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens.**); claims that are not git paths may go to her latest chat or Cowork session when no coding session is live (D93) |
+| Which session gets the claims | Computed by R35.12's rule for an accept that names no session: the successor's latest active coding session in the project, named in the line (**Ana Ruiz's 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens.**); claims that are not git paths may go to her latest Claude chat when no coding session is live (D93) |
 | Successor with no coding session live | **Ana Ruiz's 2 claims are parked for Lea Park's next coding session in Payments, until 18:42.** Others see them as parked for Lea; the toast: **Ana Ruiz removed. Ana Ruiz's 2 claims are parked for Lea Park's next coding session, until 18:42.** |
 | Sign-in older than 15 minutes | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel, with the successor and the reason kept |
 | Successor not allowed | **Lea Park cannot take Payments work: she is not a contributor there. Choose someone else.** |
