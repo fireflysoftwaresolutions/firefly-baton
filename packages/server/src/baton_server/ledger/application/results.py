@@ -1070,19 +1070,22 @@ class ResultService:
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None,
         *,
+        member_ids: Collection[uuid.UUID] | None = None,
         moment: AsOf | None = None,
     ) -> list[Contribution]:
-        """Results recorded since a time in projects the caller may see, oldest page first (R31); as of ``moment``,
-        those recorded by then. A commit only a push brought (``Result.brought_by_push``) is nobody's work: no member,
-        and never one of ``member_id``'s results, left out by the query before the ``TEAM_VIEW_LIMIT`` cap, so a push
-        of thousands of commits cannot crowd the member's own work out."""
+        """Results recorded since a time in projects the caller may see, newest first (R31); with ``member_ids``, only
+        those members' (a team's); as of ``moment``, those recorded by then. A commit only a push brought
+        (``Result.brought_by_push``) is nobody's work: no member, and never one of ``member_id``'s results or a team's.
+        The query leaves out what is not asked for before the ``TEAM_VIEW_LIMIT`` cap, so a push of thousands of
+        commits, or other people's work, cannot crowd the member's or the team's own work out."""
         roles = await self._access.roles(principal)
         query = ResultQuery(
             visible_projects=frozenset(p for p in project_ids if p in roles),
             projectless=False,
             member_id=member_id,
+            member_ids=frozenset(member_ids) if member_ids is not None else None,
             since=since,
-            brought_by_push=False if member_id is not None else None,
+            brought_by_push=False if member_id is not None or member_ids is not None else None,
         )
         found: list[Result] = []
         cursor: str | None = None

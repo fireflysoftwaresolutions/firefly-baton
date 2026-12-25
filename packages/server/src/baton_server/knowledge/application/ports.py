@@ -443,9 +443,11 @@ class TeamViewSources(Protocol):
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None,
         *,
+        member_ids: Collection[uuid.UUID] | None = None,
         moment: AsOf | None = None,
     ) -> Sequence[Contribution]:
-        """The results recorded since a time; as of ``moment``, those recorded by then."""
+        """The results recorded since a time; with ``member_ids``, only those members' (a team's), left out of the
+        read before its cap and never a commit only a push brought; as of ``moment``, those recorded by then."""
         ...
 
     async def handoffs_since(

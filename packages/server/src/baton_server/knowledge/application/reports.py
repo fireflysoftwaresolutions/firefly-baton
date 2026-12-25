@@ -308,14 +308,21 @@ class ReportService:
         since: dt.datetime,
         member_id: uuid.UUID | None,
         moment: AsOf | None = None,
+        *,
+        team: frozenset[uuid.UUID] | None = None,
     ) -> list[Any]:
-        """The items' transitions since ``since``; as of ``moment``, those committed by then."""
+        """The items' transitions since ``since``, ``member_id``'s or the ``team``'s alone when one is given, left out
+        of each project's page by the query, never after it; as of ``moment``, those committed by then."""
         found: list[Any] = []
         for project_id in project_ids:
             page = await self._journal.entries(
                 principal.org_id,
                 EntryQuery(
-                    project_id=project_id, member_id=member_id, type_prefixes=("item.transitioned",), since=since
+                    project_id=project_id,
+                    member_id=member_id,
+                    member_ids=team,
+                    type_prefixes=("item.transitioned",),
+                    since=since,
                 ),
                 PageRequest(limit=TRANSITION_PAGE),
                 position=moment.position if moment is not None else None,
@@ -336,13 +343,14 @@ class ReportService:
     ) -> StandupReport:
         """What happened since a time, per member and project (R31.2); as of ``moment`` (ADR 0036), what happened
         from that time up to the moment. With ``team_id``, only what the team's members did, as the team is now:
-        work with no person named is left out."""
+        work with no person named is left out. The transitions and results are read for the team alone, so other
+        people's work cannot fill their caps and leave the team's out."""
         require_scope(principal, Scope.READ)
         if since.tzinfo is None:
             raise ValidationFailed("since carries a time zone.", errors=[("/since", "no time zone")])
         zone = reader_zone(time_zone)
         projects = await self._scope(principal, project_id, moment=moment)
-        team = set(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
+        team = frozenset(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
         entries: dict[tuple[uuid.UUID | None, uuid.UUID | None], StandupEntry] = {}
 
         def kept(member: uuid.UUID | None) -> bool:
@@ -351,8 +359,7 @@ class ReportService:
         def entry(member: uuid.UUID | None, project: uuid.UUID | None) -> StandupEntry:
             return entries.setdefault((member, project), StandupEntry(None, project))
 
-        transitions = await self._transitions(principal, projects, since, member_id, moment)
-        transitions = [t for t in transitions if kept(t.attribution.member_id)]
+        transitions = await self._transitions(principal, projects, since, member_id, moment, team=team)
         items = await self._work.summaries(principal.org_id, {uuid.UUID(t.subject_id) for t in transitions})
         for transition in transitions:
             item = items.get(uuid.UUID(transition.subject_id))
@@ -369,8 +376,9 @@ class ReportService:
             )
             if target is not None and item.human_id not in target:
                 target.append(item.human_id)
-        results = await self._sources.results_since(principal, since, projects, member_id, moment=moment)
-        results = [result for result in results if kept(result.member_id)]
+        results = await self._sources.results_since(
+            principal, since, projects, member_id, member_ids=team, moment=moment
+        )
         for result in results:
             entry(result.member_id, result.project_id).results.append(result.id)
         handoffs = await self._sources.handoffs_since(principal, since, projects, member_id, moment=moment)

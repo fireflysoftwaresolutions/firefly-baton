@@ -125,6 +125,7 @@ class MemoryJournal:
             if (query.subject_id is None or entry.subject_id == query.subject_id)
             and (query.chain_id is None or entry.chain_id == query.chain_id)
             and (query.member_id is None or entry.attribution.member_id == query.member_id)
+            and (query.member_ids is None or entry.attribution.member_id in query.member_ids)
             and (query.session_id is None or entry.attribution.session_id == query.session_id)
         ]  # readable_projects is left to the service's own check, as the database's filter is not written yet
         rows.sort(key=lambda entry: (entry.recorded_at, entry.id), reverse=True)

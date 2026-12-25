@@ -331,9 +331,10 @@ class FakeTeamSources:
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None,
         *,
+        member_ids: Collection[uuid.UUID] | None = None,
         moment: Any = None,
     ) -> Sequence[Contribution]:
-        return self.results
+        return [r for r in self.results if member_ids is None or r.member_id in member_ids]
 
     async def journal_coverage(
         self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], *, moment: Any = None

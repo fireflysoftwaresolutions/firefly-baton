@@ -45,6 +45,8 @@ class EntryQuery:
     subject_type: str | None = None
     subject_id: str | None = None
     member_id: uuid.UUID | None = None
+    member_ids: frozenset[uuid.UUID] | None = None
+    """Entries attributed to any of these members (a team's, read at once); none named, none answered."""
     agent_id: uuid.UUID | None = None
     device_id: uuid.UUID | None = None
     session_id: uuid.UUID | None = None

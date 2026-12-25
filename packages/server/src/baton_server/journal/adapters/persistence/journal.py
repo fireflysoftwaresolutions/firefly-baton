@@ -699,6 +699,8 @@ def _entry_criteria(root: Any, org_id: uuid.UUID, query: EntryQuery) -> list[Col
     ):
         if value is not None:
             criteria.append(getattr(root, column) == value)
+    if query.member_ids is not None:  # a team's entries at once; none named, none answered
+        criteria.append(root.member_id.in_(sorted(query.member_ids)) if query.member_ids else false())
     if query.type_prefixes:
         criteria.append(
             or_(

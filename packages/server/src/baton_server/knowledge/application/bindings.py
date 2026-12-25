@@ -268,9 +268,12 @@ class ContextTeamViewSources(TeamViewSources):
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None,
         *,
+        member_ids: Collection[uuid.UUID] | None = None,
         moment: AsOf | None = None,
     ) -> Sequence[Contribution]:
-        found = await self._ledger.get().results_since(principal, since, project_ids, member_id, moment=moment)
+        found = await self._ledger.get().results_since(
+            principal, since, project_ids, member_id, member_ids=member_ids, moment=moment
+        )
         return [
             Contribution(result.id, result.member_id, result.project_id, kind=result.kind, title=result.title)
             for result in found

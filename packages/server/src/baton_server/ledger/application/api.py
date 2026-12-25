@@ -163,10 +163,14 @@ class LedgerApi:
         project_ids: Collection[uuid.UUID],
         member_id: uuid.UUID | None,
         *,
+        member_ids: Collection[uuid.UUID] | None = None,
         moment: AsOf | None = None,
     ) -> list[Contribution]:
-        """The results recorded since ``since`` (as of ``moment``, those recorded by then) for the reports."""
-        return await self._results.results_since(principal, since, project_ids, member_id, moment=moment)
+        """The results recorded since ``since`` (as of ``moment``, those recorded by then) for the reports; with
+        ``member_ids``, only those members' (a team's), read before the cap."""
+        return await self._results.results_since(
+            principal, since, project_ids, member_id, member_ids=member_ids, moment=moment
+        )
 
     async def result_words(self, org_id: uuid.UUID, result_id: uuid.UUID) -> tuple[str, uuid.UUID | None] | None:
         """A result as baton's own texts name it, its kind then its title (``commit 3cff637466e3``), and its project;
