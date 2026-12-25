@@ -1,11 +1,23 @@
-import {capitalize, count, isDirect, listOf, type Project, type Team, type TeamView} from 'baton-ui';
+import {capitalize, count, isDirect, listOf, type Agent, type Project, type Team, type TeamView} from 'baton-ui';
 
-const WORK: Record<string, string> = {data: 'data analysis', research: 'research', writing: 'writing', review: 'review', software: 'software', code: 'software', design: 'design'};
+/** Capability codes in words; any other code, such as code or an organization's own, reads as it is written (R46.1). */
+const WORK: Record<string, string> = {data: 'data analysis', research: 'research', writing: 'writing', review: 'review', software: 'software', design: 'design'};
 
 /** "Research, writing and review": what a person can do, in words. */
 export function canDo(capabilities: readonly string[]): string {
   const words = [...new Set(capabilities.map((one) => WORK[one] ?? one))];
   return words.length ? capitalize(listOf(words)) : 'Nothing listed yet';
+}
+
+/**
+ * The agent line (console.md, R46.4): "Can do code and review · runs on Codex CLI and Codex cloud", what its member set
+ * it to do and its surfaces by their product names; either half alone when the other is empty, null when both are.
+ */
+export function agentLine(agent: Pick<Agent, 'capabilities' | 'surfaces'>): string | null {
+  const can = agent.capabilities?.length ? `can do ${canDo(agent.capabilities).toLowerCase()}` : null;
+  const runs = agent.surfaces?.length ? `runs on ${listOf(agent.surfaces)}` : null;
+  const line = [can, runs].filter((part) => part !== null).join(' · ');
+  return line ? capitalize(line) : null;
 }
 
 /** "4 of 5 open", over when the open work passes the capacity. Never time, and never a ranking. */

@@ -315,8 +315,8 @@ describe('DevicesPage', () => {
     const element = await render('member', true, [studio, mbp, claude], undefined, undefined, [code, cowork]);
     const groups = [...element.querySelectorAll('.group-head')].map((head) => [visibleText(head), [...element.querySelector(`[aria-labelledby="${head.id}"]`)!.querySelectorAll('.row-item')].map((row) => visibleText(row))]);
     expect(groups).toEqual([
-      ['In your chats · signed in through Claude', ['LP Claude Cowork Software and review No session yet Manage']],
-      ['lea-mbp · macOS 15', ['LP Claude Code Software and review No session yet Manage']],
+      ['In your chats · signed in through Claude', ['LP Claude Cowork Code and review No session yet Manage']],
+      ['lea-mbp · macOS 15', ['LP Claude Code Code and review No session yet Manage']],
       ['lea-studio · macOS 15', ['No agent has run here. Your own baton commands ran here last on Dec 18. Manage']],
     ]);
     expect([...element.querySelectorAll('.agents-by-place .row-item button')].map((button) => button.textContent?.trim())).toEqual(['Manage Claude Cowork', 'Manage Claude Code', 'Manage lea-studio']);
@@ -345,8 +345,8 @@ describe('DevicesPage', () => {
     expect(visibleText(banner.querySelector('button'))).toBe('Try again');
     const groups = [...element.querySelectorAll('.group-head')].map((head) => [visibleText(head), [...element.querySelector(`[aria-labelledby="${head.id}"]`)!.querySelectorAll('.row-item')].map((row) => visibleText(row))]);
     expect(groups).toEqual([
-      ['lea-mbp · macOS 15', ['LP Claude Code Software and review Not known Manage']],
-      ['Place not known yet', ['LP Codex Software and review Not known']],
+      ['lea-mbp · macOS 15', ['LP Claude Code Code and review Not known Manage']],
+      ['Place not known yet', ['LP Codex Code and review Not known']],
     ]);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 agents act for you: 1 on your computer and 1 with no known place');
     await expectNoAxeViolations(element);
@@ -358,7 +358,7 @@ describe('DevicesPage', () => {
     const element = await render('member', true, [{...mbp, status: 'revoked'}, {...claude, status: 'revoked'}], undefined, undefined, [code, cowork]);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 agents act for you: 2 with no known place; none is working now');
     const groups = [...element.querySelectorAll('.group-head')].map((head) => [visibleText(head), [...element.querySelector(`[aria-labelledby="${head.id}"]`)!.querySelectorAll('.row-item')].map((row) => visibleText(row))]);
-    expect(groups).toEqual([['Place not known yet', ['LP Claude Code Software and review No session yet', 'LP Claude Cowork Software and review No session yet']]]);
+    expect(groups).toEqual([['Place not known yet', ['LP Claude Code Code and review No session yet', 'LP Claude Cowork Code and review No session yet']]]);
     // One muted line under the heading says why and what to do, and the list it explains is described by it.
     const note = element.querySelector('.group-head + .group-note')!;
     expect(visibleText(note)).toBe('They ran on a computer or connector that was revoked or is no longer listed. Sign a computer in again with baton login, or connect Claude in your chats, and they show under it.');

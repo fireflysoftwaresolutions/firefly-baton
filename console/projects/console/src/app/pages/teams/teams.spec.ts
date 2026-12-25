@@ -20,7 +20,7 @@ const view: TeamView = {
       capabilities: ['writing', 'review'],
       agents: [
         {agent: {id: 'agt_lea_cowork', member: lea, host_kind: 'mcp:claude-ai', label: 'Claude Cowork', device: {id: 'dev_claude_lea', name: 'Claude', kind: 'connector'}, version: 1}, live_sessions: [{id: 'ses_1', host_kind: 'mcp:claude-ai', started_at: '2026-12-21T09:00:00Z', state: 'active'}]},
-        {agent: {id: 'agt_lea_code', member: lea, host_kind: 'claude-code', label: 'Claude Code', device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, capabilities: ['code'], version: 1}, live_sessions: []},
+        {agent: {id: 'agt_lea_code', member: lea, host_kind: 'claude-code', label: 'Claude Code', device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, capabilities: ['code', 'review'], surfaces: ['Claude Code', 'Claude Code on the web'], version: 1}, live_sessions: []},
       ],
       availability: null,
       load: {open: 4, capacity: 5},
@@ -40,6 +40,7 @@ async function withProjects(more: ReturnType<typeof project>[] = []) {
 describe('team words', () => {
   it('says what a person can do, their room and when they are away, never as a ranking', () => {
     expect(canDo(['data', 'software', 'review'])).toBe('Data analysis, software and review');
+    expect(canDo(['code', 'review'])).toBe('Code and review');
     expect(canDo([])).toBe('Nothing listed yet');
     expect(loadWords({open: 6, capacity: 5})).toEqual({text: '6 of 5 open', over: true});
     expect(availabilityWords({away: true, until: '2027-01-06', next: null})).toEqual({text: 'Away until Jan 6', away: true});
@@ -93,7 +94,8 @@ describe('TeamPage', () => {
     expect(sheet.open).toBe(true);
     expect(visibleText(sheet.querySelector('h2'))).toBe('Lea Park');
     expect(visibleText(sheet.querySelector('#pa-t'))).toBe('Their agents in the team’s projects');
-    expect([...sheet.querySelectorAll('.agent-row .t')].map((one) => visibleText(one))).toEqual(['Claude Cowork Working now', 'Claude Code on lea-mbp No live session, can do software']);
+    // What each agent can do, in the words agents use, and where it runs (AC-246, R46.4).
+    expect([...sheet.querySelectorAll('.agent-row .t')].map((one) => visibleText(one))).toEqual(['Claude Cowork Working now', 'Claude Code on lea-mbp No live session Can do code and review · runs on Claude Code and Claude Code on the web']);
     await expectNoAxeViolations(element);
   });
 

@@ -242,7 +242,7 @@ AC-242	named	A new organization has the built-in types and playbooks
 AC-243	named	devkit items keep their types and prefixes
 AC-244	named	A dataset is an address only, and a corpus is versioned
 AC-245	named	A research question queues like a file
-AC-246	open	An agent's capabilities are recorded and shown
+AC-246	named	An agent's capabilities are recorded and shown
 AC-247	named	The watcher leaves git repositories to the hooks
 AC-248	named	An organization adds a check kind
 AC-249	named	The contract test fails on a difference

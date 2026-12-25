@@ -7,7 +7,7 @@ import {Projects} from '../../core/projects';
 import {projectLink} from '../../core/routes';
 import {ConsoleSession} from '../../core/session';
 import {NewProjectDialog} from '../../ui/new-project/new-project-dialog';
-import {availabilityWords, canDo, loadWords, teamContext, withoutDirect} from './teams-model';
+import {agentLine, availabilityWords, canDo, loadWords, teamContext, withoutDirect} from './teams-model';
 
 type Row = TeamView['rows'][number];
 
@@ -110,7 +110,10 @@ type Row = TeamView['rows'][number];
                     <bt-agent-mark [person]="person.member.display_name" [agent]="named(agent.agent)" />
                     <div class="t">
                       <span class="strong">{{ named(agent.agent) }}</span>
-                      <span class="meta">{{ agent.live_sessions.length ? 'Working now' : 'No live session' }}{{ agent.agent.capabilities?.length ? ', can do ' + canDo(agent.agent.capabilities!).toLowerCase() : '' }}</span>
+                      <span class="meta">{{ agent.live_sessions.length ? 'Working now' : 'No live session' }}</span>
+                      @if (agentLine(agent.agent); as line) {
+                        <span class="meta">{{ line }}</span>
+                      }
                     </div>
                   </div>
                 }
@@ -146,6 +149,7 @@ export class TeamPage {
   protected readonly failure = signal<number | null>(null);
   protected readonly open = signal<Row | null>(null);
   protected readonly canDo = canDo;
+  protected readonly agentLine = agentLine;
   protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
 
   protected readonly heading = computed(() => (this.view() ? `${this.view()!.team.name} team` : 'Team'));

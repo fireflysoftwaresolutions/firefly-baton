@@ -79,22 +79,25 @@ export const ELIGIBLE: AssigneeRef[] = [
   assignee({person: 'cara', agent: 'cara-code'})!,
 ];
 
-/** Every agent of the world, each on its device or connector, with what it can do (listAgents, R46.9). */
-const CAN_DO: Record<AgentKey, {capabilities: string[]; capacity: number; created: string}> = {
-  'lea-cowork': {capabilities: ['review', 'writing'], capacity: 3, created: '2026-12-20T09:05:00Z'},
-  'lea-code': {capabilities: ['code', 'review', 'writing'], capacity: 3, created: '2026-11-02T09:10:00Z'},
-  'ana-claude': {capabilities: ['research', 'review', 'writing'], capacity: 3, created: '2026-12-17T09:05:00Z'},
-  'ana-code': {capabilities: ['code', 'research'], capacity: 3, created: '2026-11-02T09:10:00Z'},
-  'ana-codex': {capabilities: ['code'], capacity: 3, created: '2026-11-20T09:10:00Z'},
-  'ben-codex': {capabilities: ['code', 'data', 'review'], capacity: 3, created: '2026-11-02T09:10:00Z'},
-  'ben-cowork': {capabilities: ['research', 'review'], capacity: 3, created: '2026-12-15T09:05:00Z'},
-  'ben-chatgpt': {capabilities: ['data', 'writing'], capacity: 3, created: '2026-12-16T09:05:00Z'},
-  'tom-cowork': {capabilities: ['writing'], capacity: 2, created: '2026-12-19T09:05:00Z'},
-  'cara-code': {capabilities: ['code'], capacity: 2, created: '2026-11-02T09:10:00Z'},
+/**
+ * Every agent of the world, each on its device or connector, with what it can do and the surfaces it runs on by their
+ * product names, sorted (listAgents, R46.1, R46.4); a chat through the Claude connector is claude.ai (D1039).
+ */
+const CAN_DO: Record<AgentKey, {capabilities: string[]; surfaces: string[]; capacity: number; created: string}> = {
+  'lea-cowork': {capabilities: ['review', 'writing'], surfaces: ['claude.ai'], capacity: 3, created: '2026-12-20T09:05:00Z'},
+  'lea-code': {capabilities: ['code', 'review', 'writing'], surfaces: ['Claude Code'], capacity: 3, created: '2026-11-02T09:10:00Z'},
+  'ana-claude': {capabilities: ['research', 'review', 'writing'], surfaces: ['claude.ai'], capacity: 3, created: '2026-12-17T09:05:00Z'},
+  'ana-code': {capabilities: ['code', 'research'], surfaces: ['Claude Code'], capacity: 3, created: '2026-11-02T09:10:00Z'},
+  'ana-codex': {capabilities: ['code'], surfaces: ['Codex CLI', 'Codex cloud'], capacity: 3, created: '2026-11-20T09:10:00Z'},
+  'ben-codex': {capabilities: ['code', 'data', 'review'], surfaces: ['Codex CLI'], capacity: 3, created: '2026-11-02T09:10:00Z'},
+  'ben-cowork': {capabilities: ['research', 'review'], surfaces: ['claude.ai'], capacity: 3, created: '2026-12-15T09:05:00Z'},
+  'ben-chatgpt': {capabilities: ['data', 'writing'], surfaces: ['ChatGPT'], capacity: 3, created: '2026-12-16T09:05:00Z'},
+  'tom-cowork': {capabilities: ['writing'], surfaces: ['claude.ai'], capacity: 2, created: '2026-12-19T09:05:00Z'},
+  'cara-code': {capabilities: ['code'], surfaces: ['Claude Code on the web'], capacity: 2, created: '2026-11-02T09:10:00Z'},
 };
 export const AGENTS = (Object.keys(WORLD_AGENTS) as AgentKey[]).map((key) => {
   const agent = WORLD_AGENTS[key];
-  return {id: agent.id, member: agent.member, host_kind: agent.host_kind, label: agent.label, device: agent.device, capabilities: CAN_DO[key].capabilities, capacity: CAN_DO[key].capacity, created_at: CAN_DO[key].created, version: 1};
+  return {id: agent.id, member: agent.member, host_kind: agent.host_kind, label: agent.label, device: agent.device, capabilities: CAN_DO[key].capabilities, surfaces: CAN_DO[key].surfaces, capacity: CAN_DO[key].capacity, created_at: CAN_DO[key].created, version: 1};
 });
 
 export const holderKey = (who: AssigneeRef | null | undefined): string => (!who ? 'nobody' : who.kind === 'team' ? `team:${who.team?.id}` : who.agent ? `agent:${who.agent.id}` : `person:${who.member?.id}`);
