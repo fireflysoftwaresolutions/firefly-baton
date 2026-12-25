@@ -145,6 +145,7 @@ class ActivityModel(Base):
     started_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     paused_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    running_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 

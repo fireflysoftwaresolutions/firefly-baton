@@ -926,6 +926,7 @@ def _activity_values(activity: Activity) -> dict[str, Any]:
         "started_at": activity.started_at,
         "paused_at": activity.paused_at,
         "ended_at": activity.ended_at,
+        "running_since": activity.running_since,
     }
 
 
@@ -959,6 +960,7 @@ def _activity_of(model: ActivityModel, active_ms: Any) -> Activity:
         ended_at=model.ended_at,
         active_ms=int(active_ms),
         resumed_at=None,
+        running_since=model.running_since,
     )
 
 
@@ -1661,6 +1663,20 @@ class SqlRuns(
             )
         )
         return {row.id: row.project_id for row in rows}
+
+    async def in_flight_ids(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """The ids of the project's running and blocked runs, by id, in one read of the ids alone: an index-only scan
+        of ``progress_runs_in_flight_ix``, whose predicate the states written in the SQL match in every plan."""
+        rows = await self._require_session().scalars(
+            select(ProgressRunModel.id)
+            .where(
+                ProgressRunModel.org_id == org_id,
+                ProgressRunModel.project_id == project_id,
+                ProgressRunModel.state.in_([literal_column(f"'{state}'") for state in LIVE_RUN]),
+            )
+            .order_by(ProgressRunModel.id)
+        )
+        return list(rows)
 
     async def run_plans(self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
         if not run_ids:

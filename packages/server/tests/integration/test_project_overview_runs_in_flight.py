@@ -7,6 +7,9 @@ so the reads of runs and steps work on large tables.
 
 - The overview reads the open steps of every run in flight in pages of runs, never one read per run: reading each
   run by itself took 6.5 s for 2,100 runs on the test server, past a client's 10 s timeout under load.
+- It reads the steps of the runs in flight once: its active runs are the same runs by id, read without their steps.
+- The Desk research project of the same organization runs 4 runs in flight beside 20,000 finished runs; its overview
+  reads its own runs in flight, never the Field survey's 2,000 (``progress_runs_in_flight_ix``).
 - Each open step reads as its run holds it, for runs and steps written through the REST endpoints.
 - Lea reads the overview of 2,000 runs in flight 20 times; at least 19 reads answer within 2 seconds, timed by the
   client over loopback. Times depend on the host, so this runs only with ``BATON_PERF=1``.
@@ -15,6 +18,7 @@ so the reads of runs and steps work on large tables.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sys
 import time
@@ -44,12 +48,14 @@ issue, start_session = served.issue, served.start_session
 PERF = os.environ.get("BATON_PERF") == "1"
 IN_FLIGHT, FINISHED = 2_000, 20_000
 READS, WARM = 20, 3
+PAGE = 500
+"""The runs in flight are read 500 runs a page."""
 BUDGET_SECONDS = 2.0
 """The overview of these 2,000 runs in flight answers in about 0.4 s on an Apple silicon laptop; 2 s leaves five times
 that for a slower runner, while reading each run in flight by itself took 6.5 s for 2,100 runs on the test server."""
 RUN_READS = 20
-"""At most this many statements of an overview read the runs table. The runs in flight are read in pages of 500,
-once for the open steps and once for the active runs: 8 statements for 2,000 runs. Reading each run by itself sends
+"""At most this many statements of an overview read the runs table. The runs in flight are read in pages of 500 for
+the open steps, and their ids once for the active runs: 5 statements for 2,000 runs. Reading each run by itself sends
 one more statement for every run in flight."""
 
 SEED = r"""
@@ -144,6 +150,130 @@ async def test_the_overview_of_2000_runs_in_flight_reads_their_open_steps_in_pag
 
     assert (len(overview["runs_active"]), overview["unassigned_steps"]) == (IN_FLIGHT, IN_FLIGHT)
     assert len(run_reads) <= RUN_READS, (len(run_reads), len(sent))
+
+
+DESK_IN_FLIGHT, DESK_FINISHED = 4, 20_000
+
+DESK_SEED = r"""
+DO $seed$
+DECLARE
+  o uuid := current_setting('baton.org_id')::uuid;
+  lea uuid := (SELECT id FROM baton.members WHERE org_id = o ORDER BY created_at, id LIMIT 1);
+  agent uuid := (SELECT id FROM baton.agents WHERE org_id = o AND member_id = lea LIMIT 1);
+  team uuid := (SELECT default_team_id FROM baton.organizations WHERE id = o);
+  desk uuid := '{desk}'::uuid;
+  goal uuid := gen_random_uuid();
+  archive uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO baton.projects (org_id, id, key, name, team_id)
+  VALUES (o, desk, 'research/card-fees', 'Desk research', team);
+  INSERT INTO baton.texts (org_id, id, field, author_member_id, body, salt, commitment)
+  VALUES (o, goal, 'goal', lea, 'Price the EU card fees', '\x00000000000000000000000000000000',
+          sha256('desk goal'::bytea));
+  -- Desk research's runs in flight, each in a session of its own, one of them blocked.
+  WITH opened AS (
+    INSERT INTO baton.sessions (org_id, id, agent_id, host_kind, liveness, trust, lease_end, member_id)
+    SELECT o, gen_random_uuid(), agent, 'claude-code', 'heartbeat', 'device_hook', now() + interval '10 minutes', lea
+      FROM generate_series(1, {in_flight})
+    RETURNING id
+  )
+  INSERT INTO baton.progress_runs (org_id, id, session_id, owner_member_id, project_id, goal_text_id, state)
+  SELECT o, gen_random_uuid(), s.id, lea, desk, goal,
+         CASE WHEN row_number() OVER (ORDER BY s.id) = 1 THEN 'blocked' ELSE 'running' END
+    FROM opened s;
+  -- Each: the fee schedules Lea collects, the comparison nobody holds yet.
+  INSERT INTO baton.run_steps (org_id, id, run_id, number, name, state, assignee_member_id)
+  SELECT o, gen_random_uuid(), r.id, k, (ARRAY['Collect the fee schedules', 'Compare the fees'])[k],
+         (ARRAY['running', 'pending'])[k], CASE WHEN k = 1 THEN lea END
+    FROM baton.progress_runs r CROSS JOIN generate_series(1, 2) k
+   WHERE r.org_id = o AND r.project_id = desk;
+  -- The project's finished runs, of one archived session.
+  INSERT INTO baton.sessions (org_id, id, agent_id, host_kind, liveness, trust, lease_end, member_id)
+  VALUES (o, archive, agent, 'claude-code', 'heartbeat', 'device_hook', now() + interval '10 minutes', lea);
+  INSERT INTO baton.progress_runs (org_id, id, session_id, owner_member_id, project_id, goal_text_id, state,
+                                   started_at, ended_at)
+  SELECT o, gen_random_uuid(), archive, lea, desk, goal, 'done', now() - make_interval(days => 1 + g % 400),
+         now() - make_interval(days => g % 400)
+    FROM generate_series(1, {finished}) g;
+END $seed$;
+"""
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def desk(baton: Any, survey: Survey) -> str:
+    """The Desk research project of the survey's organization: 4 runs in flight and 20,000 finished runs, beside the
+    Field survey's 2,000 runs in flight."""
+    project = uuid.uuid4()
+    seed = DESK_SEED.format(desk=project, in_flight=DESK_IN_FLIGHT, finished=DESK_FINISHED)
+    async with baton.transaction("baton_app", survey.org_id) as connection:
+        await connection.execute(seed, timeout=900)
+    async with baton.connect() as connection:
+        await connection.execute("VACUUM ANALYZE baton.progress_runs", timeout=900)
+    return encode("prj", project)
+
+
+def walk(node: dict[str, Any]) -> list[dict[str, Any]]:
+    nodes = [node]
+    for child in node.get("Plans", []):
+        nodes.extend(walk(child))
+    return nodes
+
+
+async def runs_read(baton: Any, org_id: uuid.UUID, sql: str, arguments: tuple[Any, ...]) -> tuple[int, list[str]]:
+    """The rows of ``progress_runs`` and the entries of its indexes the statement reads, rows a filter removed
+    included, from its ``EXPLAIN (ANALYZE)`` as ``baton_app`` with its arguments; and the plan's nodes."""
+    async with baton.transaction("baton_app", org_id, journaled=False) as connection:
+        indexes = {
+            row["indexname"]
+            for row in await connection.fetch(
+                "SELECT indexname FROM pg_catalog.pg_indexes WHERE schemaname = 'baton' AND tablename = 'progress_runs'"
+            )
+        }
+        document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", *arguments))
+    nodes = walk(document[0]["Plan"])
+    on_runs = [
+        node for node in nodes if node.get("Relation Name") == "progress_runs" or node.get("Index Name") in indexes
+    ]
+    read = sum(
+        (node["Actual Rows"] + node.get("Rows Removed by Filter", 0) + node.get("Rows Removed by Index Recheck", 0))
+        * node["Actual Loops"]
+        for node in on_runs
+    )
+    return int(read), [
+        f"{node['Node Type']} {node.get('Index Name') or node.get('Relation Name') or ''}" for node in nodes
+    ]
+
+
+async def test_the_overview_of_a_project_reads_none_of_the_2000_runs_in_flight_of_another_project(
+    baton: Any, survey: Survey, desk: str
+) -> None:
+    """Desk research runs 4 runs in flight while the Field survey of the same organization runs 2,000: Lea's
+    overview of Desk research lists its 4, and its reads of the runs table read fewer rows than the Field survey's
+    runs in flight, so the overview of a project never pays for the runs in flight of the others."""
+    with captured() as sent:
+        async with client_with(survey.url, survey.token) as client:
+            read = await client.get("/v1/reports/project-overview", params={"project": desk})
+    assert read.status_code == 200, read.text
+    reads = [
+        await runs_read(baton, survey.org_id, sql, arguments)
+        for sql, arguments in sent
+        if "FROM baton.progress_runs" in sql
+    ]
+
+    assert len(read.json()["runs_active"]) == DESK_IN_FLIGHT
+    assert sum(rows for rows, _ in reads) < IN_FLIGHT, reads
+
+
+async def test_the_overview_reads_the_steps_of_its_2000_runs_in_flight_once(survey: Survey) -> None:
+    """The open steps read the runs in flight with their steps, a page of 500 runs at a time; the active runs are the
+    same runs by id, read without their steps: 4 reads of the run steps for 2,000 runs in flight, not 8."""
+    with captured() as sent:
+        async with client_with(survey.url, survey.token) as client:
+            read = await client.get("/v1/reports/project-overview", params={"project": survey.project})
+    assert read.status_code == 200, read.text
+    step_reads = [sql for sql, _ in sent if "FROM baton.run_steps" in sql]
+
+    assert (len(read.json()["runs_active"]), len(step_reads)) == (IN_FLIGHT, IN_FLIGHT // PAGE)
 
 
 async def started(client: httpx.AsyncClient, session: uuid.UUID, body: dict[str, Any]) -> dict[str, Any]:

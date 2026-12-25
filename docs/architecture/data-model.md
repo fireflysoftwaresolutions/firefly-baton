@@ -1585,6 +1585,7 @@ CREATE TABLE activities (
   started_at     timestamptz NOT NULL DEFAULT now(),
   paused_at      timestamptz,
   ended_at       timestamptz,
+  running_since  timestamptz,                -- when it last started or resumed, kept while paused or ended (0087)
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, session_id) REFERENCES sessions (org_id, id),
   FOREIGN KEY (org_id, item_id) REFERENCES work_items (org_id, id),
@@ -1637,6 +1638,9 @@ CREATE INDEX progress_runs_project_id_ix ON progress_runs (org_id, project_id, i
 CREATE INDEX progress_runs_owner_ix ON progress_runs (org_id, owner_member_id);   -- a member's export (0070)
 CREATE INDEX progress_runs_ended_by_ix ON progress_runs (org_id, ended_by_member_id) WHERE ended_by_member_id IS NOT NULL;
                                              -- a member's export: the runs she ended (0070)
+CREATE INDEX progress_runs_in_flight_ix ON progress_runs (org_id, project_id, started_at DESC, id) WHERE state IN ('running', 'blocked');
+                                             -- a page of a project's runs in flight, newest first, and their ids
+                                             -- alone: a project's overview and archiving (0087, concurrently)
 
 CREATE TABLE run_steps (
   org_id          uuid NOT NULL,
@@ -2074,6 +2078,10 @@ CREATE INDEX active_intervals_member_ix ON active_intervals USING gist (org_id, 
 CREATE INDEX active_intervals_project_ix ON active_intervals USING gist (org_id, project_id, period);
 CREATE INDEX active_intervals_item_ix ON active_intervals (org_id, item_id) WHERE item_id IS NOT NULL;
 CREATE INDEX active_intervals_age_ix ON active_intervals (last_event_at);  -- retention cleanup
+CREATE INDEX active_intervals_session_start_ix ON active_intervals (org_id, session_id, lower(period));
+                                             -- a session's interval before an event and the next, in order with no
+                                             -- sort (0087, concurrently); lower() is not leakproof, so under the
+                                             -- tenant policy the bound on the start is a filter, not an index condition
 
 -- The furthest cutoff an organization's retention of ended sessions and active intervals applied (0086): both
 -- retentions raise it in the unit that removes, never lower it, and the accounting reads refuse a month that starts

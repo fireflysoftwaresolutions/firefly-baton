@@ -257,6 +257,20 @@ def test_an_activity_counts_its_running_time_only() -> None:
     assert refused.value.allowed == ()
 
 
+def test_an_activity_keeps_when_it_last_started_or_resumed() -> None:
+    """Started at 9:00, paused at 9:10, resumed at 9:30, done at 9:35: running since 9:00, then since 9:30, through
+    the pause and the end."""
+    activity, _ = Activity.start(
+        org_id=ORG, activity_id=uuid.uuid4(), session_id=uuid.uuid4(), item_id=uuid.uuid4(), title="refunds", now=START
+    )
+    seen = [activity.running_since]
+    for event, minutes in (("pause", 10), ("resume", 30), ("succeed", 35)):
+        activity.transition(event, at(minutes=minutes))
+        seen.append(activity.running_since)
+
+    assert seen == [START, START, at(minutes=30), at(minutes=30)]
+
+
 def test_a_running_activity_records_a_checkpoint_of_its_own() -> None:
     activity, _ = Activity.start(
         org_id=ORG, activity_id=uuid.uuid4(), session_id=uuid.uuid4(), item_id=uuid.uuid4(), title="survey", now=START

@@ -420,6 +420,42 @@ async def test_an_activitys_active_time_is_the_sum_of_its_active_intervals(
     assert [a.id for a in open_ones] == [activity.id]
 
 
+async def test_an_activity_reads_back_when_it_last_started_or_resumed(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    """Started at T0 and read back; paused at +10 minutes and resumed at +30, read back; paused again at +40, read
+    back: running since T0, then since +30 through the second pause."""
+    session = session_of(organization)
+    activities = SqlActivities()
+    item = await work_item(baton, organization)
+    activity, _ = Activity.start(
+        org_id=organization.id, activity_id=uuid.uuid4(), session_id=session.id, item_id=item, title="Fix", now=T0
+    )
+
+    async def add() -> None:
+        await sessions.add(session)
+        await activities.add(activity)
+
+    async def moved(*events: tuple[str, int]) -> dt.datetime | None:
+        stored = await activities.get(organization.id, activity.id)
+        assert stored is not None
+        for name, minutes in events:
+            stored.transition(name, T0 + dt.timedelta(minutes=minutes))
+        await activities.save(stored)
+        again = await activities.get(organization.id, activity.id)
+        assert again is not None
+        return again.running_since
+
+    await in_unit(settings(organization), add)
+    seen = [
+        await in_unit(settings(organization), lambda: moved()),
+        await in_unit(settings(organization), lambda: moved(("pause", 10), ("resume", 30))),
+        await in_unit(settings(organization), lambda: moved(("pause", 40))),
+    ]
+
+    assert seen == [T0, T0 + dt.timedelta(minutes=30), T0 + dt.timedelta(minutes=30)]
+
+
 async def run_with_steps(org: Any, session: Session) -> ProgressRun:
     goal = await stored(org, "goal", "Ship the importer")
     note = await stored(org, "evidence", "tests pass")

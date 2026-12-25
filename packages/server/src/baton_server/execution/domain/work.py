@@ -65,6 +65,9 @@ class Activity(AggregateRoot[uuid.UUID]):
     ended_at: dt.datetime | None = None
     active_ms: int = 0
     resumed_at: dt.datetime | None = None
+    running_since: dt.datetime | None = None
+    """When it last started or resumed, kept while it is paused or ended, and stored (``activities.running_since``):
+    ``resumed_at`` is this run's own clock, None once read back, so its active time is only the ledger's intervals."""
 
     @classmethod
     def start(
@@ -82,7 +85,9 @@ class Activity(AggregateRoot[uuid.UUID]):
         name = " ".join(title.split())
         if not 1 <= len(name) <= 200:
             raise ValidationFailed("An activity title is 1 to 200 characters.", errors=[("/title", "length")])
-        activity = cls(org_id, activity_id, session_id, item_id, name, now, lane_id, step_id, resumed_at=now)
+        activity = cls(
+            org_id, activity_id, session_id, item_id, name, now, lane_id, step_id, resumed_at=now, running_since=now
+        )
         return activity, activity._event("activity.started", None)
 
     def _event(self, type_: str, outcome: str | None) -> EntryDraft:
@@ -113,6 +118,7 @@ class Activity(AggregateRoot[uuid.UUID]):
             self.paused_at = now
         if target is ActivityState.RUNNING:
             self.resumed_at = now
+            self.running_since = now
             self.paused_at = None
         if target in (ActivityState.SUCCEEDED, ActivityState.FAILED, ActivityState.ABANDONED):
             self.ended_at = now

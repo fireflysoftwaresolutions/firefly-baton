@@ -570,13 +570,14 @@ class ExecutionApi:
         return moved
 
     async def runs_in_flight(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
-        """The project's running and blocked runs, by id: archiving refuses while there is one (ADR 0045)."""
-        return [run.id for run in await self._in_flight(org_id, project_id)]
+        """The project's running and blocked runs, by id, read without their steps: archiving refuses while there is
+        one (ADR 0045), and a project's overview lists them as its active runs."""
+        return await self._run_rows.in_flight_ids(org_id, project_id)
 
     async def read_runs_in_flight(self, principal: Principal, project_id: uuid.UUID) -> list[ProgressRun]:
         """The project's running and blocked runs the reader may see, with their steps, by id: where a project's
-        overview finds its open steps. One read of the reader's projects and the pages of ``runs_in_flight``, never a
-        read of each run."""
+        overview finds its open steps. One read of the reader's projects and the project's runs in flight in pages of
+        500, never a read of each run."""
         visible = await self.sessions.visible_projects(principal)
         return [run for run in await self._in_flight(principal.org_id, project_id) if sees_run(principal, run, visible)]
 
