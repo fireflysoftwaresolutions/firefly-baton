@@ -20,7 +20,7 @@ const section = claim({
 const handoff = (claims: Claim[]): Handoff => ({
   id: 'hof_rollout',
   project: 'prj_payments',
-  sender: {member: ana, agent: null, device: null, session: {id: 'ses_ana_cc', host_kind: 'claude_code', started_at: '2026-12-21T08:00:00Z'}, trust: 'device_hook', at: '2026-12-21T09:00:00Z'},
+  sender: {member: ana, agent: null, device: null, session: {id: 'ses_ana_cc', host_kind: 'claude-code', started_at: '2026-12-21T08:00:00Z'}, trust: 'device_hook', at: '2026-12-21T09:00:00Z'},
   sender_kind: 'session',
   receiver: {kind: 'member', member: lea},
   state: 'acknowledged',
@@ -37,10 +37,10 @@ const handoff = (claims: Claim[]): Handoff => ({
 const claudeAi: Session = session({
   id: 'ses_lea_web',
   member: lea,
-  host_kind: 'claude',
+  host_kind: 'mcp:claude-ai',
   host_detected: 'declared',
   surface: 'claude.ai',
-  agent: {id: 'agt_web', host_kind: 'claude', label: 'Claude'},
+  agent: {id: 'agt_web', host_kind: 'mcp:claude-ai', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
 });
@@ -311,7 +311,7 @@ describe('InboxDetail', () => {
 
   it('hands a claim over to the person who asked for it without naming the session that holds it, which baton refuses from the console', async () => {
     const cara = {id: 'mbr_cara', display_name: 'Cara Diaz'};
-    const exportClaim = claim({id: 'clm_export', fencing_token: 80, resource: {kind: 'path', patterns: ['src/ledger/export.py'], branches: '**', source: 'src_payments'}, holder: holder(lea, {session: {id: 'ses_lea_cc', host_kind: 'claude_code', started_at: '2026-12-21T08:00:00Z', state: 'active'}})});
+    const exportClaim = claim({id: 'clm_export', fencing_token: 80, resource: {kind: 'path', patterns: ['src/ledger/export.py'], branches: '**', source: 'src_payments'}, holder: holder(lea, {session: {id: 'ses_lea_cc', host_kind: 'claude-code', started_at: '2026-12-21T08:00:00Z', state: 'active'}})});
     const asks = {
       id: 'req_export',
       kind: 'handoff',
@@ -634,7 +634,7 @@ describe('InboxDetail, a run step’s approval', () => {
     ...finding('res_01jfb0q4z6x8n2m4k6h8g0f2r6', 'x'),
     kind: 'report',
     details: {uri: 'https://acme.sharepoint.com/sites/pricing/EU%20fee%20report.docx'},
-    checks: [{id: 'chk_peer', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'peer_review', outcome: 'passed', ran_by: {member: {id: 'mbr_ben', display_name: 'Ben Okafor'}, agent: {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T09:30:00Z'}, ran_at: '2026-12-21T09:30:00Z'}],
+    checks: [{id: 'chk_peer', result: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'peer_review', outcome: 'passed', ran_by: {member: {id: 'mbr_ben', display_name: 'Ben Okafor'}, agent: {id: 'agt_ben_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T09:30:00Z'}, ran_at: '2026-12-21T09:30:00Z'}],
   };
 
   async function renderStep(): Promise<ComponentFixture<Host>> {
@@ -669,7 +669,7 @@ describe('InboxDetail, a run step’s approval', () => {
   }
 
   it('says why a step no longer waits for the approval: another approval closed it, or the reader approved it from a chat (AC-278)', async () => {
-    const approval = (member: {id: string; display_name: string}, trust: string, at: string) => ({id: `apr_${member.id}`, target_kind: 'step', target: 'stp_01jfb0q4z6x8n2m4k6h8g0s008', verdict: 'approved', evidence: [], approver: {member, agent: trust === 'mcp_connector' ? {id: 'agt_lea_claude', host_kind: 'claude', label: 'Claude'} : null, device: null, session: null, trust, at}, self_approved_single_member: false, created_at: at});
+    const approval = (member: {id: string; display_name: string}, trust: string, at: string) => ({id: `apr_${member.id}`, target_kind: 'step', target: 'stp_01jfb0q4z6x8n2m4k6h8g0s008', verdict: 'approved', evidence: [], approver: {member, agent: trust === 'mcp_connector' ? {id: 'agt_lea_claude', host_kind: 'mcp:claude-ai', label: 'Claude'} : null, device: null, session: null, trust, at}, self_approved_single_member: false, created_at: at});
     const closedBy = (one: ReturnType<typeof approval>) => run({steps: benchmarks.steps.map((step) => (step.number === 8 ? {...step, state: 'done' as const, ended_at: one.created_at, approvals: [one] as unknown as typeof step.approvals} : step))}) as typeof benchmarks;
     const banner = async (served: typeof benchmarks) => {
       TestBed.resetTestingModule();

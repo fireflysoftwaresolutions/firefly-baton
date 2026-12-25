@@ -151,7 +151,7 @@ describe('MembersPage', () => {
     const machine = (id: string, owner: typeof lea): Device => ({id, member: owner, kind: 'local', name: id, platform: 'macos', status: 'active', created_at: '2026-11-02T09:00:00Z', version: 1});
     // Lea and Ana share the Payments team, so a member sees Ana's row, with her devices and agents unseen.
     const sharedTeam = {id: 'team_payments', name: 'Payments', archived: false, version: 1, members: [{member: lea, role: 'lead'}, {member: ana, role: 'member'}]} as Team;
-    const agentOf = (id: string, owner: typeof lea, on: Device): Agent => ({id, member: owner, host_kind: 'claude_code', label: 'Claude Code', device: {id: on.id, name: on.name, kind: on.kind}, capabilities: [], version: 1});
+    const agentOf = (id: string, owner: typeof lea, on: Device): Agent => ({id, member: owner, host_kind: 'claude-code', label: 'Claude Code', device: {id: on.id, name: on.name, kind: on.kind}, capabilities: [], version: 1});
     const leaMbp = machine('lea-mbp', lea);
     const anaMbp = machine('ana-mbp', ana);
     const cellsOf = (element: HTMLElement, name: string) => {

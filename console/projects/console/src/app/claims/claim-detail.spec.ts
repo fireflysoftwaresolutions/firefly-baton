@@ -110,7 +110,7 @@ describe('ClaimDetail', () => {
   });
 
   it('keeps a writer’s section in her words: Until lasts while her agent works on it, and the token waits under For agents', async () => {
-    const cowork = {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+    const cowork = {id: 'agt_lea_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
     const section = claim({
       id: 'clm_fees',
       lease_class: 'connector',
@@ -118,7 +118,7 @@ describe('ClaimDetail', () => {
       resource: {kind: 'doc_part', document: 'EU fee report.docx', uri: 'https://acme.sharepoint.com/sites/pricing/EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country'], label: '3 Fees by country'}, branches: '**'},
       queue_length: 1,
     });
-    const {element} = await render(section, {holderSession: session({state: 'active', agent: cowork, host_kind: 'claude', device: {id: 'dev_claude', name: 'Claude', kind: 'connector'}})});
+    const {element} = await render(section, {holderSession: session({state: 'active', agent: cowork, host_kind: 'mcp:claude-ai', device: {id: 'dev_claude', name: 'Claude', kind: 'connector'}})});
     const facts = (root: Element) => [...root.querySelectorAll(':scope > dt')].map((term) => [visibleText(term), (term.nextElementSibling as HTMLElement).textContent!.replace(/\s+/g, ' ').trim()]);
     const main = facts(element.querySelector('.facts')!);
     expect(main.map(([term]) => term)).toEqual(['Since', 'Until']);
@@ -161,10 +161,10 @@ describe('ClaimDetail', () => {
   });
 
   it('says a stale chat or Cowork holder’s session stopped calling baton: it renews by its calls, not by heartbeats (ADR 0040)', async () => {
-    const cowork = {id: 'agt_ana_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+    const cowork = {id: 'agt_ana_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
     const connector = {id: 'dev_claude', name: 'Claude', kind: 'connector' as const};
     const heading = (element: HTMLElement) => visibleText(element.querySelector('bt-banner .banner[data-tone=warning] .heading'));
-    const stale = session({state: 'stale', agent: cowork, host_kind: 'claude', device: connector, liveness: 'calls'});
+    const stale = session({state: 'stale', agent: cowork, host_kind: 'mcp:claude-ai', device: connector, liveness: 'calls'});
     // A claim on a connector lease, its device not a connector.
     const cloud = {id: 'dev_cloud', name: 'claude.ai', kind: 'cloud' as const};
     const byLease = await render({...anaApi, lease_class: 'connector', holder: holder(ana, {agent: cowork, device: cloud})}, {holderSession: {...stale, device: cloud}});
@@ -191,9 +191,9 @@ describe('ClaimDetail', () => {
   });
 
   it('says in the Break dialog that a stale chat holder’s session stopped calling baton, with no heartbeat to count', async () => {
-    const cowork = {id: 'agt_ana_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+    const cowork = {id: 'agt_ana_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
     const connector = {id: 'dev_claude', name: 'Claude', kind: 'connector' as const};
-    const stale = session({state: 'stale', agent: cowork, host_kind: 'claude', device: connector, liveness: 'calls'});
+    const stale = session({state: 'stale', agent: cowork, host_kind: 'mcp:claude-ai', device: connector, liveness: 'calls'});
     const {fixture, element, button} = await render({...anaApi, lease_class: 'connector', holder: holder(ana, {agent: cowork, device: connector})}, {holderSession: stale});
     button('Break claim…')!.click();
     await settle(fixture);

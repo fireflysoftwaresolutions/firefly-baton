@@ -42,7 +42,7 @@ const card = (id: string, title: string, state: BoardCard['state'], extra: Parti
 });
 const interview = card('RS-1', 'Interview two DE acquirers', 'ready', {due_date: '2026-12-20', overdue: true});
 const benchmarks = card('RS-2', 'EU fee benchmarks', 'in_progress', {
-  responsible: {kind: 'agent', member: ana, team: null, agent: {id: 'agt_1', host_kind: 'claude', label: 'Claude'}},
+  responsible: {kind: 'agent', member: ana, team: null, agent: {id: 'agt_1', host_kind: 'mcp:claude-ai', label: 'Claude'}},
   steps: {done: 5, counted: 8},
   marks: [{mark: 'source_changed', because: 'DE fees', since: '2026-12-21T09:20:00Z', result: {id: 'res_01jfb0q4z6x8n2m4k6h8g0f2de', kind: 'finding', title: 'DE fees'}}],
 });

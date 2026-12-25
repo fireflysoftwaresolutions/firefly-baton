@@ -3,7 +3,7 @@ import type {AssigneeRef, DistributionPreview, DistributionUnit, PlanWork, WorkU
 import {changeSentence, distributionSummary, peopleOnPlan, pickOptions, planContext, readerAction, unitRows, unitsMeta, type Reader} from './plan-model';
 
 const person = (id: string, name: string, away: string | null = null): AssigneeRef => ({kind: 'person', member: {id, display_name: name}, team: null, agent: null, away_until: away});
-const agent = (id: string, name: string, label: string): AssigneeRef => ({kind: 'agent', member: {id, display_name: name}, team: null, agent: {id: `agt_${id}`, host_kind: 'claude', label}});
+const agent = (id: string, name: string, label: string): AssigneeRef => ({kind: 'agent', member: {id, display_name: name}, team: null, agent: {id: `agt_${id}`, host_kind: 'mcp:claude-ai', label}});
 const team: AssigneeRef = {kind: 'team', member: null, team: {id: 'team_payments', name: 'Payments'}, agent: null};
 
 const unit = (id: string, extra: Partial<WorkUnit> = {}): WorkUnit =>

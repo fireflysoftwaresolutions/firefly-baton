@@ -30,7 +30,7 @@ const card = (id: string, title: string, state: BoardCard['state'], extra: Parti
 });
 const CARDS = [
   card('RS-1', 'Interview two DE acquirers', 'ready', {due_date: '2026-12-20', overdue: true, milestone: pricing}),
-  card('RS-2', 'EU fee benchmarks', 'in_progress', {priority: 'high', due_date: '2027-01-09', responsible: {kind: 'agent', member: ana, team: null, agent: {id: 'agt_1', host_kind: 'claude', label: 'Claude'}}}),
+  card('RS-2', 'EU fee benchmarks', 'in_progress', {priority: 'high', due_date: '2027-01-09', responsible: {kind: 'agent', member: ana, team: null, agent: {id: 'agt_1', host_kind: 'mcp:claude-ai', label: 'Claude'}}}),
   card('DAT-1', 'EU fee volumes', 'in_progress', {type: 'analysis', priority: 'high', due_date: '2027-01-08', responsible: {kind: 'person', member: ben, team: null, agent: null}}),
   card('RS-3', 'Source review for FR fees', 'ready', {responsible: null, priority: 'low'}),
   card('DAT-2', 'Fee elasticity by segment', 'backlog', {responsible: {kind: 'person', member: ben, team: null, agent: null}}),
@@ -127,7 +127,7 @@ async function render(board: Board | {status: number}, options: {role?: Project[
 
 describe('ItemsPage', () => {
   it('shows who is responsible, with their agent, and when work is due whole at 1440 px, as My work does', async () => {
-    const agent = (id: string, label: string) => ({id, host_kind: 'claude', label});
+    const agent = (id: string, label: string) => ({id, host_kind: 'mcp:claude-ai', label});
     const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
     const cara = {id: 'mbr_cara', display_name: 'Cara Lind'};
     const {fixture, element} = await render(

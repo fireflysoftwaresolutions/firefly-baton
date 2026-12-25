@@ -8,19 +8,19 @@ import {acceptOutcome, claimTargets, type ClaimTarget} from './claim-targets';
 import {SessionPick} from './session-pick';
 
 const coding = session({id: 'ses_lea_cc', member: lea, branch: 'feat/export-paging', device: {id: 'dev_lea', name: 'lea-mbp', kind: 'local'}, last_seen_at: '2026-12-21T09:42:00Z'});
-const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
+const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'mcp:claude-ai', host_detected: 'declared', surface: 'claude.ai', agent: {id: 'a', host_kind: 'mcp:claude-ai', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
 const claudeAi = session({
   id: 'ses_lea_web',
   member: lea,
-  host_kind: 'claude',
+  host_kind: 'mcp:claude-ai',
   host_detected: 'declared',
   surface: 'claude.ai',
-  agent: {id: 'a2', host_kind: 'claude', label: 'Claude'},
+  agent: {id: 'a2', host_kind: 'mcp:claude-ai', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
 });
 // Ben's chat agent, which he labelled Claude Cowork: a Claude chat like any other through the connector (D1039).
-const cowork = session({id: 'ses_ben_cowork', member: ben, host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', agent: {id: 'a3', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:42:00Z'});
+const cowork = session({id: 'ses_ben_cowork', member: ben, host_kind: 'mcp:claude-ai', host_detected: 'declared', surface: 'claude.ai', agent: {id: 'a3', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:42:00Z'});
 const code = [claim({id: 'clm_api'}), claim({id: 'clm_docs', resource: {kind: 'path', patterns: ['docs/refunds.md'], branches: '**'}})];
 const users = claim({id: 'clm_users', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
 const section = claim({id: 'clm_section', enforcement: 'advisory', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Plan']}, branches: '**'}});

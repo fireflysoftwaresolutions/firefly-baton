@@ -109,7 +109,7 @@ export function results(): Result[] {
       state: 'recorded',
       details: {title: 'Desk research, EU fee benchmarks'} as Result['details'],
       project: 'prj_eu_fee_launch',
-      attribution: {member: ref('ana'), agent: agentRef('ana-claude'), device: DEVICES['ana-claude'], session: {id: 'ses_ana_claude', host_kind: 'claude', started_at: at(-70)}, trust: 'mcp_connector' as const, at: at(-24)},
+      attribution: {member: ref('ana'), agent: agentRef('ana-claude'), device: DEVICES['ana-claude'], session: {id: 'ses_ana_claude', host_kind: 'mcp:claude-ai', started_at: at(-70)}, trust: 'mcp_connector' as const, at: at(-24)},
       unattributed: false,
       checks: [],
       approvals: [],

@@ -7,8 +7,8 @@ const launch = project('prj_eu_fee_launch', 'acme/eu-fee-launch', 'EU fee launch
 const payments = project('prj_payments', 'acme/payments', 'Payments');
 
 const lea: AssigneeRef = {kind: 'person', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: null};
-const leaCowork: AssigneeRef = {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'}};
-const leaCode: AssigneeRef = {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: {id: 'agt_lea_code', host_kind: 'claude_code', label: 'Claude Code'}};
+const leaCowork: AssigneeRef = {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: {id: 'agt_lea_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}};
+const leaCode: AssigneeRef = {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: {id: 'agt_lea_code', host_kind: 'claude-code', label: 'Claude Code'}};
 
 function item(id: string, title: string, extra: Partial<WorkUnit> = {}): WorkUnit {
   return {
@@ -102,7 +102,7 @@ describe('My work rows', () => {
 describe('My work agents', () => {
   // AC-467 (in part: layout seen only visually): Who does it names the chat agent by its app
   it('names a chat agent labelled only by its product by its app, in the row and the context line (D284)', () => {
-    const anaClaude: AssigneeRef = {kind: 'agent', member: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, team: null, agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}};
+    const anaClaude: AssigneeRef = {kind: 'agent', member: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, team: null, agent: {id: 'agt_ana_claude', host_kind: 'mcp:claude-ai', label: 'Claude'}};
     const benchmarks = item('RS-ii8vx2k4m9pq', 'EU fee benchmarks', {responsible: anaClaude, item_type: {key: 'research', name: 'Research'}});
     expect(myWorkRow(benchmarks).who.words).toBe('Ana Ruiz · Claude in claude.ai');
     expect(myWorkContext(myWorkGroups([benchmarks], [launch]))).toBe('1 open item for you and Claude in claude.ai in EU fee launch');

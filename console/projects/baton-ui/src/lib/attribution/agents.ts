@@ -1,32 +1,85 @@
 import type {AgentRef, DeviceRef, Session} from '../api';
 
-const HOSTS: Record<string, string> = {
-  claude_code: 'Claude Code',
+/**
+ * Every host kind the server sends (contracts/openapi.yaml, SessionStartRequest.host_kind): the hook and SDK hosts, the
+ * person herself (direct), and an MCP client as mcp:<host>, by the connector hosts baton tells apart (claude.ai and
+ * Claude Desktop through the one Claude connector, D791; any client it cannot tell, other). A server test reads this
+ * list against the contract and those hosts, so a new host kind fails until the tables below name it.
+ */
+export const HOST_KINDS = [
+  'claude-code',
+  'codex',
+  'claude-agent-sdk',
+  'openai-agents-sdk',
+  'direct',
+  'mcp:claude-ai',
+  'mcp:claude-desktop',
+  'mcp:chatgpt',
+  'mcp:claude-code',
+  'mcp:codex',
+  'mcp:vscode',
+  'mcp:other',
+] as const;
+export type HostKind = (typeof HOST_KINDS)[number];
+type McpHostKind = Extract<HostKind, `mcp:${string}`>;
+
+/** An agent's product by its host kind, as people know it; direct is the person herself, never an agent (D726). */
+const HOSTS: Readonly<Record<Exclude<HostKind, 'direct'>, string>> = {
+  'claude-code': 'Claude Code',
   codex: 'Codex',
-  claude: 'Claude',
-  claude_ai: 'Claude',
-  claude_desktop: 'Claude',
-  chatgpt: 'ChatGPT',
-  cursor: 'Cursor',
-  cli: 'baton CLI',
-  console: 'the console',
-  sdk: 'baton SDK',
+  'claude-agent-sdk': 'Claude Agent SDK',
+  'openai-agents-sdk': 'OpenAI Agents SDK',
+  'mcp:claude-ai': 'Claude',
+  'mcp:claude-desktop': 'Claude Desktop',
+  'mcp:chatgpt': 'ChatGPT',
+  'mcp:claude-code': 'Claude Code',
+  'mcp:codex': 'Codex',
+  'mcp:vscode': 'VS Code',
+  'mcp:other': 'MCP client',
 };
 
-/** The name people know an agent by: its label, or its host's product name ("claude_code" → "Claude Code"). */
+/** A chat agent's app, where it runs for its person: "Claude in claude.ai" (console.md, Live; D284). */
+const CHAT_APPS: Readonly<Partial<Record<HostKind, string>>> = {
+  'mcp:claude-ai': 'Claude in claude.ai',
+  'mcp:claude-desktop': 'Claude Desktop',
+  'mcp:chatgpt': 'ChatGPT',
+};
+
+/** The surface an MCP client runs on, as the server names it beside its sessions (Session.surface, R38, R12.1). */
+const SURFACES: Readonly<Record<McpHostKind, string>> = {
+  'mcp:claude-ai': 'claude.ai',
+  'mcp:claude-desktop': 'Claude Desktop',
+  'mcp:chatgpt': 'ChatGPT',
+  'mcp:claude-code': 'Claude Code',
+  'mcp:codex': 'Codex',
+  'mcp:vscode': 'VS Code',
+  'mcp:other': 'MCP client',
+};
+
+/** The surfaces of the one Claude connector: claude.ai in a browser, Claude Desktop's chat and Cowork (D791). */
+const CLAUDE_SURFACES = new Set(['claude.ai', 'Claude Desktop']);
+
+const named = (table: Readonly<Partial<Record<HostKind, string>>>, host_kind: string): string | undefined => (Object.hasOwn(table, host_kind) ? table[host_kind as HostKind] : undefined);
+
+/** The name people know an agent by: its label, or its host's product name ("claude-code" → "Claude Code"). */
 export function agentName(agent: Pick<AgentRef, 'host_kind' | 'label'> | null | undefined): string {
   if (!agent) return 'an agent';
   if (agent.label) return agent.label;
-  return HOSTS[agent.host_kind] ?? agent.host_kind.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+  return named(HOSTS, agent.host_kind) ?? agent.host_kind.replace(/[_-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
 }
 
-/** A chat agent's app, where it runs for its person: "Claude Cowork", "Claude in claude.ai" (console.md, Live). */
-const CHAT_APPS: Record<string, string> = {
-  claude: 'Claude in claude.ai',
-  claude_ai: 'Claude in claude.ai',
-  claude_desktop: 'Claude Desktop',
-  chatgpt: 'ChatGPT',
-};
+/** Whether a host kind is a chat app's, whose agent the console names by its app (D284). */
+export function isChatHost(host_kind: string): boolean {
+  return named(CHAT_APPS, host_kind) !== undefined;
+}
+
+/**
+ * "Claude chat", "ChatGPT chat": a chat by the surface it runs on, never by how its host was detected (D1039).
+ * claude.ai, Claude Desktop's chat and Cowork share one connector, so every chat through it is a Claude chat.
+ */
+export function chatOnSurface(surface: string): string {
+  return CLAUDE_SURFACES.has(surface) ? 'Claude chat' : `${surface} chat`;
+}
 
 /**
  * A chat agent by its app, never as a connector (D284): a label that says more than its product ("Claude Cowork"),
@@ -34,9 +87,8 @@ const CHAT_APPS: Record<string, string> = {
  */
 export function chatAgentName(agent: Pick<AgentRef, 'host_kind' | 'label'> | null | undefined): string {
   if (!agent) return 'an agent in your chats';
-  const product = HOSTS[agent.host_kind];
-  if (agent.label && agent.label !== product) return agent.label;
-  return CHAT_APPS[agent.host_kind] ?? agentName(agent);
+  if (agent.label && agent.label !== named(HOSTS, agent.host_kind)) return agent.label;
+  return named(CHAT_APPS, agent.host_kind) ?? agentName(agent);
 }
 
 /**
@@ -78,18 +130,20 @@ export function agentListName(agent: Pick<AgentRef, 'host_kind' | 'label' | 'dev
     case 'local':
       return `${name} on ${where.name}`;
     default:
-      return CHAT_APPS[agent.host_kind] ? chatAgentName(agent) : name;
+      return isChatHost(agent.host_kind) ? chatAgentName(agent) : name;
   }
 }
 
 /**
- * The session an agent worked in, as a sentence names it after its person's name: a chat by what it is ("Claude chat"),
- * on a connector or by a chat app's host when the agent names no device; any other host as its agent's session, with
+ * The session an agent worked in, as a sentence names it after its person's name: a chat by the surface it runs on, as
+ * chatName names it ("Claude chat"), on a connector or by a chat app's host when the agent names no device; the person
+ * herself by where she works ("session in a terminal on ben-xps", D726); any other host as its agent's session, with
  * where it runs ("Codex session on ben-xps", "Claude Code session on the web").
  */
 export function agentSessionName(agent: Pick<AgentRef, 'host_kind' | 'label' | 'device'>): string {
   const where = agent.device;
-  if (where ? where.kind === 'connector' : !!CHAT_APPS[agent.host_kind]) return `${HOSTS[agent.host_kind] ?? agentName(agent)} chat`;
+  if (isDirect(agent)) return `session ${directWhere(where)}`;
+  if (where ? where.kind === 'connector' : isChatHost(agent.host_kind)) return chatOnSurface(named(SURFACES, agent.host_kind) ?? agentName({...agent, label: ''}));
   const name = agentName(agent);
   if (where?.kind === 'local') return `${name} session on ${where.name}`;
   if (where?.kind === 'cloud') return `${name} session on the web`;

@@ -201,7 +201,7 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, server: Server):
           ],
           next_cursor: null,
         });
-      else if (url === '/v1/agents') request.flush({items: [{id: 'agt_ana', host_kind: 'claude', label: 'Claude', member: ana, capabilities: ['research'], version: 1}], next_cursor: null});
+      else if (url === '/v1/agents') request.flush({items: [{id: 'agt_ana', host_kind: 'mcp:claude-ai', label: 'Claude', member: ana, capabilities: ['research'], version: 1}], next_cursor: null});
       else if (url === '/v1/teams') request.flush({items: [{id: 'team_payments', name: 'Payments', archived: false, version: 1, members: [{member: lea, role: 'lead'}, {member: ana, role: 'member'}]}], next_cursor: null});
       else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
     }

@@ -14,7 +14,7 @@ const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
 const raj = {id: 'mbr_raj', display_name: 'Raj Mehta'};
 const tom = {id: 'mbr_tom', display_name: 'Tom Nguyen'};
 const person = (member: {id: string; display_name: string}, away: string | null = null): AssigneeRef => ({kind: 'person', member, team: null, agent: null, away_until: away});
-const claude: AssigneeRef = {kind: 'agent', member: ana, team: null, agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}};
+const claude: AssigneeRef = {kind: 'agent', member: ana, team: null, agent: {id: 'agt_ana_claude', host_kind: 'mcp:claude-ai', label: 'Claude'}};
 const payments: AssigneeRef = {kind: 'team', member: null, team: {id: 'team_payments', name: 'Payments'}, agent: null};
 
 const plan: Plan = {

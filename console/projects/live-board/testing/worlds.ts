@@ -31,14 +31,14 @@ const REPORT = 'https://acme.sharepoint.com/sites/pricing/EU%20fee%20report.docx
 // One agent per person, host and device or connector (R46.9): each person's own connector and machines.
 const chatsOf = (who: string) => ({id: `dev_claude_${who}`, name: 'Claude', kind: 'connector'}) as const;
 const connector = chatsOf('lea');
-const leaCowork = {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'};
-const anaChat = {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'};
-const tomChatAgent = {id: 'agt_tom_claude', host_kind: 'claude', label: 'Claude'};
-const cowork = {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+const leaCowork = {id: 'agt_lea_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
+const anaChat = {id: 'agt_ana_claude', host_kind: 'mcp:claude-ai', label: 'Claude'};
+const tomChatAgent = {id: 'agt_tom_claude', host_kind: 'mcp:claude-ai', label: 'Claude'};
+const cowork = {id: 'agt_ben_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
 const codex = {id: 'agt_ben_codex', host_kind: 'codex', label: 'Codex'};
-const anaClaudeCode = {id: 'agt_ana_code', host_kind: 'claude_code', label: 'Claude Code'};
-const leaClaudeCode = {id: 'agt_lea_code', host_kind: 'claude_code', label: 'Claude Code'};
-const caraClaudeCode = {id: 'agt_cara_code', host_kind: 'claude_code', label: 'Claude Code'};
+const anaClaudeCode = {id: 'agt_ana_code', host_kind: 'claude-code', label: 'Claude Code'};
+const leaClaudeCode = {id: 'agt_lea_code', host_kind: 'claude-code', label: 'Claude Code'};
+const caraClaudeCode = {id: 'agt_cara_code', host_kind: 'claude-code', label: 'Claude Code'};
 
 function session(overrides: Partial<Session> & Pick<Session, 'id' | 'member' | 'agent' | 'device'>): Session {
   return {
@@ -401,7 +401,7 @@ const leaQuestion = claim({
 export const leaToBen: Handoff = {
   id: 'hof_lea_to_ben',
   project: EU.id,
-  sender: {surface: 'claude.ai', member: lea, agent: leaCowork, device: connector, session: {id: leaChat.id, host_kind: 'claude', started_at: leaChat.started_at, state: 'active'}, trust: 'mcp_connector', at: '2026-12-21T09:40:00Z'},
+  sender: {surface: 'claude.ai', member: lea, agent: leaCowork, device: connector, session: {id: leaChat.id, host_kind: 'mcp:claude-ai', started_at: leaChat.started_at, state: 'active'}, trust: 'mcp_connector', at: '2026-12-21T09:40:00Z'},
   sender_kind: 'session',
   receiver: {kind: 'member', member: ben},
   state: 'proposed',
@@ -508,7 +508,7 @@ export const sqlConflict: Conflict = {
 export const anaToLea: Handoff = {
   id: 'hof_ana_to_lea',
   project: PAY.id,
-  sender: {surface: 'Claude Code', member: ana, agent: anaClaudeCode, device: {id: 'dev_ana', name: 'ana-mbp', kind: 'local'}, session: {id: anaPay.id, host_kind: 'claude_code', started_at: anaPay.started_at, state: 'active'}, trust: 'device_hook', at: '2026-12-21T09:30:00Z'},
+  sender: {surface: 'Claude Code', member: ana, agent: anaClaudeCode, device: {id: 'dev_ana', name: 'ana-mbp', kind: 'local'}, session: {id: anaPay.id, host_kind: 'claude-code', started_at: anaPay.started_at, state: 'active'}, trust: 'device_hook', at: '2026-12-21T09:30:00Z'},
   sender_kind: 'session',
   receiver: {kind: 'member', member: lea},
   state: 'proposed',
@@ -562,7 +562,7 @@ export const euCrowded: World = (() => {
     session({
       id: `ses_more_${index}`,
       member: {id: `mbr_more_${index}`, display_name: name},
-      agent: {id: `agt_more_${index}`, host_kind: 'claude', label: 'Claude'},
+      agent: {id: `agt_more_${index}`, host_kind: 'mcp:claude-ai', label: 'Claude'},
       device: chatsOf(`more_${index}`),
       host_detected: 'declared',
       surface: 'claude.ai',

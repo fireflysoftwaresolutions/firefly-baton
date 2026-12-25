@@ -43,7 +43,7 @@ const naming = (extra: Partial<Naming> = {}): Naming => ({reader: lea.id, zone: 
 const line = (member: MemberRef, text: string, extra: Partial<SessionLogLine> = {}): SessionLogLine => ({
   id: `sll_${member.id}`,
   project: 'prj_eu',
-  attribution: {member, agent: {id: 'agt', host_kind: 'claude_ai'}, device: {name: 'claude.ai', kind: 'connector'}, session: null, trust: 'mcp_connector', at: '2026-12-18T16:05:00Z'},
+  attribution: {member, agent: {id: 'agt', host_kind: 'mcp:claude-ai'}, device: {name: 'claude.ai', kind: 'connector'}, session: null, trust: 'mcp_connector', at: '2026-12-18T16:05:00Z'},
   outcome: {text, author: member},
   commits: [],
   at: '2026-12-18T16:05:00Z',
@@ -170,7 +170,7 @@ describe('the standup cards', () => {
     const note = line(cara, 'Blocked until the docs are reviewed.', {
       place: {source: {id: 'src', kind: 'git', name: 'fee-engine'}, part: {kind: 'branch', label: 'feat/eu-caps'}},
       commits: ['4b1c2d9aa', '5c2d3e0bb', '6d3e4f1cc', '7e4f5a2dd', '8f5a6b3ee'],
-      attribution: {member: cara, agent: {id: 'agt', host_kind: 'claude_code'}, device: {name: 'web', kind: 'cloud'}, session: null, trust: 'cloud_reported', at: '2026-12-18T17:10:00Z'},
+      attribution: {member: cara, agent: {id: 'agt', host_kind: 'claude-code'}, device: {name: 'web', kind: 'cloud'}, session: null, trust: 'cloud_reported', at: '2026-12-18T17:10:00Z'},
       at: '2026-12-18T17:10:00Z',
       imported: true,
     });

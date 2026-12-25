@@ -16,7 +16,7 @@ const lea: MemberRef = {id: 'mbr_lea', display_name: 'Lea Park'};
 const note: SessionLogLine = {
   id: 'sll_ana',
   project: 'prj_eu',
-  attribution: {member: ana, agent: {id: 'agt', host_kind: 'claude_ai'}, device: {name: 'claude.ai', kind: 'connector'}, session: null, trust: 'mcp_connector', at: '2026-12-18T16:05:00Z'},
+  attribution: {member: ana, agent: {id: 'agt', host_kind: 'mcp:claude-ai'}, device: {name: 'claude.ai', kind: 'connector'}, session: null, trust: 'mcp_connector', at: '2026-12-18T16:05:00Z'},
   outcome: {text: 'Desk research done: 14 entries in EU fee benchmarks, version 3. Next: fact checks for DE and FR.', author: ana},
   commits: [],
   at: '2026-12-18T16:05:00Z',

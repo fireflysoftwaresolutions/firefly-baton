@@ -15,8 +15,8 @@ const mbp: Device = {id: 'dev_lea_mbp', member: {id: 'mbr_lea', display_name: 'L
 const claude: Device = {id: 'dev_claude', member: {id: 'mbr_lea', display_name: 'Lea Park'}, kind: 'connector', name: 'Claude', platform: 'connector', connector_host: 'claude.ai', status: 'active', created_at: '2026-12-20T09:00:00Z', version: 1};
 const studio: Device = {...mbp, id: 'dev_lea_studio', name: 'lea-studio', last_seen_at: '2026-12-18T15:00:00Z'};
 const agentOn = (id: string, host_kind: string, label: string, on: Device): Agent => ({id, member: {id: 'mbr_lea', display_name: 'Lea Park'}, host_kind, label, device: {id: on.id, name: on.name, kind: on.kind}, capabilities: ['code', 'review'], version: 1});
-const code = agentOn('agt_code', 'claude_code', 'Claude Code', mbp);
-const cowork = agentOn('agt_cowork', 'claude', 'Claude Cowork', claude);
+const code = agentOn('agt_code', 'claude-code', 'Claude Code', mbp);
+const cowork = agentOn('agt_cowork', 'mcp:claude-ai', 'Claude Cowork', claude);
 
 /** The page the last render made, for its route guard. */
 let page$: DevicesPage;

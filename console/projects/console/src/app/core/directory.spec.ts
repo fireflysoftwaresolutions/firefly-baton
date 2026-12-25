@@ -10,7 +10,7 @@ describe('Directory', () => {
     const loading = directory.load();
     const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
     const agents: Agent[] = [
-      {id: 'agt_lea_code', member: lea, host_kind: 'claude_code', label: 'Claude Code', version: 1},
+      {id: 'agt_lea_code', member: lea, host_kind: 'claude-code', label: 'Claude Code', version: 1},
       {id: 'agt_lea_direct', member: lea, host_kind: 'direct', label: '', version: 1},
     ];
     answer('/v1/members', {items: [], next_cursor: null});

@@ -22,9 +22,9 @@ async function line(chain: AttributionRecord | HolderSummary, start = false) {
 
 const base: AttributionRecord = {
   member: ana,
-  agent: {id: 'agt_1', host_kind: 'claude_code'},
+  agent: {id: 'agt_1', host_kind: 'claude-code'},
   device: {id: 'dev_1', name: 'ana-mbp', kind: 'local'},
-  session: {id: 'ses_1', host_kind: 'claude_code', started_at: '2026-12-21T08:58:00Z'},
+  session: {id: 'ses_1', host_kind: 'claude-code', started_at: '2026-12-21T08:58:00Z'},
   trust: 'device_hook',
   at: '2026-12-21T09:02:00Z',
 };
@@ -36,7 +36,7 @@ class ChangeLine {
 }
 
 /** Ben's agent in a lane with this label. */
-const inLane = (label: string): AttributionRecord => ({...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude_code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local'}, lane: {id: 'lan_review', label}});
+const inLane = (label: string): AttributionRecord => ({...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude-code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local'}, lane: {id: 'lan_review', label}});
 
 /** The rows a paragraph lays out, as a sighted reader sees them: its visible characters grouped by the row they sit on. */
 function rows(element: Element): string[] {
@@ -68,9 +68,9 @@ describe('Attribution', () => {
 
   it('writes connectors, cloud sessions and the console in words', async () => {
     // A chat agent is named by its app, never as a connector (D284).
-    expect((await line({...base, agent: {id: 'a', host_kind: 'claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude in claude.ai');
-    expect((await line({...base, agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude in claude.ai');
-    expect((await line({...base, agent: {id: 'a', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude Cowork');
+    expect((await line({...base, agent: {id: 'a', host_kind: 'mcp:claude-ai'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude in claude.ai');
+    expect((await line({...base, agent: {id: 'a', host_kind: 'mcp:claude-ai', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude in claude.ai');
+    expect((await line({...base, agent: {id: 'a', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude Cowork');
     // One name for a cloud agent on every screen, the one its lists use (AC-434).
     expect((await line({...base, member: ben, device: {name: 'web', kind: 'cloud'}})).text).toBe('Ben Okafor · Claude Code on the web');
     expect((await line({...base, member: lea, agent: null, device: {name: 'console', kind: 'web_console'}})).text).toBe('Lea Park · in the console');
@@ -81,7 +81,7 @@ describe('Attribution', () => {
   });
 
   it('reads a lane’s record like its session’s line, with the lane after it (AC-318 (in part: the server’s attribution and the CLI’s lane))', async () => {
-    const review = {...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude_code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local' as const}, lane: {id: 'lan_review', label: 'review'}};
+    const review = {...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude-code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local' as const}, lane: {id: 'lan_review', label: 'review'}};
     expect((await line(review)).text).toBe('Ben Okafor · Claude Code on ben-xps (lane review)');
   });
 

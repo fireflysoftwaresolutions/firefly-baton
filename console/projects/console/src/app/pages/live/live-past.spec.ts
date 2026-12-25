@@ -16,15 +16,15 @@ const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
 const benCowork = session({
   id: 'ses_ben_cowork',
   member: ben,
-  host_kind: 'claude',
-  agent: {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'},
+  host_kind: 'mcp:claude-ai',
+  agent: {id: 'agt_ben_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'},
   device: {id: 'dev_ben_claude', name: 'Claude', kind: 'connector'},
   project: {id: 'prj_eu', key: 'acme/eu-fee-launch'},
 });
 const fees = claim({
   id: 'clm_ben_fees',
   enforcement: 'advisory',
-  holder: {member: ben, session: {id: benCowork.id, host_kind: 'claude', started_at: benCowork.started_at}, agent: benCowork.agent, device: benCowork.device},
+  holder: {member: ben, session: {id: benCowork.id, host_kind: 'mcp:claude-ai', started_at: benCowork.started_at}, agent: benCowork.agent, device: benCowork.device},
   resource: {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}, branches: '**'},
 } as Parameters<typeof claim>[0]);
 

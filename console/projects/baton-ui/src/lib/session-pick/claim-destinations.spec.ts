@@ -3,20 +3,20 @@ import {canReceive, chatName, defaultDestinations, isCodingSession} from './clai
 import {claim} from '../../../testing/records';
 
 describe('chatName', () => {
-  const cowork = {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+  const cowork = {id: 'agt_lea_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
   const connector = {id: 'dev_c', name: 'Claude', kind: 'connector'} as const;
 
   it('names a chat through the Claude connector a Claude chat by its surface, whatever its label or detected host (D1039)', () => {
     // claude.ai, Claude Desktop's chat and Cowork share one connector, so the server names each claude.ai; Lea's agent
     // is labelled Claude Cowork, and the host baton detected says how it was detected, never the app.
-    const chat = (host_detected: string) => session({id: 's', agent: cowork, host_kind: 'claude', device: connector, host_detected, surface: 'claude.ai'});
+    const chat = (host_detected: string) => session({id: 's', agent: cowork, host_kind: 'mcp:claude-ai', device: connector, host_detected, surface: 'claude.ai'});
     expect(['declared', 'Claude Cowork', 'claude.ai'].map((detected) => chatName(chat(detected)))).toEqual(['Claude chat', 'Claude chat', 'Claude chat']);
-    expect(chatName(session({id: 'd', agent: cowork, host_kind: 'claude', device: connector, surface: 'Claude Desktop'}))).toBe('Claude chat');
+    expect(chatName(session({id: 'd', agent: cowork, host_kind: 'mcp:claude-ai', device: connector, surface: 'Claude Desktop'}))).toBe('Claude chat');
   });
 
   it('names another chat app’s session by its surface, and a session without one by its agent’s product, never Cowork', () => {
-    expect(chatName(session({id: 'g', agent: {id: 'agt_g', host_kind: 'chatgpt', label: 'Research GPT'}, host_kind: 'chatgpt', device: connector, surface: 'ChatGPT'}))).toBe('ChatGPT chat');
-    expect(chatName(session({id: 'o', agent: cowork, host_kind: 'claude', device: connector, host_detected: 'Claude Cowork'}))).toBe('Claude chat');
+    expect(chatName(session({id: 'g', agent: {id: 'agt_g', host_kind: 'mcp:chatgpt', label: 'Research GPT'}, host_kind: 'mcp:chatgpt', device: connector, surface: 'ChatGPT'}))).toBe('ChatGPT chat');
+    expect(chatName(session({id: 'o', agent: cowork, host_kind: 'mcp:claude-ai', device: connector, host_detected: 'Claude Cowork'}))).toBe('Claude chat');
   });
 });
 

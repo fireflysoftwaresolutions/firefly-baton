@@ -11,7 +11,7 @@ export {Palette, type PaletteEntry} from './lib/palette/palette';
 export {StateChip} from './lib/state-chip/state-chip';
 export {chipFor, trustChip, type ChipState} from './lib/state-chip/state-map';
 export {AttributionLine} from './lib/attribution/attribution';
-export {actingWords, agentKey, agentListName, agentName, agentOnDevice, chatAgentName, deviceIcon, isDirectSession, personKey, serviceAccountFor, sessionTitle} from './lib/attribution/agents';
+export {actingWords, agentKey, agentListName, agentName, agentOnDevice, chatAgentName, deviceIcon, isChatHost, isDirectSession, personKey, serviceAccountFor, sessionTitle} from './lib/attribution/agents';
 export {AuthoredTextBlock} from './lib/authored-text/authored-text';
 export {WorkBoard} from './lib/board/board';
 export {

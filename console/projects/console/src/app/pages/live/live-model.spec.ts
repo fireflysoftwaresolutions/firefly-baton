@@ -26,12 +26,12 @@ import {
 const anaMbp: DeviceRef = {id: 'dev_ana_mbp', name: 'ana-mbp', kind: 'local', platform: 'macOS 15'};
 const anaChats: DeviceRef = {id: 'dev_ana_claude', name: 'Claude', kind: 'connector', platform: 'claude.ai'};
 const agentOf = (id: string, host_kind: string, label: string): AgentRef => ({id, host_kind, label});
-const anaCode = agentOf('agt_ana_code', 'claude_code', 'Claude Code');
+const anaCode = agentOf('agt_ana_code', 'claude-code', 'Claude Code');
 const anaSession = session({id: 'ses_ana', member: ana, agent: anaCode, device: anaMbp});
 const anaCodex = session({id: 'ses_ana2', member: ana, agent: agentOf('agt_ana_codex', 'codex', 'Codex'), host_kind: 'codex', device: anaMbp, started_at: '2026-12-21T09:02:00Z', state: 'idle', claims_held: 0});
 const benSession = session({id: 'ses_ben', member: ben, agent: agentOf('agt_ben_codex', 'codex', 'Codex'), device: {id: 'dev_2', name: 'ben-xps', kind: 'local'}});
-const leaSession = session({id: 'ses_lea', member: lea, agent: agentOf('agt_lea_code', 'claude_code', 'Claude Code'), device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, state: 'stale'});
-const anaHolds = claim({id: 'clm_ana', holder: holder(ana, {session: {id: 'ses_ana', host_kind: 'claude_code', started_at: '2026-12-21T08:58:00Z', state: 'active'}})});
+const leaSession = session({id: 'ses_lea', member: lea, agent: agentOf('agt_lea_code', 'claude-code', 'Claude Code'), device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, state: 'stale'});
+const anaHolds = claim({id: 'clm_ana', holder: holder(ana, {session: {id: 'ses_ana', host_kind: 'claude-code', started_at: '2026-12-21T08:58:00Z', state: 'active'}})});
 const benWaits = claim({id: 'clm_ben', state: 'waiting', queue_position: 1, queue_length: 0, lease_end: null, holder: holder(ben), resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
 
 const report: WhoReport = {
@@ -93,7 +93,7 @@ describe('board model', () => {
   });
 
   it('says the reader has an agent while a session of theirs is live or an agent has run for them; a device with no agent counts none', () => {
-    const agent = (overrides: Partial<Agent>) => ({id: 'agt_lea_code', member: lea, host_kind: 'claude_code', label: 'Claude Code', version: 1, ...overrides}) as Agent;
+    const agent = (overrides: Partial<Agent>) => ({id: 'agt_lea_code', member: lea, host_kind: 'claude-code', label: 'Claude Code', version: 1, ...overrides}) as Agent;
     const mine = session({id: 'ses_mine', member: lea});
     expect(readerHasAgent('mem_lea', {sessions: [], agents: []})).toBe(false);
     expect(readerHasAgent('mem_lea', {sessions: [mine], agents: []})).toBe(true);
@@ -119,7 +119,7 @@ describe('board model', () => {
       expect(rowName(inConsole)).toEqual({who: 'Lea Park', where: 'in the console', direct: true});
       expect(rowName(inTerminal)).toEqual({who: 'Lea Park', where: 'in a terminal on lea-mbp', direct: true});
       expect(rowName(anaSession)).toEqual({who: 'Claude Code', where: 'on ana-mbp', direct: false});
-      expect(rowName(session({id: 'ses_chat', member: ana, agent: agentOf('agt_ana_chat', 'claude', 'Claude'), host_kind: 'claude', device: anaChats}))).toEqual({who: 'Claude in claude.ai', where: '', direct: false});
+      expect(rowName(session({id: 'ses_chat', member: ana, agent: agentOf('agt_ana_chat', 'mcp:claude-ai', 'Claude'), host_kind: 'mcp:claude-ai', device: anaChats}))).toEqual({who: 'Claude in claude.ai', where: '', direct: false});
     });
 
     it('never takes the reader’s own direct session for an agent acting for her', () => {
@@ -137,11 +137,11 @@ describe('board model', () => {
 
   it('lists a person’s chat agent first, then each computer’s agents, with the sessions of one agent together', () => {
     const at = (minutes: number) => `2026-12-21T09:${String(minutes).padStart(2, '0')}:00Z`;
-    const chat = session({id: 'ses_chat', member: ana, agent: agentOf('agt_ana_chat', 'claude', 'Claude'), host_kind: 'claude', device: anaChats, started_at: at(30), branch: null});
+    const chat = session({id: 'ses_chat', member: ana, agent: agentOf('agt_ana_chat', 'mcp:claude-ai', 'Claude'), host_kind: 'mcp:claude-ai', device: anaChats, started_at: at(30), branch: null});
     const codeLate = session({id: 'ses_code_late', member: ana, agent: anaCode, device: anaMbp, started_at: at(20)});
     const codex = session({id: 'ses_codex', member: ana, agent: agentOf('agt_ana_codex', 'codex', 'Codex'), host_kind: 'codex', device: anaMbp, started_at: at(10)});
     const codeEarly = session({id: 'ses_code_early', member: ana, agent: anaCode, device: anaMbp, started_at: at(5)});
-    const studio = session({id: 'ses_studio', member: ana, agent: agentOf('agt_ana_studio', 'claude_code', 'Claude Code'), device: {id: 'dev_ana_studio', name: 'ana-studio', kind: 'local'}, started_at: at(1)});
+    const studio = session({id: 'ses_studio', member: ana, agent: agentOf('agt_ana_studio', 'claude-code', 'Claude Code'), device: {id: 'dev_ana_studio', name: 'ana-studio', kind: 'local'}, started_at: at(1)});
     const rows = [studio, codeLate, codex, chat, codeEarly].map((one) => ({session: one, step: null, claims: []}));
     expect(groupByPerson(rows, null, () => null)[0].rows.map((row) => row.session.id)).toEqual(['ses_chat', 'ses_code_early', 'ses_code_late', 'ses_codex', 'ses_studio']);
   });
@@ -264,7 +264,7 @@ describe('board model', () => {
 
   it('says a chat that leaves the board ended as a Claude chat, whatever its agent’s label (D1039)', () => {
     // Ben's chat agent, labelled Claude Cowork, through the Claude connector: the server names its surface claude.ai.
-    const benChat = session({id: 'ses_ben_chat', member: ben, agent: agentOf('agt_ben_cowork', 'claude', 'Claude Cowork'), host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', device: {id: 'dev_ben_claude', name: 'Claude', kind: 'connector'}});
+    const benChat = session({id: 'ses_ben_chat', member: ben, agent: agentOf('agt_ben_cowork', 'mcp:claude-ai', 'Claude Cowork'), host_kind: 'mcp:claude-ai', host_detected: 'declared', surface: 'claude.ai', device: {id: 'dev_ben_claude', name: 'Claude', kind: 'connector'}});
     const before = [{session: benChat, step: null, claims: []}, {session: anaSession, step: null, claims: []}];
     expect(boardChange(before, []).ended).toEqual(['Ben Okafor’s Claude chat ended.', 'Ana Ruiz’s session ended.']);
     expect(endedLine(benChat)).toBe('Ben Okafor’s Claude chat ended.');

@@ -160,7 +160,7 @@ describe('ItemPage', () => {
   });
 
   it('names who has an unlocked item with their agent, and says nothing of a lock nobody holds', async () => {
-    const research = {...refunds, type: 'research', lock: null, assignee: {member: ana, agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}}, due_date: '2027-01-09'} as WorkItem;
+    const research = {...refunds, type: 'research', lock: null, assignee: {member: ana, agent: {id: 'agt_ana_claude', host_kind: 'mcp:claude-ai', label: 'Claude'}}, due_date: '2027-01-09'} as WorkItem;
     const fixture = await render(research);
     const element: HTMLElement = fixture.nativeElement;
     expect(visibleText(element.querySelector('header .idline'))).toBe('Research · T-ihu5cyodam75 · In progress · Ana Ruiz with Claude · due Jan 9');

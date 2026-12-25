@@ -171,9 +171,12 @@ export const DEVICES = {
   'cara-web': {id: 'dev_cara_web', name: 'cara-web', kind: 'cloud', platform: 'Linux'},
 } satisfies Record<string, DeviceRef>;
 
-/** An agent is one host acting for one person on one device or connector (R46.9, D528): its id says all three. */
+/**
+ * An agent is one host acting for one person on one device or connector (R46.9, D528): its id says all three. The host
+ * is the server's host kind (contracts/openapi.yaml, SessionStartRequest.host_kind), mcp:claude-ai for a Claude chat.
+ */
 const agentOn = (person: Person, host: string, device: DeviceRef, label: string) => ({
-  id: `agt_${person}_${host}_${device.id!.replace(/^dev_/, '')}`,
+  id: `agt_${person}_${host.replace(/[^a-z0-9]+/g, '_')}_${device.id!.replace(/^dev_/, '')}`,
   member: ref(person),
   host_kind: host,
   label,
@@ -185,16 +188,16 @@ const agentOn = (person: Person, host: string, device: DeviceRef, label: string)
  * and in Cowork alike; Ana's chat agent is labelled only "Claude", so screens name it "Claude in claude.ai" (D284).
  */
 export const AGENTS = {
-  'lea-cowork': agentOn('lea', 'claude', DEVICES['lea-claude'], 'Claude Cowork'),
-  'lea-code': agentOn('lea', 'claude_code', DEVICES['lea-mbp'], 'Claude Code'),
-  'ana-claude': agentOn('ana', 'claude', DEVICES['ana-claude'], 'Claude'),
-  'ana-code': agentOn('ana', 'claude_code', DEVICES['ana-mbp'], 'Claude Code'),
+  'lea-cowork': agentOn('lea', 'mcp:claude-ai', DEVICES['lea-claude'], 'Claude Cowork'),
+  'lea-code': agentOn('lea', 'claude-code', DEVICES['lea-mbp'], 'Claude Code'),
+  'ana-claude': agentOn('ana', 'mcp:claude-ai', DEVICES['ana-claude'], 'Claude'),
+  'ana-code': agentOn('ana', 'claude-code', DEVICES['ana-mbp'], 'Claude Code'),
   'ana-codex': agentOn('ana', 'codex', DEVICES['ana-mbp'], 'Codex'),
   'ben-codex': agentOn('ben', 'codex', DEVICES['ben-xps'], 'Codex'),
-  'ben-cowork': agentOn('ben', 'claude', DEVICES['ben-claude'], 'Claude Cowork'),
-  'ben-chatgpt': agentOn('ben', 'chatgpt', DEVICES['ben-chatgpt'], 'ChatGPT'),
-  'tom-cowork': agentOn('tom', 'claude', DEVICES['tom-claude'], 'Claude Cowork'),
-  'cara-code': agentOn('cara', 'claude_code', DEVICES['cara-web'], 'Claude Code'),
+  'ben-cowork': agentOn('ben', 'mcp:claude-ai', DEVICES['ben-claude'], 'Claude Cowork'),
+  'ben-chatgpt': agentOn('ben', 'mcp:chatgpt', DEVICES['ben-chatgpt'], 'ChatGPT'),
+  'tom-cowork': agentOn('tom', 'mcp:claude-ai', DEVICES['tom-claude'], 'Claude Cowork'),
+  'cara-code': agentOn('cara', 'claude-code', DEVICES['cara-web'], 'Claude Code'),
 } satisfies Record<string, AgentRef & {member: AgentRef['member']; device: DeviceRef}>;
 export type AgentKey = keyof typeof AGENTS;
 

@@ -40,8 +40,8 @@ describe('members model', () => {
     const agent = (id: string, member: typeof lea, host_kind: string, label: string, device: Agent['device']): Agent => ({id, member, host_kind, label, device, version: 1});
     const mbp = {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local' as const};
     const chats = {id: 'dev_claude_lea', name: 'Claude', kind: 'connector' as const};
-    const code = agent('agt_code', lea, 'claude_code', 'Claude Code', mbp);
-    const cowork = agent('agt_cowork', lea, 'claude', 'Claude Cowork', chats);
+    const code = agent('agt_code', lea, 'claude-code', 'Claude Code', mbp);
+    const cowork = agent('agt_cowork', lea, 'mcp:claude-ai', 'Claude Cowork', chats);
     const codex = agent('agt_codex', ben, 'codex', 'Codex', {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local'});
     const ran = (id: string, of: Agent, state: 'active' | 'idle' | 'ended') => session({id, member: lea, agent: {id: of.id, host_kind: of.host_kind, label: of.label}, device: of.device!, state});
     // Claude Cowork has two live sessions, in claude.ai and in Cowork: one agent working now.
@@ -64,7 +64,7 @@ describe('members model', () => {
 
   it('gives git path claims to the successor’s latest coding session, never a chat (F5)', () => {
     const sessions = [
-      session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'claude', label: 'Claude'}, host_kind: 'claude', device: {id: 'dev_c', name: 'claude.ai', kind: 'connector'}, state: 'active', started_at: '2026-12-21T09:30:00Z'}),
+      session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'mcp:claude-ai', label: 'Claude'}, host_kind: 'mcp:claude-ai', device: {id: 'dev_c', name: 'claude.ai', kind: 'connector'}, state: 'active', started_at: '2026-12-21T09:30:00Z'}),
       session({id: 'old', member: lea, state: 'idle', started_at: '2026-12-21T08:00:00Z'}),
       session({id: 'new', member: lea, state: 'active', started_at: '2026-12-21T09:00:00Z', device: {id: 'dev_l', name: 'lea-mbp', kind: 'local'}}),
     ];
@@ -84,7 +84,7 @@ describe('members model', () => {
   });
 
   it('sends claims that are not git paths to the successor’s chat when no coding session is live (D93)', () => {
-    const chat = session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'claude', label: 'Claude'}, host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', device: {id: 'dev_c', name: 'Claude', kind: 'connector'}});
+    const chat = session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'mcp:claude-ai', label: 'Claude'}, host_kind: 'mcp:claude-ai', host_detected: 'declared', surface: 'claude.ai', device: {id: 'dev_c', name: 'Claude', kind: 'connector'}});
     const section = claim({id: 'doc', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Plan'], label: 'Rollout/Plan'}, branches: '**'}});
     const code = claim({id: 'code', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
     const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 1, devices: 1, tokens: 1, claims: [code, section], openItems: 0, successorSessions: [chat], parkedUntil: '18:42', project: 'Payments'};

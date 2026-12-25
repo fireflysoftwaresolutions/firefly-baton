@@ -7,7 +7,7 @@ const node = (ref: string, type: TraceNode['type'], label: string, extra: Partia
 const edge = (from: string, relation: TraceEdge['relation'], to: string, depth: number): TraceEdge => ({id: `${from}>${to}`, from, relation, to, depth, created_at: '2026-12-21T09:00:00Z'});
 
 const commit = node('commit:c3d4e5f', 'commit', 'c3d4e5f on feat/refunds', {
-  attribution: {member: ana, agent: {id: 'a', host_kind: 'claude_code'}, device: {name: 'ana-mbp', kind: 'local'}, session: null, trust: 'git_hook', at: '2026-12-21T08:31:00Z'},
+  attribution: {member: ana, agent: {id: 'a', host_kind: 'claude-code'}, device: {name: 'ana-mbp', kind: 'local'}, session: null, trust: 'git_hook', at: '2026-12-21T08:31:00Z'},
 });
 const page: TracePage = {
   start: commit,

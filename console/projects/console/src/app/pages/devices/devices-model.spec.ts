@@ -27,7 +27,7 @@ describe('devices model', () => {
   });
 
   it('names the agents that worked on a device, once each', () => {
-    const claude = {id: 'agt_1', host_kind: 'claude_code', label: 'Claude Code'};
+    const claude = {id: 'agt_1', host_kind: 'claude-code', label: 'Claude Code'};
     expect(agentsOn([session({id: 'a', agent: claude}), session({id: 'b', agent: claude}), session({id: 'c', agent: {id: 'agt_2', host_kind: 'codex', label: 'Codex'}})])).toEqual(['Claude Code', 'Codex']);
     expect(agentsOn([])).toEqual([]);
     // The reader herself in a terminal (host_kind direct) is no agent that ran there (D726).
@@ -39,8 +39,8 @@ describe('devices model', () => {
     const studio = device({id: 'dev_lea_studio', name: 'lea-studio', last_seen_at: '2026-12-18T15:00:00Z'});
     const chats = device({id: 'dev_claude_lea', kind: 'connector', name: 'Claude', platform: 'connector', os_version: null, connector_host: 'claude.ai', created_at: '2026-12-20T09:00:00Z'});
     const agent = (id: string, host_kind: string, label: string, on: Device, capabilities: string[] = []): Agent => ({id, member: lea, host_kind, label, device: {id: on.id, name: on.name, kind: on.kind}, capabilities, version: 1});
-    const cowork = agent('agt_cowork', 'claude', 'Claude Cowork', chats, ['writing', 'review']);
-    const code = agent('agt_code', 'claude_code', 'Claude Code', mbp, ['code', 'writing', 'review']);
+    const cowork = agent('agt_cowork', 'mcp:claude-ai', 'Claude Cowork', chats, ['writing', 'review']);
+    const code = agent('agt_code', 'claude-code', 'Claude Code', mbp, ['code', 'writing', 'review']);
     const live = (id: string, of: Agent, on: Device, state: 'active' | 'idle' | 'stale' | 'ended' = 'active') => session({id, member: lea, agent: {id: of.id, host_kind: of.host_kind, label: of.label}, device: {id: on.id, name: on.name, kind: on.kind}, state});
     // Claude Cowork runs in two chat apps at once: one agent; lea-studio has run only Lea's own CLI.
     const groups = agentGroups([studio, mbp, chats], [code, cowork], [live('s1', cowork, chats), live('s2', cowork, chats), live('s3', code, mbp)], 'mem_lea', now, zone);
@@ -57,7 +57,7 @@ describe('devices model', () => {
 
     it('counts the agents it lists, chats first, and how many work now; a device with no agent counts none', () => {
       expect(agentsContext(groups)).toBe('2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now');
-      const onStudio = agent('agt_studio', 'claude_code', 'Claude Code', studio);
+      const onStudio = agent('agt_studio', 'claude-code', 'Claude Code', studio);
       const three = agentGroups([studio, mbp, chats], [code, cowork, onStudio], [live('s1', cowork, chats), live('s3', code, mbp), live('s4', onStudio, studio)], 'mem_lea', now, zone);
       expect(agentsContext(three)).toBe('3 agents act for you: 1 in your chats and 2 on your computers; 3 are working now');
       const codex = agent('agt_codex', 'codex', 'Codex', mbp);
@@ -99,7 +99,7 @@ describe('devices model', () => {
     // AC-464: an agent of an unlisted device is counted, never hidden
     it('counts an agent whose device the page does not list under Place not known yet: revoked, inactive or past the read (D616)', () => {
       const old = device({id: 'dev_old', name: 'old-mbp', status: 'revoked'});
-      const onOld = agent('agt_old', 'claude_code', 'Claude Code', old);
+      const onOld = agent('agt_old', 'claude-code', 'Claude Code', old);
       const unlisted = agent('agt_far', 'codex', 'Codex', device({id: 'dev_far', name: 'far-away'}));
       const groups = agentGroups([mbp, old], [code, onOld, unlisted], [live('s3', code, mbp)], 'mem_lea', now, zone);
       expect(groups.map((group) => [group.heading, group.agents.map((row) => row.name)])).toEqual([
@@ -117,6 +117,12 @@ describe('devices model', () => {
         ['Place not known yet', [['Claude Cowork', 'Not known']]],
       ]);
       expect(agentsContext(unread)).toBe('2 agents act for you: 1 on your computer and 1 with no known place');
+    });
+
+    it('names a chat agent with no known place by its app, as its label is empty until its person names it (D284)', () => {
+      const unnamed = {...agent('agt_chat', 'mcp:claude-ai', '', chats), device: undefined};
+      const unplaced = agentGroups([mbp], [unnamed], null, 'mem_lea', now, zone).find((group) => group.key === 'unplaced');
+      expect(unplaced?.agents.map((row) => row.name)).toEqual(['Claude in claude.ai']);
     });
   });
 

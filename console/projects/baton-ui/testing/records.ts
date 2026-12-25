@@ -10,9 +10,9 @@ export function holder(member: MemberRef | null, overrides: Partial<HolderSummar
   return {
     member,
     your_other_session: false,
-    agent: {id: 'agt_1', host_kind: 'claude_code', label: 'Claude Code'},
+    agent: {id: 'agt_1', host_kind: 'claude-code', label: 'Claude Code'},
     device: {id: 'dev_1', name: 'ana-mbp', kind: 'local', platform: 'macOS 15'},
-    session: {id: 'ses_1', host_kind: 'claude_code', started_at: '2026-12-21T08:58:00Z', state: 'active'},
+    session: {id: 'ses_1', host_kind: 'claude-code', started_at: '2026-12-21T08:58:00Z', state: 'active'},
     ...overrides,
   };
 }
@@ -43,10 +43,10 @@ export function session(overrides: Partial<Session> = {}): Session {
   return {
     id: 'ses_1',
     member: ana,
-    agent: {id: 'agt_1', host_kind: 'claude_code', label: 'Claude Code'},
+    agent: {id: 'agt_1', host_kind: 'claude-code', label: 'Claude Code'},
     device: {id: 'dev_1', name: 'ana-mbp', kind: 'local', platform: 'macOS 15'},
     project: {id: 'prj_payments', key: 'acme/payments'},
-    host_kind: 'claude_code',
+    host_kind: 'claude-code',
     hooks_state: 'active',
     liveness: 'heartbeat',
     trust: 'device_hook',
@@ -60,8 +60,8 @@ export function session(overrides: Partial<Session> = {}): Session {
   };
 }
 
-const claudeCode = {id: 'agt_ana_code', host_kind: 'claude_code', label: 'Claude Code'};
-const cowork = {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'};
+const claudeCode = {id: 'agt_ana_code', host_kind: 'claude-code', label: 'Claude Code'};
+const cowork = {id: 'agt_ben_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'};
 const stepId = (number: number) => `stp_01jfb0q4z6x8n2m4k6h8g0s00${number}`;
 
 /** One step of the EU fee benchmarks run, with only what a step always has. */

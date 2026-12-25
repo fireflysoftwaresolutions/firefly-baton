@@ -24,7 +24,7 @@ const report = (): Result =>
         result: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6',
         kind: 'peer_review',
         outcome: 'passed',
-        ran_by: {member: ben, agent: {id: 'agt_ben_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T09:30:00Z'},
+        ran_by: {member: ben, agent: {id: 'agt_ben_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}, device: null, session: null, trust: 'mcp_connector', at: '2026-12-21T09:30:00Z'},
         ran_at: '2026-12-21T09:30:00Z',
       },
     ],

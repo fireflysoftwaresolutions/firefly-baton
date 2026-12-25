@@ -10,7 +10,7 @@ const pricing = 'https://acme.sharepoint.com/sites/pricing';
 const section: Claim = claim({
   id: 'clm_lea_3',
   resource: {kind: 'doc_part', uri: `${pricing}/EU%20fee%20report.docx`, part: {scheme: 'heading', path: ['3 Fees by country'], label: '3 Fees by country'}, branches: '**'},
-  holder: holder(lea, {agent: {id: 'agt_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: {id: 'dev_cowork', name: 'Claude Cowork', kind: 'connector', platform: 'claude.ai'}}),
+  holder: holder(lea, {agent: {id: 'agt_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}, device: {id: 'dev_cowork', name: 'Claude Cowork', kind: 'connector', platform: 'claude.ai'}}),
   lease_end: {at: '2026-12-21T10:41:05Z', seconds_remaining: 3540},
   queue_length: 1,
   enforcement: 'advisory',

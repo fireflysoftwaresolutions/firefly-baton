@@ -18,7 +18,7 @@ const anaQuestion = claim({id: 'clm_q', holder: holder(ana), resource: {kind: 'n
 const engineSource = 'github.com/acme/fee-engine';
 const caraCaps = claim({
   id: 'clm_caps',
-  holder: holder({id: 'mbr_cara', display_name: 'Cara Lind'}, {session: {id: 'ses_cara', host_kind: 'claude_code', started_at: '2026-12-21T08:07:00Z', state: 'stale'}}),
+  holder: holder({id: 'mbr_cara', display_name: 'Cara Lind'}, {session: {id: 'ses_cara', host_kind: 'claude-code', started_at: '2026-12-21T08:07:00Z', state: 'stale'}}),
   resource: {kind: 'path', patterns: ['src/fees/caps/**'], branches: '**', source: engineSource},
   resource_key: 'k:caps',
   lease_end: {at: '2026-12-21T09:43:05Z', seconds_remaining: 60},

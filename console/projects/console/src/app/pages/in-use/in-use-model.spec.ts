@@ -40,7 +40,7 @@ const benOrders = claim({id: 'clm_orders', holder: holder(ben), resource: {kind:
 const anaQuestion = claim({id: 'clm_q', holder: holder(ana), resource: {kind: 'named', named: 'question:eu-fees-de', branches: '**'}, resource_key: 'k:q', queue_length: 0});
 const anaTopic = claim({id: 'clm_t', mode: 'intent', holder: holder(ana), resource: {kind: 'named', named: 'topic:interchange-caps', branches: '**'}, resource_key: 'k:t', queue_length: 0});
 const deliverable = claim({id: 'clm_d', holder: holder(lea), resource: {kind: 'named', named: 'deliverable:eu-fee-report', branches: '**'}, resource_key: 'k:d', queue_length: 0});
-const caraCaps = claim({id: 'clm_caps', holder: holder({id: 'mbr_cara', display_name: 'Cara Lind'}, {session: {id: 'ses_cara', host_kind: 'claude_code', started_at: '2026-12-21T08:07:00Z', state: 'stale'}}), resource: {kind: 'path', patterns: ['src/fees/caps/**'], branches: '**', source: 'github.com/acme/fee-engine'}, resource_key: 'k:caps', lease_end: {at: '2026-12-21T09:43:05Z', seconds_remaining: 60}, queue_length: 0});
+const caraCaps = claim({id: 'clm_caps', holder: holder({id: 'mbr_cara', display_name: 'Cara Lind'}, {session: {id: 'ses_cara', host_kind: 'claude-code', started_at: '2026-12-21T08:07:00Z', state: 'stale'}}), resource: {kind: 'path', patterns: ['src/fees/caps/**'], branches: '**', source: 'github.com/acme/fee-engine'}, resource_key: 'k:caps', lease_end: {at: '2026-12-21T09:43:05Z', seconds_remaining: 60}, queue_length: 0});
 const launch = [leaMarket, leaFees, benWaits, benOrders, anaQuestion, anaTopic, caraCaps];
 
 const path = (patterns: string[]) => ({kind: 'path' as const, patterns, branches: '**', source: 'github.com/acme/payments'});

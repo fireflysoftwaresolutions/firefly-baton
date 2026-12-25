@@ -24,7 +24,7 @@ const europe = claim({
 const record: Handoff = {
   id: 'hof_europe',
   project: 'prj_study',
-  sender: {member: ana, agent: null, device: null, session: {id: 'ses_ana_cowork', host_kind: 'claude', started_at: '2026-12-21T08:00:00Z'}, trust: 'mcp_connector', at: '2026-12-21T09:00:00Z'},
+  sender: {member: ana, agent: null, device: null, session: {id: 'ses_ana_cowork', host_kind: 'mcp:claude-ai', started_at: '2026-12-21T08:00:00Z'}, trust: 'mcp_connector', at: '2026-12-21T09:00:00Z'},
   sender_kind: 'session',
   receiver: {kind: 'member', member: cara},
   state: 'proposed',
@@ -41,10 +41,10 @@ const record: Handoff = {
 const claudeAi: Session = session({
   id: 'ses_cara_web',
   member: cara,
-  host_kind: 'claude',
+  host_kind: 'mcp:claude-ai',
   host_detected: 'declared',
   surface: 'claude.ai',
-  agent: {id: 'agt_cara_web', host_kind: 'claude', label: 'Claude'},
+  agent: {id: 'agt_cara_web', host_kind: 'mcp:claude-ai', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   place: {source: study, part: null},
   last_seen_at: '2026-12-21T09:41:00Z',

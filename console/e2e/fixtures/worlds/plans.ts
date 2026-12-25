@@ -6,9 +6,9 @@ import {at, ref, type Person} from '../world.ts';
 const text = (person: Person, value: string) => ({text: value, author: ref(person)});
 const byConsole = (person: Person, minutes: number) => ({
   member: ref(person),
-  agent: {id: `agt_claude_code_${person}`, host_kind: 'claude_code', label: 'Claude Code'},
+  agent: {id: `agt_claude_code_${person}`, host_kind: 'claude-code', label: 'Claude Code'},
   device: {id: `dev_${person}_mbp`, name: `${person}-mbp`, kind: 'local' as const, platform: 'macOS 15'},
-  session: {id: `ses_${person}_cc`, host_kind: 'claude_code', started_at: at(-44)},
+  session: {id: `ses_${person}_cc`, host_kind: 'claude-code', started_at: at(-44)},
   trust: 'device_hook' as const,
   at: at(minutes),
 });

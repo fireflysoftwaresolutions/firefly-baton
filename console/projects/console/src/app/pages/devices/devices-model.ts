@@ -1,4 +1,4 @@
-import {absoluteTime, agentName, claimPattern, count, firstName, isDirect, isDirectSession, listOf, ordinal, possessive, type Agent, type Claim, type Device, type Handoff, type Session, type Token, chatAgentName} from 'baton-ui';
+import {absoluteTime, agentName, claimPattern, count, firstName, isChatHost, isDirect, isDirectSession, listOf, ordinal, possessive, type Agent, type Claim, type Device, type Handoff, type Session, type Token, chatAgentName} from 'baton-ui';
 import {canDo} from '../teams/teams-model';
 
 const PLATFORMS: Record<string, string> = {macos: 'macOS', windows: 'Windows', linux: 'Linux', cloud: 'Cloud', connector: 'Connector'};
@@ -43,8 +43,6 @@ const dayOf = (at: Date, now: Date, zone: string) => absoluteTime(at, now, zone)
 
 /** An agent's Now when its sessions could not be read. */
 const NOW_NOT_KNOWN = 'Not known';
-/** Hosts of chat agents, named by their app wherever My agents lists them. */
-const CHAT_HOSTS = new Set(['claude', 'claude_ai', 'claude_desktop', 'chatgpt']);
 
 /** The Now cell of a device: the liveliest of its sessions with their count, or when it last worked. */
 export interface NowWords {
@@ -187,7 +185,7 @@ export function agentGroups(devices: readonly Device[], agents: readonly Agent[]
   const unplaced = ownAgents.filter((agent) => !listed.has(placeOf(agent) ?? ''));
   if (unplaced.length) {
     // A chat agent keeps the name of its app here too: its host tells it apart.
-    groups.push({key: 'unplaced', heading: 'Place not known yet', chats: false, devices: [], agents: unplaced.map((agent) => rowOf(agent, CHAT_HOSTS.has(agent.host_kind))), empty: null});
+    groups.push({key: 'unplaced', heading: 'Place not known yet', chats: false, devices: [], agents: unplaced.map((agent) => rowOf(agent, isChatHost(agent.host_kind))), empty: null});
   }
   return groups;
 }

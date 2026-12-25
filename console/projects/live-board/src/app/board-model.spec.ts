@@ -282,7 +282,7 @@ describe('Who works here', () => {
     expect(ana.rows[0].claims.map((claim) => claim.resource.named)).toEqual(['question:eu-fees-de', 'topic:interchange-caps']);
     const ben = peopleOf(euLive.board, reader)[1];
     expect(ben.rows.map((row) => row.claims.map((claim) => claim.id))).toEqual([[], ['clm_ben_orders', 'clm_ben_wait_fees']]);
-    const signIn = {...euLive.board.sessions[0], id: 'ses_console', device: {name: 'Firefox', kind: 'web_console' as const}, host_kind: 'console'};
+    const signIn = {...euLive.board.sessions[0], id: 'ses_console', device: {name: 'Firefox', kind: 'web_console' as const}, host_kind: 'direct'};
     const people = peopleOf({...euLive.board, sessions: [...euLive.board.sessions, signIn]}, reader);
     expect(people.flatMap((person) => person.rows).length).toBe(6);
   });

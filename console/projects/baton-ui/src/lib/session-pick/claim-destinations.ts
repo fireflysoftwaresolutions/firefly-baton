@@ -1,11 +1,11 @@
 import type {Claim, Session} from '../api';
-import {chatAgentName, isDirectSession} from '../attribution/agents';
+import {agentName, chatAgentName, chatOnSurface, isDirectSession} from '../attribution/agents';
 
 // Where claims go when someone else's work is handed over without naming a session: an accepted handoff that sends
 // no session, and the successor of a removed member (R35.12, D63, D65, D93, D96, D99). The server decides; the
 // console computes the same answer so it can say it before the reader confirms.
 
-const CODING_HOSTS = new Set(['claude_code', 'codex', 'sdk', 'cursor', 'cli']);
+const CODING_HOSTS = new Set(['claude-code', 'codex', 'claude-agent-sdk', 'openai-agents-sdk']);
 
 /**
  * A coding session edits files in a checkout; a chat (a connector) does not, and neither does the
@@ -82,29 +82,18 @@ export function defaultDestinations(claims: readonly Claim[], sessions: readonly
   return [...by.entries()].map(([session, held]) => ({session, claims: held})).sort((a, b) => rank(a.session) - rank(b.session));
 }
 
-/** The surfaces of the one Claude connector: claude.ai in a browser, Claude Desktop's chat and Cowork (D791). */
-const CLAUDE_SURFACES = new Set(['claude.ai', 'Claude Desktop']);
-
 /**
  * "Claude chat", "ChatGPT chat": how the console names a chat session in a sentence, by the surface the server says it
  * runs on, never by how its host was detected (D1039). claude.ai, Claude Desktop's chat and Cowork share one connector,
  * so every chat through it is a Claude chat; a session without a surface is named by its agent's product.
  */
 export function chatName(session: Session): string {
-  const surface = session.surface ?? '';
-  if (CLAUDE_SURFACES.has(surface)) return 'Claude chat';
-  if (surface) return `${surface} chat`;
-  return `${agentName({...session, agent: {...session.agent, label: undefined}})} chat`;
-}
-
-/** "Claude Code", "Codex", "Claude": the agent of a session. */
-function agentName(session: Session): string {
-  return session.agent.label ?? (session.host_kind === 'claude_code' ? 'Claude Code' : session.host_kind === 'codex' ? 'Codex' : session.host_kind === 'claude' ? 'Claude' : session.host_kind);
+  return chatOnSurface(session.surface || agentName({host_kind: session.host_kind, label: ''}));
 }
 
 /** "Claude Code on lea-mbp", "Claude in claude.ai" (a chat agent, by its own label else its app). */
 export function sessionName(session: Session): string {
-  const agent = agentName(session);
+  const agent = agentName({host_kind: session.host_kind, label: session.agent.label});
   if (session.device.kind === 'connector') return chatAgentName(session.agent);
   if (session.device.kind === 'cloud') return `${agent} on the web`;
   return `${agent} on ${session.device.name}`;

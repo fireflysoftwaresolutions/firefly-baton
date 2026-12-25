@@ -244,7 +244,7 @@ describe('run view model', () => {
 
   it('says who started the run and when, with the agent when one did, and who owns it now', () => {
     expect(runFacts(run(), now, zone)).toBe('started by Lea Park on Dec 18 · owned by Ana Ruiz');
-    const agent = {id: 'agt_ana_code', host_kind: 'claude_code', label: 'Claude Code'};
+    const agent = {id: 'agt_ana_code', host_kind: 'claude-code', label: 'Claude Code'};
     const byAgent = run({started_at: '2026-12-21T07:58:00Z', started_by: {member: ana, agent, device: null, session: null, trust: 'mcp_device', at: '2026-12-21T07:58:00Z'}});
     expect(runFacts(byAgent, now, zone)).toBe('started by Ana Ruiz with Claude Code today at 08:58 · owned by Ana Ruiz');
     expect(runFacts(run({started_by: null}), now, zone)).toBe('started on Dec 18 · owned by Ana Ruiz');

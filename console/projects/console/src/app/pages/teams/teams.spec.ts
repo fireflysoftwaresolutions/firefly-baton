@@ -19,8 +19,8 @@ const view: TeamView = {
       role: 'lead',
       capabilities: ['writing', 'review'],
       agents: [
-        {agent: {id: 'agt_lea_cowork', member: lea, host_kind: 'claude', label: 'Claude Cowork', device: {id: 'dev_claude_lea', name: 'Claude', kind: 'connector'}, version: 1}, live_sessions: [{id: 'ses_1', host_kind: 'claude', started_at: '2026-12-21T09:00:00Z', state: 'active'}]},
-        {agent: {id: 'agt_lea_code', member: lea, host_kind: 'claude_code', label: 'Claude Code', device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, capabilities: ['code'], version: 1}, live_sessions: []},
+        {agent: {id: 'agt_lea_cowork', member: lea, host_kind: 'mcp:claude-ai', label: 'Claude Cowork', device: {id: 'dev_claude_lea', name: 'Claude', kind: 'connector'}, version: 1}, live_sessions: [{id: 'ses_1', host_kind: 'mcp:claude-ai', started_at: '2026-12-21T09:00:00Z', state: 'active'}]},
+        {agent: {id: 'agt_lea_code', member: lea, host_kind: 'claude-code', label: 'Claude Code', device: {id: 'dev_lea_mbp', name: 'lea-mbp', kind: 'local'}, capabilities: ['code'], version: 1}, live_sessions: []},
       ],
       availability: null,
       load: {open: 4, capacity: 5},

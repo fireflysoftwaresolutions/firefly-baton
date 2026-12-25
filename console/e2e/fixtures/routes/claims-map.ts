@@ -44,7 +44,7 @@ function addRajsPage(world: World): void {
     id: 'clm_raj_page',
     resource: {kind: 'path', patterns: ['src/pricing/page.tsx'], branches: '**', source: 'github.com/acme/fee-engine'},
     resource_key: 'path:github.com/acme/fee-engine:src/pricing/page.tsx',
-    holder: {member: ref('raj'), your_other_session: false, agent: caps.holder.agent ? {...caps.holder.agent, id: 'agt_raj_code'} : null, device: null, session: {id: 'ses_raj_pricing', host_kind: 'claude_code', started_at: at(-30), state: 'active'}},
+    holder: {member: ref('raj'), your_other_session: false, agent: caps.holder.agent ? {...caps.holder.agent, id: 'agt_raj_code'} : null, device: null, session: {id: 'ses_raj_pricing', host_kind: 'claude-code', started_at: at(-30), state: 'active'}},
     reason: null,
     fencing_token: 16,
     granted_at: at(-12),

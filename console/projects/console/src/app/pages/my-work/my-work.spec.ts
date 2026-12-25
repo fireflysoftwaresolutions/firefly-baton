@@ -7,7 +7,7 @@ import {answer, consoleProviders, http, me, project} from '../../../testing/cons
 import {MyWorkPage} from './my-work';
 
 const lea: AssigneeRef = {kind: 'person', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: null};
-const leaCowork: AssigneeRef = {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'}};
+const leaCowork: AssigneeRef = {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, team: null, agent: {id: 'agt_lea_cowork', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}};
 
 const unit = (id: string, title: string, extra: Partial<WorkUnit> = {}): WorkUnit => ({
   unit: `item:${id}`,

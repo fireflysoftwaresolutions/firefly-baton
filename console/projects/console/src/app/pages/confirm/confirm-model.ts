@@ -63,10 +63,11 @@ export function visibleState(view: Pick<PersonConfirmationView, 'state' | 'expir
 
 /**
  * Who asks, person first (DESIGN.md, People, agents and teams): "Lea Park · baton CLI on lea-mbp". The device token
- * asked, so baton knows the device and the person, not which agent ran the command, if any.
+ * asked, so baton knows the device and the person, not which agent ran the command, if any: no host kind, the CLI by
+ * name.
  */
 export function askedBy(person: string, device: DeviceRef): string {
-  return `${person} · ${agentOnDevice({host_kind: 'cli'}, device)}`;
+  return `${person} · ${agentOnDevice({host_kind: '', label: 'baton CLI'}, device)}`;
 }
 
 export interface ConfirmWords {

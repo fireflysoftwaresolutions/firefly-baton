@@ -6,9 +6,9 @@ import {at, ref} from '../world.ts';
 
 const anaChain = (trust: Attribution['trust'], when: string): Attribution => ({
   member: ref('ana'),
-  agent: {id: 'agt_claude_code_ClaudeCode', host_kind: 'claude_code', label: 'Claude Code'},
+  agent: {id: 'agt_claude_code_ClaudeCode', host_kind: 'claude-code', label: 'Claude Code'},
   device: {id: 'dev_ana_mbp', name: 'ana-mbp', kind: 'local', platform: 'macOS 15'},
-  session: {id: 'ses_ana_cc', host_kind: 'claude_code', started_at: at(-44)},
+  session: {id: 'ses_ana_cc', host_kind: 'claude-code', started_at: at(-44)},
   trust,
   at: when,
 });
@@ -46,7 +46,7 @@ export interface TraceGraph {
 /** Ana's research agent and Ben's analysis agent, as their records name them. */
 const connectorChain = (who: 'ana' | 'ben', label: string, when: string): Attribution => ({
   member: ref(who),
-  agent: {id: `agt_${who}_${label.replace(/\W/g, '')}`, host_kind: who === 'ana' ? 'claude' : 'codex', label},
+  agent: {id: `agt_${who}_${label.replace(/\W/g, '')}`, host_kind: who === 'ana' ? 'mcp:claude-ai' : 'codex', label},
   device: who === 'ana' ? {id: 'dev_claude_ai', name: 'claude.ai', kind: 'connector'} : {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local', platform: 'Windows 11'},
   session: null,
   trust: who === 'ana' ? 'mcp_connector' : 'device_cli',

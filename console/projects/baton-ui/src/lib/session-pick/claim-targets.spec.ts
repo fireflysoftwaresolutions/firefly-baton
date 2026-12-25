@@ -4,7 +4,7 @@ import {defaultDestinations, isCodingSession} from './claim-destinations';
 import {acceptOutcome, acceptToast, claimTargets, declineLines, waitersBehind, type ClaimTarget} from './claim-targets';
 
 const coding = session({id: 'ses_lea_cc', member: lea, device: {id: 'dev_lea', name: 'lea-mbp', kind: 'local'}, last_seen_at: '2026-12-21T09:42:00Z'});
-const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'claude', agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
+const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'mcp:claude-ai', agent: {id: 'a', host_kind: 'mcp:claude-ai', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
 const waiter: Claim = claim({id: 'clm_w', state: 'waiting', queue_position: 1, holder: holder(ben), resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
 const carried = [claim({id: 'a'}), claim({id: 'b', mode: 'intent', resource: {kind: 'path', patterns: ['docs/refunds.md'], branches: '**'}})];
 const facts = {claims: carried, firstWaiters: [waiter], items: ['Refunds API'], runs: 1, project: 'Payments', parkedUntil: '18:42', maxHoldHours: 8, connectorLeaseMinutes: 60};
@@ -23,10 +23,10 @@ const europe = claim({
 const claudeAi = session({
   id: 'ses_lea_web',
   member: lea,
-  host_kind: 'claude',
+  host_kind: 'mcp:claude-ai',
   host_detected: 'declared',
   surface: 'claude.ai',
-  agent: {id: 'a2', host_kind: 'claude', label: 'Claude'},
+  agent: {id: 'a2', host_kind: 'mcp:claude-ai', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
 });
@@ -34,14 +34,14 @@ const claudeAi = session({
 const cowork = session({
   id: 'ses_ben_cowork',
   member: ben,
-  host_kind: 'claude',
+  host_kind: 'mcp:claude-ai',
   host_detected: 'declared',
   surface: 'claude.ai',
-  agent: {id: 'a3', host_kind: 'claude', label: 'Claude Cowork'},
+  agent: {id: 'a3', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
 });
-const signIn = session({id: 'ses_lea_console', member: lea, host_kind: 'console', device: {name: 'Firefox', kind: 'web_console'}, last_seen_at: '2026-12-21T09:42:04Z'});
+const signIn = session({id: 'ses_lea_console', member: lea, host_kind: 'direct', device: {name: 'Firefox', kind: 'web_console'}, last_seen_at: '2026-12-21T09:42:04Z'});
 const ids = (choices: readonly ClaimTarget[]) => choices.map((one) => (one.kind === 'session' ? one.session.id : one.kind));
 
 describe('where accepted claims go', () => {
