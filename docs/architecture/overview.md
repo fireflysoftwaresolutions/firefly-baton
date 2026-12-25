@@ -485,6 +485,7 @@ writes them with the SRE; this list is the contract.
 | The live stream's LISTEN connection is lost | readiness after 5 s; stream lag metric | Reconnect; the 1-second poll covers the gap |
 | The lesson cache's LISTEN connection is lost | none of its own: readiness and metrics do not cover it | Reconnect; every organization's cached lessons are emptied, and a missed change lasts at most the cache's 60 seconds |
 | The live lock saturates | commit latency, `pg_locks` waits | Shed load; the per-organization key is the next step (ADR 0007) |
+| Claim checks are slow | `BatonClaimChecksSlow`: the one-path check p99 of `baton_claim_check_duration_seconds` over 200 ms for 5 minutes (NFR-1, NFR-14) | Find the limit: the replicas' CPU, the database's latency or the live lock's waits; add workers or replicas when CPU is the limit ([ADR 0057](../adr/0057-run-calibration-journal-coverage-agent-notices-and-v1-capacity.md)) |
 | The sweeper stopped | expiry lag over 5 s (NFR-2) | Restart the scheduler; leases are still decided lazily by every grant |
 | A scheduled job stopped | `BatonScheduledJobStale`: no success on any replica for twice its interval, at least 10 minutes | `baton-server job ls` shows its schedule and lock; its last success and failure are in the `baton_job_last_*` metrics and the log; `baton-server job run` runs it once (exit 1 on a failed run); restart the scheduler |
 | The identity provider is down | breaker open metric | Existing tokens keep working; new console sign-ins wait |
