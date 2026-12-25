@@ -101,6 +101,16 @@ describe('ClaimDetail', () => {
     expect(visibleText(dialog.querySelector('.dlg .warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
   });
 
+  it('names the sections of one document once, under it, in what the handoff carries after a break', async () => {
+    const section = (title: string) => claim({id: title, resource: {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: [title]}, branches: '**'}});
+    const handoff = {...handoffTo({id: 'mbr_lea', display_name: 'Lea Park'}), claims: [anaApi, section('2 Market size'), section('3 Fees by country')]};
+    const {fixture, element, button} = await render({...anaApi, carried_by: 'hof_refunds'}, {handoff});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const lines = [...element.querySelectorAll('dialog .consequences li')].map((line) => visibleText(line));
+    expect(lines).toContain('It leaves Ana’s handoff to you, which then carries only 2 Market size and 3 Fees by country in EU fee report.docx.');
+  });
+
   it('names a section, then its document, in its sentences, while its queue row keeps the document first', async () => {
     const resource: Claim['resource'] = {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}, branches: '**'};
     const section = claim({id: 'clm_fees', enforcement: 'advisory', resource, queue_length: 1});

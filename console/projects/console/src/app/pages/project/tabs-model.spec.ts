@@ -104,9 +104,9 @@ describe('settings', () => {
     expect(settingsChange({a: '1'}, {a: '1'}, {a: 'x'})).toBeNull();
   });
 
-  it('names each claim, lock and run that keeps a project from archiving', () => {
+  it('names each claim, lock and run that keeps a project from archiving, the parts of one document under it', () => {
     const lines = archiveBlockers(
-      {claims: ['clm_1', 'clm_2', 'clm_3'], locks: ['RS-bench'], runs: ['run_bench']},
+      {claims: ['clm_1', 'clm_2', 'clm_3', 'clm_gone'], locks: ['RS-bench'], runs: ['run_bench']},
       [
         {id: 'clm_1', holder: {member: lea}, resource: {kind: 'doc_part', uri: 'x/EU fee report.docx', part: {scheme: 'heading', path: ['2 Market size']}}},
         {id: 'clm_2', holder: {member: lea}, resource: {kind: 'doc_part', uri: 'x/EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}}},
@@ -116,8 +116,9 @@ describe('settings', () => {
       new Map([['run_bench', {title: 'EU fee benchmarks', step: 'step 6 of 8'}]]),
     );
     expect(lines).toEqual([
-      'Lea Park’s claims on 2 Market size in EU fee report.docx and 3 Fees by country in EU fee report.docx',
+      'Lea Park’s claims on 2 Market size and 3 Fees by country in EU fee report.docx',
       'Ben Okafor’s claim on Dataset: sales.orders',
+      'Someone’s claim on clm_gone',
       'The lock on EU fee benchmarks, held by Ana Ruiz',
       'The run of EU fee benchmarks, at step 6 of 8',
     ]);

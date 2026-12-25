@@ -17,10 +17,10 @@ import {
   agentOnDevice,
   isDirect,
   claimInSentence,
+  claimsInSentence,
   claimPattern,
   claimStyle,
   firstName,
-  listOf,
   problemSentence,
   problemSlug,
   relativeTime,
@@ -213,8 +213,8 @@ export class ClaimDetail {
     lines.push(waiterGets(loaded.queue) ?? `No one waits for it: ${claimInSentence(claim)} is free once the claim ends.`);
     const carried = this.carriedIn();
     if (carried) {
-      const rest = carried.handoff.claims.filter((other) => other.id !== claim.id).map((other) => claimInSentence(other));
-      lines.push(`It leaves ${first}’s handoff to ${carried.receiver}, which then carries ${rest.length ? `only ${listOf(rest)}` : 'no claims'}.`);
+      const rest = carried.handoff.claims.filter((other) => other.id !== claim.id);
+      lines.push(`It leaves ${first}’s handoff to ${carried.receiver}, which then carries ${rest.length ? `only ${claimsInSentence(rest)}` : 'no claims'}.`);
     }
     lines.push(`${first} is told in the inbox and at the session’s next call, with your reason.`);
     return lines;

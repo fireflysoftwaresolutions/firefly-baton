@@ -1,7 +1,7 @@
 import {Component, computed, inject, input, model} from '@angular/core';
 import type {Claim, Session} from '../api';
-import {claimInSentence} from '../claim-bar/claim-model';
-import {count, listOf, possessive} from '../text/words';
+import {claimsInSentence} from '../claim-bar/claim-model';
+import {count, possessive} from '../text/words';
 import {Clock, READER_TIME_ZONE} from '../time/clock';
 import {absoluteTime, shortSpan} from '../time/format';
 import {chatName, isCodingSession, isGitPath, sessionName} from './claim-destinations';
@@ -124,7 +124,7 @@ export class SessionPick {
     if (choice.kind === 'split') {
       const code = this.code();
       const other = this.other();
-      return `${listOf(code.map(claimInSentence))} ${code.length === 1 ? 'parks' : 'park'} for your next coding session in ${project}, until ${this.parkedUntil()}. ${listOf(other.map(claimInSentence))} ${other.length === 1 ? 'goes' : 'go'} to your ${chatName(choice.chat)} now.`;
+      return `${claimsInSentence(code)} ${code.length === 1 ? 'parks' : 'park'} for your next coding session in ${project}, until ${this.parkedUntil()}. ${claimsInSentence(other)} ${other.length === 1 ? 'goes' : 'go'} to your ${chatName(choice.chat)} now.`;
     }
     const session = choice.session;
     if (!isCodingSession(session)) {
@@ -138,7 +138,7 @@ export class SessionPick {
         return first ? `Your latest session in ${project}, and it can work on documents and questions.` : 'It can work on documents and questions.';
       }
       if (!this.other().length) return 'A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.';
-      const list = listOf(code.map(claimInSentence));
+      const list = claimsInSentence(code);
       return `All of them. A chat does not work in your checkout: ${code.length === 1 ? `its claim on ${list} ends` : `its claims on ${list} end`} 10 minutes after its last call to baton.`;
     }
     const branch = session.branch ? `, on ${session.branch}` : '';

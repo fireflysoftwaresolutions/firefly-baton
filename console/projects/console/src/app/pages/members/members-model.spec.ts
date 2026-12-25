@@ -98,6 +98,17 @@ describe('members model', () => {
     expect(removeLines({...facts, claims: [section], successorSessions: []})[1]).toBe('Ana’s claim on Rollout/Plan in rollout.docx is parked for Lea Park’s next session in Payments, a chat included, until 18:42.');
   });
 
+  it('names the sections of one document once, under it, in where a removed member’s claims go', () => {
+    const chat = session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'mcp:claude-ai', label: 'Claude'}, host_kind: 'mcp:claude-ai', host_detected: 'declared', surface: 'claude.ai', device: {id: 'dev_c', name: 'Claude', kind: 'connector'}});
+    const section = (title: string) => claim({id: title, resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: [title]}, branches: '**'}});
+    const code = claim({id: 'code', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
+    const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 1, devices: 1, tokens: 1, claims: [code, section('Plan'), section('Risks')], openItems: 0, successorSessions: [chat], parkedUntil: '18:42', project: 'Payments'};
+    expect(removeLines(facts)[1]).toBe('Ana’s claims on Plan and Risks in rollout.docx move to Lea Park’s Claude chat with new tokens.');
+    expect(removeLines({...facts, successorSessions: []})[1]).toBe(
+      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and Plan and Risks in rollout.docx for the next session there, a chat included, until 18:42.',
+    );
+  });
+
   it('counts what a merge attributes, from the preview', () => {
     const preview: MemberMergePreview = {placeholder: {id: 'p', display_name: 'ana@old-mac'}, into: ana, counts: {imported_records: 1204, items: 312, plans: 0, lessons: 2400, lessons_unconfirmed: 2400, comments: 0, session_lines: 9}};
     expect(mergeLines(preview)).toEqual([

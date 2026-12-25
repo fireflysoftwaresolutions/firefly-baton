@@ -170,4 +170,15 @@ describe('devices model', () => {
       'Its 1 live session ends. region=eu in sales.orders is released, and Ben Okafor, 1st waiting, gets 3 Fees by country in EU fee report.docx.',
     );
   });
+
+  it('names the parts of one document, and the partitions of one dataset, once under it in what revoking does', () => {
+    const handoff = {sender: {member: ana}, receiver: {kind: 'member', member: lea}} as unknown as Handoff;
+    const section = (title: string): Claim['resource'] => ({kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: [title]}, branches: '**'});
+    const region = (value: string): Claim['resource'] => ({kind: 'dataset', dataset: {namespace: 'sales', name: 'orders', partition: [{key: 'region', value}]}, branches: '**'});
+    const carried = ['2 Market size', '3 Fees by country'].map((title) => claim({id: title, carried_by: 'hof_1', resource: section(title)}));
+    const released = ['eu', 'us'].map((value) => claim({id: value, resource: region(value)}));
+    expect(revokeSessionsLine([{session: session({}), claims: [...carried, ...released], queues: new Map(), handoffs: new Map([['hof_1', handoff]])}], 'mem_lea')).toBe(
+      'Its 1 live session ends. 2 Market size and 3 Fees by country in EU fee report.docx stay in Ana’s handoff to you. region=eu and region=us in sales.orders are released.',
+    );
+  });
 });

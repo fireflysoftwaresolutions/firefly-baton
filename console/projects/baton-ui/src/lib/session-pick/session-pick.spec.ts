@@ -113,6 +113,12 @@ describe('SessionPick', () => {
     expect(labelled.options()[0]).toMatch(/^Split them: code waits for your next coding session, the section goes to this chat .* goes to your Claude chat now\.$/);
   });
 
+  it('names the sections of one document once, under it, in the split’s sentence', async () => {
+    const overview = claim({id: 'clm_overview', enforcement: 'advisory', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Overview']}, branches: '**'}});
+    const {options} = await render([claudeAi], [users, section, question, overview]);
+    expect(options()[0]).toContain('Rollout/Plan and Rollout/Overview in rollout.docx, and Question: eu-fees-de go to your Claude chat now.');
+  });
+
   it('names each session’s surface once, then when it was active (D385)', async () => {
     const {options} = await render([coding, claudeAi], [europe]);
     expect(options().map((option) => option.split(' Your latest')[0].split(' It can')[0])).toEqual(['Claude Code on lea-mbp, active now', 'Claude in claude.ai, active now']);

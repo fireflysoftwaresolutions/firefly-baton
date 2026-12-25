@@ -156,6 +156,13 @@ describe('where accepted claims go', () => {
     expect(acceptToast({kind: 'session', session: chat}, carried, 'Payments', null)).toBe('Accepted. Your Claude chat holds src/api/** and docs/refunds.md now.');
   });
 
+  it('names the sections of one document once, under it, where a handoff carries several', () => {
+    const overview = claim({id: 'clm_overview', enforcement: 'advisory', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Overview']}, branches: '**'}});
+    expect(acceptToast({kind: 'session', session: chat}, [section, question, overview], 'EU fee launch', null)).toBe(
+      'Accepted. Your Claude chat holds Rollout/Plan and Rollout/Overview in rollout.docx, and Question: eu-fees-de now.',
+    );
+  });
+
   it('says what declining does, by whether the sender’s session is live', () => {
     expect(declineLines('Ana Ruiz', true, carried, [waiter], ['Refunds API'], 1)).toEqual([
       'Ana’s session is live, so src/api/** and docs/refunds.md go back to it with new tokens.',

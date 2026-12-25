@@ -1,4 +1,4 @@
-import {absoluteTime, agentName, claimInSentence, count, firstName, isChatHost, isDirect, isDirectSession, listOf, ordinal, possessive, type Agent, type Claim, type Device, type Handoff, type Session, type Token, chatAgentName} from 'baton-ui';
+import {absoluteTime, agentName, claimInSentence, claimsInSentence, count, firstName, isChatHost, isDirect, isDirectSession, listOf, ordinal, possessive, type Agent, type Claim, type Device, type Handoff, type Session, type Token, chatAgentName} from 'baton-ui';
 import {canDo} from '../teams/teams-model';
 
 const PLATFORMS: Record<string, string> = {macos: 'macOS', windows: 'Windows', linux: 'Linux', cloud: 'Cloud', connector: 'Connector'};
@@ -244,12 +244,12 @@ export function revokeSessionsLine(live: readonly SessionClaims[], readerId: str
     const handoff = carried[0].entry.handoffs.get(carried[0].claim.carried_by!)!;
     const sender = firstName(handoff.sender.member?.display_name ?? 'the sender');
     const receiver = handoff.receiver.member ? (handoff.receiver.member.id === readerId ? 'you' : handoff.receiver.member.display_name) : 'its receiver';
-    parts.push(`${listOf(carried.map(({claim}) => claimInSentence(claim)))} ${carried.length === 1 ? 'stays' : 'stay'} in ${possessive(sender)} handoff to ${receiver}.`);
+    parts.push(`${claimsInSentence(carried.map(({claim}) => claim))} ${carried.length === 1 ? 'stays' : 'stay'} in ${possessive(sender)} handoff to ${receiver}.`);
   }
   const released = held.filter((entry) => !carried.includes(entry));
   if (released.length) {
     const first = released.map(({claim, entry}) => entry.queues.get(claim.id)?.[0]).find((waiter): waiter is Claim => !!waiter);
-    const what = listOf(released.map(({claim}) => claimInSentence(claim)));
+    const what = claimsInSentence(released.map(({claim}) => claim));
     parts.push(
       first
         ? `${what} ${released.length === 1 ? 'is' : 'are'} released, and ${first.holder.member?.display_name ?? 'the first waiter'}, ${ordinal(first.queue_position ?? 1)} waiting, gets ${claimInSentence(first)}.`

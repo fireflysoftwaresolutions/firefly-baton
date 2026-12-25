@@ -1,5 +1,5 @@
 import type {Claim, Session} from '../api';
-import {claimInSentence} from '../claim-bar/claim-model';
+import {claimInSentence, claimsInSentence} from '../claim-bar/claim-model';
 import {count, firstName, listOf, possessive} from '../text/words';
 import {canReceive, chatName, claimsSource, isCodingSession, sessionBound, sessionName, worksIn} from './claim-destinations';
 
@@ -54,11 +54,6 @@ export function claimTargets(sessions: readonly Session[], sendingSession: strin
   }
   const next: ClaimTarget = {kind: 'next'};
   return {choices: [next, ...sessionChoices], preselected: next};
-}
-
-/** Claims in a sentence: "src/api/** and docs/refunds.md", "Rollout/Plan in rollout.docx and Question: eu-fees-de". */
-export function claimList(claims: readonly Claim[]): string {
-  return listOf(claims.map((claim) => claimInSentence(claim)));
 }
 
 /** "Ben Okafor keeps waiting for src/api/users.py, now behind you." from each waiter's own request. */
@@ -125,9 +120,9 @@ function parkLine(facts: AcceptFacts, code: readonly Claim[], other: readonly Cl
     ? `Your next coding session in ${facts.project} adopts them with new tokens.`
     : !code.length
       ? `Your next session in ${facts.project}, a chat included, adopts them with new tokens.`
-      : `Your next coding session in ${facts.project} adopts ${claimList(code)}, and your next session there, a chat included, adopts ${claimList(other)}, with new tokens.`;
+      : `Your next coding session in ${facts.project} adopts ${claimsInSentence(code)}, and your next session there, a chat included, adopts ${claimsInSentence(other)}, with new tokens.`;
   return [
-    `baton parks ${claimList(all)} for you: others see them as parked for you and wait behind them. ${adopts}`,
+    `baton parks ${claimsInSentence(all)} for you: others see them as parked for you and wait behind them. ${adopts}`,
     `If none starts by ${facts.parkedUntil} (${possessive(facts.project)} maximum hold of ${count(facts.maxHoldHours, 'hour')}), ${after}. Your inbox warns you 10 minutes before.`,
   ].join(' ');
 }
@@ -139,19 +134,19 @@ function chatLine(session: Session, facts: AcceptFacts, code: readonly Claim[], 
   const codeEnds = ends.code ? `, at ${ends.code} unless you use it again` : '';
   const minutes = facts.connectorLeaseMinutes;
   if (!other.length) {
-    return `When you accept, your ${chat} holds ${claimList(code)} while you use it. They end 10 minutes after the chat’s last call to baton${codeEnds}${then}.`;
+    return `When you accept, your ${chat} holds ${claimsInSentence(code)} while you use it. They end 10 minutes after the chat’s last call to baton${codeEnds}${then}.`;
   }
   if (!code.length) {
     // In the reader's words, never tokens or calls: how long it holds them, and that working on them keeps them.
     const them = other.length === 1 ? 'it' : 'them';
     const waiters = waitersBehind(facts.firstWaiters) ?? `No one waits for ${them}.`;
     const until = ends.other ? `until ${ends.other}` : `for ${count(minutes, 'minute')}`;
-    return `When you accept, your ${chat} holds ${claimList(other)} ${until}, and longer while it keeps working on ${them}. ${waiters}`;
+    return `When you accept, your ${chat} holds ${claimsInSentence(other)} ${until}, and longer while it keeps working on ${them}. ${waiters}`;
   }
-  const codeClaims = code.length === 1 ? `Its claim on ${claimList(code)} ends` : `Its claims on ${claimList(code)} end`;
+  const codeClaims = code.length === 1 ? `Its claim on ${claimsInSentence(code)} ends` : `Its claims on ${claimsInSentence(code)} end`;
   const otherLast = other.length === 1 ? 'lasts' : 'last';
   const otherRenew = other.length === 1 ? 'renews' : 'renew';
-  return `When you accept, your ${chat} holds ${claimList([...code, ...other])} with new tokens. ${codeClaims} 10 minutes after its last call to baton${codeEnds}${then}; ${claimList(other)} ${otherLast} ${count(minutes, 'minute')} after that call and ${otherRenew} while you use it.`;
+  return `When you accept, your ${chat} holds ${claimsInSentence([...code, ...other])} with new tokens. ${codeClaims} 10 minutes after its last call to baton${codeEnds}${then}; ${claimsInSentence(other)} ${otherLast} ${count(minutes, 'minute')} after that call and ${otherRenew} while you use it.`;
 }
 
 /** The outcome line under the choices, which follows the choice (console.md, Where accepted claims go). */
@@ -167,7 +162,7 @@ export function acceptOutcome(target: ClaimTarget | null, facts: AcceptFacts, en
   }
   if (target.kind === 'split') {
     const chat = chatName(target.chat);
-    const sentence = `When you accept, your ${chat} holds ${claimList(other)} with ${other.length === 1 ? 'a new token' : 'new tokens'}, and baton parks ${claimList(code)} for your next coding session in ${facts.project} until ${facts.parkedUntil}. Others see ${code.length === 1 ? 'it' : 'them'} as parked for you.`;
+    const sentence = `When you accept, your ${chat} holds ${claimsInSentence(other)} with ${other.length === 1 ? 'a new token' : 'new tokens'}, and baton parks ${claimsInSentence(code)} for your next coding session in ${facts.project} until ${facts.parkedUntil}. Others see ${code.length === 1 ? 'it' : 'them'} as parked for you.`;
     return tail ? `${sentence} ${tail}.` : sentence;
   }
   const session = target.session;
@@ -177,7 +172,7 @@ export function acceptOutcome(target: ClaimTarget | null, facts: AcceptFacts, en
     return tail ? `${line} ${tail}.` : line;
   }
   const waiters = waitersBehind(facts.firstWaiters);
-  const parts = [all.length ? `${sessionName(session)} holds ${claimList(all)} with new tokens` : null, own || null].filter(Boolean);
+  const parts = [all.length ? `${sessionName(session)} holds ${claimsInSentence(all)} with new tokens` : null, own || null].filter(Boolean);
   const sentence = parts.length ? `When you accept, ${parts.join(', ')}.` : 'When you accept, the handoff is yours.';
   return waiters ? `${sentence} ${waiters}` : sentence;
 }
@@ -190,15 +185,15 @@ export function acceptToast(target: ClaimTarget | null, claims: readonly Claim[]
   if (!all.length) return 'Accepted. The handoff is yours.';
   const until = parkedUntil ? `, until ${parkedUntil}` : '';
   if (!target || target.kind === 'next') {
-    if (!other.length) return `Accepted. ${claimList(code)} ${is(code)} parked for your next coding session in ${project}${until}.`;
-    if (!code.length) return `Accepted. ${claimList(other)} ${is(other)} parked for your next session in ${project}${until}.`;
-    return `Accepted. ${claimList(code)} ${is(code)} parked for your next coding session in ${project} and ${claimList(other)} for your next session there${until}.`;
+    if (!other.length) return `Accepted. ${claimsInSentence(code)} ${is(code)} parked for your next coding session in ${project}${until}.`;
+    if (!code.length) return `Accepted. ${claimsInSentence(other)} ${is(other)} parked for your next session in ${project}${until}.`;
+    return `Accepted. ${claimsInSentence(code)} ${is(code)} parked for your next coding session in ${project} and ${claimsInSentence(other)} for your next session there${until}.`;
   }
   if (target.kind === 'split') {
-    return `Accepted. Your ${chatName(target.chat)} holds ${claimList(other)}; ${claimList(code)} ${is(code)} parked for your next coding session in ${project}${until}.`;
+    return `Accepted. Your ${chatName(target.chat)} holds ${claimsInSentence(other)}; ${claimsInSentence(code)} ${is(code)} parked for your next coding session in ${project}${until}.`;
   }
-  if (!isCodingSession(target.session)) return `Accepted. Your ${chatName(target.session)} holds ${claimList(all)} now.`;
-  return `Accepted. ${sessionName(target.session)} holds ${claimList(all)} now.`;
+  if (!isCodingSession(target.session)) return `Accepted. Your ${chatName(target.session)} holds ${claimsInSentence(all)} now.`;
+  return `Accepted. ${sessionName(target.session)} holds ${claimsInSentence(all)} now.`;
 }
 
 /** The consequences of declining a handoff, by whether the sender's session is still live. */
@@ -207,15 +202,15 @@ export function declineLines(sender: string, senderLive: boolean, claims: readon
   const lines: string[] = [];
   if (claims.length) {
     if (senderLive) {
-      lines.push(`${possessive(first)} session is live, so ${claimList(claims)} ${claims.length === 1 ? 'goes' : 'go'} back to it with new tokens.`);
+      lines.push(`${possessive(first)} session is live, so ${claimsInSentence(claims)} ${claims.length === 1 ? 'goes' : 'go'} back to it with new tokens.`);
       const behind = waitersBehind(firstWaiters, first);
       if (behind) lines.push(behind);
     } else {
       const waiter = firstWaiters[0];
       lines.push(
         waiter
-          ? `${possessive(first)} session is not live, so ${claimList(claims)} ${claims.length === 1 ? 'is' : 'are'} released, and ${waiter.holder.member?.display_name ?? 'the first waiter'}, 1st waiting, gets ${claimInSentence(waiter)}.`
-          : `${possessive(first)} session is not live, so ${claimList(claims)} ${claims.length === 1 ? 'is' : 'are'} released.`,
+          ? `${possessive(first)} session is not live, so ${claimsInSentence(claims)} ${claims.length === 1 ? 'is' : 'are'} released, and ${waiter.holder.member?.display_name ?? 'the first waiter'}, 1st waiting, gets ${claimInSentence(waiter)}.`
+          : `${possessive(first)} session is not live, so ${claimsInSentence(claims)} ${claims.length === 1 ? 'is' : 'are'} released.`,
       );
     }
   }

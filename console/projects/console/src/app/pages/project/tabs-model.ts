@@ -1,4 +1,4 @@
-import {claimInSentence, count, documentName, listOf, possessive, type Board, type Claim, type MemberRef, type Milestone, type ProjectGrant, type Source, type Team} from 'baton-ui';
+import {claimsInSentence, count, documentName, listOf, possessive, type Board, type Claim, type MemberRef, type Milestone, type ProjectGrant, type Source, type Team} from 'baton-ui';
 
 const MONTH: Intl.DateTimeFormatOptions = {month: 'short', day: 'numeric', timeZone: 'UTC'};
 
@@ -207,14 +207,14 @@ export function archiveBlockers(
   locks: ReadonlyMap<string, {readonly title: string; readonly holder: string | null}>,
   runs: ReadonlyMap<string, {readonly title: string; readonly step: string | null}>,
 ): string[] {
-  const byHolder = new Map<string, string[]>();
+  // A claim this page could not read is named by its id.
+  const byHolder = new Map<string, (Claim | string)[]>();
   for (const id of blocking.claims ?? []) {
     const claim = claims.find((one) => one.id === id);
     const holder = claim?.holder.member?.display_name ?? 'Someone';
-    const name = claim ? claimInSentence(claim) : id;
-    byHolder.set(holder, [...(byHolder.get(holder) ?? []), name]);
+    byHolder.set(holder, [...(byHolder.get(holder) ?? []), claim ?? id]);
   }
-  const lines = [...byHolder].map(([holder, names]) => `${possessive(holder)} ${names.length === 1 ? 'claim' : 'claims'} on ${listOf(names)}`);
+  const lines = [...byHolder].map(([holder, held]) => `${possessive(holder)} ${held.length === 1 ? 'claim' : 'claims'} on ${claimsInSentence(held)}`);
   for (const id of blocking.locks ?? []) {
     const lock = locks.get(id);
     lines.push(`The lock on ${lock?.title ?? id}${lock?.holder ? `, held by ${lock.holder}` : ''}`);
