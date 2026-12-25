@@ -305,12 +305,12 @@ def _parser() -> argparse.ArgumentParser:
     replay = command("replay", "send events buffered during an outage, in order")
     replay.add_argument("--origin", help=argparse.SUPPRESS)
 
-    from baton_cli import ci, invitations, knowledge, ledger, migrate, portfolio, runs, tokens, work
+    from baton_cli import ci, invitations, knowledge, ledger, migrate, portfolio, runs, service_accounts, tokens, work
 
     top = Commands(sub, common)
     work.register_task(Commands(items_sub, common))
     knowledge.register_handoff(Commands(hand.add_subparsers(dest="handoff_action", metavar="<action>"), common))
-    for module in (work, runs, portfolio, invitations, tokens, knowledge, ledger, migrate, ci):
+    for module in (work, runs, portfolio, invitations, tokens, service_accounts, knowledge, ledger, migrate, ci):
         module.register(top)
     from baton_cli.watch import commands as watch
 

@@ -64,6 +64,7 @@ upgrade. Every install includes `baton import devkit` and `baton watch`.
 - [`baton org`](#baton-org)
 - [`baton invite`](#baton-invite)
 - [`baton token`](#baton-token)
+- [`baton service-account`](#baton-service-account)
 - [`baton inbox`](#baton-inbox)
 - [`baton lesson`](#baton-lesson)
 - [`baton log`](#baton-log)
@@ -96,76 +97,85 @@ exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unrea
 
 positional arguments:
   <command>
-    login        sign this device in with a code you approve in the baton console
-    logout       revoke this device's token and remove every local credential of the server
-    whoami       the member, organization and token this device acts with
-    status       this device's login, credential store, outage and buffer, and your live claims
-    session      start, end or list your sessions
-    who          who holds a path (exit 3 when it is held by another session, yours or someone
-                 else's)
-    check        check paths against live claims without claiming (exit 3 on a conflict)
-    claim        claim paths or patterns of the watched folder or the git repository you are in
-    renew        renew a claim you hold
-    release      release a claim you hold
-    handoff      hand claims and items to a teammate or your next session, and answer handoffs
-    tasks        your open work items (the same as task ls --mine)
-    task         work items of any type: list, show, add, start, change, hand on and finish them
-    trace        walk the trace graph from a document, a result, an item, a plan, a file or a
-                 commit
-    doctor       check the login, credential store, hooks, git hooks, heartbeat and server
-    hooks        install or remove the Claude Code, Codex and git hooks
-    mcp-headers  print the MCP Authorization header for the agent host's own session (used by the
-                 MCP config)
-    replay       send events buffered during an outage, in order
-    plan         plans, specs, research briefs and decisions: write, revise, approve, and decide
-                 who does their work
-    work         who does what: assign work, see yours, ask to take work and answer take requests
-    board        the work board of a project, a plan, a team or your own work
-    run          progress runs: a goal, its steps, their evidence and an ETA from the real pace
-    step         a run's steps: start, close with evidence, checkpoint, resume, reassign and
-                 approve
-    playbook     pinned, versioned procedures: market research, a document, a data analysis, a
-                 code change
-    project      projects: create, change, archive, and the overview a lead reads
-    milestone    a project's milestones
-    note         a project's handoff note: purpose, current state, decisions and gotchas, links
-    initiative   programmes across projects: goal, scope, workstreams, contracts and risks
-    source       the sources a project works on: document libraries, folders, datasets, corpora,
-                 URIs and repositories
-    corpus       a research corpus: a named, versioned list of the documents a study relies on
-    team         teams: their people and agents, what they work on now, and membership (admins)
-    me           your capacity, capabilities and away periods
-    agent        your agents' capabilities, surfaces and labels
-    org          the organization's settings
-    invite       invite people to the organization by email, see who is invited, and revoke an
-                 invitation (admins, with baton login --admin, in your own terminal)
-    token        your tokens without their secrets, and revoking one; admins: everyone's, with
-                 --admin
-    inbox        what waits for you: handoffs, requests, decisions, mentions, work your team may
-                 take
-    lesson       lessons from earlier mistakes: record them, count repeats, recall them, and keep
-                 the list clean
-    log          write a session line by hand: what you did, for the project's log
-    presence     who works on what now: live sessions, their place and claims
-    standup      what happened since a time, per member or project
-    report       a project's or initiative's report over N days
-    overview     every project you can see: status, priority, Now count and latest status
-    journal      the hash-chained journal: verify it on the server or offline, and export it
-    export       export a journal chain as JSON lines, verifiable offline
-    verify       check that what baton reports agrees with its journal
-    finding      findings: a statement with the sources it cites
-    citation     re-check what a finding cites
-    schema       registry documents: item types, playbooks, result, check and evidence kinds
-    import       bring work from another tool into baton
-    ci           checks for continuous integration, such as the pull request check of the baton
-                 GitHub Action
-    watch        record the edits in shared folders, such as a synced SharePoint, OneDrive or
-                 Google Drive folder, and warn you when a file you save is someone else's claim;
-                 it never blocks or changes a file
+    login            sign this device in with a code you approve in the baton console
+    logout           revoke this device's token and remove every local credential of the server
+    whoami           the member, organization and token this device acts with
+    status           this device's login, credential store, outage and buffer, and your live
+                     claims
+    session          start, end or list your sessions
+    who              who holds a path (exit 3 when it is held by another session, yours or someone
+                     else's)
+    check            check paths against live claims without claiming (exit 3 on a conflict)
+    claim            claim paths or patterns of the watched folder or the git repository you are
+                     in
+    renew            renew a claim you hold
+    release          release a claim you hold
+    handoff          hand claims and items to a teammate or your next session, and answer handoffs
+    tasks            your open work items (the same as task ls --mine)
+    task             work items of any type: list, show, add, start, change, hand on and finish
+                     them
+    trace            walk the trace graph from a document, a result, an item, a plan, a file or a
+                     commit
+    doctor           check the login, credential store, hooks, git hooks, heartbeat and server
+    hooks            install or remove the Claude Code, Codex and git hooks
+    mcp-headers      print the MCP Authorization header for the agent host's own session (used by
+                     the MCP config)
+    replay           send events buffered during an outage, in order
+    plan             plans, specs, research briefs and decisions: write, revise, approve, and
+                     decide who does their work
+    work             who does what: assign work, see yours, ask to take work and answer take
+                     requests
+    board            the work board of a project, a plan, a team or your own work
+    run              progress runs: a goal, its steps, their evidence and an ETA from the real
+                     pace
+    step             a run's steps: start, close with evidence, checkpoint, resume, reassign and
+                     approve
+    playbook         pinned, versioned procedures: market research, a document, a data analysis, a
+                     code change
+    project          projects: create, change, archive, and the overview a lead reads
+    milestone        a project's milestones
+    note             a project's handoff note: purpose, current state, decisions and gotchas,
+                     links
+    initiative       programmes across projects: goal, scope, workstreams, contracts and risks
+    source           the sources a project works on: document libraries, folders, datasets,
+                     corpora, URIs and repositories
+    corpus           a research corpus: a named, versioned list of the documents a study relies on
+    team             teams: their people and agents, what they work on now, and membership
+                     (admins)
+    me               your capacity, capabilities and away periods
+    agent            your agents' capabilities, surfaces and labels
+    org              the organization's settings
+    invite           invite people to the organization by email, see who is invited, and revoke an
+                     invitation (admins, with baton login --admin, in your own terminal)
+    token            your tokens without their secrets, and revoking one; admins: everyone's, with
+                     --admin
+    service-account  service accounts and their tokens, for a program no member runs (admins, with
+                     baton login --admin, in your own terminal)
+    inbox            what waits for you: handoffs, requests, decisions, mentions, work your team
+                     may take
+    lesson           lessons from earlier mistakes: record them, count repeats, recall them, and
+                     keep the list clean
+    log              write a session line by hand: what you did, for the project's log
+    presence         who works on what now: live sessions, their place and claims
+    standup          what happened since a time, per member or project
+    report           a project's or initiative's report over N days
+    overview         every project you can see: status, priority, Now count and latest status
+    journal          the hash-chained journal: verify it on the server or offline, and export it
+    export           export a journal chain as JSON lines, verifiable offline
+    verify           check that what baton reports agrees with its journal
+    finding          findings: a statement with the sources it cites
+    citation         re-check what a finding cites
+    schema           registry documents: item types, playbooks, result, check and evidence kinds
+    import           bring work from another tool into baton
+    ci               checks for continuous integration, such as the pull request check of the
+                     baton GitHub Action
+    watch            record the edits in shared folders, such as a synced SharePoint, OneDrive or
+                     Google Drive folder, and warn you when a file you save is someone else's
+                     claim; it never blocks or changes a file
 
 options:
-  -h, --help     show this help message and exit
-  --version      print the installed version of baton and exit
+  -h, --help         show this help message and exit
+  --version          print the installed version of baton and exit
 
 examples:
   baton plan work P-ii8hy6i0cnzb                     who does what in a market research plan
@@ -3756,6 +3766,162 @@ old one with baton token revoke. A device token rotates on its own.
 
 exit codes: 0 revoked; 2 refused (a reason under 10 characters, a name that is no tok_ id, --admin
 without an admin token, or inside an agent session); 3 revoked already; 4 no such token of yours
+```
+
+## baton service-account
+
+```text
+usage: baton service-account [-h] [--json] [--debug] [--no-browser] <action> ...
+
+service accounts and their tokens, for a program no member runs (admins, with baton login --admin, in your own terminal)
+
+positional arguments:
+  <action>
+    ls          the service accounts, by name, with their status
+    create      create a service account; issue its token next
+    token       issue a service account's token, 1 to 365 days, shown once: the secret alone on
+                standard output
+    disable     disable a service account: every token it holds, and every delegated token it
+                obtained, stops working
+    enable      enable a disabled service account; its old tokens stay revoked
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+examples:
+  baton service-account create "Weekly research digest"
+  baton service-account token sva_01jfb0q4z6x8n2m4k6h8g0f2d4 --scope read --scope claims --project acme/market-study --days 90
+  baton service-account ls
+```
+
+### baton service-account ls
+
+```text
+usage: baton service-account ls [-h] [--json] [--debug] [--no-browser]
+                                [--as-of <position or time>]
+
+the service accounts, by name, with their status
+
+options:
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --as-of <position or time>
+                        read as of a past moment: a journal position such as 1204330, or a time
+                        such as 2026-12-20T17:00:00Z
+
+their tokens: baton token ls --admin --kind service; revoke one with baton token revoke <tok_ id> --admin
+
+exit codes: 0 listed, also when there is none; 2 refused (no admin token: baton login --admin, or inside an
+agent session)
+```
+
+### baton service-account create
+
+```text
+usage: baton service-account create [-h] [--json] [--debug] [--no-browser] <name>
+
+create a service account; issue its token next
+
+positional arguments:
+  <name>        what the program does, such as Weekly research digest
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+exit codes: 0 created; 2 refused (not an admin, no admin token: baton login --admin, or inside an agent
+session)
+```
+
+### baton service-account token
+
+```text
+usage: baton service-account token [-h] [--json] [--debug] [--no-browser] --scope <scope>
+                                   [--project <project>] --days DAYS
+                                   <sva_ id>
+
+issue a service account's token, 1 to 365 days, shown once: the secret alone on standard output
+
+positional arguments:
+  <sva_ id>            the service account, as baton service-account ls prints it
+
+options:
+  -h, --help           show this help message and exit
+  --json               print the API's fields as JSON
+  --debug              debug output on stderr, with tokens redacted
+  --no-browser         when a change needs your confirmation in the console, print its page
+                       without opening the browser
+  --scope <scope>      what the token may do (repeat): read, claims, work, plans, ledger,
+                       handoffs, inbox, journal:read, journal:export, import
+  --project <project>  a project the token reaches, by key or prj_ id (repeat; default: every
+                       project)
+  --days DAYS          how long it lasts: 1 to 365 days
+
+a member who asks for the job lets the program act for her instead: baton delegation grant
+
+rotating it: issue a new one, switch the program to it, then revoke the old one with
+baton token revoke <tok_ id> --admin
+
+exit codes: 0 issued; 2 refused (--days outside 1 to 365, not an admin, no admin token, or inside an agent
+session); 3 the service account is disabled; 4 no such service account or project
+```
+
+### baton service-account disable
+
+```text
+usage: baton service-account disable [-h] [--json] [--debug] [--no-browser] --reason REASON
+                                     <sva_ id>
+
+disable a service account: every token it holds, and every delegated token it obtained, stops working
+
+positional arguments:
+  <sva_ id>        the service account, as baton service-account ls prints it
+
+options:
+  -h, --help       show this help message and exit
+  --json           print the API's fields as JSON
+  --debug          debug output on stderr, with tokens redacted
+  --no-browser     when a change needs your confirmation in the console, print its page without
+                   opening the browser
+  --reason REASON  why, at least 10 characters; kept in the journal
+
+exit codes: 0 changed, also when it already was; 2 refused (a reason under 10 characters, not an admin,
+no admin token, inside an agent session, or it changed since it was read: run it again); 4 no such
+service account
+```
+
+### baton service-account enable
+
+```text
+usage: baton service-account enable [-h] [--json] [--debug] [--no-browser] --reason REASON
+                                    <sva_ id>
+
+enable a disabled service account; its old tokens stay revoked
+
+positional arguments:
+  <sva_ id>        the service account, as baton service-account ls prints it
+
+options:
+  -h, --help       show this help message and exit
+  --json           print the API's fields as JSON
+  --debug          debug output on stderr, with tokens redacted
+  --no-browser     when a change needs your confirmation in the console, print its page without
+                   opening the browser
+  --reason REASON  why, at least 10 characters; kept in the journal
+
+exit codes: 0 changed, also when it already was; 2 refused (a reason under 10 characters, not an admin,
+no admin token, inside an agent session, or it changed since it was read: run it again); 4 no such
+service account
 ```
 
 ## baton inbox
