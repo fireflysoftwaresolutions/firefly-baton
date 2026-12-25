@@ -69,6 +69,9 @@ replica:
    moves away;
 3. stops accepting, finishes its open requests within 30 seconds, and stops.
 
+The replica's supervisor tells each of its workers the stop. A second `SIGTERM` during those steps stops every
+worker at once: each closes the requests it still holds, and the replica exits within 2 seconds.
+
 Clients retry their idempotent requests on another replica, so people and agents see no error.
 
 From a release before revision `0063`, which keys each agent by its person, host, and device, replace the replicas

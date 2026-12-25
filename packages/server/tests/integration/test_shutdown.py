@@ -12,6 +12,10 @@ graceful-shutdown timeout to finish; a second Ctrl+C or SIGTERM in that time for
 2 seconds, with 0 rather than dying of the signal, and prints no traceback: the request it cut is a disconnect, not a
 server error, and the application's lifespan ends without an error. The client holds that request open until the
 process has exited, so only the forced stop can end it.
+
+A replica of several workers (ADR 0057: the image runs 4) stops the same way: Uvicorn's supervisor hands each worker
+the stop, the port stops taking connections once the workers stop serving, and a second SIGTERM to the supervisor
+stops every worker at once, within the same 2 seconds.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from typing import Any
 
 import httpx
 import pytest
+from prometheus_client.parser import text_string_to_metric_families
 
 from baton_server.identity.adapters.persistence.identity import SqlTokens
 from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
@@ -47,6 +52,7 @@ STARTUP_SECONDS = 90.0
 EXIT_SECONDS = 2.0
 DRAIN_SECONDS = 1.0
 """A short drain for the SIGTERM case (``baton.shutdown.drain-delay``; 5 seconds by default)."""
+WORKERS = 2
 
 
 async def device_token(database: Any, org: Organization, scopes: frozenset[Scope] = frozenset({Scope.READ})) -> str:
@@ -86,17 +92,28 @@ class Served:
 
 @contextlib.contextmanager
 def started(
-    database: BatonDatabase, tmp_path: Path, *, drain_delay: float = 0.0, management_apart: bool = True
+    database: BatonDatabase,
+    tmp_path: Path,
+    *,
+    drain_delay: float = 0.0,
+    management_apart: bool = True,
+    workers: int = 1,
 ) -> Iterator[Served]:
     """``baton-server`` as its own process on free loopback ports; killed if a test leaves it running. With
-    ``management_apart`` false the management server shares the public port, so it never takes the stop signals."""
+    ``management_apart`` false the management server shares the public port, so it never takes the stop signals.
+    The process runs in a process group of its own, so killing the group at the end stops its workers too."""
     port = free_port()
     management = free_port() if management_apart else port
     url = f"http://127.0.0.1:{port}"
-    environment = {key: value for key, value in os.environ.items() if not key.startswith(("PYFLY_", "BATON_"))}
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PYFLY_", "BATON_")) and key != "PROMETHEUS_MULTIPROC_DIR"
+    }
     environment.update(
         {
             "PYFLY_PROFILES_ACTIVE": "test",
+            "PYFLY_SERVER_WORKERS": str(workers),
             "PYFLY_DATA_RELATIONAL_URL": database.url("baton_app", driver="asyncpg"),
             "PYFLY_SERVER_HOST": "127.0.0.1",
             "PYFLY_SERVER_PORT": str(port),
@@ -109,7 +126,11 @@ def started(
     path = tmp_path / "baton-server.log"
     log = path.open("wb")
     process = subprocess.Popen(
-        [sys.executable, "-m", "baton_server.main"], env=environment, stdout=log, stderr=subprocess.STDOUT
+        [sys.executable, "-m", "baton_server.main"],
+        env=environment,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
     )
     served = Served(process, url, port, f"http://127.0.0.1:{management}", path)
     try:
@@ -121,9 +142,9 @@ def started(
             time.sleep(0.2)
         yield served
     finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
         log.close()
 
 
@@ -138,6 +159,13 @@ def server(database: BatonDatabase, tmp_path: Path, request: pytest.FixtureReque
 @pytest.fixture
 def draining_server(database: BatonDatabase, tmp_path: Path) -> Iterator[Served]:
     with started(database, tmp_path, drain_delay=DRAIN_SECONDS) as served:
+        yield served
+
+
+@pytest.fixture
+def draining_workers(database: BatonDatabase, tmp_path: Path) -> Iterator[Served]:
+    """A replica of 2 workers with the short drain, its management server on a port of its own."""
+    with started(database, tmp_path, drain_delay=DRAIN_SECONDS, workers=WORKERS) as served:
         yield served
 
 
@@ -277,6 +305,42 @@ async def test_sigterm_drains_then_a_second_sigterm_while_a_request_is_in_flight
     log = served.log.read_text(errors="replace")
     assert "a second stop signal forces the stop" in log
     assert "a forced stop closes the open connections" in log  # the operator sees the request it cut
+    assert "Traceback" not in log, served.logs()
+    assert "unhandled_error" not in log, served.logs()
+    assert served.process.returncode == 0, served.logs()
+
+
+def _in_flight(served: Served) -> float:
+    """The requests in flight on the replica's public port, over every worker, as one scrape of its management port
+    counts them."""
+    answer = httpx.get(f"{served.management_url}/actuator/prometheus", timeout=2)
+    families = text_string_to_metric_families(answer.text)
+    return sum(
+        sample.value for family in families for sample in family.samples if sample.name == "server_in_flight_requests"
+    )
+
+
+async def test_with_several_workers_a_second_sigterm_while_a_request_is_in_flight_stops_every_worker_at_once(
+    database: BatonDatabase, draining_workers: Served
+) -> None:
+    served, readiness = draining_workers, f"{draining_workers.management_url}/actuator/health/readiness"
+    token = await device_token(database, await create_organization(database), frozenset({Scope.READ, Scope.WORK}))
+    with held_request(served, token) as in_flight:
+        # The request that follows the held one may go to the other worker: the scrape says when a worker holds it.
+        assert _until(lambda: _in_flight(served) >= 1, 5), served.logs()
+        served.process.send_signal(signal.SIGTERM)
+
+        assert _until(lambda: _status(readiness) == 503, 2), served.logs()  # every worker fails readiness
+        assert _until(lambda: not _accepts(served.port), DRAIN_SECONDS + 5), served.logs()  # the replica stops
+        assert _reply(in_flight) is None, f"the request ended before the second signal: {_reply(in_flight)}"
+        assert served.process.poll() is None, "the replica did not wait for the request in flight"
+        served.process.send_signal(signal.SIGTERM)  # during the in-flight grace
+
+        stopped = _exits_within(served.process, EXIT_SECONDS)  # while the client still holds the request open
+    assert stopped, f"baton-server still ran {EXIT_SECONDS:g} s after a second SIGTERM: {served.logs()}"
+    log = served.log.read_text(errors="replace")
+    assert "a second stop signal forces the stop" in log
+    assert "a forced stop closes the open connections" in log  # the worker that held the request cut it
     assert "Traceback" not in log, served.logs()
     assert "unhandled_error" not in log, served.logs()
     assert served.process.returncode == 0, served.logs()

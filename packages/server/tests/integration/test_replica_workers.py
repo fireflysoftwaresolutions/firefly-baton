@@ -11,6 +11,7 @@ management port too, and the kernel hands each connection to one of them, so:
   shows in every scrape, as ``BatonListenConnectionDown`` reads it.
 - Each ``baton_*`` gauge is one series per label set, never one per worker process.
 - Liveness and readiness answer ``200`` from every worker.
+- A worker that dies is replaced, and its gauges leave the scrape while its counts stay.
 """
 
 from __future__ import annotations
@@ -173,6 +174,31 @@ def test_each_baton_gauge_is_one_series_per_label_set(replica: Replica) -> None:
     assert per_process == [], "a baton gauge is served once per worker process"
     keys = [(sample.name, tuple(sorted(sample.labels.items()))) for sample in served]
     assert len(keys) == len(set(keys)), "a baton gauge is served twice with the same labels"
+
+
+def _live_workers(samples: list[Sample]) -> set[str]:
+    """The workers whose uptime the scrape serves: pyfly's ``server_uptime_seconds`` is one series a running worker."""
+    return {sample.labels["worker_pid"] for sample in samples if sample.name == "server_uptime_seconds"}
+
+
+def test_a_worker_that_dies_is_replaced_and_leaves_the_scrape_while_its_counts_stay(replica: Replica) -> None:
+    started = _started(replica.scrape())
+    assert _live_workers(replica.scrape()) == set(started)
+    killed, kept = sorted(started)
+    os.kill(int(killed), signal.SIGKILL)  # no stop of its own: only the supervisor can say it is gone
+
+    deadline = time.monotonic() + STARTUP_SECONDS
+    live: set[str] = {killed}
+    while len(live) != WORKERS or killed in live:
+        assert time.monotonic() < deadline, f"the scrape serves the workers {live}; log: {replica.logs()}"
+        time.sleep(0.2)
+        # The kernel resets the connections it had queued for the dead worker's management socket.
+        with contextlib.suppress(httpx.TransportError):
+            live = _live_workers(replica.scrape())
+    assert kept in live
+    started_now = _started(replica.scrape())
+    assert set(started_now) == set(started) | live  # the dead worker's startup still counts
+    assert sum(started_now.values()) == WORKERS + 1
 
 
 def test_liveness_and_readiness_answer_from_every_worker(replica: Replica) -> None:

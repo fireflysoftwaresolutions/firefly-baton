@@ -22,8 +22,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import os
+import signal
 import socket
 import sys
+import time
 from collections.abc import Sequence
 from typing import Any, Final
 
@@ -31,9 +34,11 @@ import uvicorn
 from pyfly.config.properties.server import ServerProperties
 from pyfly.core import Config, PyFlyApplication
 from pyfly.logging import get_logger
+from pyfly.observability.multiprocess import mark_worker_dead
 from pyfly.server.adapters.uvicorn.adapter import UvicornServerAdapter
 from uvicorn.config import STARTUP_FAILURE
 from uvicorn.lifespan.on import LifespanOn
+from uvicorn.supervisors.multiprocess import Multiprocess, Process
 
 from baton_server.app import BatonApplication, configuration_path, create_application
 from baton_server.identity.adapters import admin_command, revocations_command
@@ -50,6 +55,14 @@ FORCED_STOP_POLL_SECONDS: Final = 0.1
 """How often a stopping server looks for a forced stop: the pace at which Uvicorn looks at its own stop flags."""
 FORCED_SHUTDOWN_SECONDS: Final = 1.0
 """How long a forced stop waits for the application's own shutdown, so the process still exits within 2 seconds."""
+FORCED_WORKER_SECONDS: Final = 1.5
+"""How long a supervisor waits for its workers after it forces their stop before it kills those still running: a
+worker ends a forced stop within ``FORCED_SHUTDOWN_SECONDS`` and its polls, and the replica within 2 seconds."""
+WORKER_JOIN_POLL_SECONDS: Final = 0.05
+"""How often a stopping supervisor looks for a further stop signal while it waits for its workers."""
+STOP_SIGNALS: Final = frozenset(
+    number for number in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)) if number is not None
+)
 
 _log = get_logger(__name__)
 
@@ -110,6 +123,149 @@ class BatonServer(uvicorn.Server):
             await asyncio.sleep(FORCED_STOP_POLL_SECONDS)
 
 
+class BatonWorker(Process):
+    """A worker process of :class:`BatonWorkers`: Uvicorn's, serving on :class:`BatonServer`."""
+
+    @property
+    def server(self) -> uvicorn.Server:
+        if self._server is None:
+            self._server = BatonServer(config=self.config)
+        return self._server
+
+
+class BatonWorkers(Multiprocess):
+    """Uvicorn's supervisor of several workers, as a replica runs it (ADR 0057), stopping as one server stops.
+
+    Uvicorn's supervisor tells every stop to its workers as ``SIGTERM``, then waits for them without listening to
+    signals, and keeps the listening socket it bound open until it exits. So a second ``SIGTERM`` or Ctrl+C was lost
+    and the workers took their whole graceful-shutdown timeout, and the port kept taking connections that no worker
+    would serve. This supervisor:
+
+    - runs every worker it starts, replaces or adds on :class:`BatonServer`, so a worker's forced stop closes its open
+      connections at once;
+    - tells each worker the stop it was told, Ctrl+C as Ctrl+C (stop at once) and ``SIGTERM`` as ``SIGTERM`` (readiness
+      fails, then the drain), and closes its own copy of the listening socket, so the port refuses connections once
+      the workers stop serving;
+    - forces the workers' stop on a further stop signal while they stop, and kills a worker still running
+      ``FORCED_WORKER_SECONDS`` later, so a forced stop ends within 2 seconds, as with one worker;
+    - marks a worker that died, or that it retired, as dead for the metrics, so its live gauges leave the scrape.
+
+    In a terminal, Ctrl+C reaches the workers as well as the supervisor, so each worker is told twice and stops at
+    once, cutting the requests in flight; ``SIGTERM`` to the supervisor stops a replica gracefully.
+    """
+
+    def __init__(self, config: uvicorn.Config, sockets: list[socket.socket]) -> None:
+        super().__init__(config, sockets)
+        self._stop_signal: int = signal.SIGTERM
+
+    def _started(self) -> BatonWorker:
+        worker = BatonWorker(self.config, self.sockets)
+        worker.start()
+        return worker
+
+    def init_processes(self) -> None:
+        self.processes.extend(self._started() for _ in range(self.processes_num))
+
+    def keep_subprocess_alive(self) -> None:
+        """Uvicorn's: replace a worker that died or stopped answering, unless it never started."""
+        if self.should_exit.is_set():
+            return
+        for index, worker in enumerate(self.processes):
+            if worker.is_alive(timeout=self.config.timeout_worker_healthcheck):
+                continue
+            worker.kill()
+            worker.join()
+            self._dead(worker)
+            if worker.exitcode == STARTUP_FAILURE:
+                _log.error("a worker failed to start; the server stops", pid=worker.pid)
+                self.should_exit.set()
+                return
+            if self.should_exit.is_set():
+                return
+            _log.info("a worker died; a new one takes its place", pid=worker.pid)
+            self.processes[index] = self._started()
+
+    def restart_all(self) -> None:
+        """Uvicorn's on ``SIGHUP``: replace each worker once its replacement serves."""
+        for index, old in enumerate(self.processes):
+            if self.should_exit.is_set():
+                return
+            new = self._started()
+            if not new.wait_until_ready(self.config.timeout_worker_healthcheck, self.should_exit):
+                new.kill()
+                new.join()
+                self._dead(new)
+                if not self.should_exit.is_set():
+                    _log.error("a new worker was not ready in time; the restart stops", pid=new.pid, kept=old.pid)
+                return
+            old.terminate()
+            old.join()
+            self._dead(old)
+            self.processes[index] = new
+
+    def handle_ttin(self) -> None:
+        self.processes_num += 1
+        self.processes.append(self._started())
+
+    def handle_ttou(self) -> None:
+        if self.processes_num <= 1:
+            return
+        self.processes_num -= 1
+        worker = self.processes.pop()
+        worker.terminate()
+        worker.join()
+        self._dead(worker)
+
+    def handle_int(self) -> None:
+        self._stop_signal = signal.SIGINT
+        super().handle_int()
+
+    def handle_term(self) -> None:
+        self._stop_signal = signal.SIGTERM
+        super().handle_term()
+
+    def terminate_all(self) -> None:
+        """Close this process's copy of the listening sockets, then tell each worker the stop."""
+        for listening in self.sockets:
+            listening.close()
+        for worker in self.processes:
+            self._tell(worker, self._stop_signal)
+
+    def join_all(self) -> None:
+        """Wait for the workers; a stop signal meanwhile forces their stop, and a worker still running
+        ``FORCED_WORKER_SECONDS`` after that is killed."""
+        forced_at: float | None = None
+        while running := [worker for worker in self.processes if worker.exitcode is None]:
+            running[0].process.join(WORKER_JOIN_POLL_SECONDS)
+            told = [number for number in self.signal_queue if number in STOP_SIGNALS]
+            self.signal_queue.clear()
+            if told and forced_at is None:
+                _log.warning("a second stop signal forces the workers' stop", workers=len(running))
+                forced_at = time.monotonic()
+                for worker in running:
+                    self._tell(worker, told[-1])
+            elif forced_at is not None and time.monotonic() - forced_at > FORCED_WORKER_SECONDS:
+                _log.warning("workers still running after a forced stop are killed", pids=[w.pid for w in running])
+                for worker in running:
+                    worker.process.kill()
+                forced_at = time.monotonic()
+        for worker in self.processes:
+            self._dead(worker)
+
+    @staticmethod
+    def _tell(worker: Process, number: int) -> None:
+        """Send a running worker a stop signal; on Windows, Ctrl+Break, which it raises as ``SIGTERM``."""
+        if worker.exitcode is not None or worker.pid is None:
+            return
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(worker.pid, signal.CTRL_BREAK_EVENT if os.name == "nt" else number)
+
+    @staticmethod
+    def _dead(worker: Process) -> None:
+        if worker.pid is not None:
+            mark_worker_dead(worker.pid)
+
+
 class BatonUvicornServer(UvicornServerAdapter):
     """pyfly's Uvicorn adapter with Uvicorn's own handling of forwarded headers off, serving on
     :class:`BatonServer`.
@@ -126,10 +282,9 @@ class BatonUvicornServer(UvicornServerAdapter):
     pyfly's ``pyfly.server.*`` properties have no key for it; ``launch`` takes the server to serve with. ``serve``,
     ``serve_async`` and ``serve_reload`` all take their Uvicorn settings from ``_build_kwargs``.
 
-    ``serve``, which ``baton-server`` runs, serves on :class:`BatonServer` with one worker, the way baton's image and
-    the local stack run it. With ``pyfly.server.workers`` above 1, Uvicorn's supervisor runs each worker on Uvicorn's
-    own server, so a forced stop still waits for the open connections there. ``serve_async`` also keeps Uvicorn's
-    own server.
+    ``serve``, which ``baton-server`` runs, serves on :class:`BatonServer`: in its own process with one worker, as the
+    local stack runs it, and in each worker of :class:`BatonWorkers` with more, as the image runs 4 (ADR 0057), so a
+    forced stop ends within 2 seconds either way. ``serve_async`` keeps Uvicorn's own server.
     """
 
     @staticmethod
@@ -139,11 +294,17 @@ class BatonUvicornServer(UvicornServerAdapter):
         return kwargs
 
     def serve(self, app: str | Any, config: Any) -> None:
-        """Serve as ``uvicorn.run`` serves one worker, on :class:`BatonServer`."""
+        """Serve as ``uvicorn.run`` serves, on :class:`BatonServer`: in this process with one worker, and under
+        :class:`BatonWorkers` with more, which needs ``app`` as an import string, as Uvicorn does."""
+        kwargs = self._build_kwargs(config.host, config.port, config.event_loop, config)
         if config.workers > 1:
-            super().serve(app, config)
+            if not isinstance(app, str):
+                raise ValueError("several workers import the application themselves: give it as an import string")
+            settings = uvicorn.Config(app, workers=config.workers, **kwargs)
+            with contextlib.suppress(KeyboardInterrupt):
+                BatonWorkers(settings, sockets=[settings.bind_socket()]).run()
             return
-        settings = uvicorn.Config(app, **self._build_kwargs(config.host, config.port, config.event_loop, config))
+        settings = uvicorn.Config(app, **kwargs)
         settings.load_app()  # as uvicorn.run does: an application that does not import stops the start here
         server = BatonServer(settings)
         with contextlib.suppress(KeyboardInterrupt):  # the stop signal Uvicorn raises again once it has stopped
