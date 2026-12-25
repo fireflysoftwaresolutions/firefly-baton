@@ -102,7 +102,7 @@ AC-99	named	A mention notifies
 AC-100	named	Search shows only what the reader may see
 AC-101	named	A changed approved plan goes back to draft
 AC-102	named	A revision with the same body keeps the approval
-AC-103	open	Requirement ids in a plan are addressable
+AC-103	named	Requirement ids in a plan are addressable
 AC-104	named	Presence shows sessions and locks
 AC-105	named	Each session leaves a log line
 AC-106	named	A step closes only with evidence and after its dependencies

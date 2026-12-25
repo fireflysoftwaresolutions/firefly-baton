@@ -3,8 +3,8 @@
 States draft, approved and superseded (terminal). Every revision stores the full body, its hash and a reason. An
 approval names the version it covers and bumps the plan; a revision that changes the body of an approved plan
 returns it to draft and names the version the approval covered, one that keeps the body keeps the approval (R26.4).
-Requirement and criterion ids at the start of a heading or a bullet's bold lead become anchors (R26.5, OQ-22). A doc
-has versions only: no state, no approval, no anchors (R26.7).
+Requirement and criterion ids at the start of a heading, as a bullet's bold lead, or as the first cell of a table's
+body row become anchors (R26.5, OQ-22, ADR 0056). A doc has versions only: no state, no approval, no anchors (R26.7).
 """
 
 from __future__ import annotations
@@ -32,6 +32,10 @@ _ID: Final = r"(R\d{1,4}(?:\.\d{1,4})?|AC-\d{1,5})"
 _HEADING: Final = re.compile(rf"^ {{0,3}}#{{1,6}}\s+{_ID}(?=[\s:.,)\-]|$)[\s:.\-]*(.*?)\s*#*\s*$")
 _BULLET: Final = re.compile(rf"^\s*(?:[-*+]|\d+[.)])\s+\*\*{_ID}\*\*[\s:.\-]*(.*?)\s*$")
 _FENCE: Final = re.compile(r"^\s{0,3}(```|~~~)")
+_ROW_INDENT: Final = re.compile(r"^ {0,3}[^ \t]")
+_PIPE: Final = re.compile(r"(?<!\\)\|")
+_DELIMITER_CELL: Final = re.compile(r":?-+:?")
+_ROW_ID: Final = re.compile(rf"{_ID}|\*\*{_ID}\*\*")
 SETTINGS_REASON_MINIMUM: Final = 10
 SETTINGS_REASON_MAXIMUM: Final = 500
 
@@ -101,22 +105,69 @@ def body_sha256(body: str) -> str:
 
 
 def parse_anchors(body: str) -> dict[str, str | None]:
-    """Anchor id → the text after it on its line, in order of first appearance, outside fenced code."""
+    """Anchor id → its heading, in order of first appearance, outside fenced code: the text after an id at the start
+    of a heading or as a bullet's bold lead, or the next non-empty cell of a table row whose first cell is the id.
+
+    A table is a header row followed at once by a delimiter row of as many cells; neither is an anchor, and the
+    table's body rows run to the first line that is not one (ADR 0056 decision 3)."""
     anchors: dict[str, str | None] = {}
+    lines = body.splitlines()
     fence: str | None = None
-    for line in body.splitlines():
+    table = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
         opened = _FENCE.match(line)
         if opened is not None:
             marker = opened.group(1)
             fence = None if fence == marker else (fence or marker)
+            table = False
             continue
         if fence is not None:
             continue
-        match = _HEADING.match(line) or _BULLET.match(line)
-        if match is not None and match.group(1) not in anchors:
-            heading = match.group(2).strip()[:HEADING_LIMIT]
-            anchors[match.group(1)] = heading or None
+        cells = _cells(line)
+        if cells is None:
+            table = False
+        elif not table:
+            delimiter = _cells(lines[index]) if index < len(lines) else None
+            if delimiter is not None and len(delimiter) == len(cells) and _is_delimiter(delimiter):
+                table, index = True, index + 1
+                continue
+        found = _row_anchor(cells) if table and cells is not None else _line_anchor(line)
+        if found is not None and found[0] not in anchors:
+            anchors[found[0]] = found[1][:HEADING_LIMIT] or None
     return anchors
+
+
+def _line_anchor(line: str) -> tuple[str, str] | None:
+    """The id at the start of a heading or as a bullet's bold lead, and the text after it."""
+    match = _HEADING.match(line) or _BULLET.match(line)
+    return None if match is None else (match.group(1), match.group(2).strip())
+
+
+def _row_anchor(cells: list[str]) -> tuple[str, str] | None:
+    """The id that is a table row's whole first cell, bold or not, and the row's next non-empty cell."""
+    match = _ROW_ID.fullmatch(cells[0])
+    if match is None:
+        return None
+    return match.group(1) or match.group(2), next((cell for cell in cells[1:] if cell), "")
+
+
+def _cells(line: str) -> list[str] | None:
+    """A table line's trimmed cells, ``\\|`` read as ``|``; None when the line is indented four spaces or more (or
+    by a tab), is a block quote's, or holds no unescaped ``|``."""
+    text = line.strip()
+    if _ROW_INDENT.match(line) is None or text.startswith(">") or _PIPE.search(text) is None:
+        return None
+    text = text.removeprefix("|")
+    if text.endswith("|") and not text.endswith("\\|"):
+        text = text[:-1]
+    return [cell.replace("\\|", "|").strip() for cell in _PIPE.split(text)]
+
+
+def _is_delimiter(cells: list[str]) -> bool:
+    return all(_DELIMITER_CELL.fullmatch(cell) for cell in cells)
 
 
 @dataclass(slots=True)

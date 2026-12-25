@@ -65,6 +65,81 @@ def test_anchors_are_requirement_ids_at_a_heading_or_a_bold_bullet_lead() -> Non
     assert anchors["R1.2"] == "(v1) As CSV."
 
 
+def test_a_table_row_whose_first_cell_is_an_id_is_an_anchor() -> None:
+    """The row's id, plain or bold and with or without its outer pipes, takes the row's next non-empty cell."""
+    table = (
+        "| ID | Requirement | Priority |\n"
+        "|:---|---|--:|\n"
+        "| R1 | Refunds within 14 days | must |\n"
+        "| **R2.1** | Partial refunds | should |\n"
+        "| AC-7 |  | The refund is recorded |\n"
+        "R3 | Refund in the original currency | must\n"
+    )
+    assert list(parse_anchors(table).items()) == [
+        ("R1", "Refunds within 14 days"),
+        ("R2.1", "Partial refunds"),
+        ("AC-7", "The refund is recorded"),
+        ("R3", "Refund in the original currency"),
+    ]
+
+
+def test_only_a_body_row_of_a_real_table_with_an_exact_id_is_an_anchor() -> None:
+    """A header row, pipe lines with no delimiter row or one of another width, an id that is not the whole first
+    cell, and tables in fenced code, a block quote or indented code make no anchor; a blank line ends a table."""
+    body = """| R9 | R10 |
+| --- | --- |
+
+| R11 | no delimiter |
+
+| ID | x |
+| --- | --- | --- |
+| R12 | x |
+
+| ID | x |
+| --- | --- |
+| `R13` | code |
+| R14 extra | x |
+| *R15* | x |
+| x | R16 |
+
+```markdown
+| ID | x |
+| --- | --- |
+| R19 | x |
+```
+
+> | ID | x |
+> | --- | --- |
+> | R17 | x |
+
+    | ID | x |
+    | --- | --- |
+    | R20 | x |
+
+| ID | x |
+| --- | --- |
+> a quote | ends the table
+| R21 | x |
+
+| ID | x |
+| --- | --- |
+
+| R18 | after |
+"""
+    assert parse_anchors(body) == {}
+
+
+def test_an_escaped_pipe_stays_in_its_cell_and_a_row_may_have_no_heading() -> None:
+    table = "| ID | Requirement | Priority |\n| --- | --- | --- |\n| R1 | Refunds \\| returns | must |\n| R2 | |\n"
+    table += "| R3 | A pipe at the end \\|\n"
+    assert parse_anchors(table) == {"R1": "Refunds | returns", "R2": None, "R3": "A pipe at the end |"}
+
+
+def test_the_first_place_an_id_appears_counts_across_headings_bullets_and_rows() -> None:
+    assert parse_anchors("## R1 Scope\n\n| ID | Requirement |\n| --- | --- |\n| R1 | Other |\n") == {"R1": "Scope"}
+    assert parse_anchors("| ID | Requirement |\n| --- | --- |\n| R2 | First |\n\n- **R2** Second\n") == {"R2": "First"}
+
+
 def test_the_body_hash_is_sha256_of_its_utf8_bytes() -> None:
     assert body_sha256("café") == hashlib.sha256("café".encode()).hexdigest()
 

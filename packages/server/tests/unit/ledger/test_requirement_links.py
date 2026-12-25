@@ -17,17 +17,18 @@ from packages.server.tests.unit.work.fakes import MemoryPlans
 
 PLAN = "P-ii8hy6i0cnzb"
 MIGRATION = "P-ii8hy6i0cnzc"
-REQUIREMENTS = "# Refunds\n\n## Requirements\n\n" + "".join(
-    f"- **R{n}** (v1) Refund rule number {n}.\n" for n in range(1, 10)
+REQUIREMENTS = "# Refunds\n\n## Requirements\n\n| ID | Requirement | Priority |\n| --- | --- | --- |\n" + "".join(
+    f"| R{n} | Refund rule number {n}. | must |\n" for n in range(1, 10)
 )
 
 
 class Linking:
-    """The ledger harness, its trace reading the plans of ``plans``."""
+    """The ledger harness, its trace reading the plans of ``plans``, which hold ``plan``."""
 
-    def __init__(self, harness: Harness, plans: MemoryPlans) -> None:
+    def __init__(self, harness: Harness, plans: MemoryPlans, plan: Plan) -> None:
         self.harness = harness
         self.plans = plans
+        self.plan = plan
         self.trace = TraceService(
             harness.graph,
             harness.results,
@@ -67,17 +68,19 @@ async def linking() -> Linking:
         member_id=ANA,
         now=harness.clock.current,
     )
-    assert sorted(plan.anchors) == [f"R{n}" for n in range(1, 10)]
     await plans.add(plan, revision)
-    return Linking(harness, plans)
+    return Linking(harness, plans, plan)
 
 
 async def test_an_item_links_to_a_requirement_its_plan_carries_and_an_id_the_plan_lacks_is_refused(
     linking: Linking,
 ) -> None:
-    """AC-103 (in part: ids as bold bullet leads; a requirements table waits for its anchor rule): T-1 links to
-    P-1#R4, which the plan carries, and P-1#R10 is refused as unknown."""
+    """AC-103: the plan holds R1 to R9 in a requirements table; T-1 links to P-1#R4, which the plan carries, and
+    P-1#R10 is refused as unknown."""
     harness = linking.harness
+    assert {name: anchor.heading for name, anchor in linking.plan.anchors.items()} == {
+        f"R{n}": f"Refund rule number {n}." for n in range(1, 10)
+    }
     await linking.link_item_to(f"{PLAN}#R4")
     assert (f"item:{harness.item}", "baton:implements", f"requirement:{PLAN}#R4") in harness.edges()
     (entry,) = harness.entries("trace.linked")
