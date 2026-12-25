@@ -660,10 +660,11 @@ async def beside_xavi_served(
     start_session: Callable[..., Any],
     names: tuple[str, ...] = (),
     day: dt.datetime = dt.datetime(2026, 11, 2, tzinfo=dt.UTC),
+    xavi_beside: bool = True,
 ) -> tuple[dict[str, uuid.UUID], str]:
     """Ana, Ben and Cara work an hour each on the payouts task from 09:00 on ``day`` (November 2, 2026, unless given)
-    and Xavi 47 minutes on it at 14:00; each of ``names`` works an hour on it at 11:00. Answers each person's member
-    id, and Lea's token."""
+    and Xavi 47 minutes on it at 14:00, unless ``xavi_beside`` is false; each of ``names`` works an hour on it at
+    11:00. Answers each person's member id, and Lea's token."""
     token = await issue(organization)
     async with http(token) as rest:
         created = await rest.post(
@@ -687,6 +688,8 @@ async def beside_xavi_served(
             await issue(organization, member=member), organization, project_id=organization.project_id
         )
     for name, hour, minutes in (("Ana", 9, 60), ("Ben", 9, 60), ("Cara", 9, 60), ("Xavi", 14, 47)):
+        if name == "Xavi" and not xavi_beside:
+            continue
         await at_work(
             baton, organization, sessions[name], people[name], payouts, day + dt.timedelta(hours=hour), minutes
         )
@@ -973,6 +976,46 @@ async def spent_on(application: Running, token: str, item: str) -> Any:
     return read.json()["spent_minutes"]
 
 
+async def sessions_of(
+    baton: Any, organization: Organization
+) -> tuple[uuid.UUID, dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]]]:
+    """The payouts task's id, and each member's session and agent."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        payouts = await connection.fetchval("SELECT id FROM work_items WHERE org_id = $1", organization.id)
+        rows = await connection.fetch("SELECT id, member_id, agent_id FROM sessions WHERE org_id = $1", organization.id)
+    return payouts, {row["member_id"]: (row["id"], row["agent_id"]) for row in rows}
+
+
+async def test_an_items_spent_time_never_moves_by_a_lone_persons_day_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """ADR 0058 on the running server: Ana, Ben and Cara work an hour at once on the payouts task 20 days ago, a cell
+    of 3 people, and Lea reads 60 minutes. Then Xavi's 47 minutes alone on the task the next day land, a cell of one
+    other person that the time report withholds, and she reads 60 again: two reads never differ by his minutes. A
+    running total numbered once 3 people had worked the item read 60, then 107."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+    day = dt.datetime.combine((now - dt.timedelta(days=20)).date(), dt.time(0), tzinfo=dt.UTC)
+    people, lea = await beside_xavi_served(
+        baton, application, organization, issue, start_session, day=day, xavi_beside=False
+    )
+    payouts, sessions = await sessions_of(baton, organization)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        human = await connection.fetchval("SELECT human_id FROM work_items WHERE id = $1", payouts)
+    before = await spent_on(application, lea, human)
+    session, agent = sessions[people["Xavi"]]
+    await at_work(
+        baton, organization, session, (people["Xavi"], agent), payouts, day + dt.timedelta(days=1, hours=14), 47
+    )
+    after = await spent_on(application, lea, human)
+
+    assert (before, after) == (60, 60)
+
+
 async def test_an_items_spent_time_counts_from_the_first_month_retention_has_not_begun_removing_on_postgresql(
     baton: Any,
     application: Running,
@@ -982,9 +1025,10 @@ async def test_an_items_spent_time_counts_from_the_first_month_retention_has_not
 ) -> None:
     """An item's spent time sums its time over every month, so while retention removes an old month's sessions one at
     a time it would drop by one person's minutes between two reads. It counts from the first month the accounting
-    reads answer: Ana, Ben, Cara and Xavi worked the payouts task 4 months back (107 wall minutes) and Ana, Ben and
-    Cara an hour each last month (60), so Lea reads 167 minutes, and 60 once the retention of ended sessions ran with
-    3 months kept."""
+    reads answer: Ana, Ben, Cara and Xavi worked the payouts task 4 months back (107 wall minutes), Xavi 47 minutes
+    alone on it the next day, and Ana, Ben and Cara an hour each last month (60), so Lea reads 167 minutes, never
+    Xavi's lone day, and 60 once the retention of ended sessions ran with 3 months kept: the value drops by the old
+    month's whole cell (ADR 0058)."""
     async with baton.transaction("baton_app", organization.id) as connection:
         now: dt.datetime = await connection.fetchval("SELECT now()")
     old, last = months_back(now, 4), months_back(now, 1)
@@ -1004,6 +1048,10 @@ async def test_an_items_spent_time_counts_from_the_first_month_retention_has_not
         session, agent = sessions[people[name]]
         start = dt.datetime.combine(last.replace(day=2), dt.time(9), tzinfo=dt.UTC)
         await at_work(baton, organization, session, (people[name], agent), payouts, start, 60)
+    session, agent = sessions[people["Xavi"]]
+    await at_work(
+        baton, organization, session, (people["Xavi"], agent), payouts, second + dt.timedelta(days=1, hours=14), 47
+    )
     before = await spent_on(application, lea, human)
     async with baton.transaction("baton_app", organization.id) as connection:
         await connection.execute("UPDATE organizations SET retention_months = 3 WHERE id = $1", organization.id)

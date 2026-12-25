@@ -31,6 +31,7 @@ from baton_server.ledger.domain.accounting import (
     month_cells,
     numbered_rows,
     remainder,
+    spent,
     time_report,
     whole_cells,
     zone,
@@ -120,6 +121,40 @@ def test_others_time_in_a_cell_that_may_not_be_shown_never_moves_a_number(
     ]
 
     assert numbers(second, reader) == numbers(first, reader)
+
+
+@settings(max_examples=400, deadline=None)
+@given(
+    st.lists(work, min_size=1, max_size=14),
+    st.sampled_from((*PEOPLE[:2], OUTSIDER)),
+    st.integers(0, len(DAYS)),
+)
+def test_others_time_in_a_cell_that_may_not_be_shown_never_moves_spent_time(
+    stretches: list[Work], reader: uuid.UUID, final: int
+) -> None:
+    """ADR 0058, an item's spent time: the months of the first property, each item read through ``spent`` with the
+    days up to ``final`` past the replay bound. Others' time in a cell that may not be shown never moves an item's
+    spent time, so no two reads of it differ by such a cell, whichever days are final."""
+    people: dict[tuple[int, int, int, int], set[uuid.UUID]] = {}
+    for stretch in stretches:
+        people.setdefault(stretch.cell, set()).add(PEOPLE[stretch.member])
+    hidden = {cell for cell, found in people.items() if len(found) < 3 and not found <= {reader}}
+    first = [stretch.span(n, stretch.minutes) for n, stretch in enumerate(stretches)]
+    second = [
+        stretch.span(n, stretch.other_minutes)
+        if stretch.cell in hidden and PEOPLE[stretch.member] != reader
+        else stretch.span(n, stretch.minutes)
+        for n, stretch in enumerate(stretches)
+    ]
+    final_end = DAYS[final][1] if final < len(DAYS) else DAYS[-1][2]
+
+    def by_item(spans: list[Span]) -> dict[str, float | None]:
+        return {
+            item: spent([span for span in spans if LABELS[GroupBy.ITEM](span) == item], DAYS, LABELS, reader, final_end)
+            for item in ITEMS
+        }
+
+    assert by_item(second) == by_item(first)
 
 
 @dataclass(frozen=True)

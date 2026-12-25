@@ -538,8 +538,8 @@ type _CellKey = tuple[str, str, str, str]
 
 
 class CellsAround:
-    """Everyone's time around an estimates report's rows, cut once at the days' bounds into the time report's cells
-    and kept by cell, so each row is decided in the cells it touches alone (ADR 0058).
+    """Everyone's time around an estimates report's rows, or on an item, cut once at the days' bounds into the time
+    report's cells and kept by cell, so each row is decided in the cells it touches alone (ADR 0058).
 
     ``whole(part, reader)`` answers what ``whole_cells(part, remainder(around, part), days, labels, reader)``
     answers: a row's rest in a cell is the cell's time less the row's own, session by session, and a session's time
@@ -605,6 +605,10 @@ class CellsAround:
             for a, b in pieces:
                 yield replace(span, start=a, end=b)
 
+    def cells(self) -> Iterable[Sequence[Span]]:
+        """The time of each cell, as :func:`month_cells` cuts it with no rest: an item's spent time decides each."""
+        return self._cells.values()
+
     def whole(self, part: Iterable[Span], reader_member_id: uuid.UUID | None) -> bool:
         """Whether ``part`` may be numbered beside the time report's cells, by :func:`whole_cells`' rule over
         :func:`remainder`'s rest: in each cell of the days it touches, its part is the reader's own, or covers at
@@ -616,6 +620,29 @@ class CellsAround:
                 cells.setdefault(key, []).append(piece)
                 held.setdefault((span.session_id, key[0]), []).append((piece.start, piece.end))
         return all(_part_may_show(inside, self._rest(key, held), reader_member_id) for key, inside in cells.items())
+
+
+def spent(
+    spans: Sequence[Span],
+    days: Sequence[tuple[str, dt.datetime, dt.datetime]],
+    labels: Mapping[GroupBy, Callable[[Span], str]],
+    reader_member_id: uuid.UUID | None,
+    final_end: dt.datetime,
+) -> float | None:
+    """An item's spent time in wall minutes (ADR 0058): the time of its cells that may be shown, counting others' time
+    only before ``final_end`` (:func:`settled`), plus the reader's own time in every other cell, so a value is whole
+    cells and the reader's own time, as every number of the time report, and two reads differ by no withheld cell. An
+    item holds whole cells, so a cell has no rest. None when none of its time is the reader's or in such a cell."""
+    chosen = [
+        span
+        for inside in CellsAround(settled(spans, final_end, reader_member_id), days, labels).cells()
+        for span in (
+            inside
+            if _part_may_show(inside, (), reader_member_id)
+            else [own for own in inside if reader_member_id is not None and own.member_id == reader_member_id]
+        )
+    ]
+    return figure(chosen, reader_member_id).wall_minutes
 
 
 def day_start(at: dt.datetime, tz: ZoneInfo) -> dt.datetime:

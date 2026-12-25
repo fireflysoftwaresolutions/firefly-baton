@@ -577,3 +577,75 @@ def test_a_read_over_all_time_starts_at_the_first_month_retention_has_not_begun_
     from baton_server.ledger.domain.accounting import retained_from, zone
 
     assert retained_from(cutoff, zone("Europe/Madrid")) == start
+
+
+# -- an item's spent time ----------------------------------------------------------------------------------------
+
+TOGETHER, ALONE = uuid.UUID(int=3001), uuid.UUID(int=3002)
+
+
+async def beside_xavis_lone_day(harness: Harness, month: int = 11) -> None:
+    """Ana, Ben and Cara work an hour at once from 09:00 on the 2nd of ``month``, 2026, on one step of the item in
+    Payments, and Xavi 47 minutes alone on another of its steps at 14:00 on the 3rd, both backend."""
+    harness.execution.kinds |= {TOGETHER: "backend", ALONE: "backend"}
+    for member in (ANA, BEN, CARA):
+        await worked(harness, member, at(2, 9, month=month), 60, step=TOGETHER)
+    await worked(harness, XAVI, at(3, 14, month=month), 47, step=ALONE)
+
+
+async def spent(harness: Harness, reader: uuid.UUID, now: dt.datetime) -> int | None:
+    """The item's spent minutes as ``reader`` reads them at ``now``."""
+    harness.clock.current = now
+    return (await harness.api.spent_minutes(principal(reader), [ITEM_ID]))[ITEM_ID]
+
+
+async def test_an_items_spent_time_never_moves_by_a_lone_persons_cell(payments: Harness) -> None:
+    """ADR 0058: Ana, Ben and Cara's hour together on November 2 is a cell of 3 people, and Xavi's 47 minutes alone on
+    November 3 a cell of one other person, which the time report withholds. Lea reads the item on November 10, when
+    November 2 is final and November 3 is not yet, and on November 12, when both are: 60 minutes both times, so two
+    reads never differ by Xavi's minutes. A running total numbered once 3 people had worked the item read 107."""
+    await beside_xavis_lone_day(payments)
+
+    assert [await spent(payments, LEA, at(day, 12, month=11)) for day in (10, 12)] == [60, 60]
+
+
+async def test_an_items_spent_time_counts_others_time_only_once_their_day_is_final(payments: Harness) -> None:
+    """A replayed event can add to a day until 7 days after it ends (D1019), so others' time on the item counts only
+    after that. On November 9 Lea, who did not work the item, reads null and Ben his own hour; on November 10, once
+    November 2 is final, both read its hour."""
+    await beside_xavis_lone_day(payments)
+    before = [await spent(payments, reader, at(9, 12, month=11)) for reader in (LEA, BEN)]
+    after = [await spent(payments, reader, at(10, 12, month=11)) for reader in (LEA, BEN)]
+
+    assert (before, after) == ([None, 60], [60, 60])
+
+
+async def test_an_items_spent_time_counts_the_readers_own_time_at_once(payments: Harness) -> None:
+    """ADR 0058: the reader's own time counts in every cell, on a day that is not final and in a cell that may not be
+    shown. Lea works 20 minutes on the item at 15:00 on November 3, beside Xavi's 47 there: she reads 20 on November
+    4, when only her own time counts, and 80 on November 12, the hour of November 2 and her 20 but never Xavi's
+    minutes; Ben reads 60."""
+    await beside_xavis_lone_day(payments)
+    await worked(payments, LEA, at(3, 15, month=11), 20, step=ALONE)
+
+    reads = (
+        await spent(payments, LEA, at(4, 12, month=11)),
+        await spent(payments, LEA, at(12, 12, month=11)),
+        await spent(payments, BEN, at(12, 12, month=11)),
+    )
+
+    assert reads == (20, 80, 60)
+
+
+async def test_a_month_retention_passes_drops_only_whole_cells_of_an_items_spent_time(payments: Harness) -> None:
+    """D1078: an item's spent time counts from the first month the accounting reads answer. With 2 months kept, Lea
+    reads the item on November 30, October and November counted: 120 minutes, Ana, Ben and Cara's two hours and never
+    Xavi's lone days. On December 2 retention has passed October's start and she reads 60: the value drops by
+    October's whole cell, never by Xavi's 47 minutes."""
+    await beside_xavis_lone_day(payments, month=10)
+    await beside_xavis_lone_day(payments, month=11)
+    payments.members.retention = 2
+
+    reads = (await spent(payments, LEA, at(30, 12, month=11)), await spent(payments, LEA, at(2, 12)))
+
+    assert reads == (120, 60)

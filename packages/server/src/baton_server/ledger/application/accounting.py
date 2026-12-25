@@ -25,6 +25,7 @@ from baton_server.ledger.application.views import EstimateRow, EstimatesView, Ex
 from baton_server.ledger.domain.accounting import (
     DAY_NOT_FINAL,
     NOT_FINAL,
+    REPLAY_BOUND,
     SUPPRESSED,
     ActiveInterval,
     CalendarMonth,
@@ -50,6 +51,7 @@ from baton_server.ledger.domain.accounting import (
     retained,
     retained_from,
     settled,
+    spent,
     time_report,
     withheld,
     zone,
@@ -212,6 +214,32 @@ class AccountingService:
         cutoff = await self._intervals.retention_cutoff(principal.org_id, now, months)
         start = retained_from(cutoff, zone(await self._directory.time_zone(principal.org_id)))
         return start if start is not None else EARLIEST
+
+    async def spent_minutes(self, principal: Principal, item_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int | None]:
+        """Work's ``SpentTime`` (ADR 0058): each item's time from the first month the accounting reads answer up to
+        now, decided by ``spent`` in the time report's cells of the organization's days, with others' time only on
+        days the replay bound has passed (D1019, the time report's bound); None for "fewer than 3 people" (EC-42).
+        Items nobody worked on are absent."""
+        if not item_ids:
+            return {}
+        now = await self._clock.now()
+        start = await self.retained_from(principal, now)
+        found = await self._spans(principal, IntervalQuery(item_ids=frozenset(item_ids)), start, now, now)
+        if not found:
+            return {}
+        tz = zone(await self._directory.time_zone(principal.org_id))
+        days = calendar_days(min(span.start for span in found), now, tz)
+        labels = await self._labels(principal, found)
+        final = day_start(now - REPLAY_BOUND, tz)
+        by_item: dict[uuid.UUID, list[Span]] = {}
+        for span in found:
+            if span.item_id is not None:
+                by_item.setdefault(span.item_id, []).append(span)
+        answered: dict[uuid.UUID, int | None] = {}
+        for item_id, own in by_item.items():
+            minutes = spent(own, days, labels, principal.member_id, final)
+            answered[item_id] = round(minutes) if minutes is not None else None
+        return answered
 
     async def _labels(self, principal: Principal, spans: Sequence[Span]) -> dict[GroupBy, Callable[[Span], str]]:
         """What names a span's item, project and kind of work in a read's groups and cells; "none" for none."""
