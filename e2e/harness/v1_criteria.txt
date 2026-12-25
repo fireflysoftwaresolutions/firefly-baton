@@ -520,3 +520,4 @@ AC-522	named	The estimates report takes one ended month, and no two of its numbe
 AC-523	named	A time report's total is withheld when it covers a day of fewer than 3 people
 AC-524	named	The chooser leaves out an organization that requires its provider, and break-glass names it
 AC-525	named	A link's old-way sign-in reaches the link's organization
+AC-526	open	An SDK program's token comes from baton commands
