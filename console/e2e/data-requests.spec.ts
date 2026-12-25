@@ -38,6 +38,28 @@ test.describe('Data requests', () => {
     await expect(page.locator('.data-list .row-item').nth(1).locator('bt-state-chip')).toHaveText('Failed');
   });
 
+  test('names the work while it asks for a copy, keeping focus and the button’s width', async ({page, world}) => {
+    await world('full', 'ben');
+    await signIn(page, '/my-data');
+    // The ask waits until the test has seen the button at work.
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route('**/v1/data-requests', async (route) => {
+      if (route.request().method() === 'POST') await answered;
+      await route.continue();
+    });
+    const ask = page.getByRole('button', {name: 'Download a copy of my data'});
+    const before = (await ask.boundingBox())!.width;
+    await ask.focus();
+    await page.keyboard.press('Enter');
+    const working = page.getByRole('button', {name: 'Asking for your copy…'});
+    await expect(working).toHaveAttribute('aria-busy', 'true');
+    await expect(working).toBeFocused();
+    expect(Math.abs((await working.boundingBox())!.width - before)).toBeLessThan(0.5);
+    answer();
+    await expect(page.getByRole('status').filter({hasText: 'Preparing your copy.'})).toBeVisible();
+  });
+
   test('approves an erasure only after a fresh sign-in, keeping the reason', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow is the same on a phone; it runs once, on desktop.');
     await world('old-sign-in', 'lea');

@@ -93,3 +93,62 @@ describe('BusyButton', () => {
     expect(page.sent()).toBe(1);
   });
 });
+
+/**
+ * Buttons whose label turns into the working label: one shorter (Archive the project, Archiving…), one longer that
+ * names its working label (Approve, Approving…), and a full-width one in a column that a phone makes narrower.
+ * Each row sizes itself to its content, as a page header's actions do, so a percentage of it follows the label.
+ */
+@Component({
+  imports: [BusyButton],
+  template: `
+    <div style="display: inline-flex"><button type="button" class="btn archive" [btBusy]="busy()">{{ busy() ? 'Archiving…' : 'Archive the project' }}</button></div>
+    <div style="display: inline-flex"><button type="button" class="btn approve" [btBusy]="busy()" btWorking="Approving…">{{ busy() ? 'Approving…' : 'Approve' }}</button></div>
+    <div [style.inline-size.px]="column()"><button type="button" class="btn ask" style="inline-size: 100%" [btBusy]="busy()" btWorking="Asking…">{{ busy() ? 'Asking…' : 'Ask' }}</button></div>
+  `,
+})
+class Labels {
+  readonly busy = signal(false);
+  readonly column = signal(320);
+}
+
+describe('BusyButton width', () => {
+  async function renderLabels() {
+    const fixture = TestBed.createComponent(Labels);
+    document.body.append(fixture.nativeElement);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const width = (selector: string) => element.querySelector<HTMLButtonElement>(selector)!.getBoundingClientRect().width;
+    // A second pass lets the button measure its labels after the first render and the page apply what it found.
+    const settle = async () => {
+      await fixture.whenStable();
+      await new Promise(requestAnimationFrame);
+      await fixture.whenStable();
+    };
+    await settle();
+    return {page: fixture.componentInstance, width, settle};
+  }
+
+  it('keeps its width while it works, whether its working label is shorter or longer', async () => {
+    const {page, width, settle} = await renderLabels();
+    const idle = [width('.archive'), width('.approve')];
+    page.busy.set(true);
+    await settle();
+    const working = [width('.archive'), width('.approve')];
+    page.busy.set(false);
+    await settle();
+    const again = [width('.archive'), width('.approve')];
+    // Moved: at least half a pixel off its width before the press; text measures to a few hundredths of a pixel.
+    const moved = (widths: number[]) => widths.map((one, index) => Math.abs(one - idle[index]) >= 0.5);
+    expect({working: moved(working), again: moved(again)}).toEqual({working: [false, false], again: [false, false]});
+  });
+
+  it('fills its column while it works after a phone makes the column narrower', async () => {
+    const {page, width, settle} = await renderLabels();
+    page.column.set(160);
+    await settle();
+    page.busy.set(true);
+    await settle();
+    expect(width('.ask')).toBe(160);
+  });
+});

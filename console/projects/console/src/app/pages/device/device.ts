@@ -47,7 +47,8 @@ export class DevicePage {
   protected readonly entry = signal('');
   protected readonly entryError = signal<string | null>(null);
   protected readonly deviceName = signal('');
-  protected readonly busy = signal(false);
+  /** The answer baton records now: only its button works, and the other waits for baton's answer. */
+  protected readonly busy = signal<'approve' | 'deny' | null>(null);
   protected readonly stepUpShown = signal(false);
   protected readonly notice = signal<string | null>(null);
   protected readonly actionError = signal<string | null>(null);
@@ -183,7 +184,7 @@ export class DevicePage {
       return;
     }
     const name = this.deviceName().trim() || view.device_name;
-    this.busy.set(true);
+    this.busy.set(approve ? 'approve' : 'deny');
     this.actionError.set(null);
     try {
       await firstValueFrom(
@@ -206,7 +207,7 @@ export class DevicePage {
         this.actionError.set(failure.unreachable ? 'baton did not answer, so nothing was approved. Try again in a moment.' : `baton could not record your answer (${slug ?? failure.status}). Try again.`);
       }
     } finally {
-      this.busy.set(false);
+      this.busy.set(null);
     }
   }
 

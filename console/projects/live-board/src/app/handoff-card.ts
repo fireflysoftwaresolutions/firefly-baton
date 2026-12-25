@@ -75,7 +75,7 @@ let next = 0;
             <p class="consequence">{{ line }}</p>
           }
           <div class="actions">
-            <button type="button" class="btn" [btBusy]="busy() === 'decline'" (click)="decline()">Decline handoff</button>
+            <button type="button" class="btn" [btBusy]="busy() === 'decline'" (click)="decline()">{{ busy() === 'decline' ? 'Declining…' : 'Decline handoff' }}</button>
             <button type="button" class="btn quiet" [disabled]="busy() === 'decline'" (click)="closeDecline()">Cancel</button>
           </div>
         </div>
@@ -92,7 +92,7 @@ let next = 0;
       }
       @if (!declining()) {
         <footer>
-          <button type="button" class="btn primary" data-first [btBusy]="busy() === 'accept'" (click)="accept()">Accept handoff</button>
+          <button type="button" class="btn primary" data-first [btBusy]="busy() === 'accept'" (click)="accept()">{{ busy() === 'accept' ? 'Accepting…' : 'Accept handoff' }}</button>
           <button #declineButton type="button" class="btn quiet" [disabled]="!!busy()" (click)="openDecline()">Decline…</button>
         </footer>
       }

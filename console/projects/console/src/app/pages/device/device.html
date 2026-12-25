@@ -43,13 +43,13 @@
             <h1 class="page">Only {{ organization() }} admins can approve this</h1>
             <p>This terminal asks for admin rights, and you are signed in as {{ session.me()?.member?.display_name }}, who is not an admin. Nothing was approved.</p>
             <p class="muted">If you did not run <code>baton login --admin</code>, tell {{ adminNames() }}.</p>
-            <div class="actions"><button type="button" class="btn" [btBusy]="busy()" (click)="answer(false)">Deny</button></div>
+            <div class="actions"><button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button></div>
           </div>
         } @else if (blocked() === 'no-device') {
           <div class="stack">
             <h1 class="page">Sign this device in first</h1>
             <p>Admin rights go only to a device that is signed in. Run <code>baton login</code> on it, approve it, then run <code>baton login --admin</code>.</p>
-            <div class="actions"><button type="button" class="btn" [btBusy]="busy()" (click)="answer(false)">Deny</button></div>
+            <div class="actions"><button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button></div>
           </div>
         } @else {
           <div class="stack">
@@ -107,15 +107,15 @@
                   You come back here with the same code.
                 </p>
                 <div class="actions">
-                  <button type="button" class="btn" [btBusy]="busy()" (click)="answer(false)">Deny</button>
-                  <button type="button" class="btn primary" (click)="signInAgain()">{{ provider() ? 'Sign in with ' + provider() : 'Sign in again' }}</button>
+                  <button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button>
+                  <button type="button" class="btn primary" [disabled]="!!busy()" (click)="signInAgain()">{{ provider() ? 'Sign in with ' + provider() : 'Sign in again' }}</button>
                 </div>
               </section>
             } @else {
               <div class="actions">
-                <button type="button" class="btn" [btBusy]="busy()" (click)="answer(false)">Deny</button>
-                <button type="button" class="btn primary" [disabled]="!admin() && !deviceName().trim()" [btBusy]="busy()" (click)="answer(true)">
-                  {{ admin() ? 'Approve admin rights' : 'Approve ' + (deviceName().trim() || view.device_name) }}
+                <button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button>
+                <button type="button" class="btn primary" [disabled]="(!admin() && !deviceName().trim()) || busy() === 'deny'" [btBusy]="busy() === 'approve'" btWorking="Approving…" (click)="answer(true)">
+                  {{ busy() === 'approve' ? 'Approving…' : admin() ? 'Approve admin rights' : 'Approve ' + (deviceName().trim() || view.device_name) }}
                 </button>
               </div>
             }

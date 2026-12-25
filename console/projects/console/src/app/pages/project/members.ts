@@ -74,7 +74,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
       </section>
     }
 
-    <dialog #grant aria-labelledby="mb-grant-t" (close)="grantError.set(null)">
+    <dialog #grant aria-labelledby="mb-grant-t" (cancel)="busy() && $event.preventDefault()" (close)="grantError.set(null)">
       <form class="dlg" novalidate (submit)="sendGrant($event)">
         <h1 id="mb-grant-t">Grant a role in {{ name() }}</h1>
         <label class="field">Person
@@ -96,8 +96,8 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
           <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line [said]="error" /></span></p>
         }
         <div class="actions">
-          <button class="btn" type="button" (click)="grantDialog().nativeElement.close()">Cancel</button>
-          <button class="btn primary" type="submit" [disabled]="grantReason().trim().length < 10 || !outsiders().length" [btBusy]="busy()">Grant the role</button>
+          <button class="btn" type="button" [disabled]="busy()" (click)="grantDialog().nativeElement.close()">Cancel</button>
+          <button class="btn primary" type="submit" [disabled]="grantReason().trim().length < 10 || !outsiders().length" [btBusy]="busy()">{{ busy() ? 'Granting…' : 'Grant the role' }}</button>
         </div>
       </form>
     </dialog>

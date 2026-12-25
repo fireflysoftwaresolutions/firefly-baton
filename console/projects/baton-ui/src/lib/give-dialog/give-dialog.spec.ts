@@ -13,13 +13,14 @@ const nine = [...five, person('omar', 'Omar Haddad', 2, 5), person('ida', 'Ida N
 
 @Component({
   imports: [GiveDialog],
-  template: `<bt-give-dialog [subject]="subject()" [people]="people()" [teams]="teams" place="EU fee launch" (given)="given.set($event)" />`,
+  template: `<bt-give-dialog [subject]="subject()" [people]="people()" [teams]="teams" place="EU fee launch" [busy]="busy()" (given)="given.set($event)" />`,
 })
 class Host {
   readonly subject = signal<GiveSubject>({title: 'Fee cap tests for DE and NL', holder: {kind: 'person', id: 'raj', name: 'Raj Mehta', away: 'Jan 6'}});
   readonly people = signal<readonly GivePerson[]>(five);
   readonly teams = teams;
   readonly given = signal<Given | null>(null);
+  readonly busy = signal(false);
   readonly dialog = viewChild.required(GiveDialog);
 }
 
@@ -87,6 +88,18 @@ describe('GiveDialog', () => {
       reason: 'Raj is away until Jan 6 and the tests are due Jan 12.',
       toast: 'Given to Cara Lind. Raj sees your reason when back.',
     });
+  });
+
+  it('names the give while baton works on it, and keeps it with the holder only once baton answers', async () => {
+    const {fixture, dialog} = await open();
+    dialog.querySelector<HTMLInputElement>('input[value="person:cara"]')!.click();
+    fixture.componentInstance.busy.set(true);
+    await fixture.whenStable();
+    const [keep, go] = [...dialog.querySelectorAll<HTMLButtonElement>('.actions button')];
+    expect([text(keep), keep.disabled, text(go), go.getAttribute('aria-busy')]).toEqual(['Keep it with Raj', true, 'Giving it to Cara…', 'true']);
+    fixture.componentInstance.busy.set(false);
+    await fixture.whenStable();
+    expect([keep.disabled, text(go)]).toEqual([false, 'Give it to Cara']);
   });
 
   it('says how many more characters the reason needs while the give waits for it, then how many are left (WCAG 3.3.2)', async () => {

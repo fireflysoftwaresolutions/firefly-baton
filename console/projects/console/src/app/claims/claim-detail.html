@@ -102,8 +102,8 @@
             <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions">
-            <button type="button" class="btn" (click)="asking.set(false)">Cancel</button>
-            <button type="submit" class="btn primary" [btBusy]="busy()">Send the request</button>
+            <button type="button" class="btn" [disabled]="busy()" (click)="asking.set(false)">Cancel</button>
+            <button type="submit" class="btn primary" [btBusy]="busy()">{{ busy() ? 'Sending…' : 'Send the request' }}</button>
           </div>
         </form>
       } @else if (live() && !archived() && !time.active()) {
@@ -115,7 +115,7 @@
             <a class="btn" routerLink="/inbox">Open the handoff in your inbox</a>
           }
           @if (ownClaim() && loaded.claim.state === 'granted') {
-            <button type="button" class="btn primary" [disabled]="!loaded.claim.fencing_token" [btBusy]="busy()" (click)="release()">Release</button>
+            <button type="button" class="btn primary" [disabled]="!loaded.claim.fencing_token" [btBusy]="busy()" btWorking="Releasing…" (click)="release()">{{ busy() ? 'Releasing…' : 'Release' }}</button>
           } @else if (loaded.claim.state === 'granted' && loaded.claim.holder.member) {
             @if (!carriedIn() && loaded.claim.lease_class !== 'parked') {
               <button type="button" class="btn" (click)="startAsk()">Ask {{ first(loaded.claim) }} to hand it over</button>

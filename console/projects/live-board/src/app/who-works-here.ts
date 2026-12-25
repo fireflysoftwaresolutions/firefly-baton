@@ -70,8 +70,8 @@ const MESSAGE_MAX = 2000;
                       <textarea #message [id]="'ask-' + claim.id" rows="3" [attr.maxlength]="max" [value]="draft()" (input)="draft.set(message.value)"></textarea>
                     </label>
                     <div class="actions">
-                      <button type="button" class="btn" [btBusy]="busy()" (click)="ask(claim)">Send request</button>
-                      <button type="button" class="btn quiet" (click)="closeAsk(claim)">Cancel</button>
+                      <button type="button" class="btn" [btBusy]="busy()" (click)="ask(claim)">{{ busy() ? 'Sending…' : 'Send request' }}</button>
+                      <button type="button" class="btn quiet" [disabled]="busy()" (click)="closeAsk(claim)">Cancel</button>
                     </div>
                   </div>
                 }
@@ -156,6 +156,8 @@ export class WhoWorksHere {
 
   /** Esc or Cancel: the field closes and focus goes back to the claim's pill, where the ask began (WCAG 2.4.3). */
   protected closeAsk(claim: Claim): void {
+    // While the request is sent, the field stays open, like Cancel beside it.
+    if (this.busy()) return;
     this.asking.set(null);
     setTimeout(() => this.host.nativeElement.querySelector<HTMLButtonElement>(`bt-claim-pill[data-claim="${CSS.escape(claim.id)}"] button.pill`)?.focus());
   }

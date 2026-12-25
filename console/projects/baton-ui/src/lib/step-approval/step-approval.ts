@@ -147,9 +147,9 @@ export function approverInputsLine(inputs: Request['approver_inputs'] | null | u
         <bt-failure-line class="error-line" quiet [said]="error" />
       }
       <div class="actions">
-        <button type="button" class="btn" (click)="reject.emit()">Reject…</button>
+        <button type="button" class="btn" [disabled]="busy()" (click)="reject.emit()">Reject…</button>
         @if (!wrote()?.refused) {
-          <button type="submit" class="btn primary" [disabled]="!chosen().size" [btBusy]="busy()" [attr.aria-describedby]="chosen().size ? null : 'evidence-hint'">Approve</button>
+          <button type="submit" class="btn primary" [disabled]="!chosen().size" [btBusy]="busy()" btWorking="Approving…" [attr.aria-describedby]="chosen().size ? null : 'evidence-hint'">{{ busy() ? 'Approving…' : 'Approve' }}</button>
         }
       </div>
     </form>

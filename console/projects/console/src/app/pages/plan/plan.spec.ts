@@ -2,7 +2,7 @@ import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {page} from 'vitest/browser';
 import type {AssigneeRef, Plan, PlanRevision, PlanWork, Request, WorkUnit} from 'baton-ui';
-import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, spokenText, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
 import {Projects} from '../../core/projects';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -459,6 +459,20 @@ describe('PlanPage, Who does what', () => {
     expect(visibleText(row('4 Recommendation').querySelector('.pick-btn') as HTMLElement)).toBe('Take it');
     expect(visibleText(row('Fee elasticity').querySelector('.pick-btn') as HTMLElement)).toBe('Hand back…');
     expect(row('Fee cap tests').querySelector('.pick-btn')).toBeNull();
+  });
+
+  it('names the work on the row whose Take it was pressed only, while baton takes it', async () => {
+    const {row} = await render('ben');
+    const pick = (title: string) => row(title).querySelector('.pick-btn') as HTMLButtonElement;
+    pick('4 Recommendation').click();
+    // The take waits for baton's answer: the page renders it at work.
+    for (let frame = 0; frame < 3; frame++) await new Promise((resolve) => setTimeout(resolve));
+    expect([pick('4 Recommendation'), pick('Draft the summary')].map((one) => [visibleText(one), one.getAttribute('aria-busy')])).toEqual([
+      ['Taking it…', 'true'],
+      ['Ask to take it', null],
+    ]);
+    // Its hidden title stays, so a screen reader hears which row works.
+    expect(spokenText(pick('4 Recommendation'))).toMatch(/^Taking it… ?: 4 Recommendation$/);
   });
 
   it('offers Give to… on every row the owner may change, whoever holds it, as the board does on every card', async () => {

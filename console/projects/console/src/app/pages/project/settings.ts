@@ -154,7 +154,7 @@ const TYPES = [
       }
     }
 
-    <dialog #archive aria-labelledby="ar-t" (close)="archiveRefusal.set(null)">
+    <dialog #archive aria-labelledby="ar-t" (cancel)="busy() && $event.preventDefault()" (close)="archiveRefusal.set(null)">
       <form class="dlg" novalidate (submit)="sendArchive($event)">
         <h1 id="ar-t">Archive {{ name() }}?</h1>
         @if (archiveRefusal(); as lines) {
@@ -179,8 +179,8 @@ const TYPES = [
             <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line [said]="error" /></span></p>
           }
           <div class="actions">
-            <button class="btn" type="button" (click)="archiveDialog().nativeElement.close()">Keep it active</button>
-            <button class="btn danger" type="submit" [disabled]="archiveReason().trim().length < 10" [btBusy]="busy()">Archive the project</button>
+            <button class="btn" type="button" [disabled]="busy()" (click)="archiveDialog().nativeElement.close()">Keep it active</button>
+            <button class="btn danger" type="submit" [disabled]="archiveReason().trim().length < 10" [btBusy]="busy()">{{ busy() ? 'Archiving…' : 'Archive the project' }}</button>
           </div>
         }
       </form>

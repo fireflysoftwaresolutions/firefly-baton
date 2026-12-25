@@ -60,7 +60,8 @@ let next = 0;
   imports: [BusyButton, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dialog #dialog [attr.aria-labelledby]="id + '-t'" (close)="onClose()">
+    <!-- While baton gives it, Escape is a way out like Keep: the dialog stays until baton answers. -->
+    <dialog #dialog [attr.aria-labelledby]="id + '-t'" (cancel)="busy() && $event.preventDefault()" (close)="onClose()">
       <form class="dlg give-dlg" method="dialog" (submit)="submit($event)">
         <h1 [id]="id + '-t'">Give {{ subject().title }} to…</h1>
         <fieldset class="choice give-list">
@@ -118,8 +119,8 @@ let next = 0;
           <p class="error-line" role="alert"><bt-icon name="circle-x" /> <span>{{ error }}</span></p>
         }
         <div class="actions">
-          <button type="button" class="btn" (click)="close()">{{ keep() }}</button>
-          <button type="submit" class="btn primary" [disabled]="!target() || !reasoned()" [btBusy]="busy()">{{ action() }}</button>
+          <button type="button" class="btn" [disabled]="busy()" (click)="close()">{{ keep() }}</button>
+          <button type="submit" class="btn primary" [disabled]="!target() || !reasoned()" [btBusy]="busy()" [btWorking]="working()">{{ busy() ? working() : action() }}</button>
         </div>
       </form>
     </dialog>
@@ -220,6 +221,10 @@ export class GiveDialog {
   protected readonly action = computed(() => {
     const to = this.target();
     return to ? `Give it to ${this.short(to)}` : 'Give it';
+  });
+  protected readonly working = computed(() => {
+    const to = this.target();
+    return to ? `Giving it to ${this.short(to)}…` : 'Giving it…';
   });
 
   protected isHolder(kind: 'person' | 'team', id: string): boolean {

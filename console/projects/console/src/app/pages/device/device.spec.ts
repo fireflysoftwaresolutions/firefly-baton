@@ -80,6 +80,22 @@ describe('DevicePage', () => {
     expect(visibleText(element.querySelector('h1'))).toBe('Sign-in denied');
   });
 
+  it('names Deny’s work while baton records it, and holds Approve until baton answers', async () => {
+    const held: TestRequest[] = [];
+    const reply = (request: TestRequest) => (request.request.method === 'POST' ? held.push(request) : request.flush(view()));
+    const {fixture, element} = await render('WDJB-MJHT', reply);
+    await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('.actions button')].find((button) => visibleText(button) === 'Deny')!);
+    await settle(fixture, reply);
+    const state = (one: HTMLButtonElement) => [visibleText(one), one.getAttribute('aria-busy'), one.disabled];
+    expect([...element.querySelectorAll<HTMLButtonElement>('.actions button')].map(state)).toEqual([
+      ['Denying…', 'true', false],
+      ['Approve lea-studio', null, true],
+    ]);
+    held[0].flush(null);
+    await settle(fixture, reply);
+    expect(visibleText(element.querySelector('h1'))).toBe('Sign-in denied');
+  });
+
   it('asks for the code without one, and keeps a wrong code in the field', async () => {
     const empty = await render(undefined, () => undefined);
     expect(empty.element.querySelector('#code-entry')).not.toBeNull();

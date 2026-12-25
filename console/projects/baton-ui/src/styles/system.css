@@ -179,8 +179,6 @@ main{grid-column:2;grid-row:3;min-width:0;max-width:calc(var(--layout-content-ma
 .btn.icon{width:var(--layout-control);padding:0}
 .btn:disabled,.btn[aria-disabled="true"]{background:var(--disabled-bg);border-color:var(--border);color:var(--disabled-ink);cursor:not-allowed;box-shadow:none}
 .btn[aria-busy="true"]{cursor:progress}
-.btn[aria-busy="true"] bt-icon{animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(1turn)}}
 .seg{display:inline-flex;border:1px solid var(--field-border);border-radius:var(--radius-sm);overflow:hidden;background:var(--surface)}
 .seg button,.seg a{display:inline-flex;align-items:center;gap:var(--space-2);min-height:30px;padding:0 var(--space-3);border:0;background:transparent;color:var(--text);font:var(--type-strong);text-decoration:none;cursor:pointer}
 .seg button+button,.seg a+a{border-left:1px solid var(--line)}

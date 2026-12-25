@@ -19,9 +19,13 @@
   <bt-time-control-button />
   @if (item(); as item) {
     @if (!time.active()) {
-      <button type="button" class="btn" [attr.aria-pressed]="item.watching ?? false" [btBusy]="watchBusy()" (click)="toggleWatch()">
+      <button type="button" class="btn" [attr.aria-pressed]="item.watching ?? false" [btBusy]="watchBusy()" [btWorking]="item.watching ? null : 'Starting to watch…'" (click)="toggleWatch()">
         <bt-icon [name]="item.watching ? 'eye-off' : 'eye'" />
-        {{ item.watching ? 'Stop watching' : 'Watch' }}
+        @if (watchBusy()) {
+          {{ item.watching ? 'Stopping…' : 'Starting to watch…' }}
+        } @else {
+          {{ item.watching ? 'Stop watching' : 'Watch' }}
+        }
       </button>
     }
     <button type="button" class="btn icon" popovertarget="item-more" aria-label="More for this item" data-tip="More for this item"><bt-icon name="ellipsis" /></button>

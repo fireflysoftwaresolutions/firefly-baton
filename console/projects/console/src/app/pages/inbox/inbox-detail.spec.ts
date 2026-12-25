@@ -221,6 +221,22 @@ describe('InboxDetail', () => {
     expect(fixture.componentInstance.answered()).toBe('Renewed. Fee elasticity notes stays yours until Dec 22, 10:42.');
   });
 
+  it('names the pressed answer’s work while baton renews, and holds Let it go until baton answers', async () => {
+    const posts: {url: string; body: unknown}[] = [];
+    const {fixture, element} = await openLock(posts);
+    const [letGo, renew] = [...element.querySelectorAll<HTMLButtonElement>('.detail .actions .btn')];
+    renew.click();
+    // The renewal waits for baton's answer: the page renders it at work.
+    for (let frame = 0; frame < 3; frame++) await new Promise((resolve) => setTimeout(resolve));
+    const state = (one: HTMLButtonElement) => [visibleText(one), one.getAttribute('aria-busy'), one.disabled];
+    expect([state(letGo), state(renew)]).toEqual([
+      ['Let it go', null, true],
+      ['Renewing…', 'true', false],
+    ]);
+    await serveLock(fixture, posts);
+    expect(fixture.componentInstance.answered()).toBe('Renewed. Fee elasticity notes stays yours until Dec 22, 10:42.');
+  });
+
   it('lets the lock go: the item goes back to Ready and the warning is done', async () => {
     const posts: {url: string; body: unknown}[] = [];
     const {fixture, element} = await openLock(posts);

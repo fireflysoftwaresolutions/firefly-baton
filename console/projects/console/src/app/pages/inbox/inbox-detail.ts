@@ -130,6 +130,8 @@ export class InboxDetail {
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly busy = signal(false);
+  /** The answer to a lock that ends while baton works on it: only its button works, and the other waits. */
+  protected readonly lockAnswer = signal<'renew' | 'release' | null>(null);
   protected readonly actionError = signal<string | Said | null>(null);
   protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly outcomeNotice = signal<string | null>(null);
@@ -912,6 +914,7 @@ export class InboxDetail {
     const loaded = this.loaded();
     if (loaded?.kind !== 'lock') return;
     let until: string | null = null;
+    this.lockAnswer.set('renew');
     await this.act(
       async () => {
         const renewed = await firstValueFrom(this.api.post('/v1/items/{itemId}/lock:renew', {path: {itemId: loaded.work.id}, idempotencyKey: this.renewKey}));
@@ -919,13 +922,14 @@ export class InboxDetail {
       },
       () => `Renewed. ${loaded.work.title} stays yours${until ? ` until ${this.time(until)}` : ''}.`,
       'baton did not answer, so the lock is not renewed yet. Try again in a moment.',
-    );
+    ).finally(() => this.lockAnswer.set(null));
   }
 
   /** Let it go: the item goes back to Ready now, and the warning, which a release does not close, is done. */
   protected async letGo(): Promise<void> {
     const loaded = this.loaded();
     if (loaded?.kind !== 'lock') return;
+    this.lockAnswer.set('release');
     await this.act(
       async () => {
         await firstValueFrom(this.api.post('/v1/items/{itemId}/transitions', {path: {itemId: loaded.work.id}, body: {event: 'release'}, idempotencyKey: this.letGoKey}));
@@ -933,7 +937,7 @@ export class InboxDetail {
       },
       `Let go. ${loaded.work.title} is back in Ready for anyone to start.`,
       'baton did not answer, so the lock is still yours. Try again in a moment.',
-    );
+    ).finally(() => this.lockAnswer.set(null));
   }
 
   protected async markDone(): Promise<void> {

@@ -45,6 +45,15 @@ describe('Buttons', () => {
     expect(hovered).toEqual(resting);
   });
 
+  // The working label says it; a turning icon would only draw the eye (DESIGN.md, Busy buttons).
+  it('keeps a busy button’s own icon still', () => {
+    const [button] = busyButtons('light');
+    button.setAttribute('aria-busy', 'true');
+    const icon = document.createElement('bt-icon');
+    button.prepend(icon);
+    expect([getComputedStyle(icon).animationName, icon.getAnimations().length]).toEqual(['none', 0]);
+  });
+
   // A press held down on the button: what :active shows while the pointer stays pressed.
   it.each(['light', 'dark'])('keeps a busy button’s disabled look while it is pressed, whatever its kind, in the %s theme', async (theme) => {
     const pressed: Record<string, string> = {};

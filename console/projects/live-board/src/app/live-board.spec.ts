@@ -281,10 +281,26 @@ describe('the live board in a chat', () => {
     host.writeAnswer = {kind: 'held'};
     await userEvent.click(button(root, 'Decline handoff'));
     await until(() => expect(host.callsOf('baton_handoff_respond')).toHaveLength(1));
-    expect([button(root, 'Decline handoff').getAttribute('aria-busy'), (button(root, 'Cancel') as HTMLButtonElement).disabled]).toEqual(['true', true]);
+    // The pressed button names the work: a screen reader hears "Declining…, button, unavailable".
+    expect([button(root, 'Declining…').getAttribute('aria-busy'), (button(root, 'Cancel') as HTMLButtonElement).disabled]).toEqual(['true', true]);
     // Esc while it declines leaves the reason open, so Accept handoff never shows as working when nobody pressed it.
     await userEvent.keyboard('{Escape}');
     expect([root.querySelector('bt-handoff-card textarea') !== null, named(root, 'Accept handoff').map((one) => one.getAttribute('aria-busy'))]).toEqual([true, []]);
+    host.release!();
+    await until(() => expect(host.release).toBeNull());
+  });
+
+  it('names Send not yet’s work while it sends, and holds Cancel and the answer until baton answers', async () => {
+    const {host, root} = await open(euLive);
+    await userEvent.click(button(root, 'Not yet'));
+    await until(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    host.writeAnswer = {kind: 'held'};
+    await userEvent.click(button(root, 'Send not yet'));
+    await until(() => expect(host.callsOf('baton_answer')).toHaveLength(1));
+    expect([button(root, 'Sending…').getAttribute('aria-busy'), (button(root, 'Cancel') as HTMLButtonElement).disabled]).toEqual(['true', true]);
+    // Esc while it sends leaves the answer open, so Hand it over never shows as working when nobody pressed it.
+    await userEvent.keyboard('{Escape}');
+    expect([root.querySelector('bt-needs-you textarea') !== null, named(root, 'Handing over…')]).toEqual([true, []]);
     host.release!();
     await until(() => expect(host.release).toBeNull());
   });
