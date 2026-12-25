@@ -618,7 +618,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
 | 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles, connector watermarks, identity providers turned off or removed, revoked identity links, removed domains, service accounts turned off, legal hold changes, and project grant and team membership changes (the `grant` and `team` lines) | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89, AB-93 |
 | 38 | TM-38 | A git event runs in the session its hint names even when that session works in another repository: a commit recorded under the wrong repository, an enforce claim check run against the wrong repository's claims, and a commit of a repository baton does not coordinate journaled with its path names in a work project; in a repository split between projects by path prefixes, a commit or a check decided under another path's project's policy | High | Low | C-AI-13 (in part), C-AI-11, C-AI-12 | Software architect, AI | AB-97 to AB-99 |
-| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, or one time report's total minus its shown groups give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102 |
+| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, one time report's total minus its shown groups, or a read of a team, a step, a run or an activity minus a read of its project give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102, AB-103 |
 
 ## Analyses by topic
 
@@ -1489,7 +1489,7 @@ its groups (C-SN-08).
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
 | 1 | Medium | Two estimates reports, or one report read before and after a step finishes, show a withheld person's time by difference (above) | C-SN-07, D986 as refined: one calendar month in the organization's time zone, numbers only once it ended, rows the same whatever the filters, fixed blocks of 20 samples | Software architect (contract), Backend engineer |
-| 2 | Medium | One time report read with `group_by` shows a withheld group's time as the total minus the shown groups; two reads over overlapping periods show a withheld slice's time | C-SN-08: the same month partition, figures through the last ended day, and the total numbered only when the withheld groups together are none, the reader's own, or cover at least 3 people; the export under the same rule | Software architect (contract), Backend engineer |
+| 2 | Medium | One time report read with `group_by` shows a withheld group's time as the total minus the shown groups; two reads over overlapping periods show a withheld slice's time | C-SN-08: the same month partition, figures through the last ended day, others' time only on days the replay bound has passed, and the total and every group numbered only when every cell (a day, an item, a project and a kind of work) it covers is empty, the reader's own, or covers at least 3 people; the export under the same rule | Software architect (contract), Backend engineer |
 | 3 | Low | Even under both rules, a row whose work spans months differs from a month's time report by its time in the other months | C-SN-07's last clause: numbered only when its time in each month is empty, the reader's own, or covers at least 3 people | Backend engineer |
 
 ### Accounting by month as built (reviewed 2026-12-25)
@@ -1525,8 +1525,44 @@ aa5ed87e), pushed commits under row-level security (e8af0393), request summaries
 
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | Medium | One export, or two time reports grouped differently, show a withheld group's time as a shown group minus a shown group of another grouping inside it (above, AB-102) | C-SN-08's clause across groupings: decide each group against the numbered groups of every other grouping that lie inside it, as `numbered_rows` decides a row against its inner rows, over the cells a day, an item, a project and a kind of work share. Test first: AB-102 | Software architect (rule), Backend engineer |
+| 1 | Medium | One export, or two time reports grouped differently, show a withheld group's time as a shown group minus a shown group of another grouping inside it (above, AB-102) | Fixed in 2b11f6b6 (D1048, re-checked below): C-SN-08's cell rule decides the total and every group of every grouping over the cells it covers | Software architect (rule), Backend engineer |
 | 2 | Info | A past sessions page says when it left out another member's ended session, so a reader learns that one existed under the filters it sent, never whose or how many | None: the contract's fixed sentence (R51.6) | none |
+
+### Accounting cells re-checked (2026-12-25)
+
+The re-check of the fix for the finding above (2b11f6b6, D1048, ADR 0058), with the two security changes beside it:
+pushed commits sent with a session token are recorded under no session (eaa3651a), and readiness waits for revision
+0085 (61a05668).
+
+**Across groupings of one scope the cell rule holds; two scopes that share a cell still show one person's time.**
+
+- Cells. `time_report` (`ledger/domain/accounting.py`) decides each cell of a day, an item, a project and a kind of
+  work once, and numbers the total and a group of any grouping only when every cell it covers may be shown, so no
+  shown number holds a withheld cell's time. Probes through the service, each read twice with the lone person's
+  minutes at 47 and 53: AB-102's layout on the cells; a lone person on the same item and day as three others but
+  another kind of work, read by day, item, project and kind of work and exported; and a running month read from
+  December 21 to 24 by a reader in the cells and by one outside them, with the lone person's day young, then final.
+  No number moved and no two numbers differed by 47. The property test `test_accounting_cells.py` states the
+  guarantee in its sound form (no number moves when others' time in a withheld cell moves) and fails for three
+  mutants: a group numbered when any of its cells may be shown, cells of a day alone, and every cell shown.
+- Scopes. A read's cells hold only the time of its scope, and a team, a step, a run or an activity is a part of a
+  project's cell, not a union of its cells. A probe through the service: Ana, Ben and Cara work an hour each on PAY-1
+  on November 2 and Xavi 47 minutes beside them; Lea's project read shows 227 agent minutes over 4 people and her
+  team's read (Ana, Ben, Cara and Lea) 180 over 3, so 227 - 180 = 47 is Xavi's time alone. A step of the same kind
+  beside Xavi's gives the same 47, in agent and in wall minutes. This predates the month partition; TM-39 now names
+  it, and AB-103 is its test.
+- Pushed commits. The push queue and the `commit.done` gateway drop the session and lane from the attribution they
+  record when the hook found no session, so a session token only lowers what a commit is credited to; the trust level,
+  member, agent and device stay, `record_result` still checks the contributor role per project, and a named session
+  is still the caller's own or 404. Accepted.
+- Readiness. `SCHEMA_REVISION` is `0085`, the migrations' head, so a replica against a database without the push
+  queue's table stays unready instead of answering 500; `test_schema_revision.py` keeps the two equal. Accepted.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | A read of a team, a step, a run or an activity minus a read of its project, over the same cells, shows the time of fewer than 3 people that each read alone numbers (TM-39, AB-103) | Decide a scoped read's cell also against the project cell it is a part of: number it only when the rest of that cell is empty, the reader's own, or covers at least 3 people, as `numbered_rows` decides a row against its inner rows. Test first: AB-103 | Software architect (rule), Backend engineer |
+| 2 | Info | Spans of no item and spans of an item the directory no longer finds share the item label `none`, so they fall in one cell and one group | None: cells are keyed by the label every grouping reads, so the decision is the same in every read | none |
+| 3 | Low | A group over fewer than 3 people that the reader is in shows the reader's own share with no reason (`figure`), while a group withheld for a cell shows its reason with the share (`withheld`); the console may read the share as the group's whole time | Give every own share its reason, as `withheld` does | Backend engineer |
 
 ### Cross-tenant access
 
