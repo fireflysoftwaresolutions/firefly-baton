@@ -80,9 +80,9 @@ one (`carryRun`, D615), and accepting a handoff into one (`acceptHandoff`'s `ses
 Liveness: sessions from connectors and SDKs use call liveness (R38.7, D28): each tool call renews their leases;
 they go stale only after the lease time without a call; their queued requests stay while stale, and a grant that
 arrives goes to the member's inbox and to the next tool answer's `notices`. Each tool call that resolves a session,
-and `baton_session`'s resume by handle, also counts to that session's active time at the call's server time, as a
-hook event does (R36.1): a call inside the session's open interval extends it, and a change of item, activity or
-step starts the next (D1097). A chat or Cowork session reports its activity only by its calls.
+and `baton_session`'s start of a session or resume by handle, also counts to that session's active time at the
+call's server time, as a hook event does (R36.1): a call inside the session's open interval extends it, and a change
+of item, activity or step starts the next (D1097). A chat or Cowork session reports its activity only by its calls.
 
 ## Tools
 
@@ -298,6 +298,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: baton_session's start counts active time
+
+- **Changed:** `baton_session`'s start of a session counts to that session's active time at the call's server
+  time, as its resume and every tool call that resolves a session do.
 
 ### 2026-12-25: tool calls count active time
 

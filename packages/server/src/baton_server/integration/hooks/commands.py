@@ -47,6 +47,9 @@ class StartSession(Command[Body]):
     """REST ``startSession`` sets it: there a start on the member's connector token is a cloud's hook or CLI, so it
     starts a cloud session (contracts/hooks.md "Cloud sessions"). ``baton_session`` leaves it off: a claude.ai or
     ChatGPT chat's session runs on its connector device (contracts/mcp.md "Sessions")."""
+    tool_call: bool = False
+    """``baton_session`` sets it: the start is a tool call of the session it opens or resumes, and counts to that
+    session's active time at the call's server time as every tool call does (R36.1, contracts/mcp.md "Liveness")."""
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,8 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
     async def do_handle(self, command: StartSession) -> Body:
         connector = command.cloud_on_connector and command.principal.token_kind == CONNECTOR_TOKEN
         started = await self._sessions.start(command.principal, start_request(command.body, connector=connector))
+        if command.tool_call:
+            await self._sessions.count_activity(started.session, started.session.last_heartbeat_at)
         return await self._started(command.principal, started)
 
     async def _started(self, principal: Principal, started: StartedSession) -> Body:

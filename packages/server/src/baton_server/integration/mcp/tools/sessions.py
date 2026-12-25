@@ -142,7 +142,10 @@ class SessionTools(ToolSet):
             if source is not None:
                 body["place"] = {"source": source}
         started = await self._kit.send(
-            call, StartSession(call.principal, body), lambda value: Answer(value), omit=(SESSION_TOKEN_FIELD,)
+            call,
+            StartSession(call.principal, body, tool_call=True),
+            lambda value: Answer(value),
+            omit=(SESSION_TOKEN_FIELD,),
         )
         answer = started.get("answer")
         hook_text = str(answer.get("text") or "") if isinstance(answer, Mapping) else None
