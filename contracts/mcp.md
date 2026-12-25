@@ -171,10 +171,12 @@ through any other tool answers 403 `person-required` with `how` the person does 
 
 - `structuredContent` conforms to the tool's `outputSchema` and has the content of the REST answer of its operation
   (R11.3), with one difference: every `AuthoredText` that carries `framed` carries the same frame in `text`, in an
-  answer and in a refusal's `problem` alike. Hosts show the structured content to the model too, so text a person or
-  agent wrote reaches it cleaned and framed, as the text part has it, never as written; the shape is unchanged. A
-  contract test compares, for every tool, the structured content with the REST answer in which each such
-  `AuthoredText.text` is replaced by its `framed`. `baton_board`'s snapshot is no exception: the MCP App shows
+  answer and in a refusal's `problem` alike, and a session's run goal (`Session.run.goal`), a plain string in the
+  REST answer, carries its frame in its place, by the session's member (the run's owner), cut so the whole frame
+  fits the goal's 2,000 characters. Hosts show the structured content to the model too, so text a person or agent
+  wrote reaches it cleaned and framed, as the text part has it, never as written; the shape is unchanged. A contract
+  test compares, for every tool, the structured content with the REST answer in which each such
+  `AuthoredText.text` is replaced by its `framed` and each session's run goal by its frame. `baton_board`'s snapshot is no exception: the MCP App shows
   people its texts without the frame ([mcp-app.md](mcp-app.md#text-and-safety-r3814), D945). The AI engineer
   (Rama-Kandra) builds the server side, the Frontend engineer (Trinity) the App's.
 - One `text` content part: a short answer for the model, at most 6,000 characters (about 1,500 tokens), the
@@ -278,11 +280,18 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - MCP conformance suites for 2025-11-25 and 2026-07-28 against the running server.
 - One test per tool: input examples validate against `inputSchema`; the answer validates against `outputSchema`;
   the structured content equals the REST answer of the mapped operation with each `AuthoredText.text` replaced by
-  its `framed`, `baton_board` included; the text part stays under its limits and frames every authored text.
+  its `framed` and each session's run goal by its frame, `baton_board` included; the text part stays under its limits and frames every authored text.
 - Annotations: a test fails when a tool lacks a title, `readOnlyHint` or `destructiveHint` (R11.8).
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: a session's run goal framed
+
+- **Changed:** a session's run goal (`Session.run.goal`) reaches the model in its frame, by the session's member, in
+  every tool's structured content that carries a session (`baton_status`, `baton_session`, `baton_who`,
+  `baton_briefing`), cut so the whole frame fits the goal's 2,000 characters; before this, it was the plain string
+  the REST answer keeps. The shape is unchanged.
 
 ### 2026-12-24: the live board's text framed too
 

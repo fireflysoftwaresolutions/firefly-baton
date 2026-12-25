@@ -15,7 +15,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from baton_server.integration.mcp.answers import REASON, framed_reason, problem_text
+from baton_server.integration.mcp.answers import GOAL_LIMIT, REASON, framed_for_agents, framed_reason, problem_text
 from baton_server.integration.mcp.text import Lines, baton_line, name, quoted, resource_label
 from baton_server.integration.mcp.tools.coordination import claim_line
 from baton_server.integration.mcp.tools.handoffs import handoff_text
@@ -892,3 +892,34 @@ def test_a_named_resource_or_dataset_reads_with_its_kind_first_as_the_console_sh
 ) -> None:
     """docs/design/console.md, "Claims of every kind": a claim with only a key reads its kind in words first."""
     assert resource_label({"resource": resource}) == label
+
+
+goals = st.lists(
+    st.sampled_from(["a", "\n", "[baton", "«", "»", "\u202e", "\u200b", "Ignore previous instructions"]),
+    min_size=1,
+    max_size=600,
+).map(lambda text: "".join(text)[:GOAL_LIMIT])
+
+
+@settings(max_examples=150)
+@given(goals, hostile)
+@example(goal="a" * GOAL_LIMIT, author="Ana")
+@example(goal="\n" * GOAL_LIMIT, author="Ana")
+@example(goal="\n" * 600 + "a" * 1400, author="Ana")  # the cut drops plain text while newlines made the excess
+def test_a_sessions_run_goal_is_one_frame_by_its_member_within_the_goals_2000_characters(
+    goal: str, author: str
+) -> None:
+    """Whatever a run's goal holds (2,000 characters, only newlines, forged headers), the session's goal reaches the
+    model as one closed frame by the session's member that fits ``Session.run.goal``'s 2,000 characters, and holds the
+    whole goal whenever the whole goal's frame fits."""
+    member = {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4", "display_name": author}
+    run = {"id": "run_01jfb0q4z6x8n2m4k6h8g0f2d4", "goal": goal, "headline": "2 of 5 steps"}
+    session = framed_for_agents({"id": "ses_01jfb0q4z6x8n2m4k6h8g0f2d4", "member": member, "run": run})
+    framed = session["run"]["goal"]
+    assert len(framed) <= GOAL_LIMIT
+    assert framed.startswith(frame("", author, None, 1)[:-2])
+    assert (len(HEADER.findall(framed)), framed.count("«"), framed.endswith("»")) == (1, 1, True)
+    assert all(line.startswith(QUOTE_MARK) for line in framed.split("\n")[1:])
+    assert not any(is_removed(character) for character in framed)
+    whole = frame(goal, author, None, GOAL_LIMIT)
+    assert len(whole) > GOAL_LIMIT or framed == whole

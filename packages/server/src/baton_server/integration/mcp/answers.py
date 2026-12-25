@@ -1,8 +1,9 @@
 """What a tool answers: the structured content (the REST body), one text part, and the answer's ``_meta``.
 
 Hosts show the structured content to the model too, so every ``AuthoredText`` in it carries its frame in ``text`` as
-well as in ``framed``: text another person wrote reaches the model cleaned and framed as the text part has it, never
-as written. Only the live board's snapshot keeps the text as written, since the MCP App shows it to people.
+well as in ``framed``, and a session's run goal, a plain string, carries its frame in its place: text another person
+wrote reaches the model cleaned and framed as the text part has it, never as written. Only the live board's snapshot
+keeps the text as written, since the MCP App shows it to people.
 
 A refusal about the call's content (a conflict, a stale token, a forbidden action, arguments that break the input
 schema) is a tool result with ``isError: true`` whose structured content is ``{"problem": <the REST problem>}``,
@@ -22,6 +23,7 @@ from mcp import types
 from baton_server.integration.mcp.text import (
     CONFLICT_LIMIT,
     Lines,
+    author_name,
     baton_line,
     holder_name,
     member_name,
@@ -54,11 +56,16 @@ AS_OF_META = "io.firefly.baton/as_of"
 
 
 AUTHORED_KEYS = frozenset({"text", "author", "framed"})
+GOAL_LIMIT = 2000
+"""``Session.run.goal``'s ``maxLength``: the goal's frame fits in it."""
+GROWTH = 3
+"""The most characters ``frame()`` writes for one character of the author's: a newline and the quote mark after it."""
 
 
 def framed_for_agents(value: Any) -> Any:
-    """``value`` with the ``text`` of every ``AuthoredText`` in it replaced by its ``framed``: the text as the model
-    may read it (control and invisible characters removed, the frame's marks escaped, wrapped with its author)."""
+    """``value`` with the ``text`` of every ``AuthoredText`` in it replaced by its ``framed``, and the goal of every
+    session's run, a plain string in the REST body, replaced by its frame: the text as the model may read it (control
+    and invisible characters removed, the frame's marks escaped, wrapped with its author)."""
     if isinstance(value, Mapping):
         found = cast("Mapping[str, Any]", value)
         if (
@@ -68,10 +75,36 @@ def framed_for_agents(value: Any) -> Any:
             and isinstance(found.get("framed"), str)
         ):
             return {**found, "text": found["framed"]}
-        return {key: framed_for_agents(item) for key, item in found.items()}
+        return _with_framed_goal({key: framed_for_agents(item) for key, item in found.items()})
     if isinstance(value, list):
         return [framed_for_agents(item) for item in cast("list[Any]", value)]
     return value
+
+
+def _with_framed_goal(body: dict[str, Any]) -> dict[str, Any]:
+    """A ``Session`` (its id ``ses_…``) with its run's goal in its frame, by the session's member: a run's goal is its
+    owner's, and only the owner's sessions carry the run. Any other mapping as it is."""
+    run, session_id = body.get("run"), body.get("id")
+    if not (isinstance(session_id, str) and session_id.startswith("ses_") and isinstance(run, Mapping)):
+        return body
+    goal = cast("Mapping[str, Any]", run).get("goal")
+    if not isinstance(goal, str):
+        return body
+    framed = fitted_frame(goal, author_name(body.get("member")), GOAL_LIMIT)
+    return {**body, "run": {**cast("Mapping[str, Any]", run), "goal": framed}}
+
+
+def fitted_frame(text: str, author: str, ceiling: int) -> str:
+    """``frame()`` of as much of ``text`` as lets the whole frame fit in ``ceiling`` characters, the author's text cut
+    and never the frame. The cut starts at the room the frame around it leaves, which holds a text the frame does not
+    grow whole; one character of the author's makes at most ``GROWTH`` of the frame's, so each later step drops a
+    ``GROWTH``-th of the excess, rounded up, and the cut stays near the longest that fits."""
+    limit = ceiling - (len(frame("x", author, None, 1)) - 1)
+    framed = frame(text, author, None, limit)
+    while len(framed) > ceiling:
+        limit -= -(-(len(framed) - ceiling) // GROWTH)
+        framed = frame(text, author, None, limit)
+    return framed
 
 
 @dataclass(frozen=True, slots=True)

@@ -9072,7 +9072,7 @@
       "goal": {
        "type": "string",
        "maxLength": 2000,
-       "description": "The run's goal as its owner wrote it (\"Refunds split\"), the name the console gives a carried run (D997)"
+       "description": "The run's goal as its owner wrote it (\"Refunds split\"), the name the console gives a carried run (D997); in a tool's answer, its frame by the session's member, cut so the whole frame fits 2,000 characters"
       },
       "headline": {
        "type": "string",
