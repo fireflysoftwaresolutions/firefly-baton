@@ -940,9 +940,9 @@ async def test_the_note_facts_combine_items_sessions_claims_and_commits(harness:
 
 
 async def test_the_project_report_reads_the_journal_coverage_of_its_window_and_projects(harness: Harness) -> None:
-    """AC-124 (in part: the metric's figures; the commit a pre-push sees is not recorded): of the 20 commits recorded
-    in the study's last 30 days, 18 had a session, which the report shows as a share of 0.9 and the markdown in one
-    line (R13.7, R34.5)."""
+    """AC-124 (in part: the metric's figures; the push that records a commit is a served scenario): of the 20 commits
+    recorded in the study's last 30 days, 18 had a session, which the report shows as a share of 0.9 and the markdown
+    in one line (R13.7, R34.5)."""
     harness.team_sources.coverage = (20, 18)
     report = await harness.reports.project_report(
         principal(BEN), project_id=harness.project, initiative_id=None, days=30

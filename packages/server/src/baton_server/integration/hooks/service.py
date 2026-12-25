@@ -626,7 +626,8 @@ class HookService:
 
     async def git_event(self, principal: Principal, event: Mapping[str, Any]) -> HookAnswer:
         """``commit.intent`` and ``push.intent``: the paths against others' claims (R13.3), the caller's own claims
-        counting only through its own session (C-BE-13); ``commit.done`` records the commit (R13.5). The remote finds
+        counting only through its own session (C-BE-13); ``commit.done`` records the commit (R13.5), and
+        ``push.intent`` the pushed commits no hook recorded (hooks.md "Pushed commits"). The remote finds
         the commit's source whatever its bindings, whole or by path prefixes (R2.3); it is not coordinated only when
         no source has that remote or none of its live bindings names a project the caller may see (R2.4)."""
         name = str(event.get("event", ""))
@@ -661,6 +662,8 @@ class HookService:
             held_tokens=held_tokens(event.get("held_tokens") or []) if named else [],
         )
         await self._apply_check(checker, session, policy, result, answer, decide=True, capped=False)
+        if name == "push.intent":
+            await self._pushed_commits(principal, event, source, names, branch or "")
         answer.policy = policy_subset(policy)
         if session is not None:
             answer.session = self.session_answer(session, result.checked_at or await self._clock.now())
@@ -761,6 +764,33 @@ class HookService:
                 committed=committed,
                 activity_id=work.id if work is not None else None,
                 step_id=work.step_id if work is not None else None,
+            )
+
+    async def _pushed_commits(
+        self, principal: Principal, event: Mapping[str, Any], source: GitSource, names: Sequence[str], branch: str
+    ) -> None:
+        """Each commit ``push.intent`` names that has no live commit result in its source, recorded as an unattributed
+        commit result (hooks.md "Pushed commits"): no session and no author, whoever pushes it, in the project that
+        binds the source whole, else the project of the event's first covered path. The commit kind's natural key
+        (``commit:{repository}:{sha}``) keeps one result per commit, so a commit a hook recorded, and every batch and
+        retry of one push, records nothing again."""
+        pushed: list[Any] = (event.get("push") or {}).get("commits") or []
+        commits = list(dict.fromkeys(sha for sha in pushed if isinstance(sha, str)))
+        project_id = _policy_project(None, source, names)
+        if project_id is None:
+            return
+        for sha in commits:
+            await self._ledger.record_commit(
+                principal,
+                session=None,
+                project_id=project_id,
+                source_id=source.source_id,
+                branch=branch,
+                sha=sha,
+                parents=[],
+                paths_changed=0,
+                author_member_id=None,
+                session_resolution=SessionResolution.NONE.value,
             )
 
     # -- outage replay -------------------------------------------------------------------------------------------

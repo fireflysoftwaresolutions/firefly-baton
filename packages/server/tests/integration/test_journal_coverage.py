@@ -33,11 +33,10 @@ __all__ = ["ledger", "registered_kinds"]  # the ledger repositories and the kind
 async def test_coverage_counts_the_live_commits_of_the_window_and_those_a_session_made(
     baton: Any, ledger: Any, organization: Any
 ) -> None:
-    """AC-124 (in part: a commit recorded with no session counts in the metric; no hook records a commit made in a
-    clone without baton hooks, which another member's pre-push only checks): in the window, a commit of the study's
-    session and two commits recorded with no session count 3 commits, 1 with a session. A commit before the window, a
-    superseded one, one with no project and a file are none of them; as of a moment before the last commit, it is not
-    counted yet."""
+    """AC-124 (in part: a commit recorded with no session counts in the metric; the push that records one is a served
+    scenario): in the window, a commit of the study's session and two commits recorded with no session count 3
+    commits, 1 with a session. A commit before the window, a superseded one, one with no project and a file are none of
+    them; as of a moment before the last commit, it is not counted yet."""
     session_id = await session_in(baton, organization)
     made = producer_of(organization, session_id)
     since = T0 + dt.timedelta(minutes=2)

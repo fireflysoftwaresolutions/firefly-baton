@@ -195,8 +195,11 @@ def git_event(
     session_hint: str | None = None,
     held_tokens: list[dict[str, Any]] | None = None,
     commit: dict[str, Any] | None = None,
+    push: dict[str, Any] | None = None,
+    key: str | None = None,
 ) -> dict[str, Any]:
-    """A ``GitEvent`` as a git hook sends it, checked against the contract before use."""
+    """A ``GitEvent`` as a git hook sends it, checked against the contract before use. ``key`` is the idempotency
+    key, which a hook makes anew for each attempt."""
     built: dict[str, Any] = {
         "v": 1,
         "event": event,
@@ -206,8 +209,10 @@ def git_event(
         "held_tokens": held_tokens or [],
         "commit": commit,
         "batch": {"index": 0, "count": 1},
-        "client": {"idempotency_key": f"git-{event}-{head}"},
+        "client": {"idempotency_key": key or f"git-{event}-{head}"},
     }
+    if push is not None:
+        built["push"] = push
     Contract.load().validate("GitEvent", built)
     return built
 

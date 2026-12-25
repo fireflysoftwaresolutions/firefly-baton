@@ -123,7 +123,7 @@ AC-120	named	A commit result is linked to the whole chain
 AC-121	named	A newer check changes the verification state
 AC-122	open	Trace up from a commit
 AC-123	named	Trace down from a requirement
-AC-124	open	A commit with no session is unattributed
+AC-124	named	A commit with no session is unattributed
 AC-125	named	Carried claims survive the sender's session end
 AC-126	named	A decline returns the claims to a live sender
 AC-127	open	A pending handoff reminds
