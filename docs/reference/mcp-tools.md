@@ -939,7 +939,7 @@ Changes the responsible, accountable, consulted or informed of an item or a step
 | --- | --- | --- | --- |
 | `session` | string | no | The baton session handle; omit only when the token is a session token or the device has one live session in the project |
 | `unit` | string | yes | The work: item:&lt;id&gt; or step:&lt;stp\_ id&gt; |
-| `change` | `AssignmentChange` | yes | A change of the RACI roles of one item or step. Lanes are never consulted or informed; at most 20 consulted and 50 informed after the change (422 validation) |
+| `change` | `AssignmentChange` | yes | A change of the RACI roles of one item or step. Lanes are never consulted or informed; at most 20 consulted and 50 informed after the change (422 validation). devkit's crew roles map to step roles: the lane of the crew member who works on a step is its responsible, and the lane of the crew member devkit makes accountable for a kind of work is the responsible of that work's review step, which devkit sets here once it starts that lane (startLane with step); a step's accountable stays one person, the run's owner by default, and a lane or an agent as accountable answers 422 validation. baton keeps no crew roster and no field for devkit's accountable |
 | `idempotency_key` | string | no | Retry key for this exact call |
 
 Returns `AssignmentResult`. REST: `assignItem`, `assignStep`. Scopes: `work`.

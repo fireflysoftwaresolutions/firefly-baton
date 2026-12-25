@@ -34,6 +34,7 @@ PARENTHESIS = re.compile(r"\s*\([^()]*\)")
 REWORDED: Mapping[str, str] = {
     "requirement anchors such as R4.3 or AC-12 are parsed": "requirement anchors are parsed",
     "The briefing of R29.4 as Markdown": "The session briefing as Markdown",
+    "devkit's crew roles map as R28.13 and ADR 0044 say:": "devkit's crew roles map to step roles:",
 }
 
 INTRO = """\
