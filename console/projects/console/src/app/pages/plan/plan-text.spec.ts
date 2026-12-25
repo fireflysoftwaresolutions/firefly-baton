@@ -1,5 +1,6 @@
 import {Component, input} from '@angular/core';
-import {TestBed} from '@angular/core/testing';
+import {TestBed, type ComponentFixture} from '@angular/core/testing';
+import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {JournalEntry, Plan} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
@@ -39,18 +40,30 @@ class Host {
   readonly version = input<string | undefined>(undefined);
 }
 
-async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: string; revisions?: typeof revisions} = {}) {
-  TestBed.configureTestingModule({providers: consoleProviders()});
+async function render(answers: Parameters<typeof open>[0] = {}) {
+  return (await open(answers)).nativeElement as HTMLElement;
+}
+
+async function open(answers: {drift?: JournalEntry[]; plan?: Plan; version?: string; revisions?: typeof revisions; at?: string} = {}) {
+  TestBed.configureTestingModule({providers: consoleProviders([{path: '**', children: []}])});
   // The plan's project is one the reader can see, so its requirements trace in that project's History.
   const loading = TestBed.inject(Projects).load();
   http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/payments', 'Payments', {id: 'prj_payments'})], next_cursor: null});
   await loading;
+  // The address the reader came to, which the navigation has ended on before the text loads.
+  if (answers.at) await TestBed.inject(Router).navigateByUrl(answers.at);
   const fixture = TestBed.createComponent(Host);
   if (answers.plan) fixture.componentRef.setInput('plan', answers.plan);
   if (answers.version) fixture.componentRef.setInput('version', answers.version);
+  await serve(fixture, answers);
+  return fixture;
+}
+
+/** Answers the text's reads as the server does, until none is left open. */
+async function serve(fixture: ComponentFixture<Host>, answers: {drift?: JournalEntry[]; revisions?: typeof revisions}) {
   for (let round = 0; round < 6; round++) {
-    const open: TestRequest[] = http().match(() => true);
-    for (const request of open) {
+    const waiting: TestRequest[] = http().match(() => true);
+    for (const request of waiting) {
       const url = request.request.url;
       if (url === `/v1/plans/${spec.id}` && request.request.params.get('version') === '4') request.flush({...spec, version: 4, body: {text: '# Refunds redesign\n\nVersion four.\n', author: lea}});
       else if (url === `/v1/plans/${spec.id}/revisions`) request.flush({items: answers.revisions ?? revisions, next_cursor: null});
@@ -61,10 +74,11 @@ async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: s
     await fixture.whenStable();
     await new Promise((resolve) => setTimeout(resolve));
   }
-  return fixture.nativeElement as HTMLElement;
 }
 
 describe('PlanText', () => {
+  afterEach(() => window.scrollTo(0, 0));
+
   it('says in words where its approval stands, then the text with its outline and requirement links', async () => {
     const element = await render();
     expect(visibleText(element.querySelector('.approval'))).toBe('A draft again: version 5 changed the text approved at version 4, so it needs a new approval.');
@@ -101,6 +115,22 @@ describe('PlanText', () => {
     const element = await render({plan: {...spec, version: 4, state: 'draft', approved_version: null, approved_by: null}, revisions: story});
     const lines = [...element.querySelectorAll('.revisions .row-item')].map((row) => visibleText(row.querySelectorAll('.cell')[1] as HTMLElement));
     expect(lines).toEqual(['sha 4c4e1a9b…, the approval of version 2 no longer holds', 'sha 2c4e1a9b…, same text', 'sha 2c4e1a9b…']);
+  });
+
+  it('scrolls to the requirement a link names once the text has rendered, and only then: a reload of the same text leaves the reader where they are', async () => {
+    // The link came from another screen or a fresh load: the navigation ended before the text loaded, so the router
+    // found no R4.3 to scroll to. The requirement sits below a long summary, out of the first screen.
+    const paragraphs = (words: string) => `${words}\n\n`.repeat(40);
+    const long = {...spec, body: {text: `# Refunds redesign\n\n## Summary\n\n${paragraphs('Refunds run through one handler today.')}## Requirements\n\n- R4.3 Refunds keep the original currency.\n\n## Notes\n\n${paragraphs('A note.')}`, author: lea}};
+    const fixture = await open({plan: long, at: `/plans/${spec.id}/text#R4.3`});
+    const requirement = (fixture.nativeElement as HTMLElement).querySelector('li#R4\\.3') as HTMLElement;
+    expect(Math.round(requirement.getBoundingClientRect().top)).toBe(0);
+    // The reader reads on; the plan's settings change, and the same version of the text loads again.
+    window.scrollTo(0, 0);
+    fixture.componentRef.setInput('plan', {...long, updated_at: '2026-12-21T09:00:00Z'});
+    await serve(fixture, {});
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(window.scrollY).toBe(0);
   });
 
   it('warns when the body changed outside a revision, and says what a doc is', async () => {

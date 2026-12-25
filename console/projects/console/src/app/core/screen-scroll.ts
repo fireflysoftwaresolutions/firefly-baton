@@ -1,5 +1,5 @@
 import {ViewportScroller} from '@angular/common';
-import {DestroyRef, type EnvironmentProviders, Injectable, inject, makeEnvironmentProviders, provideEnvironmentInitializer} from '@angular/core';
+import {DOCUMENT, DestroyRef, type EnvironmentProviders, Injectable, inject, makeEnvironmentProviders, provideEnvironmentInitializer} from '@angular/core';
 import {type ActivatedRouteSnapshot, NavigationEnd, NavigationStart, type Route, Router} from '@angular/router';
 import {inboxMatcher} from './routes';
 
@@ -7,13 +7,14 @@ import {inboxMatcher} from './routes';
  * Where the page scrolls after a navigation. Another screen starts at its top; Back and Forward come back to where
  * the reader was; a navigation that stays on the same screen (an item opened or closed in a sheet, a tab or filter in
  * the query) leaves the scroll alone, so the list the reader is working through stays where it was. A link to an
- * anchor (`#…`) scrolls to it, which the router's in-memory scrolling does.
+ * anchor (`#…`) scrolls to it, which the router's in-memory scrolling does, to just below the sticky top bar.
  */
 @Injectable({providedIn: 'root'})
 export class ScreenScroll {
   private readonly router = inject(Router);
   private readonly scroller = inject(ViewportScroller);
   private readonly destroy = inject(DestroyRef);
+  private readonly document = inject(DOCUMENT);
   /** The scroll position each navigation left the page at, by its id, for Back and Forward. */
   private readonly positions = new Map<number, [number, number]>();
   private navigation = 0;
@@ -22,6 +23,9 @@ export class ScreenScroll {
 
   start(): void {
     this.scroller.setHistoryScrollRestoration('manual');
+    // The viewport scroller scrolls an anchor to the window's top edge, under the sticky top bar (and the past moment's
+    // bar when one shows): it lands below them, by the scroll padding the console's styles keep for them.
+    this.scroller.setOffset(() => [0, parseFloat(getComputedStyle(this.document.documentElement).scrollPaddingTop) || 0]);
     const events = this.router.events.subscribe((event) => {
       if (event instanceof NavigationStart) {
         this.positions.set(this.navigation, this.scroller.getScrollPosition());

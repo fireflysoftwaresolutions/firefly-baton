@@ -1,4 +1,5 @@
-import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {ViewportScroller} from '@angular/common';
+import {Component, DestroyRef, afterRenderEffect, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {CopyDetails, Banner, Markdown, Rows, Skeleton, Time, count, type JournalEntry, type Plan, type PlanAnchor, type PlanRevision} from 'baton-ui';
@@ -121,9 +122,12 @@ export class PlanText {
   private readonly api = inject(BatonApi);
   private readonly router = inject(Router);
   private readonly projects = inject(Projects);
+  private readonly scroller = inject(ViewportScroller);
   protected readonly detail = signal<Detail | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   private generation = 0;
+  /** The body last rendered, as the plan and its version, so a link's anchor is reached once for each body. */
+  private renderedBody: string | null = null;
 
   protected readonly isPast = computed(() => {
     const detail = this.detail();
@@ -164,6 +168,18 @@ export class PlanText {
       const current = this.current();
       const version = this.version();
       untracked(() => void this.load(current, version ? Number(version) : null));
+    });
+    // The router scrolls to a link's anchor a frame after the navigation ends, before the text has loaded, so a link
+    // from another screen or a fresh load found nothing to scroll to: the text scrolls to the address's anchor, a
+    // heading's or a requirement's, once its body has rendered. The same body rendered again leaves the reader where
+    // they are.
+    afterRenderEffect(() => {
+      const plan = this.detail()?.plan;
+      const body = plan ? `${plan.id}@${plan.version}` : null;
+      if (!body || body === this.renderedBody) return;
+      this.renderedBody = body;
+      const anchor = this.router.parseUrl(this.router.url).fragment;
+      if (anchor) this.scroller.scrollToAnchor(anchor);
     });
     const onWidth = (event: MediaQueryListEvent) => this.outlineOpen.set(event.matches);
     this.wideQuery.addEventListener('change', onWidth);
