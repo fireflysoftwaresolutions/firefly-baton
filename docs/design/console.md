@@ -3801,7 +3801,7 @@ the **What changes** list is a live region announced once after each check (**2 
 | Signed out after the session ended | **You were signed out after 12 hours. Sign in again to go back to Live.** |
 | Identity provider error | **Acme ID did not sign you in (access denied). Try again, or ask your admin if it keeps happening.** |
 | Membership not active (`membership-inactive`) | **Your membership of Acme is not active. Ask an Acme admin to reactivate it.** |
-| No membership | **You signed in as `ana@example.com`, who is not a member of Acme. Ask an admin for an invitation, or sign in with another account.** with **Sign in with another account** |
+| No membership | **You are not a member of Acme** **Ask an Acme admin for an invitation.**, the organization named from the sign-in's address (`?org=`); with no organization in the address, **You are not a member of an organization here** **Ask an admin of your organization for an invitation.** |
 | baton unreachable | **baton is not answering. Your agents keep working; try again in a moment.** |
 
 ### Choose an organization
