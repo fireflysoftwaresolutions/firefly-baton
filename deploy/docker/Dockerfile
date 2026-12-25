@@ -99,8 +99,9 @@ COPY --chown=root:root packages/server/alembic.ini /app/alembic.ini
 COPY --chown=root:root packages/server/migrations /app/migrations
 # A replica runs 4 Uvicorn workers on 4 vCPUs (ADR 0057); PYFLY_SERVER_WORKERS changes it, and with it the
 # connections the replica takes from PostgreSQL's max_connections (deploy/postgres/postgresql.baton.conf). With more
-# than one worker, baton-server keeps the workers' metrics in a directory it empties at each start, under /tmp unless
-# PROMETHEUS_MULTIPROC_DIR names another, so one scrape of the management port answers for every worker.
+# than one worker, baton-server keeps the workers' metrics in a directory of its own that it makes at each start,
+# under /tmp unless PROMETHEUS_MULTIPROC_DIR names another, so one scrape of the management port answers for every
+# worker.
 ENV PATH=/app/.venv/bin:$PATH \
     BATON_CONTRACTS_DIR=/app/contracts \
     PYFLY_BATON_CONSOLE_DIR=/app/console \

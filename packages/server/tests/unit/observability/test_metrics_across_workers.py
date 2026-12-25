@@ -173,3 +173,50 @@ def test_a_single_worker_keeps_the_process_registry(monkeypatch: pytest.MonkeyPa
     monkeypatch.delenv(MULTIPROCESS_DIRECTORY, raising=False)
     assert share_across_workers(1) is None
     assert MULTIPROCESS_DIRECTORY not in os.environ
+
+
+LAUNCHER = """
+import sys
+from baton_server.shared.observability.metrics import share_across_workers
+
+print(share_across_workers(2), flush=True)
+sys.stdin.read()
+"""
+
+
+def _launch(temporary: Path) -> tuple[subprocess.Popen[str], Path]:
+    """A server's launcher that set up its workers' directory in ``temporary`` and runs until it is killed."""
+    environment = {key: value for key, value in os.environ.items() if key != MULTIPROCESS_DIRECTORY}
+    environment["TMPDIR"] = str(temporary)
+    launcher = subprocess.Popen(
+        [sys.executable, "-c", LAUNCHER],
+        env=environment,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert launcher.stdout is not None
+    return launcher, Path(launcher.stdout.readline().strip())
+
+
+def test_servers_on_one_host_keep_their_own_directories_and_a_start_removes_a_crashed_ones(tmp_path: Path) -> None:
+    first, first_directory = _launch(tmp_path)
+    second, second_directory = _launch(tmp_path)
+    try:
+        assert first_directory != second_directory
+        assert first_directory.is_dir(), "the second server's start removed the running first server's directory"
+        assert second_directory.is_dir()
+        first.kill()  # a crash: nothing of the first server removes its directory
+        first.wait()
+        third, third_directory = _launch(tmp_path)
+        try:
+            assert not first_directory.exists()
+            assert second_directory.is_dir()
+            assert third_directory.is_dir()
+        finally:
+            third.kill()
+            third.wait()
+    finally:
+        for launcher in (first, second):
+            launcher.kill()
+            launcher.wait()

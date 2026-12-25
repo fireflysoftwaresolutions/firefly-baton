@@ -29,10 +29,13 @@ does not run, which is the failure its alert detects.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import math
 import os
 import re
+import shutil
+import tempfile
 import time
 import uuid
 from collections.abc import Callable
@@ -46,7 +49,7 @@ from pyfly.container.types import NoAutowire
 from pyfly.context import post_construct, pre_destroy
 from pyfly.logging import get_logger
 from pyfly.observability.metrics import MetricsRegistry
-from pyfly.observability.multiprocess import init_multiprocess_dir, is_multiprocess
+from pyfly.observability.multiprocess import is_multiprocess
 
 from baton_protocol.ids import encode
 
@@ -241,6 +244,8 @@ at most a second old, well inside the alerts' 5-second bounds."""
 
 MULTIPROCESS_DIRECTORY: Final = "PROMETHEUS_MULTIPROC_DIR"
 """Where prometheus_client's multiprocess mode keeps the workers' files; set, it turns the mode on."""
+_DIRECTORY_PREFIX: Final = "baton-metrics-"
+"""The start of the name of a server's workers' directory, followed by its launcher's pid and a random end."""
 
 _GAUGES: dict[str, Gauge] = {}
 """Every baton gauge, created once per process: prometheus_client registers a name once in its process-global
@@ -253,18 +258,61 @@ def share_across_workers(workers: int) -> str | None:
     """Turn on prometheus_client's multiprocess mode for a server of ``workers`` workers, before it starts them, so
     one scrape of any worker answers for the replica; returns the directory, or ``None`` for a single worker.
 
-    As ``pyfly run`` does, pyfly's ``init_multiprocess_dir`` makes a fresh directory in the system's temporary
-    directory, removes the ones earlier starts left there, and sets ``PROMETHEUS_MULTIPROC_DIR``, which the workers
-    inherit. When the operator sets ``PROMETHEUS_MULTIPROC_DIR`` already, pyfly keeps that directory as it is, so this
-    removes the files a stopped server left in it: their counts would add to the new workers'."""
+    As ``pyfly run`` does, it sets ``PROMETHEUS_MULTIPROC_DIR``, which the workers inherit, to a fresh directory in
+    the system's temporary directory, and the server's launcher removes the directory as it exits. Unlike pyfly's
+    ``init_multiprocess_dir``, which removes every directory of its prefix, so that each server started on a host
+    took the running ones' files away, a start removes only the directories of launchers that are gone (a crash, or
+    an earlier start of a container's process): each directory's name carries its launcher's pid, and the name's
+    random end and its owner-only mode keep another user of the host from making or reading it.
+
+    When the operator sets ``PROMETHEUS_MULTIPROC_DIR``, that directory serves, and the files a stopped server left in
+    it are removed first: their counts would add to the new workers'."""
     chosen = os.environ.get(MULTIPROCESS_DIRECTORY)
-    if not chosen:
-        return init_multiprocess_dir(workers)
-    directory = Path(chosen)
-    directory.mkdir(parents=True, exist_ok=True)
-    for stale in directory.glob("*.db"):
-        stale.unlink(missing_ok=True)
-    return str(directory)
+    if chosen:
+        directory = Path(chosen)
+        directory.mkdir(parents=True, exist_ok=True)
+        for stale in directory.glob("*.db"):
+            stale.unlink(missing_ok=True)
+        return str(directory)
+    if workers <= 1:
+        return None
+    _remove_directories_of_gone_launchers(Path(tempfile.gettempdir()))
+    launcher = os.getpid()
+    made = tempfile.mkdtemp(prefix=f"{_DIRECTORY_PREFIX}{launcher}-")
+    os.environ[MULTIPROCESS_DIRECTORY] = made
+    atexit.register(_remove_own_directory, made, launcher)
+    return made
+
+
+def _remove_directories_of_gone_launchers(temporary: Path) -> None:
+    """Remove this user's workers' directories whose launcher no longer runs, or whose pid is this process's own: a
+    container's process starts again with the pid of the one before. On Windows none is removed, since asking whether
+    a process runs there would end it."""
+    if os.name == "nt":
+        return
+    for directory in temporary.glob(f"{_DIRECTORY_PREFIX}*-*"):
+        pid = directory.name.removeprefix(_DIRECTORY_PREFIX).split("-", 1)[0]
+        if not pid.isdigit() or directory.is_symlink() or not directory.is_dir():
+            continue
+        if directory.stat().st_uid != os.getuid():
+            continue
+        if int(pid) == os.getpid() or not _runs(int(pid)):
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+def _runs(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # another user's process
+    return True
+
+
+def _remove_own_directory(directory: str, launcher: int) -> None:
+    if os.getpid() == launcher:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 def _gauge(definition: MetricDefinition) -> Gauge:

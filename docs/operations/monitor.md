@@ -64,11 +64,12 @@ across replicas. No label carries personal data or free text.
 
 A replica runs 4 workers (ADR 0057), each a process of its own with its own connection to the database, sweeper and
 scheduled jobs, and each answers on the management port. One scrape answers for all of them: with more than one
-worker, `baton-server` keeps every worker's values in one directory, made empty at each start, and the worker that
-answers the scrape reads them all. The directory is in the system's temporary directory (`/tmp` in the image), so
-keep it writable; set `PROMETHEUS_MULTIPROC_DIR` to choose another, one for each replica, which `baton-server` empties
-at each start. Counters and histograms add up every worker's counts, those of workers that have stopped included, so
-`rate()` reads no reset when a worker is replaced. Each gauge is one series, with the replica's value:
+worker, `baton-server` keeps every worker's values in a directory of its own, which it makes at each start and
+removes as it stops, and the worker that answers the scrape reads them all. The directory is in the system's
+temporary directory (`/tmp` in the image), so keep it writable; set `PROMETHEUS_MULTIPROC_DIR` to choose another, one
+for each replica, which `baton-server` empties at each start. Counters and histograms add up every worker's counts,
+those of workers that have stopped included, so `rate()` reads no reset when a worker is replaced. Each gauge is one
+series, with the replica's value:
 
 - `baton_live_listen_down_seconds`, `baton_claim_expiry_lag_seconds` and `baton_breaker_open`: the largest of the
   running workers', so one worker without its live connection, without its sweeper, or with an open breaker shows.
