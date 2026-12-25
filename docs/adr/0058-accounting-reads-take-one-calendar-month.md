@@ -9,7 +9,8 @@
   day's time waits for the replay bound); D1048 (a time report's numbers are decided over its cells); D1060 (a read
   narrower than a cell numbers only whole cells); D1063 (the reader counts among the 3); D1066 (an estimates row
   numbers only whole cells); D1078 (reads over all time start at the first retained month); D1081 (an item's spent
-  time numbers only whole cells)
+  time numbers only whole cells); D1083 (an estimates row reaches no month retention began removing); D1084 (the
+  cell decisions run off the event loop); D1087 (a row without steps counts from its first run's start)
 - **Amends:** the parameters of `accountingTime`, `accountingEstimates` and `accountingExport`, a breaking change made
   before v1 is released; what a work item's `spent_minutes` counts
 
@@ -98,6 +99,18 @@ every finished step.
    107 minutes, and the 47 between them were one person's time alone on the item on November 3, which the time
    report withholds.
 
+8. **An estimates row reaches no month retention began removing (D1083, D1087).** A row's time counts from the first
+   month the accounting reads answer (point 1), and no time of a run's steps precedes the run's start. A step, run or
+   item row whose run started before that month (an item's earliest run), and a kind of work's row when the run of
+   any sample of its block did, may hold time retention is removing one ended session at a time: it carries no
+   number and no share of the reader's, which would shrink too, and its suppressed reason is "past retention" in a
+   final month as in any other. A row without steps, an item whose runs recorded none, counts the item's time from its first
+   run's start up to its close, so it holds no time before its runs either. Blocks stay numbered from the kind's
+   first sample (point 2): retention passing a block's oldest sample withholds the row and never renumbers a block.
+   Two reads of a month then differ by no session retention removed: a row keeps its figures until the first
+   answered month passes its runs' start, and answers "past retention" from then on. Read from 2000, as before, the
+   research row of a month 2 months back read 50 minutes, then 20 once retention ran with 3 months kept.
+
 ## Options considered
 
 | Option | Gains | Costs | Verdict |
@@ -124,6 +137,15 @@ For an estimates row against the time report (point 6):
 | J. Cells gain a step, so every row is a union of cells | Rows keep their numbers | A step is often one person's work, so the time report would withhold most of its numbers | Rejected |
 | K. Rows show others only the reader's own share | Simplest sound rule | Ends estimates against actuals for a lead (R36.3, AC-507) | Rejected |
 | L. Withhold a time report group that holds a numbered row | The estimates keep their numbers | The time report would have to know rows that are final only 7 days after the month, and a group less a row less another row still nests | Rejected |
+
+For an estimates row whose time reaches before the first answered month (point 8):
+
+| Option | Gains | Costs | Verdict |
+| --- | --- | --- | --- |
+| **P. Withhold a row whose runs started before the first answered month, a block when any sample's did (chosen)** | Figures never shrink as retention removes sessions; one comparison per row from the run's start | A row of a long run, or a kind whose block of 20 reaches back past retention, shows no number until a newer block forms | Chosen (D1083) |
+| Q. Read every row's time from 2000 | Every row keeps a number | A row's figure falls as retention removes sessions: two reads differ by one person's removed time | Rejected |
+| R. Clip each row's time to the first answered month and number it | Rows keep a number | The clipped figure changes each month the cutoff passes, by the time of that month | Rejected |
+| S. Refuse the whole month when any row reaches back | Nothing to compare | One old sample of one kind withholds every row of every project of the month | Rejected |
 
 For an item's spent time (point 7):
 
@@ -154,6 +176,15 @@ For an item's spent time (point 7):
   decide each cell (point 7). Others' time on it shows 7 days after its day, as in the time report; the reader's own
   time shows at once. When the retention cutoff passes a month, spent time drops by that month's cells that may be
   shown and the reader's own time there, never by one person's time.
+- An estimates row whose run started before the first answered month, or a kind's block with such a sample, answers
+  "past retention" with no number and no share of the reader's (point 8); a newer complete block of the kind can carry
+  numbers again. A row without steps no longer counts its item's time before its first run.
+- The time report, the estimates report and an item's spent time make their queries on the event loop and decide
+  their cells in a worker thread (D1084), since the decision is Python over all of the read's time and held a
+  worker's event loop for about 0.2 s on an estimates read of 20 people, near the 200 ms at p99 the claim checks
+  sharing that worker must answer in. The answers do not change; the read still takes about 0.2 s, and the event
+  loop's longest stall during it fell to 8 ms. The threads share the interpreter lock with the loop, and the loop's
+  default thread pool bounds how many reads decide at once.
 - The estimates report reads its projects' whole cells over the months its rows' time falls in, to decide each row
   (point 6). A run or an item that is all the work of its kind on its items and days keeps its numbers; a step row
   beside other steps of its kind on the same item and day shows the reader only their own share.

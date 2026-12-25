@@ -10030,7 +10030,12 @@ paths:
         the longest replay the server accepts for activity, 7 days (the outage buffer''s limit, R8.12, D643, OQ-172),
         has passed after it, so the figures of a month never change between two reads. Before then every row has
         actual_minutes and ratio null and suppressed "the month is not final", and final_from says when it will be. A
-        row whose work spans months (an item''s runs, a kind''s block) carries numbers only when its time in each
+        row''s time counts from the first month the accounting reads answer, and a step, run or item row whose run
+        started before that month (an item''s earliest run), or a kind of work''s row when the run of any sample of its
+        block did, has actual_minutes and ratio null and suppressed "past retention", with no share of the reader''s,
+        whether or not the month is final: retention is removing that older time one ended session at a time, so its
+        figures would shrink between two reads (D1083). A row without steps counts its item''s time from its first
+        run''s start up to its close (D1087). A row whose work spans months (an item''s runs, a kind''s block) carries numbers only when its time in each
         month is empty, the reader''s own, or covers at least 3 people. A row also carries numbers only when, in each
         cell of accountingTime (day, item, project and kind of work) its time touches, its part is the reader''s own,
         or covers at least 3 people while the rest of the cell, the time of the row''s own steps after its close
