@@ -613,12 +613,20 @@ async def test_a_chat_keeps_a_section_claim_while_its_member_drafts(
                     == first_end
                 )
 
-                # 10:40: 20 minutes are left; the call renews the claim to a full lease from the call.
+                # 10:40: 20 minutes are left; a call renews the claim to a full lease from the call. A call renews its
+                # session, and the session's claims with it, at most once every 15 seconds on a replica, so the chat
+                # calls every 2 seconds, for at most 30, until one renews it.
                 await ends_in(baton_database, claim_uuid, dt.timedelta(minutes=20))
                 before_call = server_now(acme)
-                ok(await caras_claude.call("baton_status", {"session": chat, "project": project.id}))
+                renewed_end = before_call
+                for _ in range(15):
+                    ok(await caras_claude.call("baton_status", {"session": chat, "project": project.id}))
+                    renewed = live_claim_of(acme, project.id, held["resource_key"], "granted")
+                    renewed_end = _time(renewed["lease_end"]["at"])
+                    if renewed_end >= before_call + dt.timedelta(minutes=30):
+                        break
+                    await asyncio.sleep(2)
                 after_call = server_now(acme)
-                renewed_end = _time(live_claim_of(acme, project.id, held["resource_key"], "granted")["lease_end"]["at"])
                 if renewed_end < before_call + dt.timedelta(minutes=30):
                     raise FeatureMissingError("a connector session's calls do not renew its connector claims yet")
                 assert before_call + CONNECTOR_LEASE <= renewed_end <= after_call + CONNECTOR_LEASE

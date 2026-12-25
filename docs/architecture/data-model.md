@@ -2113,8 +2113,8 @@ CREATE TABLE activity_retention_floors (
 );
 ```
 
-An event of a session counts to its active time (R36.1): a hook event, an MCP tool call that resolves the session, a
-REST call with its session token (the call that beats it, at most one every 15 seconds on a replica, D358) and an MCP
+An event of a session counts to its active time (R36.1): a hook event, an MCP tool call that resolves the session or a
+REST call with its session token (the call that renews it, at most one every 15 seconds on a replica, D358), and an MCP
 start or resume (`baton_session`), each at its server time; a replayed event but `session.end` at its buffered
 `client.time`, never later than the replay's arrival, and none without that time or outside its session's life: before
 the session's start (for a session the replay created, before the start its device buffered) or after its end, the
@@ -4015,6 +4015,11 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: an MCP tool call extends `active_intervals` at most once every 15 seconds
+
+- **Changed:** an MCP tool call that resolves a session counts to its active time only when it renews the session, at
+  most once every 15 seconds on a replica, as a REST call with a session token does. No schema change.
 
 ### 2026-12-25: the chooser leaves out organizations that require their provider
 

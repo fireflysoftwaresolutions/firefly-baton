@@ -24,6 +24,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_execution_repositories import blocked_on_a_lock
 from packages.server.tests.integration.test_hook_intervals_served import PROMPT, Context, Desk, desk_of
+from packages.server.tests.integration.test_session_call_throttle_served import Clock, beats
 from packages.server.tests.mcp import conftest as served
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import connected, http, text_of
@@ -33,7 +34,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 port, application, organization = served.port, served.application, served.organization
 issue, start_session = served.issue, served.start_session
-__all__ = ["desk_of"]
+__all__ = ["beats", "desk_of"]
 
 INSTALL = "5c" * 32
 """The SHA-256 hex of Ana's laptop's installation id, as its CLI names the device in a replay."""
@@ -74,11 +75,13 @@ async def test_a_chats_tool_calls_inside_its_activity_count_to_the_activity_its_
     organization: Organization,
     issue: Callable[..., Any],
     start_session: Callable[..., Any],
+    beats: Clock,
 ) -> None:
     """Tom planned his desk research on heat pump subsidies from his laptop, and works its first step in a Claude
     chat, which reports its activity only through its tool calls. His calls before the chat takes up the step count to
-    the project; once its activity runs on the step, his three status reads count to that activity, its task and its
-    step, in one interval each call extends, ending 5 minutes after the last of them."""
+    the project; once its activity runs on the step, his status reads 15 seconds later count to that activity, its
+    task and its step, in one interval that ends 5 minutes after the session's last beat. The reads after the first
+    come within 15 seconds of it, so they do not beat again."""
     tom = await add_member(baton, organization, "Tom")
     laptop = await issue(organization, member=tom)
     planned = await start_session(laptop, organization, project_id=organization.project_id)
@@ -108,6 +111,7 @@ async def test_a_chats_tool_calls_inside_its_activity_count_to_the_activity_its_
             "baton_activity_start",
             {"session": session, "item": human, "title": "Compare the programmes", "step": encode("stp", step)},
         )
+        beats.now += 15
         for _ in range(3):
             await tool(client, "baton_status", {"session": session, "project": project})
     session_id = decode(session, "ses")

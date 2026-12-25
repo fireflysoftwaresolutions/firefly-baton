@@ -13,9 +13,14 @@
 - ``session`` resolves the ``session`` argument as contracts/mcp.md "Sessions" says (execution's
   ``ResolveSession``: only the caller's own sessions; omitted, the only live one in the project and branch, else
   ``session-required``), binds the call to it as a named session is bound (``SessionBinding``), so the journal names
-  the session and its agent on that path too, and renews it once per call (``TouchSession``, R38.7). A session the
-  call left out and the binding refuses (a session of the caller's member on a device that is not the caller's)
-  answers ``session-required``: it is not a session the caller can act in.
+  the session and its agent on that path too, and renews it (``TouchSession``, R38.7). A session the call left out
+  and the binding refuses (a session of the caller's member on a device that is not the caller's) answers
+  ``session-required``: it is not a session the caller can act in.
+- ``beats``: a call renews its session, and extends its active interval, at most once every 15 seconds on a replica,
+  as a REST call with a session token does (``BeatThrottle``, D358): a chat that calls a status tool many times a
+  second writes the session row and the interval row once in that time, not on every call. Fifteen seconds loses
+  nothing a renewal is for: the lease is minutes long and an interval's tail is 5 minutes. The throttle is the
+  replica's own, so a session whose calls go to two replicas beats at most twice in that time.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from pyfly.cqrs.exceptions import QueryProcessingException
 from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.problems import ProblemType
+from baton_server.execution.adapters.web.heartbeat import BeatThrottle
 from baton_server.execution.application.api import SessionService
 from baton_server.execution.application.commands import ResolveSession, TakeNotices, TouchSession
 from baton_server.integration.mcp.answers import AS_OF_META, POSITION_META, RefusedError
@@ -91,6 +97,7 @@ class ToolKit:
         self._gateway = gateway
         self._queries = queries
         self._binding = binding
+        self.beats = BeatThrottle()
 
     async def ask[R](self, query: Query[R]) -> R:
         try:
@@ -120,7 +127,8 @@ class ToolKit:
         session_id = await self.ask(ResolveSession(call.principal, named, project_id=project_id, branch=branch))
         if call.principal.session_id != session_id:  # a call the dispatcher bound, or a session token, already is
             call.act_in(await self._bound(call.principal, session_id, named=named is not None))
-        await self._gateway.run(TouchSession(call.principal, session_id), lambda body: Answer(body), call=None)
+        if self.beats.due(session_id):
+            await self._gateway.run(TouchSession(call.principal, session_id), lambda body: Answer(body), call=None)
         return session_id
 
     async def _bound(self, principal: Principal, session_id: uuid.UUID, *, named: bool) -> Principal:

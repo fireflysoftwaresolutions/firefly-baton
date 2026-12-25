@@ -4,7 +4,8 @@ the call, journaled ``claim.renewed`` with ``via: connector_call`` (the half-lif
 ``test_claim_leases``).
 
 The lease runs on the database's clock, so the quiet minutes pass by hand: the claim's ``lease_end`` is moved to
-where they would leave it, and the server's own call does the rest.
+where they would leave it, and the server's own call does the rest. A call renews its session, and with it the
+session's claims, at most once every 15 seconds on a replica, so the replica's clock moves past them too.
 """
 
 from __future__ import annotations
@@ -19,10 +20,13 @@ import pytest
 from baton_protocol.ids import decode, encode
 from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.integration.test_session_call_throttle_served import Clock, beats
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.test_live_board_snapshot import call, connector_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+__all__ = ["beats"]
 
 LEASE = dt.timedelta(minutes=60)  # the policy's default connector lease
 
@@ -68,11 +72,12 @@ async def held(baton: Any, org: Organization, claim_id: uuid.UUID) -> tuple[str,
 
 
 async def test_a_chats_call_renews_its_claim_once_less_than_half_its_lease_is_left(
-    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any, beats: Clock
 ) -> None:
     chat, session, claim_id = await chat_claim(application, organization, issue, baton)
     project = encode("prj", organization.project_id)
     moved = await ends_in(baton, organization, claim_id, dt.timedelta(minutes=20))
+    beats.now += 15
     await call(application, chat, "baton_status", {"session": session, "project": project})
     lease_class, lease_end, renewals = await held(baton, organization, claim_id)
     assert lease_class == "connector"
