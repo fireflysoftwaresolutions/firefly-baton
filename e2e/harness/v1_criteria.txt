@@ -95,7 +95,7 @@ AC-92	named	[e2e] Starting an item takes a lock linked to the branch
 AC-93	named	The lock lives while someone works on its branch
 AC-94	named	Delegating moves the item to a teammate's inbox
 AC-95	named	Reconcile lists and repairs stale items
-AC-96	named	A merge closes the branch's items
+AC-96	named	A merge closes the branch's items that miss nothing their template requires
 AC-97	named	A dependency cycle is refused
 AC-98	named	A parent with open children cannot be done
 AC-99	named	A mention notifies
@@ -106,7 +106,7 @@ AC-103	open	Requirement ids in a plan are addressable
 AC-104	named	Presence shows sessions and locks
 AC-105	named	Each session leaves a log line
 AC-106	named	A step closes only with evidence and after its dependencies
-AC-107	named	A run with a waiting decision cannot end
+AC-107	named	A run with a waiting decision ends only with a reason, and then ends ended, never done
 AC-108	named	An auto decision is taken at once and marked
 AC-109	named	A new run shows its calibration
 AC-110	named	Reopening a step flags its dependents
@@ -460,7 +460,7 @@ AC-462	open	A replay's outage start is never more than 7 days old
 AC-463	named	A data export that keeps failing ends failed, and the member is told
 AC-464	named	My agents never hides an agent
 AC-465	named	In use names a stale holder first, now only
-AC-466	named	One claim reads in the same words on every surface
+AC-466	named	A claim names its document first in lists and its part first in sentences
 AC-467	named	My work shows who does the work whole at 1440 px
 AC-468	named	Needs attention lists the waits and the stale holders
 AC-469	open	A sub-agent's work is a lane of its host session
@@ -516,3 +516,5 @@ AC-518	named	A resumed import maps the machine found since and imports its trail
 AC-519	named	An identity whose records the import applied keeps its member
 AC-520	named	Only the import's starter, or an admin with a recent sign-in, changes its map
 AC-521	named	A change names the version it read, and an ended import keeps its map
+AC-522	open	The estimates report takes one ended month, and no two of its numbers differ by one person's time
+AC-523	open	A time report's total is withheld when it covers a day of fewer than 3 people
