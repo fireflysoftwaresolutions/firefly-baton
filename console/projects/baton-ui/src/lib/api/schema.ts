@@ -8194,7 +8194,10 @@ export interface components {
                 imported_records: number;
                 items: number;
                 plans: number;
+                /** @description Every lesson of the placeholder, confirmed or not */
                 lessons: number;
+                /** @description Of those, the imported lessons still waiting for confirmation (confirmLessons), the ones the merge dialog counts as "5 lessons still wait for confirmation" (AC-198); a lesson confirmed before the merge is not counted */
+                lessons_unconfirmed?: number;
                 comments: number;
                 session_lines: number;
             };

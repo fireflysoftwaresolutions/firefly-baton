@@ -2808,6 +2808,7 @@ class MemberMergePreviewCounts(TypedDict):
     items: int
     plans: int
     lessons: int
+    lessons_unconfirmed: NotRequired[int]
     comments: int
     session_lines: int
 

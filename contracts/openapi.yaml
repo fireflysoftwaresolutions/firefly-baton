@@ -19720,7 +19720,10 @@ components:
             imported_records: {type: integer, minimum: 0, description: Imported journal entries whose original_member is the placeholder}
             items: {type: integer, minimum: 0}
             plans: {type: integer, minimum: 0}
-            lessons: {type: integer, minimum: 0}
+            lessons: {type: integer, minimum: 0, description: 'Every lesson of the placeholder, confirmed or not'}
+            lessons_unconfirmed: {type: integer, minimum: 0, description: 'Of those, the imported lessons still waiting
+                for confirmation (confirmLessons), the ones the merge dialog counts as "5 lessons still wait for
+                confirmation" (AC-198); a lesson confirmed before the merge is not counted'}
             comments: {type: integer, minimum: 0}
             session_lines: {type: integer, minimum: 0}
           required: [imported_records, items, plans, lessons, comments, session_lines]
