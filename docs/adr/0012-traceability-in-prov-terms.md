@@ -31,10 +31,10 @@ in-toto export a mapping, not a remodel.
    | `wasDerivedFrom` | result → result (rewrite, supersede) | PROV |
    | `wasInformedBy` | activity or session → handoff | PROV |
    | `baton:implements` | item → requirement, plan | baton |
-   | `baton:partOf` | item → initiative, parent item; activity → item; step → run; result → item (a result that names an item but no activity) | baton |
+   | `baton:partOf` | item → initiative, parent item; activity → item; step → run; run → item, plan (the run's item and its plan, R26.9); result → item (a result that names an item but no activity) | baton |
    | `baton:checks` | check → result | baton |
    | `baton:approves` | approval → result, step, plan, item | baton |
-   | `baton:decides` | decision → run, item, project | baton |
+   | `baton:decides` | decision → run, item, plan, project | baton |
    | `baton:carries` | handoff → claim, item, run | baton |
    | `baton:ranOn` | session → device | baton |
    | `wasQuotedFrom` | citation → its source: a result or a `uri` node (ADR 0032) | PROV |
@@ -68,3 +68,5 @@ in-toto export a mapping, not a remodel.
 > **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): the relation table and the nodes state what ADR 0032 added and the ledger builds: `wasQuotedFrom`, `hadPrimarySource`, `baton:cites`, and `uri` node ids as the SHA-256 hex of the citation's `target_key` (the Senior engineer's points).
 >
 > **Amended by [ADR 0056](0056-documents-need-claims-by-default-and-requirement-ids-in-table-rows.md)** (2026-12-24): decision 4 also reads a table row whose first cell is exactly a requirement or criterion id, the row's next non-empty cell as its heading (D972, AC-103).
+>
+> **Amended** (2026-12-25, D1014, AC-122): `baton:decides` also links a decision to the plan it was taken on, and `baton:partOf` links a run to its item and its plan, so a walk up from a commit reaches a decision taken in the run of its item or on its plan within the 5 hops (commit, activity, item, run, decision). Rewording AC-122 to what the graph reached was rejected: R34.3 promises the decision behind a commit.
