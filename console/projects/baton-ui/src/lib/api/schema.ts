@@ -8024,6 +8024,7 @@ export interface components {
                 token?: string | null;
                 scopes: ("read" | "claims" | "work" | "plans" | "ledger" | "handoffs" | "inbox" | "journal:read" | "journal:export" | "import" | "admin")[];
                 device?: components["schemas"]["DeviceRef"] | null;
+                /** @description For kind console, the session the person's sign-in opened (host_kind direct, surface API), in the state it is in now: a run the console starts runs in it, and carryRun moves a run out of it (R17.8, D615). A sign-in opens a new one, and a step-up sign-in that replaces the console session ends the old one */
                 session?: components["schemas"]["SessionRef"] | null;
                 agent?: components["schemas"]["AgentRef"] | null;
                 /** @description The service account of a service or delegated token; null for every other kind */
