@@ -109,8 +109,8 @@ export class WhoDoesWhat {
   protected readonly menuUnit = signal<WorkUnit | null>(null);
   protected readonly pending = signal<Pending | null>(null);
   protected readonly busy = signal(false);
-  /** The work unit whose Take it or Ask to take it was pressed: only its button works while baton answers. */
-  protected readonly taking = signal<string | null>(null);
+  /** The work units whose Take it or Ask to take it baton is answering: each row works until its own answer. */
+  protected readonly taking = signal<ReadonlySet<string>>(new Set());
   protected readonly dialogError = signal<Said | null>(null);
   /** A refused action, said in place (role alert). */
   protected readonly actionError = signal<Said | null>(null);
@@ -509,8 +509,8 @@ export class WhoDoesWhat {
 
   /** Take it (a team's work, at once) or Ask to take it (nobody's work, to its decider). */
   protected async take(unit: WorkUnit): Promise<void> {
-    this.busy.set(true);
-    this.taking.set(unit.id);
+    if (this.taking().has(unit.id)) return;
+    this.taking.update((units) => new Set(units).add(unit.id));
     this.actionError.set(null);
     try {
       const answer =
@@ -528,8 +528,11 @@ export class WhoDoesWhat {
     } catch (error) {
       this.actionError.set(this.failed(error));
     } finally {
-      this.busy.set(false);
-      this.taking.set(null);
+      this.taking.update((units) => {
+        const left = new Set(units);
+        left.delete(unit.id);
+        return left;
+      });
     }
   }
 

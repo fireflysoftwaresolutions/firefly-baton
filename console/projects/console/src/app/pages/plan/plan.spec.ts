@@ -475,6 +475,29 @@ describe('PlanPage, Who does what', () => {
     expect(spokenText(pick('4 Recommendation'))).toMatch(/^Taking it… ?: 4 Recommendation$/);
   });
 
+  it('keeps each pressed row at work until its own answer, and a second press on it sends nothing', async () => {
+    const {row} = await render('ben');
+    const pick = (title: string) => row(title).querySelector('.pick-btn') as HTMLButtonElement;
+    const frames = async () => {
+      for (let frame = 0; frame < 3; frame++) await new Promise((resolve) => setTimeout(resolve));
+    };
+    pick('Draft the summary').click();
+    pick('4 Recommendation').click();
+    await frames();
+    expect([pick('Draft the summary'), pick('4 Recommendation')].map((one) => [visibleText(one), one.getAttribute('aria-busy')])).toEqual([
+      ['Asking…', 'true'],
+      ['Taking it…', 'true'],
+    ]);
+    // baton answers the first; the second is still on its way.
+    const [first] = http().match((request) => request.method === 'POST' && request.url === '/v1/runs/run_bench/steps/stp_7:take');
+    first!.flush({outcome: 'taken', unit: work().units[1], request: null, decider: null, passed_over: [], warnings: []});
+    await frames();
+    expect([visibleText(pick('4 Recommendation')), pick('4 Recommendation').getAttribute('aria-busy')]).toEqual(['Taking it…', 'true']);
+    pick('4 Recommendation').click();
+    await frames();
+    expect(http().match((request) => request.method === 'POST' && request.url === '/v1/items/DOC-rec:take')).toHaveLength(1);
+  });
+
   it('offers Give to… on every row the owner may change, whoever holds it, as the board does on every card', async () => {
     const {row} = await render('lea');
     for (const title of ['EU fee benchmarks', 'Draft the summary', 'Source review for FR fees', '4 Recommendation', 'Fee elasticity by segment', 'Fee cap tests for DE and NL']) {
