@@ -261,6 +261,18 @@ describe('WorkPage', () => {
     expect(await sheetLinks('RS-1')).toEqual([['Open the item', '/items/RS-1']]);
   });
 
+  it('sets the sheet’s actions apart on one line, so they never read as one joined bar', async () => {
+    const {fixture, element, cardEl} = await render(boardOf([interview, benchmarks]));
+    cardEl('RS-1').querySelector<HTMLButtonElement>('.wlink')!.click();
+    await fixture.whenStable();
+    const boxes = [...element.querySelectorAll<HTMLElement>('bt-sheet [sheet-actions] .btn')].map((action) => [action.textContent?.trim(), action.getBoundingClientRect()] as const);
+    expect(boxes.map(([name]) => name)).toEqual(['Open the item', 'Move to…', 'Give to…']);
+    const gaps = boxes.slice(1).map(([, box], index) => Math.round(box.left - boxes[index][1].right));
+    // --space-2, the gap of every sheet's footer.
+    expect(gaps).toEqual([8, 8]);
+    expect(new Set(boxes.map(([, box]) => Math.round(box.top))).size).toBe(1);
+  });
+
   // AC-371 (in part: teams after people, Find a person): Give to… lists people with their load and says what changes first
   it('gives a card with Give to…: the people with their load, then what changes, and the move with the reason', async () => {
     const {fixture, element, cardEl} = await render(boardOf([interview, volumes]));

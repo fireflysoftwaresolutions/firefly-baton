@@ -176,7 +176,7 @@
     </dl>
   }
   @if (sheetCard(); as card) {
-    <div sheet-actions>
+    <div sheet-actions class="actions">
       <a class="btn" [routerLink]="['/items', card.id]">Open the item</a>
       <!-- An item with a run opens its run from here too (docs/design/run-view.md, How people reach it). -->
       @if (sheetFacts()?.run) {
