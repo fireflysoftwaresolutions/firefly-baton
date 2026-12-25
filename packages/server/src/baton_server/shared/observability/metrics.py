@@ -3,8 +3,16 @@
 :data:`METRICS` is the one list: the alert rules in ``deploy/observability/prometheus/baton-alerts.yaml`` may use only
 these names, and a test checks it. Each metric is registered with pyfly's ``MetricsRegistry``, whose collectors are
 process-global prometheus_client collectors, so they appear at ``/actuator/prometheus`` on the management port with
-no configuration. A replica runs one server process (one LISTEN connection, one sweeper), so values are per replica;
-the rules aggregate across replicas.
+no configuration. Values are per replica, and the rules aggregate across replicas.
+
+A replica runs several Uvicorn workers (ADR 0057), each a process with its own LISTEN connection, sweeper and
+collectors, and each binds the management port, so any of them may answer a scrape. With more than one worker
+``baton-server serve`` turns on prometheus_client's multiprocess mode (:func:`share_across_workers`): every worker
+writes its values to files in one directory, and the scrape that any worker answers reads them all. Counters and
+histograms add up; each gauge names how its workers' values make the replica's one value
+(:attr:`MetricDefinition.across_workers`), so a gauge is one series per label set, never one per worker process. A
+gauge that a worker computes when it is read (:meth:`BatonMetrics.bind`) cannot reach the other workers' scrapes that
+way, so in multiprocess mode each worker writes its value to its file every :data:`REFRESH_SECONDS`.
 
 Labels never carry personal data or free text: ``project`` is a project's TypeID (``prj_…``) built here from its id,
 or empty for the organization's and initiatives' chains, ``dependency`` is a fixed name of an outbound dependency
@@ -20,22 +28,32 @@ does not run, which is the failure its alert detects.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import math
+import os
 import re
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
-from prometheus_client import REGISTRY
+from prometheus_client import REGISTRY, Gauge
 from pyfly.container import component
 from pyfly.container.types import NoAutowire
+from pyfly.context import post_construct, pre_destroy
+from pyfly.logging import get_logger
 from pyfly.observability.metrics import MetricsRegistry
+from pyfly.observability.multiprocess import init_multiprocess_dir, is_multiprocess
 
 from baton_protocol.ids import encode
 
 Kind = Literal["counter", "gauge", "histogram"]
+AcrossWorkers = Literal["livemax", "livemin", "livemostrecent", "max", "min"]
+"""How a gauge's values in a replica's workers make the replica's value (prometheus_client's ``multiprocess_mode``):
+the largest or the smallest, or the one written last; ``live`` leaves out the workers that have stopped."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +66,12 @@ class MetricDefinition:
     description: str
     labels: tuple[str, ...] = ()
     buckets: tuple[float, ...] = ()
+    across_workers: AcrossWorkers | None = None
+    """A gauge's rule for the replica's value over its workers; counters and histograms add up, so they have none."""
+
+    def __post_init__(self) -> None:
+        if (self.kind == "gauge") != (self.across_workers is not None):
+            raise ValueError(f"{self.name}: a gauge, and only a gauge, names how its workers' values combine")
 
     @property
     def samples(self) -> tuple[str, ...]:
@@ -61,12 +85,14 @@ LISTEN_DOWN: Final = MetricDefinition(
     "baton_live_listen_down_seconds",
     "gauge",
     "Seconds this replica's LISTEN connection has been down; 0 while it listens",
+    across_workers="livemax",
 )
 EXPIRY_LAG: Final = MetricDefinition(
     "baton_claim_expiry_lag_seconds",
     "gauge",
     "Seconds the oldest granted claim past its end has waited for this replica's sweeper, growing while the sweeper "
     "does not run; NaN until its first pass",
+    across_workers="livemax",
 )
 CHECKPOINT_WRITE_FAILURES: Final = MetricDefinition(
     "baton_checkpoint_write_failures_total",
@@ -77,11 +103,13 @@ CHECKPOINT_SINK_HEALTHY: Final = MetricDefinition(
     "baton_checkpoint_sink_healthy",
     "gauge",
     "1 while the checkpoint sink is writable and no checkpoint of this replica waits for it, else 0",
+    across_workers="livemin",
 )
 CHECKPOINT_STALE_CHAINS: Final = MetricDefinition(
     "baton_checkpoint_stale_chains",
     "gauge",
     "Chains with an entry that has waited more than 2 hours for a checkpoint written to the sink",
+    across_workers="livemostrecent",
 )
 VERIFICATION_FAILURES: Final = MetricDefinition(
     "baton_journal_verification_failures_total",
@@ -95,6 +123,7 @@ BREAKER_OPEN: Final = MetricDefinition(
     "gauge",
     "1 while the circuit breaker of an outbound dependency is open, else 0",
     ("dependency",),
+    across_workers="livemax",
 )
 JOB_LAST_SUCCESS: Final = MetricDefinition(
     "baton_job_last_success_timestamp_seconds",
@@ -102,6 +131,7 @@ JOB_LAST_SUCCESS: Final = MetricDefinition(
     "Unix time the last run of a scheduled job on this replica ended without raising or logging an error, by the "
     "job's name as baton-server job ls lists it; absent until one does",
     ("scheduled_job",),
+    across_workers="max",
 )
 JOB_LAST_FAILURE: Final = MetricDefinition(
     "baton_job_last_failure_timestamp_seconds",
@@ -109,6 +139,7 @@ JOB_LAST_FAILURE: Final = MetricDefinition(
     "Unix time the last run of a scheduled job on this replica raised, logged an error or was cancelled, by the "
     "job's name; absent until one does",
     ("scheduled_job",),
+    across_workers="max",
 )
 JOB_INTERVAL: Final = MetricDefinition(
     "baton_job_interval_seconds",
@@ -116,13 +147,15 @@ JOB_INTERVAL: Final = MetricDefinition(
     "The longest time a scheduled job's schedule leaves between two runs (its fixed delay or rate, or the longest "
     "gap of its cron), by the job's name",
     ("scheduled_job",),
+    across_workers="max",
 )
 JOB_SCHEDULED_SINCE: Final = MetricDefinition(
     "baton_job_scheduled_since_timestamp_seconds",
     "gauge",
-    "Unix time this replica's process took up a scheduled job, by the job's name: the age of a job with no success "
-    "yet counts from it",
+    "Unix time this replica took up a scheduled job, when its first worker did, by the job's name: the age of a job "
+    "with no success yet counts from it",
     ("scheduled_job",),
+    across_workers="min",
 )
 SIGN_IN_STARTS_RATE_LIMITED: Final = MetricDefinition(
     "baton_sign_in_starts_rate_limited_total",
@@ -137,6 +170,7 @@ SIGN_IN_ATTEMPTS_HELD: Final = MetricDefinition(
     "Login attempts the deployment holds against its cap of 1,000 (console_login_attempts_cap): those created in the "
     "last 10 minutes and not yet taken by a callback, as this replica last counted them; NaN until a count succeeds "
     "and after one fails",
+    across_workers="livemostrecent",
 )
 CSP_REPORTS: Final = MetricDefinition(
     "baton_csp_reports_total",
@@ -201,6 +235,51 @@ as the scheduler logs it and ``baton-server job ls`` lists it; never anything a 
 SWEEP_INTERVAL_SECONDS: Final = 1.0
 """The sweeper's delay between passes (coordination's ``ClaimSweeper.sweep``)."""
 
+REFRESH_SECONDS: Final = 1.0
+"""How often a worker writes the gauges it computes when read to its file, in multiprocess mode: a scrape reads them
+at most a second old, well inside the alerts' 5-second bounds."""
+
+MULTIPROCESS_DIRECTORY: Final = "PROMETHEUS_MULTIPROC_DIR"
+"""Where prometheus_client's multiprocess mode keeps the workers' files; set, it turns the mode on."""
+
+_GAUGES: dict[str, Gauge] = {}
+"""Every baton gauge, created once per process: prometheus_client registers a name once in its process-global
+registry, as pyfly's ``MetricsRegistry`` caches do, whose ``gauge`` takes no multiprocess mode."""
+
+_log = get_logger(__name__)
+
+
+def share_across_workers(workers: int) -> str | None:
+    """Turn on prometheus_client's multiprocess mode for a server of ``workers`` workers, before it starts them, so
+    one scrape of any worker answers for the replica; returns the directory, or ``None`` for a single worker.
+
+    As ``pyfly run`` does, pyfly's ``init_multiprocess_dir`` makes a fresh directory in the system's temporary
+    directory, removes the ones earlier starts left there, and sets ``PROMETHEUS_MULTIPROC_DIR``, which the workers
+    inherit. When the operator sets ``PROMETHEUS_MULTIPROC_DIR`` already, pyfly keeps that directory as it is, so this
+    removes the files a stopped server left in it: their counts would add to the new workers'."""
+    chosen = os.environ.get(MULTIPROCESS_DIRECTORY)
+    if not chosen:
+        return init_multiprocess_dir(workers)
+    directory = Path(chosen)
+    directory.mkdir(parents=True, exist_ok=True)
+    for stale in directory.glob("*.db"):
+        stale.unlink(missing_ok=True)
+    return str(directory)
+
+
+def _gauge(definition: MetricDefinition) -> Gauge:
+    gauge = _GAUGES.get(definition.name)
+    if gauge is None:
+        assert definition.across_workers is not None  # noqa: S101 - MetricDefinition checks every gauge names one
+        gauge = Gauge(
+            definition.name,
+            definition.description,
+            list(definition.labels),
+            multiprocess_mode=definition.across_workers,
+        )
+        _GAUGES[definition.name] = gauge
+    return gauge
+
 
 @component
 class BatonMetrics:
@@ -208,6 +287,8 @@ class BatonMetrics:
 
     def __init__(self, registry: MetricsRegistry) -> None:
         self._registry = registry
+        self._bound: list[tuple[str, Gauge, Callable[[], float]]] = []
+        self._refreshing: asyncio.Task[None] | None = None
         for definition in METRICS:
             self._collector(definition)
         # Both routes are served from the start at 0, so rate() and increase() count a replica's first refusal.
@@ -224,7 +305,7 @@ class BatonMetrics:
             return self._registry.counter(definition.name, definition.description, labels)
         if definition.kind == "histogram":
             return self._registry.histogram(definition.name, definition.description, labels, definition.buckets)
-        return self._registry.gauge(definition.name, definition.description, labels)
+        return _gauge(definition)
 
     def claim_checked(self, operation: Literal["check", "claim"], paths: int, seconds: float) -> None:
         """One claim check or claim request of ``paths`` paths (or resources) that took ``seconds``."""
@@ -236,22 +317,52 @@ class BatonMetrics:
         return self._registry.histogram(definition.name, definition.description, list(definition.labels))
 
     def bind(self, definition: MetricDefinition, read: Callable[[], float]) -> None:
-        """Compute an unlabelled gauge at each scrape from ``read``."""
+        """Compute an unlabelled gauge from ``read``: at each scrape of this process, and in multiprocess mode every
+        :data:`REFRESH_SECONDS` into this worker's file, where a scrape of any worker reads it."""
         if definition.kind != "gauge" or definition.labels or definition not in METRICS:
             raise ValueError(f"{definition.name} is not an unlabelled baton gauge")
-        self._registry.gauge(definition.name, definition.description).set_function(read)
+        gauge = _gauge(definition)
+        gauge.set_function(read)
+        self._bound.append((definition.name, gauge, read))
+
+    def refresh(self) -> None:
+        """Write each bound gauge's value now to this worker's file. A ``read`` that raises leaves its gauge as it
+        was, with a warning: one failing gauge never stops the others."""
+        for name, gauge, read in self._bound:
+            try:
+                gauge.set(read())
+            except Exception:  # a gauge's read is the bean's own code; the others still refresh
+                _log.warning("a computed gauge could not be read", gauge=name)
+
+    @post_construct
+    async def start_refreshing(self) -> None:
+        """In multiprocess mode, refresh the bound gauges every :data:`REFRESH_SECONDS` while the server runs."""
+        if is_multiprocess():
+            self._refreshing = asyncio.create_task(self._refresh_every(REFRESH_SECONDS), name="baton-metrics-refresh")
+
+    @pre_destroy
+    async def stop_refreshing(self) -> None:
+        if self._refreshing is not None:
+            self._refreshing.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._refreshing
+            self._refreshing = None
+
+    async def _refresh_every(self, seconds: float) -> None:
+        while True:
+            self.refresh()
+            await asyncio.sleep(seconds)
 
     def checkpoint_write_failed(self) -> None:
         self._registry.counter(CHECKPOINT_WRITE_FAILURES.name, CHECKPOINT_WRITE_FAILURES.description).inc()
 
     def checkpoint_sink_healthy(self, healthy: bool) -> None:
-        gauge = self._registry.gauge(CHECKPOINT_SINK_HEALTHY.name, CHECKPOINT_SINK_HEALTHY.description)
-        gauge.set(1 if healthy else 0)
+        _gauge(CHECKPOINT_SINK_HEALTHY).set(1 if healthy else 0)
 
     def checkpoint_stale_chains(self, count: int) -> None:
         if count < 0:
             raise ValueError("a count of chains is at least 0")
-        self._registry.gauge(CHECKPOINT_STALE_CHAINS.name, CHECKPOINT_STALE_CHAINS.description).set(count)
+        _gauge(CHECKPOINT_STALE_CHAINS).set(count)
 
     def verification_failed(self, project_id: uuid.UUID | None) -> None:
         """A journal verification that did not verify, on a project's chain or (``None``) another chain."""
@@ -265,8 +376,7 @@ class BatonMetrics:
         """The circuit breaker of ``dependency`` opened (``open``) or closed; call it on each state change."""
         if not DEPENDENCY.fullmatch(dependency):
             raise ValueError("a dependency is a lowercase name of letters, digits and '-', at most 41 characters")
-        gauge = self._registry.gauge(BREAKER_OPEN.name, BREAKER_OPEN.description, list(BREAKER_OPEN.labels))
-        gauge.labels(dependency=dependency).set(1 if open else 0)
+        _gauge(BREAKER_OPEN).labels(dependency=dependency).set(1 if open else 0)
 
     def sign_in_start_rate_limited(self, route: str) -> None:
         """A sign-in start on ``route`` (one of :data:`SIGN_IN_ROUTES`) was refused with 429 for its client address's
@@ -285,6 +395,12 @@ class BatonMetrics:
         """A console violation report dropped with 429 by the address's or the replica's bucket."""
         definition = CSP_REPORTS_DROPPED
         self._registry.counter(definition.name, definition.description, list(definition.labels)).inc()
+
+    def sign_in_attempts_held(self, held: float) -> None:
+        """The login attempts held against the cap as this worker last counted them, or NaN when its count failed."""
+        if not math.isnan(held) and held < 0:
+            raise ValueError("a count of login attempts is at least 0, or NaN when unknown")
+        _gauge(SIGN_IN_ATTEMPTS_HELD).set(held)
 
     def _sign_in_refusals(self) -> Any:
         definition = SIGN_IN_STARTS_RATE_LIMITED
@@ -308,8 +424,7 @@ class BatonMetrics:
     def _job_gauge(self, definition: MetricDefinition, job: str) -> Any:
         if not JOB_NAME.fullmatch(job):
             raise ValueError("a scheduled job's name is Class.method, as baton-server job ls lists it")
-        gauge = self._registry.gauge(definition.name, definition.description, list(definition.labels))
-        return gauge.labels(scheduled_job=job)
+        return _gauge(definition).labels(scheduled_job=job)
 
     @staticmethod
     def sample(name: str, **labels: str) -> float | None:

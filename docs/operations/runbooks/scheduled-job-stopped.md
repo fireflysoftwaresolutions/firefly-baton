@@ -15,17 +15,18 @@ part.
   longest gap its schedule leaves between two runs, and at least 10 minutes: two runs in a row failed or never
   started. Its `scheduled_job` label is the job's name as `job ls` lists it. An hourly job fires after 2 hours, a
   daily job after 2 days, and a job that runs every second or every minute after 10 minutes.
-- Each replica records every run of a job it runs, by the job's name in the `scheduled_job` label:
+- Each replica records every run of a job its workers run, by the job's name in the `scheduled_job` label, and one
+  scrape of any of its workers answers for all of them:
 
   | Metric | What it holds |
   | --- | --- |
-  | `baton_job_last_success_timestamp_seconds` | When the last run on this replica ended without an error; absent until one does |
-  | `baton_job_last_failure_timestamp_seconds` | When the last run on this replica raised, logged an error, or ran past its lock's ttl; absent until one does |
+  | `baton_job_last_success_timestamp_seconds` | When the last run on any worker of this replica ended without an error; absent until one does |
+  | `baton_job_last_failure_timestamp_seconds` | When the last run on any worker of this replica raised, logged an error, or ran past its lock's ttl; absent until one does |
   | `baton_job_interval_seconds` | The longest gap the job's schedule leaves between two runs |
-  | `baton_job_scheduled_since_timestamp_seconds` | When this replica's process took up the job |
+  | `baton_job_scheduled_since_timestamp_seconds` | When the first worker of this replica took up the job |
 
   The alert reads the newest success of any replica. A job with no success since the replicas started counts from
-  the oldest replica's start, because each replica keeps these values in memory: a restart sets them back. A run of
+  the oldest replica's start, because each replica keeps these values only while it runs: a restart sets them back. A run of
   `baton-server job run` is recorded only in the command's own process, which Prometheus does not scrape, so it
   never ends the alert.
 - Read one replica's values by hand on its management port:
@@ -39,7 +40,9 @@ part.
   succeeds at it. Its `instance` label names that replica. `BatonScheduledJobStale` stays quiet then, because it reads the newest success of any replica; when
   the job stops on every replica, `BatonScheduledJobStale` fires and this alert goes quiet. It never fires for a job
   with a lock: such a job runs on whichever replica takes its lock, so an old success on one replica says nothing
-  about it.
+  about it. A replica's success is the newest of its workers', so neither alert fires while one worker of a replica
+  stops running a job its other workers still run; that worker's part falls behind (its live readers, for the live
+  poll) until the replica restarts.
 
 ## Impact
 

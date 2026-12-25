@@ -9,7 +9,8 @@ how close that is.
 attempts' age index (``shared.persistence.login_attempts``), never on a request. It runs on every replica, without a
 cluster lock, so every replica serves the same deployment-wide count and the alert reads their ``max``. A failed count
 sets the gauge to NaN, so the alert never reads a stale value, and the run counts as failed
-(``BatonScheduledJobStale``).
+(``BatonScheduledJobStale``). Each count sets the gauge when it ends, so with several workers a replica serves the
+count that ended last on any of them (``livemostrecent``).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Protocol
 from pyfly.container import component
 from pyfly.scheduling import scheduled
 
-from baton_server.shared.observability.metrics import SIGN_IN_ATTEMPTS_HELD, BatonMetrics
+from baton_server.shared.observability.metrics import BatonMetrics
 
 COUNT_EVERY = dt.timedelta(seconds=30)
 """How often each replica counts the attempts: ten counts in the alert's 5 minutes, one query a replica each time."""
@@ -37,8 +38,8 @@ class LoginAttemptCount(Protocol):
 class SignInAttemptsGauge:
     def __init__(self, attempts: LoginAttemptCount, metrics: BatonMetrics) -> None:
         self._attempts = attempts
-        self._held = math.nan
-        metrics.bind(SIGN_IN_ATTEMPTS_HELD, self.value)
+        self._metrics = metrics
+        metrics.sign_in_attempts_held(math.nan)
 
     @scheduled(fixed_delay=COUNT_EVERY)
     async def count(self) -> int:
@@ -46,10 +47,7 @@ class SignInAttemptsGauge:
         try:
             held = await self._attempts.held()
         except Exception:
-            self._held = math.nan
+            self._metrics.sign_in_attempts_held(math.nan)
             raise
-        self._held = float(held)
+        self._metrics.sign_in_attempts_held(float(held))
         return held
-
-    def value(self) -> float:
-        return self._held

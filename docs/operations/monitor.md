@@ -40,7 +40,7 @@ dev and test profiles start with such a setting and log a warning.
 | `http://<replica>:9090/actuator/health` | `200` and `{"status":"UP"}` while the server and its database are up, `503` otherwise; the image's health check calls it |
 | `http://<replica>:9090/actuator/health/liveness` | Whether the process runs |
 | `http://<replica>:9090/actuator/health/readiness` | Whether the replica takes requests. It fails while PostgreSQL does not answer within 1 second, while the replica's live connection to the database has been down for more than 5 seconds, while the database's migrations are behind the code, and from the first second of shutdown |
-| `http://<replica>:9090/actuator/prometheus` | Metrics in the Prometheus format: pyfly's HTTP and process metrics, and baton's own, below |
+| `http://<replica>:9090/actuator/prometheus` | Metrics in the Prometheus format for the whole replica, whichever worker answers: pyfly's HTTP and server metrics, and baton's own, below |
 | `https://<your baton>/v1/meta` | On the public port, without a token: the service, its version, its limits, and the sign-in endpoints |
 
 ```bash
@@ -61,6 +61,26 @@ Scrape `/actuator/prometheus` on every replica, and load the alert rules of
 `rule_files` in your Prometheus configuration. Each rule's `runbook_url` is the runbook's path in this repository:
 replace the prefix with the address where you publish these docs. Values are per replica, and the rules aggregate
 across replicas. No label carries personal data or free text.
+
+A replica runs 4 workers (ADR 0057), each a process of its own with its own connection to the database, sweeper and
+scheduled jobs, and each answers on the management port. One scrape answers for all of them: with more than one
+worker, `baton-server` keeps every worker's values in one directory, made empty at each start, and the worker that
+answers the scrape reads them all. The directory is in the system's temporary directory (`/tmp` in the image), so
+keep it writable; set `PROMETHEUS_MULTIPROC_DIR` to choose another, one for each replica, which `baton-server` empties
+at each start. Counters and histograms add up every worker's counts, those of workers that have stopped included, so
+`rate()` reads no reset when a worker is replaced. Each gauge is one series, with the replica's value:
+
+- `baton_live_listen_down_seconds`, `baton_claim_expiry_lag_seconds` and `baton_breaker_open`: the largest of the
+  running workers', so one worker without its live connection, without its sweeper, or with an open breaker shows.
+  Each worker writes the first two every second, so a scrape reads them up to a second old.
+- `baton_checkpoint_sink_healthy`: the smallest of the running workers', `0` while a checkpoint of any of them waits.
+- `baton_checkpoint_stale_chains` and `baton_sign_in_attempts_held`: the count that ended last on a running worker.
+- `baton_job_last_success_timestamp_seconds`, `baton_job_last_failure_timestamp_seconds` and
+  `baton_job_interval_seconds`: the newest of every worker since the replica started; and
+  `baton_job_scheduled_since_timestamp_seconds`: when the first worker took the job up.
+
+pyfly's process metrics (`process_*`, `python_*`) describe one process, so a replica of more than one worker does not
+serve them: read the replica's CPU and memory from your container platform.
 
 | Metric | Type | What it measures | Alert | Runbook |
 | --- | --- | --- | --- | --- |
@@ -83,13 +103,13 @@ across replicas. No label carries personal data or free text.
 
 ## Scheduled jobs
 
-`baton-server job ls` lists every scheduled job with its schedule and its lock. A job with a lock runs on one
-replica at a time, under a database lock, so adding replicas never runs it twice. A job with `-` in the `LOCK`
-column, such as the claim sweeper or the live poll, runs on every replica. The lock is a PostgreSQL advisory lock
-(`pyfly.scheduling.lock.provider` `postgres` with `pyfly.scheduling.lock.postgres.advisory` `true`, as the image's
-`pyfly.yaml` sets it). The prod profile refuses to start with a lock that stays in one process: provider `none` or
-`memory`, or `redis` without its library. It accepts any other provider without checking that every replica uses
-the same one, so keep the image's setting. When a job stops succeeding,
+`baton-server job ls` lists every scheduled job with its schedule and its lock. A job with a lock runs on one worker
+of one replica at a time, under a database lock, so adding replicas or workers never runs it twice. A job with `-` in
+the `LOCK` column, such as the claim sweeper or the live poll, runs on every worker of every replica. The lock is a
+PostgreSQL advisory lock (`pyfly.scheduling.lock.provider` `postgres` with `pyfly.scheduling.lock.postgres.advisory`
+`true`, as the image's `pyfly.yaml` sets it). The prod profile refuses to start with a lock that stays in one
+process: provider `none` or `memory`, or `redis` without its library. It accepts any other provider without checking
+that every replica uses the same one, so keep the image's setting. When a job stops succeeding,
 `BatonScheduledJobStale` or `BatonScheduledJobStaleOnReplica` fires; follow
 [A scheduled job stopped](runbooks/scheduled-job-stopped.md). The jobs that run at set times:
 

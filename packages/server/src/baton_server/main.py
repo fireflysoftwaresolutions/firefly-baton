@@ -39,6 +39,7 @@ from baton_server.app import BatonApplication, configuration_path, create_applic
 from baton_server.identity.adapters import admin_command, revocations_command
 from baton_server.privacy.adapters import data_requests_command, restore_command
 from baton_server.shared import jobs_command
+from baton_server.shared.observability.metrics import share_across_workers
 
 APP = "baton_server.main:app"
 
@@ -201,10 +202,14 @@ def parser() -> argparse.ArgumentParser:
 
 
 def serve() -> int:
+    """Serve the API with the active profile's ``pyfly.server.*`` properties. With more than one worker, the metrics
+    directory the workers share is made first, as ``pyfly run`` makes it, so one scrape of any worker answers for
+    them all (:func:`~baton_server.shared.observability.metrics.share_across_workers`)."""
     from pyfly.server import launch
 
     config = Config.from_file(configuration_path(), active_profiles=_active_profiles())
     properties = config.bind(ServerProperties)
+    share_across_workers(properties.workers)
     launch(APP, properties, server=application_server(properties))
     return 0
 
