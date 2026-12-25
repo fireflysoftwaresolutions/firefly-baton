@@ -227,9 +227,10 @@ class ImportTargets(Protocol):
         """The members these ids name, in one read, ``former`` when deactivated or erased; unknown ids left out."""
         ...
 
-    async def members_named(self, org_id: uuid.UUID, references: Collection[str]) -> Mapping[str, uuid.UUID]:
-        """The active person each identity map reference names (a handle, or an ``mbr_`` TypeID), as a batch
-        resolves the entry, in one read; a reference that names none is left out."""
+    async def members_named(self, org_id: uuid.UUID, entries: Mapping[str, str]) -> Mapping[str, uuid.UUID]:
+        """The active person each identity map entry's reference (a handle, or an ``mbr_`` TypeID, by identity) names,
+        as a batch resolves the entry, in one read; an entry that names none is left out, and a handle two active
+        people share answers 422 validation at its entry, naming each of them."""
         ...
 
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:

@@ -16,12 +16,12 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
 
-from baton_protocol.ids import InvalidTypeIdError, decode
+from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_server.identity.application.authentication import require_step_up
 from baton_server.identity.application.organization import handle_of
 from baton_server.identity.application.ports import DeviceRepository, MemberRepository
@@ -35,6 +35,7 @@ from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.kernel.text import sanitize_inline
 
 MAX_IDENTITY = 255
 PAGE = 500
@@ -80,7 +81,9 @@ class ImportIdentities:
                 )
         now = await self._clock.now()
         everyone = await self._everyone(principal.org_id)
-        targets = {identity: self._member_named(everyone, mapping.member) for identity, mapping in identity_map.items()}
+        targets = _entries_named(everyone, {identity: mapping.member for identity, mapping in identity_map.items()})
+        if targets.keys() != identity_map.keys():
+            raise NotFound("member")
         if any(member.id != principal.member_id for member in targets.values()):
             if principal.org_role is not OrgRole.ADMIN:
                 raise Forbidden("Only an admin maps imported identities to other members.")
@@ -112,20 +115,14 @@ class ImportIdentities:
             await self._journal.record(principal.org_id, ChainRef.organization(principal.org_id), events, attribution)
         return resolved
 
-    async def members_named(self, org_id: uuid.UUID, references: Collection[str]) -> dict[str, uuid.UUID]:
-        """The active person each identity map reference names (an ``mbr_`` TypeID or a handle), by the rule
-        ``resolve`` maps an entry with, in one read of the organization's members; a reference that names no active
-        person is left out."""
-        if not references:
+    async def members_named(self, org_id: uuid.UUID, entries: Mapping[str, str]) -> dict[str, uuid.UUID]:
+        """The active person each identity map entry's reference (an ``mbr_`` TypeID or a handle, by identity) names,
+        by the rule ``resolve`` maps an entry with, in one read of the organization's members; an entry that names no
+        active person is left out, and a handle two of them share answers 422 at its entry (``_entries_named``)."""
+        if not entries:
             return {}
-        everyone = await self._everyone(org_id)
-        named: dict[str, uuid.UUID] = {}
-        for reference in references:
-            try:
-                named[reference] = self._member_named(everyone, reference).id
-            except NotFound:
-                continue
-        return named
+        named = _entries_named(await self._everyone(org_id), entries)
+        return {identity: member.id for identity, member in named.items()}
 
     async def _everyone(self, org_id: uuid.UUID) -> list[Member]:
         found: list[Member] = []
@@ -136,22 +133,6 @@ class ImportIdentities:
             if chunk.next_cursor is None:
                 return found
             page = PageRequest.of(PAGE, chunk.next_cursor)
-
-    @staticmethod
-    def _member_named(everyone: Sequence[Member], reference: str) -> Member:
-        """The active person an ``mbr_`` TypeID or a handle names."""
-        member_id: uuid.UUID | None = None
-        if reference.startswith("mbr_"):
-            try:
-                member_id = decode(reference, "mbr")
-            except InvalidTypeIdError:
-                raise NotFound("member") from None
-        for member in everyone:
-            if member.kind is not MemberKind.PERSON or not member.active:
-                continue
-            if member.id == member_id or (member_id is None and handle_of(member.display_name) == reference):
-                return member
-        raise NotFound("member")
 
     @staticmethod
     def _placeholder(org_id: uuid.UUID, identity: str, number: int, now: dt.datetime) -> Member:
@@ -186,3 +167,56 @@ class ImportIdentities:
         )
         await self._devices.add(device)
         return device, [device.registered_event(reused=False)]
+
+
+def _entries_named(everyone: Sequence[Member], entries: Mapping[str, str]) -> dict[str, Member]:
+    """The active person each entry's reference names, by identity; an entry that names none is left out. A handle
+    that two or more active people share names none of them, since the import cannot tell whom the entry means: 422
+    validation at each such entry, naming every person it could mean by id and display name."""
+    named: dict[str, Member] = {}
+    shared: dict[str, list[Member]] = {}
+    for identity, reference in entries.items():
+        people = _people_named(everyone, reference)
+        if len(people) > 1:
+            shared[identity] = people
+        elif people:
+            named[identity] = people[0]
+    if shared:
+        raise ValidationFailed(
+            "A handle in the identity map names more than one active person, so it names none of them; map the "
+            "identity by the mbr_ id of the person it means.",
+            errors=[
+                (f"/identity_map/{_token(identity)}", _could_mean(shared[identity])) for identity in sorted(shared)
+            ],
+        )
+    return named
+
+
+def _people_named(everyone: Sequence[Member], reference: str) -> list[Member]:
+    """The active people an ``mbr_`` TypeID (at most one) or a handle (any number) names."""
+    member_id: uuid.UUID | None = None
+    if reference.startswith("mbr_"):
+        try:
+            member_id = decode(reference, "mbr")
+        except InvalidTypeIdError:
+            return []
+    return [
+        member
+        for member in everyone
+        if member.kind is MemberKind.PERSON
+        and member.active
+        and (member.id == member_id or (member_id is None and handle_of(member.display_name) == reference))
+    ]
+
+
+def _could_mean(people: Sequence[Member]) -> str:
+    """``handle names <n> people: <mbr_ id> (<display name>), …``, in id order."""
+    named = sorted(people, key=lambda member: member.id)
+    return f"handle names {len(named)} people: " + ", ".join(
+        f"{encode('mbr', member.id)} ({sanitize_inline(member.display_name)})" for member in named
+    )
+
+
+def _token(identity: str) -> str:
+    """An identity as one JSON pointer token (RFC 6901)."""
+    return identity.replace("~", "~0").replace("/", "~1")

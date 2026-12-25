@@ -12060,7 +12060,8 @@ paths:
         mentions a person: the import opens with the mbr_ id of the active person the handle names, which
         Import.identity_map answers and every batch checks, so a member deactivated since stops a batch as for an
         id (importBatch) and an erasure renames the entry; a handle that names no active person answers 404
-        not-found.'
+        not-found, and one that two or more active people share answers 422 validation at /identity_map/<identity>,
+        its message naming each of them by mbr_ id and display name, and opens nothing.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:

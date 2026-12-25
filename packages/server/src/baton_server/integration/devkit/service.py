@@ -295,15 +295,17 @@ class ImportService:
         """The map as the import keeps it: an entry that names its member by handle names instead the id of the active
         person the handle names now, so each later check and every batch meet that member even once deactivated or
         erased, when the handle names them no more (it names active people only, and an erasure renames her). A
-        handle that names no active person answers 404 ``member``, as the entry's first batch would."""
-        handles = {str(target["member"]) for target in identity_map.values() if _member_of(target) is None}
+        handle that names no active person answers 404 ``member``, as the entry's first batch would; one that two
+        active people share answers 422 validation at its entry, naming each of them, and the import opens for none.
+        """
+        handles = {
+            identity: str(target["member"]) for identity, target in identity_map.items() if _member_of(target) is None
+        }
         named = await self._targets.members_named(org_id, handles) if handles else {}
-        if handles - named.keys():
+        if handles.keys() - named.keys():
             raise NotFound("member")
         return {
-            identity: dict(target)
-            if _member_of(target) is not None
-            else {**target, "member": encode("mbr", named[str(target["member"])])}
+            identity: dict(target) if identity not in handles else {**target, "member": encode("mbr", named[identity])}
             for identity, target in identity_map.items()
         }
 
