@@ -843,7 +843,6 @@ CREATE INDEX member_identities_lookup_ix ON member_identities (issuer, subject)
 -- null, linked_via 'backfill', linked_at the member's creation, the member's version. members.
 -- oidc_issuer, oidc_subject, members_oidc_uq and baton_sign_in_memberships stay until the contract migration that
 -- follows the release, which runs the backfill again first; the sign-in neither reads nor writes them.
--- follows the release, which runs the backfill again first; until then the sign-in writes both.
 -- The backfill writes no journal entry: linked_via 'backfill' and the revision are the record, as for 0035 and 0038.
 
 CREATE TABLE identity_links (
