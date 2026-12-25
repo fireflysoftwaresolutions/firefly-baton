@@ -59,10 +59,11 @@ def journal(world: World, kind: str) -> list[dict[str, object]]:
 
 
 async def test_a_run_starts_in_its_sessions_project_with_the_calibration_of_its_kind_of_work() -> None:
-    """AC-109 (in part: the suggested estimate): A new run shows its calibration ratio."""
+    """AC-109: the run's start entry names the calibration ratio of the last complete block of 20 runs."""
     world = World()
     people = [uuid.UUID(int=n) for n in (1, 2, 3)]
-    world.state.calibration_rows = [(60, 84.0, people[0]), (60, 72.0, people[1]), (60, 96.0, people[2])]
+    world.state.calibration_rows = [(60, actual, people[n % 3]) for n, actual in enumerate([84.0, 72.0, 96.0] * 6)]
+    world.state.calibration_rows += [(60, 84.0, people[0])] * 2
     principal, run_id = await started_run(world, Step(uuid.uuid4(), 0, "api", estimate_minutes=60))
     run = await world.runs.run(principal, run_id)
     assert run.project_id == PROJECT.project_id
@@ -331,6 +332,8 @@ async def test_the_ledger_reads_planned_work_finished_in_its_window() -> None:
         ("step", step_id, 30, True),
         ("run", run_id, 60, True),
     ]
+    # the accounting estimates count each in the month of its close (C-SN-07)
+    assert [(work.closed_at, work.project_id) for work in window] == [(world.clock.current, PROJECT.project_id)] * 2
     later = await world.api.planned(
         principal,
         project_ids=[PROJECT.project_id],

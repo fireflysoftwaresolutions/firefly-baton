@@ -859,3 +859,50 @@ def test_a_heartbeat_refuses_a_turn_start_that_names_no_moment(client: PyFlyTest
     problem = answer(beat, "heartbeatSession", 422)
     assert (problem["slug"], problem["detail"]) == ("validation", "Not an RFC 3339 time.")
     assert [error["pointer"] for error in problem["errors"]] == ["/turn_started_at"]
+
+
+def test_a_new_run_answers_the_calibration_of_the_last_complete_block_of_twenty_runs_of_its_kind_of_work(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    """AC-109: the last complete block of 20 finished backend runs of Payments took 1.4 times their estimates
+    (median), so a run started with a backend step estimated at 60 minutes answers the ratio 1.4 and a suggested
+    estimate of 84 minutes. The 5 newer runs of the block being filled count in no number, so the start agrees with
+    getCalibration and two starts cannot be subtracted to show one run (OQ-171). A replay of the start answers the
+    calibration as first computed; reads of the run leave it out."""
+    people = [uuid.UUID(int=n) for n in (1, 2, 3)]
+    filling = [(60, 180.0, people[0])] * 5
+    block = [(60, 60 * ratio, people[n % 3]) for n, ratio in enumerate([1.6] * 6 + [1.4] * 8 + [1.2] * 6)]
+    world.state.calibration_rows = [*filling, *block]
+    body = {
+        "goal": "ship refunds",
+        "mode": "auto",
+        "kind_of_work": "backend",
+        "estimate_minutes": 60,
+        "session": session_of(client),
+        "steps": [{"name": "api", "estimate_minutes": 60}],
+    }
+    headers = bearer("ana", **{"Idempotency-Key": "start:refunds"})
+    started = answer(client.post("/v1/runs", json=body, headers=headers), "startRun", 201)
+    assert started.get("calibration") == {
+        "project": started["project"],
+        "kind_of_work": "backend",
+        "runs_counted": 20,
+        "median_ratio": 1.4,
+        "suggested_minutes": 84,
+    }
+    read = answer(
+        client.get(
+            "/v1/calibration", params={"kind_of_work": "backend", "project": started["project"]}, headers=bearer("ana")
+        ),
+        "getCalibration",
+        200,
+    )
+    assert read == {**started["calibration"], "suggested_minutes": None}
+
+    world.state.calibration_rows = [(60, 120.0, people[n % 3]) for n in range(20)] + world.state.calibration_rows
+    replay = client.post("/v1/runs", json=body, headers=headers)
+    assert replay.headers["idempotency-replayed"] == "true"
+    assert answer(replay, "startRun", 201)["calibration"] == started["calibration"]
+    assert "calibration" not in answer(client.get(f"/v1/runs/{started['id']}", headers=bearer("ana")), "getRun", 200)
+    listed = answer(client.get("/v1/runs", headers=bearer("ana")), "listRuns", 200)
+    assert [run["id"] for run in listed["items"] if "calibration" not in run] == [started["id"]]

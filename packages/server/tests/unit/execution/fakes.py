@@ -23,6 +23,7 @@ from baton_server.execution.application.ports import (
     SessionProject,
     SourceRef,
 )
+from baton_server.execution.domain.calibration import BLOCK, runs_after_the_last_block
 from baton_server.execution.domain.procedures import (
     Procedure,
     RequiredApproval,
@@ -468,9 +469,11 @@ class Runs:
         )
 
     async def calibration(
-        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None
     ) -> list[tuple[int, float, uuid.UUID]]:
-        return self.state.calibration_rows[:limit]
+        """``calibration_rows`` are the finished runs newest first; the last complete block, as the query reads it."""
+        filling = runs_after_the_last_block(len(self.state.calibration_rows))
+        return [] if filling is None else self.state.calibration_rows[filling : filling + BLOCK]
 
 
 def _seen(run: ProgressRun, seen: RunsSeen) -> bool:

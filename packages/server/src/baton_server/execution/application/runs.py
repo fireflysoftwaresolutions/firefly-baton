@@ -100,6 +100,15 @@ MISSING_TYPES = frozenset({"result", "check", "approval"})
 
 
 @dataclass(frozen=True, slots=True)
+class StartedRun:
+    """A run as its start answers it: the run and the calibration of its kind of work at the start (R28.9, ADR 0057),
+    which no read of the run shows again."""
+
+    run: ProgressRun
+    calibration: Calibration
+
+
+@dataclass(frozen=True, slots=True)
 class StepChanges:
     """``updateStep``: each field left as ``KEEP`` stays as it is."""
 
@@ -325,7 +334,8 @@ class RunService:
     async def calibration(
         self, principal: Principal, *, project_id: uuid.UUID | None, kind_of_work: str | None, estimate: int | None
     ) -> Calibration:
-        """R28.9: the last 20 finished runs of the project and kind of work, hidden from others under 3 people."""
+        """R28.9: the last complete block of 20 finished runs of the project and kind of work (OQ-171), hidden from
+        others under 3 people."""
         await self._require_visible(principal, project_id)
         rows = await self._runs.calibration(principal.org_id, project_id, kind_of_work)
         return calibrate(samples_of(rows), reader=principal.member_id, estimate_minutes=estimate)
@@ -342,8 +352,33 @@ class RunService:
         session_id: uuid.UUID | None,
         steps: Sequence[Step] = (),
     ) -> ProgressRun:
-        """At most one live run per session (the database index enforces it too); ``run.started`` names the
-        calibration shown for the run's kind of work. From a session of another project than the run's, 409
+        """``start_run_with_calibration``'s run, for callers that show no calibration."""
+        started = await self.start_run_with_calibration(
+            principal,
+            goal=goal,
+            mode=mode,
+            kind_of_work=kind_of_work,
+            estimate_minutes=estimate_minutes,
+            project_id=project_id,
+            session_id=session_id,
+            steps=steps,
+        )
+        return started.run
+
+    async def start_run_with_calibration(
+        self,
+        principal: Principal,
+        *,
+        goal: str,
+        mode: RunMode,
+        kind_of_work: str | None,
+        estimate_minutes: int | None,
+        project_id: uuid.UUID | None,
+        session_id: uuid.UUID | None,
+        steps: Sequence[Step] = (),
+    ) -> StartedRun:
+        """At most one live run per session (the database index enforces it too); the run with the calibration of its
+        kind of work, which ``run.started`` names too. From a session of another project than the run's, 409
         ``run-in-another-project`` before anything is stored, since no step of that run could start from its own
         session (D646); the console starts a run in any project it may see."""
         owner = await self._sessions.own(principal, await self._session_id(principal, session_id))
@@ -394,7 +429,7 @@ class RunService:
         )
         await self._runs.add(run)
         await self._record(principal, project, events)
-        return run
+        return StartedRun(run, calibration)
 
     async def run(self, principal: Principal, run_id: uuid.UUID, *, moment: AsOf | None = None) -> ProgressRun:
         """The run the reader may see now; as of ``moment``, as it stood then (404 ``did_not_exist_as_of`` when it

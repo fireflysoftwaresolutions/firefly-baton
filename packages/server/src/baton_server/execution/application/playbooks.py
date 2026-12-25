@@ -35,7 +35,7 @@ from baton_server.execution.application.ports import (
     SessionStepStops,
 )
 from baton_server.execution.application.procedures import Procedures
-from baton_server.execution.application.runs import ASSIGNED_TO_YOU, NOTE_LIMIT, RunService
+from baton_server.execution.application.runs import ASSIGNED_TO_YOU, NOTE_LIMIT, RunService, StartedRun
 from baton_server.execution.application.sessions import SessionService
 from baton_server.execution.application.views import RunDetail, StepDetail
 from baton_server.execution.domain.procedures import (
@@ -160,6 +160,10 @@ class PlaybookRuns:
     # -- startPlaybookRun --------------------------------------------------------------------------------------------
 
     async def start(self, principal: Principal, start: PlaybookStart) -> ProgressRun:
+        """``start_with_calibration``'s run, for callers that show no calibration."""
+        return (await self.start_with_calibration(principal, start)).run
+
+    async def start_with_calibration(self, principal: Principal, start: PlaybookStart) -> StartedRun:
         """A contributor of the project starts the playbook in their session: one run pinned to the version (D114),
         at most one live run per session, every step routed (R45.2). From a session of another project than the
         run's, 409 ``run-in-another-project`` once the caller proved it sees the project, before anything is stored:
@@ -167,7 +171,8 @@ class PlaybookRuns:
         project, so the console starts a run in any project it contributes to (D654). Without ``item``, ``title``
         creates the item the run serves from the playbook's item type, and ``plan`` starts the run, and that new
         item, in the plan; a run of an existing item takes no ``plan`` and belongs to the item's plan, so its steps
-        answer to that plan's default accountable (R28.11)."""
+        answer to that plan's default accountable (R28.11). The run comes with the calibration of its playbook's kind of
+        work, which suggests no estimate since a playbook run has none (R28.9)."""
         session_id = start.session_id or principal.session_id
         if session_id is None:
             raise ValidationFailed(
@@ -267,7 +272,7 @@ class PlaybookRuns:
         await self._run_rows.add(run)
         await self._record(principal.org_id, principal.attribution(), run.project_id, events)
         await self._tell_assignees(principal, run)
-        return run
+        return StartedRun(run, calibration)
 
     async def _item_id(self, principal: Principal, item: str | None) -> uuid.UUID | None:
         if item is None:

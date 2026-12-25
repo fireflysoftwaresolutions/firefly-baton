@@ -20,6 +20,7 @@ from packages.server.tests.integration.test_execution_services import (
     services_for,
     started,
 )
+from packages.server.tests.integration.test_run_calibration_blocks import finished_runs
 
 __all__ = ["context"]  # the execution repositories on the test database
 
@@ -69,12 +70,18 @@ async def test_an_ended_run_reads_back_who_ended_it_and_why_and_calibration_coun
         "has_end": True,
     }
 
-    calibration = await services.unit(
-        lambda: services.runs.calibration(
-            principal, project_id=organization.project_id, kind_of_work="market-research", estimate=None
+    async def counted() -> int:
+        found = await services.unit(
+            lambda: services.runs.calibration(
+                principal, project_id=organization.project_id, kind_of_work="market-research", estimate=None
+            )
         )
-    )
-    assert calibration.runs_counted == 1
+        return found.runs_counted
+
+    await finished_runs(services, baton, [1.0] * 18, kind="market-research")
+    assert await counted() == 0  # 19 done runs: the one ended with a reason would complete the block
+    await finished_runs(services, baton, [1.0], first=18, kind="market-research")
+    assert await counted() == 20
 
 
 async def test_the_estimates_report_reads_the_runs_that_ended_with_a_reason_beside_the_done_ones(

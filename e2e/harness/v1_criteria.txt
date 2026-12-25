@@ -108,7 +108,7 @@ AC-105	named	Each session leaves a log line
 AC-106	named	A step closes only with evidence and after its dependencies
 AC-107	named	A run with a waiting decision cannot end
 AC-108	named	An auto decision is taken at once and marked
-AC-109	open	A new run shows its calibration
+AC-109	named	A new run shows its calibration
 AC-110	named	Reopening a step flags its dependents
 AC-111	named	The briefing is ordered and short
 AC-112	open	A lesson is recalled by its anchor, at most once an hour

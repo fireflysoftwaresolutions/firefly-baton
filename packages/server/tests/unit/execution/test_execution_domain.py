@@ -608,10 +608,14 @@ def sample(ratio: float, owner: uuid.UUID, estimate: int = 60) -> CalibrationSam
 PEOPLE = [uuid.UUID(int=n) for n in range(1, 4)]
 
 
-def test_calibration_is_the_median_ratio_and_suggests_an_estimate() -> None:
-    samples = [sample(ratio, PEOPLE[n % 3]) for n, ratio in enumerate([1.2, 1.4, 1.4, 1.6, 2.0])]
-    found = calibrate(samples, reader=ANA, estimate_minutes=60)
-    assert (found.runs_counted, found.median_ratio, found.suggested_minutes, found.suppressed) == (5, 1.4, 84, None)
+def block(ratios: list[float], owners: list[uuid.UUID] = PEOPLE) -> list[CalibrationSample]:
+    """A block of finished runs with these ratios, their owners taken in turn."""
+    return [sample(ratio, owners[n % len(owners)]) for n, ratio in enumerate(ratios)]
+
+
+def test_calibration_is_the_median_ratio_of_a_block_of_twenty_and_suggests_an_estimate() -> None:
+    found = calibrate(block([1.2] * 6 + [1.4] * 8 + [1.6] * 6), reader=ANA, estimate_minutes=60)
+    assert (found.runs_counted, found.median_ratio, found.suggested_minutes, found.suppressed) == (20, 1.4, 84, None)
 
 
 def test_calibration_counts_the_last_twenty_finished_runs_only() -> None:
@@ -620,12 +624,17 @@ def test_calibration_counts_the_last_twenty_finished_runs_only() -> None:
     assert (found.runs_counted, found.median_ratio, found.suggested_minutes) == (20, 1.0, 30)
 
 
+def test_a_calibration_shows_nothing_before_its_first_block_of_twenty_runs_completes() -> None:
+    """OQ-171: an incomplete block shows no number, so 19 finished runs over three people count none."""
+    found = calibrate(block([1.4] * 19), reader=ANA, estimate_minutes=60)
+    assert (found.runs_counted, found.median_ratio, found.suggested_minutes, found.suppressed) == (0, None, None, None)
+
+
 def test_calibration_over_fewer_than_three_people_is_hidden_from_others_but_not_from_its_owner() -> None:
-    samples = [sample(1.5, ANA), sample(1.5, PEOPLE[0])]
-    hidden = calibrate(samples, reader=PEOPLE[1], estimate_minutes=60)
-    assert (hidden.runs_counted, hidden.median_ratio, hidden.suggested_minutes) == (2, None, None)
+    hidden = calibrate(block([1.5] * 20, [ANA, PEOPLE[0]]), reader=PEOPLE[1], estimate_minutes=60)
+    assert (hidden.runs_counted, hidden.median_ratio, hidden.suggested_minutes) == (20, None, None)
     assert hidden.suppressed == "fewer than 3 people"
-    own = calibrate([sample(1.5, ANA), sample(1.25, ANA)], reader=ANA, estimate_minutes=None)
+    own = calibrate(block([1.5] * 10 + [1.25] * 10, [ANA]), reader=ANA, estimate_minutes=None)
     assert (own.median_ratio, own.suggested_minutes, own.suppressed) == (1.38, None, None)
 
 

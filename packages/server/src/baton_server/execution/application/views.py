@@ -1020,6 +1020,17 @@ def message_body(message: RunMessage, names: Names, session: Session | None, lan
     }
 
 
+def started_run_body(run: Mapping[str, Any], project_id: uuid.UUID | None, calibration: Calibration) -> dict[str, Any]:
+    """A run as its start answers it: its body with ``calibration`` after its estimate (``Run.calibration``, R28.9,
+    ADR 0057); reads of the run leave it out."""
+    started: dict[str, Any] = {}
+    for key, value in run.items():
+        started[key] = value
+        if key == "estimate_minutes":
+            started["calibration"] = calibration_body(project_id, run["kind_of_work"], calibration)
+    return started
+
+
 def calibration_body(
     project_id: uuid.UUID | None, kind_of_work: str | None, calibration: Calibration
 ) -> dict[str, Any]:

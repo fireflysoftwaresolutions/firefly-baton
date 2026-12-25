@@ -88,6 +88,68 @@ def test_a_run_starts_in_the_current_session_with_its_plan(baton: Baton, api: Ap
     assert out.startswith(f"Started {RUN}: EU heat pump brief\n")
 
 
+CALIBRATED = {"project": PROJECT, "kind_of_work": "desk-research", "runs_counted": 20}
+
+
+@pytest.mark.parametrize(
+    ("calibration", "line"),
+    [
+        (
+            {**CALIBRATED, "median_ratio": 1.4, "suggested_minutes": 84},
+            "Runs like this took 1.4 times their estimates (last 20); suggested estimate: 84 min.",
+        ),
+        (
+            {**CALIBRATED, "median_ratio": None, "suggested_minutes": None, "suppressed": "fewer than 3 people"},
+            "Calibration hidden: fewer than 3 people ran this kind of work.",
+        ),
+        ({**CALIBRATED, "runs_counted": 0, "median_ratio": None, "suggested_minutes": None}, None),
+    ],
+)
+def test_a_started_run_prints_its_calibration_on_the_line_after_the_run(
+    baton: Baton, api: ApiServer, calibration: dict[str, object], line: str | None
+) -> None:
+    """AC-109 (contracts/hooks.md): the ratio and the estimate it suggests, a figure hidden under 3 people said as
+    such, and nothing before a first block of 20 runs finished."""
+    api.answer(
+        "startRun",
+        {
+            "id": RUN,
+            "goal": {"text": "EU heat pump brief"},
+            "estimate_minutes": 60,
+            "calibration": calibration,
+            "steps": [{"id": STEP, "number": 1, "name": "sources", "state": "pending", "estimate_minutes": 60}],
+        },
+    )
+
+    code, out, _ = baton("run", "start", "EU heat pump brief", "--kind", "desk-research", "--estimate", "1h")
+
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0] == f"Started {RUN}: EU heat pump brief"
+    if line is None:
+        assert not any("estimates" in found or "Calibration" in found for found in lines)
+    else:
+        assert lines[1] == line
+
+
+def test_a_started_playbook_prints_its_calibration_without_a_suggestion(baton: Baton, api: ApiServer) -> None:
+    """A playbook run has no estimate, so its calibration suggests none (contracts/hooks.md)."""
+    api.answer(
+        "listPlaybooks",
+        {"items": [{"namespace": "baton", "name": "market-research", "version": 1, "title": "Market research"}]},
+    )
+    calibration = {**CALIBRATED, "kind_of_work": "market-research", "median_ratio": 1.25, "suggested_minutes": None}
+    api.answer("startPlaybookRun", {"id": RUN, "calibration": calibration, "steps": []})
+
+    code, out, _ = baton("playbook", "start", "market-research", "--project", "acme/market-study")
+
+    assert code == 0
+    assert out.splitlines()[:2] == [
+        f"Started {RUN} from baton/market-research.",
+        "Runs like this took 1.25 times their estimates (last 20).",
+    ]
+
+
 def test_the_run_shows_progress_and_every_step(baton: Baton, api: ApiServer) -> None:
     api.answer(
         "getRun",

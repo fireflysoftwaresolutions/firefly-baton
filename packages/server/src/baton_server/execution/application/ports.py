@@ -366,9 +366,10 @@ class RunRepository(Protocol):
         ...
 
     async def calibration(
-        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None
     ) -> list[tuple[int, float, uuid.UUID]]:
-        """``(estimate_minutes, actual_active_minutes, owner)`` of done runs with both values, newest first."""
+        """``(estimate_minutes, actual_active_minutes, owner)`` of the last complete block of done runs with both
+        values, numbered by their close, newest first; none before the first block completes (OQ-171)."""
         ...
 
 

@@ -67,6 +67,22 @@ def _progress(run: Any) -> str:
     )
 
 
+def _calibration(run: Any) -> str:
+    """A started run's calibration (R28.9) in one line: the median ratio, with the estimate it suggests when the run
+    has an estimate; that it is hidden under 3 people; nothing when no run was counted."""
+    calibration: dict[str, Any] = run.get("calibration") or {}
+    if calibration.get("suppressed"):
+        return "Calibration hidden: fewer than 3 people ran this kind of work."
+    if not calibration.get("runs_counted") or calibration.get("median_ratio") is None:
+        return ""
+    suggested = calibration.get("suggested_minutes")
+    suggestion = f"; suggested estimate: {suggested} min" if suggested is not None else ""
+    return (
+        f"Runs like this took {calibration['median_ratio']:g} times their estimates "
+        f"(last {calibration['runs_counted']}){suggestion}."
+    )
+
+
 def _step_rows(steps: list[Any]) -> list[list[object]]:
     return [
         [
@@ -139,7 +155,11 @@ def run_start(context: Context, options: argparse.Namespace) -> int:
     resolve.remember_runs(context, [run])
     context.emit(
         run,
-        render.lines(f"Started {run['id']}: {render.dig(run, 'goal', 'text')}", render.table(_step_rows(run["steps"]))),
+        render.lines(
+            f"Started {run['id']}: {render.dig(run, 'goal', 'text')}",
+            _calibration(run),
+            render.table(_step_rows(run["steps"])),
+        ),
     )
     return DONE
 
@@ -326,7 +346,10 @@ def playbook_start(context: Context, options: argparse.Namespace) -> int:
         run = client.start_playbook_run(namespace, name, cast(Any, body))
     resolve.remember_runs(context, [run])
     context.emit(
-        run, render.lines(f"Started {run['id']} from {namespace}/{name}.", render.table(_step_rows(run["steps"])))
+        run,
+        render.lines(
+            f"Started {run['id']} from {namespace}/{name}.", _calibration(run), render.table(_step_rows(run["steps"]))
+        ),
     )
     return DONE
 

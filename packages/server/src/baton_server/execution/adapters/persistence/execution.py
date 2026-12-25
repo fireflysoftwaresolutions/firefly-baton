@@ -87,6 +87,7 @@ from baton_server.execution.application.ports import (
     UnverifiedStep,
     UnverifiedSteps,
 )
+from baton_server.execution.domain.calibration import BLOCK, runs_after_the_last_block
 from baton_server.execution.domain.sessions import (
     EndReason,
     Lane,
@@ -2056,30 +2057,37 @@ class SqlRuns(
         return page_of(window, lambda model: runs[model.id], sort_property="started_at")
 
     async def calibration(
-        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None
     ) -> list[tuple[int, float, uuid.UUID]]:
-        """``(estimate_minutes, actual_active_minutes, owner)`` of the latest done runs that have both, newest
-        first (``progress_runs_calibration_ix``)."""
-        rows = await self._require_session().execute(
+        """``(estimate_minutes, actual_active_minutes, owner)`` of the last complete block of done runs that have
+        both, numbered by their close (``ended_at``, then id), newest first; none before the first block completes
+        (``progress_runs_calibration_ix``)."""
+        finished = (
+            ProgressRunModel.org_id == org_id,
+            ProgressRunModel.project_id.is_(None) if project_id is None else ProgressRunModel.project_id == project_id,
+            ProgressRunModel.kind_of_work.is_(None)
+            if kind_of_work is None
+            else ProgressRunModel.kind_of_work == kind_of_work,
+            ProgressRunModel.state == RunState.DONE.value,
+            ProgressRunModel.estimate_minutes.is_not(None),
+            ProgressRunModel.actual_active_minutes.is_not(None),
+        )
+        session = self._require_session()
+        filling = runs_after_the_last_block(
+            (await session.execute(select(func.count()).select_from(ProgressRunModel).where(*finished))).scalar_one()
+        )
+        if filling is None:
+            return []
+        rows = await session.execute(
             select(
                 ProgressRunModel.estimate_minutes,
                 ProgressRunModel.actual_active_minutes,
                 ProgressRunModel.owner_member_id,
             )
-            .where(
-                ProgressRunModel.org_id == org_id,
-                ProgressRunModel.project_id.is_(None)
-                if project_id is None
-                else ProgressRunModel.project_id == project_id,
-                ProgressRunModel.kind_of_work.is_(None)
-                if kind_of_work is None
-                else ProgressRunModel.kind_of_work == kind_of_work,
-                ProgressRunModel.state == RunState.DONE.value,
-                ProgressRunModel.estimate_minutes.is_not(None),
-                ProgressRunModel.actual_active_minutes.is_not(None),
-            )
-            .order_by(ProgressRunModel.ended_at.desc(), ProgressRunModel.id)
-            .limit(limit)
+            .where(*finished)
+            .order_by(ProgressRunModel.ended_at.desc(), ProgressRunModel.id.desc())
+            .offset(filling)
+            .limit(BLOCK)
         )
         return [
             (int(estimate), float(actual), owner)

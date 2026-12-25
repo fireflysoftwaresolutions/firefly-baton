@@ -84,6 +84,31 @@ async def test_a_market_study_starts_from_its_playbook_by_the_project_key_and_a_
     assert QUESTION not in text_of(read)
 
 
+async def test_a_market_studys_start_answers_its_calibration_and_the_run_read_leaves_it_out(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """R28.9, ADR 0057: ``baton_playbook_start`` answers ``startPlaybookRun``'s run with the calibration of its kind of
+    work, which counts no run before a first block of 20 market studies finished, and a replay answers it as first
+    computed; ``baton_run`` reads the run without it."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        arguments = {"idempotency_key": "market-study-calibration"}
+        run = await market_study(client, organization, session, **arguments)
+        replayed = await market_study(client, organization, session, **arguments)
+        read = body(await client.call_tool("baton_run", {"run": run["id"]}))
+    assert run.get("calibration") == {
+        "project": encode("prj", organization.project_id),
+        "kind_of_work": run["kind_of_work"],
+        "runs_counted": 0,
+        "median_ratio": None,
+        "suggested_minutes": None,
+    }
+    assert replayed["calibration"] == run["calibration"]
+    assert "calibration" not in read
+
+
 async def test_a_frame_step_closes_only_with_an_outcome_it_declares_then_waits_for_its_approval(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:

@@ -638,3 +638,19 @@ def test_a_taken_step_of_a_run_that_serves_an_item_names_the_item(world: Slice, 
         {"id": study, "title": "EU pricing study"},
         "2027-01-15",
     )
+
+
+def test_a_playbook_start_answers_the_calibration_of_its_kind_of_work(client: PyFlyTestClient, world: Slice) -> None:
+    """R28.9: a playbook run starts with the median ratio of the last complete block of 20 finished runs of its
+    playbook's kind of work; a playbook run has no estimate, so it suggests none. Reads of the run leave it out."""
+    people = [uuid.UUID(int=n) for n in (1, 2, 3)]
+    world.state.calibration_rows = [(120, 120 * (1.0 + n % 2 / 2), people[n % 3]) for n in range(20)]
+    run = answer(start(client, session_of(client)), "startPlaybookRun", 201)
+    assert run.get("calibration") == {
+        "project": encode("prj", PROJECT),
+        "kind_of_work": run["kind_of_work"],
+        "runs_counted": 20,
+        "median_ratio": 1.25,
+        "suggested_minutes": None,
+    }
+    assert "calibration" not in answer(client.get(f"/v1/runs/{run['id']}", headers=bearer("ana")), "getRun", 200)

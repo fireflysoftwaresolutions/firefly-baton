@@ -82,6 +82,7 @@ from baton_server.execution.application.views import (
     lane_body,
     notice_body,
     present,
+    started_run_body,
 )
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import ProgressRun, Step
@@ -539,7 +540,7 @@ class StartRunHandler(CommandHandler[StartRun, Body]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: StartRun) -> Body:
-        run = await self._runs.start_run(
+        started = await self._runs.start_run_with_calibration(
             command.principal,
             goal=command.goal,
             mode=command.mode,
@@ -549,7 +550,8 @@ class StartRunHandler(CommandHandler[StartRun, Body]):
             session_id=command.session_id,
             steps=command.steps,
         )
-        return await self._views.body(command.principal, run)
+        body = await self._views.body(command.principal, started.run)
+        return started_run_body(body, started.run.project_id, started.calibration)
 
 
 @query_handler
@@ -778,8 +780,9 @@ class StartPlaybookRunHandler(CommandHandler[StartPlaybookRun, Body]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: StartPlaybookRun) -> Body:
-        run = await self._playbooks.start(command.principal, command.start)
-        return await self._views.body(command.principal, run)
+        started = await self._playbooks.start_with_calibration(command.principal, command.start)
+        body = await self._views.body(command.principal, started.run)
+        return started_run_body(body, started.run.project_id, started.calibration)
 
 
 @command_handler
