@@ -65,12 +65,24 @@ export class Preferences {
     write(OWNER, null);
   }
 
+  /**
+   * The phone's browser bar, as index.html colors it for each scheme: the page's paper in light, its charcoal in dark.
+   * A theme chosen here colors the bar for every scheme of the device; System gives each its own color back.
+   */
+  private readonly bar = [...this.document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map((meta) => ({
+    meta,
+    color: meta.content,
+    scheme: /prefers-color-scheme:\s*dark/.test(meta.media) ? 'dark' : /prefers-color-scheme:\s*light/.test(meta.media) ? 'light' : null,
+  }));
+
   constructor() {
     effect(() => {
       const theme = this.theme();
       const root = this.document.documentElement;
       if (theme === 'system') delete root.dataset['theme'];
       else root.dataset['theme'] = theme;
+      const chosen = theme === 'system' ? null : this.bar.find((one) => one.scheme === theme)?.color;
+      for (const one of this.bar) one.meta.content = chosen ?? one.color;
       write(THEME, theme === 'system' ? null : theme);
     });
     effect(() => write(SHORTCUTS, this.shortcuts() ? null : 'off'));
