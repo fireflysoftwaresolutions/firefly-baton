@@ -7,8 +7,7 @@ import {
   Banner,
   FailureLine,
   Icon,
-  problemSentence,
-  said,
+  saidFor,
   teamName,
   type Agent,
   type ItemType,
@@ -513,7 +512,7 @@ export class AddItemDialog {
         this.focusFirstError();
         return;
       }
-      this.failure.set(said(problem.detail ?? problemSentence(problem, {project: project.name}), failure));
+      this.failure.set(saidFor(failure, 'baton did not answer, so nothing was added. What you wrote is kept; try again.', {project: project.name}));
     }
   }
 

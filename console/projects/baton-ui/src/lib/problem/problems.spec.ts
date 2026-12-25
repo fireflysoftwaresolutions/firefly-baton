@@ -48,6 +48,13 @@ describe('problem sentences', () => {
     expect(problemSentence(problem('root-claim-needs-maintainer', {status: 403}), {sourceKind: 'documents'})).toBe(sentence);
   });
 
+  it('names who holds the lock when work in progress refuses to change hands, and points to a handoff', () => {
+    const locked = problem('work-in-progress', {holder: {member: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, your_other_session: false}});
+    expect(problemSentence(locked)).toBe('Ana Ruiz is working on it: ask for a handoff instead.');
+    expect(isKnownProblem(locked)).toBe(true);
+    expect(problemSentence(problem('work-in-progress'))).toBe('Someone is working on it: ask for a handoff instead.');
+  });
+
   it('takes the retry time of a rate limit from the problem', () => {
     expect(problemSentence(problem('rate-limited', {status: 429, retry_after: 35}))).toBe('Too many requests. Try again in 35 seconds.');
   });

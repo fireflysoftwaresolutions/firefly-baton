@@ -6,7 +6,7 @@ import type {AssigneeRef, Board, BoardCard, BoardLane, WorkItem} from '../../../
 import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
 import {itemsState} from '../worlds/items.ts';
-import {INITIAL_LANE_LIMITS, INITIAL_LIMITS, MOVES, assignee, buildWorkCards, lockOf, workState} from '../worlds/work.ts';
+import {INITIAL_LANE_LIMITS, INITIAL_LIMITS, MOVES, assignee, buildWorkCards, lockHolderOf, workState} from '../worlds/work.ts';
 
 export function reset(_reader: Person, _scenario: Scenario): void {
   workState.cards = buildWorkCards();
@@ -192,8 +192,9 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
       next.moves = MOVES[step.to];
     }
     if (request.responsible !== undefined) {
-      const lock = lockOf(card.id) ?? (other?.lock ? other.lock.holder.display_name.split(' ')[0] : null);
-      if (lock) return (problem(409, 'item-locked', {detail: `${lock} is working on it: ask for a handoff instead.`}), true);
+      // An item under another member's lock changes hands only by a handoff (R54.7): 409 work-in-progress names the holder.
+      const holder = lockHolderOf(card.id) ?? other?.lock?.holder ?? null;
+      if (holder) return (problem(409, 'work-in-progress', {detail: "Another member holds this item's lock: the holder or a maintainer delegates it.", holder: {member: holder, your_other_session: false}}), true);
       // A contributor who moves someone else's card into their own lane may not assign it to themselves: the move
       // opens a request to take it, which Lea decides as EU fee launch's maintainer, and the card stays where it was.
       const self = members[reader].id;

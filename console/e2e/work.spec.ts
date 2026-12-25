@@ -163,7 +163,8 @@ test.describe('Work board, teams and choosing an organization', () => {
     await dialog.getByRole('radio', {name: /^Ben Okafor,/}).check();
     await dialog.getByLabel('Why, shown to Ana and Ben').fill('Ana is out until Thursday; Ben has the numbers.');
     await dialog.getByRole('button', {name: 'Give it to Ben'}).click();
-    await expect(card.locator('.refused')).toHaveText('Ana’s Claude is working on it: ask for a handoff instead.');
+    await expect(card.locator('.refused [role=alert]')).toHaveText('Ana Ruiz is working on it: ask for a handoff instead.');
+    await expect(card.locator('.refused').getByRole('button', {name: 'Copy details'})).toHaveCount(0);
     await expect(card.locator('xpath=ancestor::*[contains(@class,"wb-col")]')).toHaveAttribute('aria-label', 'In progress, Ana Ruiz');
   });
 

@@ -15,8 +15,7 @@ import {
   WorkBoard,
   chipFor,
   moveMessage,
-  problemSentence,
-  said,
+  saidFor,
   type AssigneeWrite,
   type Board,
   type GivePerson,
@@ -643,7 +642,7 @@ export class WorkPage {
     } catch (error) {
       this.board.set(before);
       const failure = toApiError(error);
-      const why = failure.problem ? said(failure.problem.detail ?? problemSentence(failure.problem, {}), failure) : 'baton did not answer, so the card did not move. Try again in a moment.';
+      const why = saidFor(failure, 'baton did not answer, so the card did not move. Try again in a moment.', {project: this.scopeName()});
       this.refusals.update((now) => new Map(now).set(move.card.id, why));
     }
   }

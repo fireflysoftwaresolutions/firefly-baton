@@ -373,6 +373,21 @@ describe('AddItemDialog', () => {
     expect(document.activeElement).toBe(control('Plan'));
   });
 
+  it('says the console’s own sentence when baton refuses to add it, never the server’s text', async () => {
+    const {fixture, dialog, type, add, server} = await render();
+    await type('Title', 'IT fees');
+    await type('Question', 'What do card fees cost in Italy?');
+    add().click();
+    await serve(fixture, server);
+    server.creates[0].flush(
+      {type: 'https://baton.firefly.dev/problems/archived-project', title: 'Archived project', status: 409, detail: 'project prj_01jf archived; writes refused'},
+      {status: 409, statusText: 'Conflict'},
+    );
+    await serve(fixture, server);
+    expect(visibleText(dialog.querySelector('[role=alert]'))).toBe('EU fee launch is archived: it takes no new claims or changes.');
+    expect([...dialog.querySelectorAll('button')].some((one) => visibleText(one) === 'Copy details')).toBe(false);
+  });
+
   it('offers Copy details beside the sentence when baton fails to add it with an error the console has no sentence for', async () => {
     const writes: string[] = [];
     vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
@@ -381,7 +396,10 @@ describe('AddItemDialog', () => {
     await type('Question', 'What do card fees cost in Italy?');
     add().click();
     await serve(fixture, server);
-    server.creates[0].flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-8d2c4e6a0b1f3957'}, {status: 500, statusText: 'Internal Server Error'});
+    server.creates[0].flush(
+      {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, detail: 'KeyError: plan_id', instance: 'req-8d2c4e6a0b1f3957'},
+      {status: 500, statusText: 'Internal Server Error'},
+    );
     await serve(fixture, server);
     const alert = dialog.querySelector<HTMLElement>('[role=alert]')!;
     expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');

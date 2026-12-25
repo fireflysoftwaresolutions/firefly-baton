@@ -247,15 +247,41 @@ describe('WorkPage', () => {
     expect(toast.querySelector('.btn.undo')?.textContent).toBe('Undo');
   });
 
-  it('puts a refused card back and says why in the card', async () => {
+  it('puts a refused card back and says why in the card in the console’s own words, never the server’s text', async () => {
     const {fixture, element, cardEl, openMoveMenu} = await render(boardOf([interview, benchmarks]));
     await openMoveMenu('RS-2');
     [...element.querySelectorAll<HTMLButtonElement>('.pop.menu button')].find((button) => button.textContent === 'In review')!.click();
     await serve(fixture, boardOf([interview, benchmarks]), (request) =>
-      request.flush({type: 'https://baton.firefly.dev/problems/item-locked', title: 'item locked', status: 409, slug: 'item-locked', detail: 'Ana’s Claude is working on it: ask for a handoff instead.'}, {status: 409, statusText: 'Conflict'}),
+      request.flush(
+        {type: 'https://baton.firefly.dev/problems/archived-project', title: 'Archived project', status: 409, slug: 'archived-project', detail: 'project prj_01jf archived; writes refused'},
+        {status: 409, statusText: 'Conflict'},
+      ),
     );
     expect(cardEl('RS-2').closest('.wb-col')?.getAttribute('aria-label')).toBe('In progress, Ana Ruiz');
-    expect(cardEl('RS-2').querySelector('.refused')?.textContent?.trim()).toBe('Ana’s Claude is working on it: ask for a handoff instead.');
+    const refused = cardEl('RS-2').querySelector<HTMLElement>('.refused')!;
+    expect(visibleText(refused.querySelector('[role=alert]'))).toBe('EU fee launch is archived: it takes no new claims or changes.');
+    expect([...refused.querySelectorAll('button')].some((one) => visibleText(one) === 'Copy details')).toBe(false);
+  });
+
+  it('offers a quiet Copy details in a refused card when the console has no sentence for the problem', async () => {
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    const {fixture, element, cardEl, openMoveMenu} = await render(boardOf([interview, benchmarks]));
+    await openMoveMenu('RS-2');
+    [...element.querySelectorAll<HTMLButtonElement>('.pop.menu button')].find((button) => button.textContent === 'In review')!.click();
+    await serve(fixture, boardOf([interview, benchmarks]), (request) =>
+      request.flush(
+        {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, detail: 'KeyError: lane', instance: 'req-4b1e7c9d2a6f8035'},
+        {status: 500, statusText: 'Internal Server Error'},
+      ),
+    );
+    const refused = cardEl('RS-2').querySelector<HTMLElement>('.refused')!;
+    expect(visibleText(refused.querySelector('[role=alert]'))).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    const copy = [...refused.querySelectorAll<HTMLButtonElement>('button')].find((one) => visibleText(one) === 'Copy details')!;
+    expect(copy.classList.contains('quiet')).toBe(true);
+    copy.click();
+    await fixture.whenStable();
+    expect(writes[0]).toMatch(/^type: unavailable\nstatus: 500\ntime: \S+\nrequest: req-4b1e7c9d2a6f8035$/);
   });
 
   it('opens the run from the sheet of a card whose item has one, and offers no run for an item without', async () => {

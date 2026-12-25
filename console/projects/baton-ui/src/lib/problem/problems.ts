@@ -71,6 +71,9 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
       return 'Write a reason of at least 10 characters.';
     case 'item-locked':
       return holder ? `${holder} holds the lock on this item; you can still comment.` : 'Someone holds the lock on this item; you can still comment.';
+    case 'work-in-progress':
+      // Work someone is doing changes hands only by a handoff (R54.7); the board's words (console.md, Work board).
+      return `${holder ?? 'Someone'} is working on it: ask for a handoff instead.`;
     case 'self-approval':
       return 'You cannot approve work done on your own behalf. Ask another maintainer.';
     case 'archived-project':

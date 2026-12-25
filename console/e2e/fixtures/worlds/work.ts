@@ -1,6 +1,6 @@
 // The work of EU fee launch at the fixture moment (D136), as the work board reads it: a mixed team of research,
 // writing, data and software, each agent named with its person. Test data only.
-import type {AssigneeRef, BoardCard} from '../../../projects/baton-ui/src/lib/api/index.ts';
+import type {AssigneeRef, BoardCard, MemberRef} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import {AGENTS, agentRef, members, ref, teams, type AgentKey, type Person} from '../world.ts';
 
 type State = BoardCard['state'];
@@ -122,13 +122,10 @@ export function buildWorkCards(): BoardCard[] {
   }));
 }
 
-/** Who holds a lock on the item, for refusals of lane moves: "Ana’s Claude". */
-export function lockOf(id: string): string | null {
-  const seed = SEEDS.find((one) => one.id === id);
-  if (!seed?.lock) return null;
-  const agent = seed.who && 'agent' in seed.who && seed.who.agent ? AGENTS[seed.who.agent].label : null;
-  const first = members[seed.lock].display_name.split(' ')[0];
-  return agent ? `${first}’s ${agent}` : first;
+/** Who holds the item's lock, as a refused move names them in its work-in-progress problem. */
+export function lockHolderOf(id: string): MemberRef | null {
+  const lock = SEEDS.find((one) => one.id === id)?.lock;
+  return lock ? ref(lock) : null;
 }
 
 /** The board's WIP limits by column (R57.6) and their version, which putBoardLimits checks. */
