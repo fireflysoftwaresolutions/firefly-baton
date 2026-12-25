@@ -632,8 +632,9 @@ async def test_the_marks_of_many_steps_read_at_once_are_each_steps_own(harness: 
 async def test_a_steps_evidence_holds_its_results_their_checks_approvals_and_uncited_findings(
     harness: Harness,
 ) -> None:
-    """What a playbook step's criteria read: the finding and report the step recorded, a peer review its producer
-    ran (not independent) and one by Cara, Ben's approval, and a finding uncited until a fact check passes."""
+    """AC-215 (in part: which findings stay uncited). What a playbook step's criteria read: the finding and report the
+    step recorded, a peer review its producer ran (not independent) and one by Cara, Ben's approval, and a finding
+    uncited until a fact check passes."""
     finding = await record_finding(harness, step_id=STEP)
     report = await harness.service.record_result(
         RecordResult(
