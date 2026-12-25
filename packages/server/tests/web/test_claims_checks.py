@@ -2,6 +2,7 @@
 (the token's own session or, from a token bound to no session, a live session of the caller's own member), and
 never as another member's session or an ended one."""
 
+import dataclasses
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -15,6 +16,8 @@ from baton_server.coordination.application.handlers import CheckAndClaimHandler,
 from baton_server.coordination.application.ports import ClaimReader, Items, Projects
 from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import ResourceKind
+from baton_server.coordination.domain.policy import Enforcement
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.coordination.builders import SOURCE
 from packages.server.tests.unit.coordination.fakes import MemoryItems
@@ -26,12 +29,15 @@ BEN_CLAUDE = principal("ben-claude", member="ben")
 BEN_CODEX = principal("ben-codex", member="ben")
 BEN_DEVICE = principal("ben-device", member="ben", session=False)
 BEN_DELEGATED = delegated("ben")
+BEN_CLOUD = dataclasses.replace(principal("ben-cloud", member="ben"), trust=TrustLevel.CLOUD_REPORTED)
+"""The session token of Ben's Codex cloud task: its session runs on his cloud device, reported (R38.8)."""
 CALLERS = {
     "ana": ANA,
     "ben-claude": BEN_CLAUDE,
     "ben-codex": BEN_CODEX,
     "ben-device": BEN_DEVICE,
     "ben-delegated": BEN_DELEGATED,
+    "ben-cloud": BEN_CLOUD,
 }
 
 
@@ -48,7 +54,7 @@ async def web() -> AsyncIterator[Web]:
     for who, name in ((ANA, "Ana"), (BEN_DEVICE, "Ben")):
         assert who.member_id is not None
         references.person(who.member_id, name)
-    for who in (ANA, BEN_CLAUDE, BEN_CODEX):
+    for who in (ANA, BEN_CLAUDE, BEN_CODEX, BEN_CLOUD):
         world.store.add_session(who, "claude_code")
     items = MemoryItems()
     overrides = {
@@ -128,3 +134,19 @@ async def test_a_delegated_tokens_auto_claim_check_naming_its_members_laptop_ses
     assert answer(refused, "checkPaths", 404)["slug"] == "not-found"
     assert list(web.world.store.rows.values()) == []
     assert web.world.store.lease_ends[BEN_CLAUDE.session_id] == before
+
+
+async def test_a_cloud_sessions_check_warns_where_a_laptop_sessions_check_is_denied(web: Web) -> None:
+    """A check that answers as a cloud session advises, as the session's edit intents do (contracts/hooks.md "Cloud
+    sessions", R38.8): Ana's claim in a project that enforces is a warning for Ben's Codex cloud task, and still a
+    denial for his laptop session. The answer keeps the project's enforcement, which the git hooks apply."""
+    web.world.store.policy = dataclasses.replace(web.world.store.policy, enforcement=Enforcement.ENFORCE)
+    await claim(web.world, ANA, "src/api/**")
+
+    cloud = answer(check(web, "ben-cloud", BEN_CLOUD, "src/api/users.py"), "checkPaths", 200)
+    laptop = answer(check(web, "ben-claude", BEN_CLAUDE, "src/api/users.py"), "checkPaths", 200)
+
+    assert (cloud["decision"], cloud["enforcement"]) == ("warn", "enforce")
+    assert [result["status"] for result in cloud["results"]] == ["conflict"]
+    assert cloud["text"].startswith("baton: src/api/users.py is held by Ana")
+    assert (laptop["decision"], laptop["enforcement"]) == ("deny", "enforce")

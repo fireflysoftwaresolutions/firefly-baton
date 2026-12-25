@@ -71,3 +71,14 @@ else
   fail "git older than 2.54 installs hooks per repository: run this script from the repository's checkout"
 fi
 printf 'baton setup: installed the baton CLI (%s) and its git hooks\n' "$ref"
+
+# The task's cloud session: Codex runs no hooks of baton's, so the task's baton check and its git hooks act in the
+# session started here with your connector token, on your cloud device. A start that fails leaves the task working
+# uncoordinated, never without its environment.
+if [ -z "${BATON_URL:-}" ] || [ -z "${BATON_TOKEN:-}" ]; then
+  printf 'baton setup: BATON_URL or BATON_TOKEN is not set, so the task has no cloud session: set both in the environment'"'"'s variables\n' >&2
+elif started="$(baton session start --host codex)"; then
+  printf 'baton setup: %s, the task'"'"'s cloud session\n' "$started"
+else
+  printf 'baton setup: baton session start --host codex failed (exit %s), so the task works uncoordinated: the lines above name the cause; baton doctor says more\n' "$?" >&2
+fi

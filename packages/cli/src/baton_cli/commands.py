@@ -67,10 +67,16 @@ def whoami(context: Context) -> int:
     return DONE
 
 
-def session_start(context: Context) -> int:
-    with context.client() as client:
-        context.forget_direct_session(client.origin)
-        session = context.start_direct_session(client)
+def session_start(context: Context, host: str | None = None) -> int:
+    """A new direct session; with ``host``, the session of that agent host, which runs no hooks of baton's where it
+    runs (a Codex cloud task's setup script starts it). The device's own token starts either: a session token never
+    starts a session."""
+    with context.client(device=True) as client:
+        if host is not None:
+            session = context.start_agent_session(client, host)
+        else:
+            context.forget_direct_session(client.origin)
+            session = context.start_direct_session(client)
     context.emit({"session": session}, f"baton session: {session}")
     return DONE
 

@@ -599,7 +599,10 @@ class ClaimViews:
                 results.append(PathResultView(answer.path, status, conflicts, token))
         lost = tuple(self._lost(item, views, result.checked_at) for item in result.lost)
         refused = result.viewer_refused
-        if (enforced_conflict or refused) and result.enforcement is Enforcement.ENFORCE:
+        # A cloud session only advises (R38.8, D30): its check warns where the project enforces, as its edit intents
+        # do, and the answer keeps the project's enforcement, which the git hooks of its environment apply.
+        advising = principal.trust is TrustLevel.CLOUD_REPORTED
+        if (enforced_conflict or refused) and result.enforcement is Enforcement.ENFORCE and not advising:
             decision = "deny"
         elif conflicting or lost or refused:
             decision = "warn"

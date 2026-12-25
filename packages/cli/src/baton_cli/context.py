@@ -7,9 +7,10 @@ stderr which journal position and commit time it answered (``Baton-Journal-Posit
 
 Which token a command sends: the admin token for the commands that need one (``baton login --admin``); inside an
 agent session (``BATON_SESSION`` names it) that session's token, so baton applies an agent's rules to what the agent
-runs (R46.7); otherwise the device token, whose person-only writes wait for the person's confirmation in the
-console (:mod:`baton_cli.confirm`). Commands that change people's settings, projects, milestones and teams refuse to
-run inside an agent session at all.
+runs (R46.7); in a cloud, the token of the cloud session its setup script started (:mod:`baton_cli.hook.cloud`),
+never the member's connector token in ``BATON_TOKEN``; otherwise the device token, whose person-only writes wait for
+the person's confirmation in the console (:mod:`baton_cli.confirm`). Commands that change people's settings,
+projects, milestones and teams refuse to run inside an agent session at all.
 """
 
 from __future__ import annotations
@@ -23,11 +24,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
+from baton_cli.hook import cloud
 from baton_cli.hook.files import data_dir, read_json, write_json
 from baton_cli.hook.git import Repository, resolve_repository
 from baton_cli.hook.origin import environment_token, select_origin
 from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
-from baton_sdk import AnswerPosition, BatonClient, BatonProblemError
+from baton_sdk import AnswerPosition, BatonClient, BatonProblemError, BatonUnavailableError
+from baton_sdk.models import SessionStarted
 
 DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
 INTERRUPTED = 130  # 128 + SIGINT, as shells report a command stopped with Ctrl-C
@@ -40,6 +43,9 @@ UNSERVED_PATH = "No such operation."
 READS = frozenset({"GET", "HEAD"})
 MCP_SESSIONS = "mcp-sessions.json"
 """The MCP hosts' own sessions the header helper keeps, ``{origin: {host_kind: session}}`` (packaging.md)."""
+CLOUD_SESSION_OVER = frozenset({(409, "session-ended"), (401, "token-revoked"), (401, "token-expired")})
+"""The answers to a kept cloud session's token that mean the session is over: it ended, or its token expired or was
+revoked with it."""
 
 
 class CommandError(Exception):
@@ -68,6 +74,8 @@ class Context:
     the lock's whole wait."""
     moment: AnswerPosition | None = None
     """The journal position and commit time of the latest answer to a read of a past moment this command made."""
+    cloud_session: cloud.CloudSession | None = None
+    """The kept cloud session whose token this command sent, once :meth:`agent_session_token` gave it."""
 
     @property
     def data(self) -> Path:
@@ -130,9 +138,16 @@ class Context:
             self.moment = found
 
     def agent_session_token(self, origin: str) -> str | None:
-        """The token of the agent session this command runs in (``BATON_SESSION``), when the device stores it."""
+        """The token of the agent session this command runs in (``BATON_SESSION``), when the device stores it; under
+        ``BATON_TOKEN``, the token of the cloud session kept for ``origin`` unless ``BATON_SESSION`` names another."""
         session = self.environment.get("BATON_SESSION")
-        if not session or environment_token(self.environment):
+        if environment_token(self.environment):
+            found = cloud.kept(self.data, origin)
+            if found is None or (session and session != found.session):
+                return None
+            self.cloud_session = found
+            return found.token
+        if not session:
             return None
         return read_secret(session_item(origin, session), self.environment)
 
@@ -166,11 +181,15 @@ class Context:
     # The CLI's own session (ADR 0017: direct use of the CLI opens a session with agent ``direct``) ------------
 
     def session(self, client: BatonClient) -> str:
-        """The session CLI claims belong to: ``BATON_SESSION``, else this device's direct session for the origin."""
+        """The session CLI claims belong to: ``BATON_SESSION``, else in a cloud the cloud session kept for the origin,
+        else this device's direct session for the origin."""
         named = self.environment.get("BATON_SESSION")
         if named:
             return named
         origin = client.origin
+        found = cloud.kept(self.data, origin) if environment_token(self.environment) else None
+        if found is not None:
+            return found.session
         stored = read_json(self.data / "direct-session.json") or {}
         session = stored.get(origin)
         self.direct_session = session if isinstance(session, str) else self.start_direct_session(client)
@@ -216,11 +235,37 @@ class Context:
         write_json(self.data / MCP_SESSIONS, {**stored, client.origin: {**kept, host_kind: session}})
         return session
 
-    def _start_session(self, client: BatonClient, host_kind: str, *, unstored: str) -> str:
-        """startSession with no hooks; its token is kept for its 12 hours, and ``unstored`` says what a store that
-        failed leaves."""
-        from baton_cli.credentials import CredentialStore, CredentialStoreError
+    def start_agent_session(self, client: BatonClient, host_kind: str) -> str:
+        """``baton session start --host``: the session of an agent host that runs no hooks of baton's there, such as a
+        Codex cloud task, whose setup script starts it. Under ``BATON_TOKEN`` a cloud session (the member's connector
+        token starts one) is kept with its token (:mod:`baton_cli.hook.cloud`), and any other session's token is
+        kept nowhere; otherwise the token goes to the credential store for its 12 hours."""
+        if not environment_token(self.environment):
+            return self._start_session(client, host_kind, unstored="set BATON_SESSION and the device token stands in")
+        started = self._request_start(client, host_kind)
+        session = started["session"]["id"]
+        secret = (started.get("session_token") or {}).get("token")
+        if secret and started["session"].get("trust") == cloud.CLOUD_TRUST:  # a cloud session's alone
+            cloud.keep(self.data, client.origin, cloud.CloudSession(session, host_kind, secret))
+        return session
 
+    def renew_cloud_session(self, problem: BatonProblemError) -> bool:
+        """After the server answered the kept cloud session as over (``CLOUD_SESSION_OVER``) to this command, start the
+        host's cloud session again with ``BATON_TOKEN`` and keep it, so the command runs once more as the new session
+        (ADR 0037 decision 3). False when this command sent no kept session's token, for another answer, or when the
+        new start fails."""
+        used, self.cloud_session = self.cloud_session, None
+        if used is None or (problem.status, problem.slug) not in CLOUD_SESSION_OVER:
+            return False
+        try:
+            with self.client(device=True) as client:
+                self.start_agent_session(client, used.host_kind)
+        except (BatonProblemError, BatonUnavailableError):
+            return False
+        return True
+
+    def _request_start(self, client: BatonClient, host_kind: str) -> SessionStarted:
+        """startSession with no hooks, from this folder's repository when it has one."""
         repository = self.repository()
         body: dict[str, object] = {"host_kind": host_kind, "hooks": "none", "client": {"version": version()}}
         if repository is not None and repository.remote and repository.branch:
@@ -229,7 +274,14 @@ class Context:
                 "branch": repository.branch,
                 **({"head": repository.head} if repository.head else {}),
             }
-        started = client.start_session(cast(Any, body))
+        return client.start_session(cast(Any, body))
+
+    def _start_session(self, client: BatonClient, host_kind: str, *, unstored: str) -> str:
+        """startSession with no hooks; its token is kept for its 12 hours, and ``unstored`` says what a store that
+        failed leaves."""
+        from baton_cli.credentials import CredentialStore, CredentialStoreError
+
+        started = self._request_start(client, host_kind)
         session = started["session"]["id"]
         secret = (started.get("session_token") or {}).get("token")
         if secret and not environment_token(self.environment):

@@ -9,6 +9,10 @@
 
 An unbound repository makes the hook exit at once (R2.4). baton unreachable: the cached policy decides (fail open
 by default, with a warning). ``git commit --no-verify`` bypasses local hooks and baton cannot stop it (R13.7).
+
+In a cloud whose setup script started the task's session (:mod:`baton_cli.hook.cloud`), the hooks send that
+session's token and name the session; once its token is refused, they send ``BATON_TOKEN`` (contracts/hooks.md
+"Cloud sessions").
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import cast
 
+from baton_cli.hook import cloud
 from baton_cli.hook.cache import SessionCache, cache_path
 from baton_cli.hook.debug import debug
 from baton_cli.hook.files import data_dir, read_json, write_json
@@ -32,7 +37,7 @@ from baton_cli.hook.origin import select_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.policy import FAIL_OPEN_TEXT
 from baton_cli.hook.secrets import device_item, read_secret
-from baton_cli.hook.transport import Unreachable, call
+from baton_cli.hook.transport import Response, Unreachable, call
 from baton_protocol.hooks import PathEntry
 from baton_protocol.paths import PathRuleError, Pattern, parse_pattern, path_key
 
@@ -40,6 +45,9 @@ PUSH_BATCH = 10_000
 COMMIT_BUDGET = 5.0
 PUSH_BUDGET = 15.0
 BATCH_BUDGET = 1.5
+FALLBACK_LEAST = 0.25
+"""The least of a batch's budget that sends it again with ``BATON_TOKEN`` after the cloud session's token was refused:
+with less, a call that cannot answer in time would count as an outage, so the batch's paths stay unchecked."""
 EVENTS = {"pre-commit": "commit.intent", "pre-push": "push.intent", "post-commit": "commit.done"}
 _OBJECT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _ZERO = re.compile(r"^0+$")
@@ -203,22 +211,35 @@ def _send(
     window = OutageWindow(data, origin)
     if window.state(now=time.time()) == "skip":
         return None
-    try:
-        response = call(
-            "POST",
-            origin,
-            "/v1/git-events",
-            token=token,
-            environment=environment,
-            body=event,
-            idempotency_key=cast(dict[str, str], event["client"])["idempotency_key"],
-            budget=budget,
-        )
-    except Unreachable as error:
-        if error.outage and not error.slow:  # a slow batch leaves the server reachable for the next one (EC-16)
-            window.failed(now=time.time())
+    tokens = [token]
+    kept = cloud.kept(data, origin) if selection.environment_token else None
+    if kept is not None and cast(dict[str, object], event["session_hint"]).get("session") == kept.session:
+        tokens.insert(0, kept.token)  # the cloud session's own token first; BATON_TOKEN once it is refused
+    deadline = time.monotonic() + budget
+    response: Response | None = None
+    for index, sending in enumerate(tokens):
+        try:
+            response = call(
+                "POST",
+                origin,
+                "/v1/git-events",
+                token=sending,
+                environment=environment,
+                body=event,
+                idempotency_key=cast(dict[str, str], event["client"])["idempotency_key"],
+                budget=max(deadline - time.monotonic(), 0.0),
+            )
+        except Unreachable as error:
+            if error.outage and not error.slow:  # a slow batch leaves the server reachable for the next one (EC-16)
+                window.failed(now=time.time())
+            return None
+        window.recovered()
+        if index == len(tokens) - 1 or not _session_over(response.status, response.json()):
+            break
+        if deadline - time.monotonic() < FALLBACK_LEAST:
+            return None
+    if response is None:
         return None
-    window.recovered()
     answer = response.json()
     if response.status != 200 or not isinstance(answer, dict):
         debug(environment, f"git event answered {response.status}")
@@ -226,8 +247,16 @@ def _send(
     return cast(dict[str, object], answer)
 
 
+def _session_over(status: int, problem: object) -> bool:
+    """Whether a refusal says the kept cloud session is over: its token expired or was revoked (401), or the session
+    ended (409 ``session-ended``)."""
+    kind = cast(dict[str, object], problem).get("type") if isinstance(problem, dict) else None
+    return status == 401 or (status == 409 and isinstance(kind, str) and kind.endswith("/session-ended"))
+
+
 def _session_hint(environment: Mapping[str, str]) -> dict[str, object]:
-    """The session the agent host's environment names, if any (R13.4); the server checks it belongs to us."""
+    """The session the agent host's environment names, if any (R13.4), else in a cloud the session its setup script
+    started (:mod:`baton_cli.hook.cloud`); the server checks it belongs to us."""
     host_kind: str | None = None
     host_session: str | None = None
     if environment.get("CODEX_THREAD_ID"):
@@ -240,6 +269,12 @@ def _session_hint(environment: Mapping[str, str]) -> dict[str, object]:
         cached = read_json(cache_path(data_dir(environment), host_kind, host_session)) or {}
         found = cached.get("session")
         session = found if isinstance(found, str) else None
+    if session is None:
+        data = Path(data_dir(environment))
+        selection = select_origin(data, environment)
+        kept = cloud.kept(data, selection.origin) if selection.environment_token and selection.origin else None
+        if kept is not None:
+            return {"session": kept.session, "host_kind": kept.host_kind, "host_session_id": host_session}
     return {"session": session, "host_kind": host_kind, "host_session_id": host_session}
 
 

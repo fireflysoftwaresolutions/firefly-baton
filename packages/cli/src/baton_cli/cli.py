@@ -135,7 +135,20 @@ def _parser() -> argparse.ArgumentParser:
 
     session = command("session", "start, end or list your sessions")
     session_sub = session.add_subparsers(dest="action", required=True, metavar="<action>")
-    session_sub.add_parser("start", help="start a direct session for CLI use", parents=[common])
+    begin = session_sub.add_parser(
+        "start",
+        help="start a direct session for CLI use, or with --host the session of an agent host that runs no baton hooks",
+        parents=[common],
+    )
+    begin.add_argument(
+        "--host",
+        choices=["claude-code", "codex"],
+        help=(
+            "the agent host whose session this is, where it runs no baton hooks: a Codex cloud task's setup script "
+            "runs baton session start --host codex with your connector token in BATON_TOKEN, and the CLI keeps that "
+            "cloud session for the task's baton commands and git hooks"
+        ),
+    )
     end = session_sub.add_parser("end", help="end a session and release its session-bound claims", parents=[common])
     end.add_argument("session", nargs="?", help="the ses_ id (default: this device's direct session)")
     session_sub.add_parser("ls", help="your live sessions", parents=[common])
@@ -320,12 +333,15 @@ def run(arguments: list[str], context: Context | None = None) -> int:
 
 
 def _in_a_live_direct_session(ctx: Context, handler: Callable[[Context], int]) -> int:
-    """Run ``handler``; when the device's direct session has ended (409 ``session-ended``), run it once more, which
-    starts a new one (ADR 0037 decision 3). The server refused before changing anything, so nothing runs twice."""
+    """Run ``handler``; when the device's direct session has ended (409 ``session-ended``), or a cloud's kept session
+    is over, run it once more, which starts a new one (ADR 0037 decision 3). The server refused before changing
+    anything, so nothing runs twice."""
     try:
         return handler(ctx)
     except BatonProblemError as problem:
-        if problem.slug != "session-ended" or not ctx.drop_direct_session():
+        if ctx.renew_cloud_session(problem):
+            pass
+        elif problem.slug != "session-ended" or not ctx.drop_direct_session():
             raise
     return handler(ctx)
 
@@ -424,7 +440,7 @@ def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
     actions: dict[str, Callable[[Context], int]]
     if command == "session":
         actions = {
-            "start": commands.session_start,
+            "start": lambda c: commands.session_start(c, host=options.host),
             "end": lambda c: commands.session_end(c, options.session),
             "ls": commands.session_list,
         }

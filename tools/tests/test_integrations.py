@@ -433,6 +433,8 @@ def _stand_ins(tmp_path: Path) -> tuple[dict[str, str], Path, str]:
         "HOME": str(home),
         "CALLS": str(calls),
         "STAND_INS": str(stand_ins),
+        "BATON_URL": "https://baton.example.org",
+        "BATON_TOKEN": "btn_con_test",
     }
     digest = hashlib.sha256((stand_ins / "install.sh").read_bytes()).hexdigest()
     return environment, calls, digest
@@ -475,6 +477,9 @@ def test_cloud_setup_runs_install_sh_only_with_its_hash(tmp_path: Path, host: st
     if host == "codex":
         assert recorded.count("install.sh no-modify-path=1 root= bin=") == 2
         assert "baton hooks install --git" in recorded
+        # The task's cloud session, after the git hooks, each run (contracts/hooks.md "Cloud sessions").
+        assert recorded.count("baton session start --host codex") == 2
+        assert recorded.index("baton hooks install --git") < recorded.index("baton session start --host codex")
         line = f'export PATH="{tmp_path / "home" / ".local" / "bin"}:$PATH"'
         assert (tmp_path / "home" / ".bashrc").read_text(encoding="utf-8").splitlines().count(line) == 1
     else:  # run as root before Claude Code starts; the repository's .claude/settings.json carries the hooks
@@ -488,6 +493,32 @@ def test_cloud_setup_runs_install_sh_only_with_its_hash(tmp_path: Path, host: st
     assert refused.returncode == 1
     assert f"install.sh of {tag} has SHA-256 {digest}, not {'0' * 64}; nothing was installed" in refused.stderr
     assert _calls(calls) == [f"curl {url}"]  # downloaded, checked, never run
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the setup scripts and the stand-ins are POSIX scripts")
+def test_codex_setup_without_its_variables_or_a_session_installs_and_says_why_the_task_is_uncoordinated(
+    tmp_path: Path,
+) -> None:
+    """The CLI and the git hooks are installed either way; the task's cloud session needs ``BATON_URL`` and
+    ``BATON_TOKEN``, and a start that fails leaves the task uncoordinated, never without an environment."""
+    environment, calls, digest = _stand_ins(tmp_path)
+    script = _setup(tmp_path, "codex", digest)
+
+    unset = _run(script, {name: value for name, value in environment.items() if name != "BATON_TOKEN"}, tmp_path)
+
+    assert unset.returncode == 0, unset.stderr
+    assert "baton setup: BATON_URL or BATON_TOKEN is not set, so the task has no cloud session" in unset.stderr
+    assert "baton hooks install --git" in _calls(calls)
+    assert not [call for call in _calls(calls) if call.startswith("baton session")]
+
+    refusing = Path(environment["STAND_INS"]) / "baton"
+    refusing.write_text("#!/bin/sh\n" + _RECORDING + '[ "$1" = session ] && exit 5\nexit 0\n', encoding="utf-8")
+    failed = _run(script, environment, tmp_path)
+
+    assert failed.returncode == 0, failed.stderr
+    assert "baton setup: baton session start --host codex failed (exit 5), so the task works uncoordinated" in (
+        failed.stderr
+    )
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the setup scripts and the stand-ins are POSIX scripts")

@@ -263,7 +263,7 @@ AC-263	named	The lesson reach counts only who may see the project
 AC-264	named	The Run view shows a run and changes nothing
 AC-265	named	The Run view has the time control
 AC-266	named	The packages need no managed settings
-AC-267	open	Codex cloud works with the member's connector token
+AC-267	named	Codex cloud works with the member's connector token
 AC-268	named	An agent without the skill is told to check before it edits
 AC-269	open	Each surface has a page for an individual account
 AC-270	named	[e2e] A chat keeps a section claim while its member drafts
