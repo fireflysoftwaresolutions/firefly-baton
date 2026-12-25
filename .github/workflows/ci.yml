@@ -11,6 +11,8 @@
 #   unit          the client suites and the server's unit, web and property suites on Linux, macOS and Windows
 #   floor         the client suites on Python 3.11, their floor
 #   integration   the server against PostgreSQL 17 (Testcontainers)
+#   query-plans   the plan check: each hot query's plan on the NFR-6 data set is one a reviewer accepted in
+#                 packages/server/tests/integration/query_plans.json (ADR 0038, R53.3)
 #   mcp           the whole server on PostgreSQL 17 behind /mcp, and its start with the test profile
 #   oauth         the server with Keycloak 26.8 (Testcontainers)
 #   e2e           the end-to-end suite: Testcontainers on Linux; native PostgreSQL 17 and Keycloak on macOS and Windows
@@ -329,6 +331,51 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  query-plans:
+    name: query plans of the hot queries (NFR-6 data set, PostgreSQL 17)
+    needs: lint
+    runs-on: ubuntu-latest
+    # The data set's load is most of it: 8 minutes on a developer's machine, 17 GB of disk. The limit leaves a hosted
+    # runner room to be several times slower until its own runs measure it.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Room for the NFR-6 database, from SDKs this job does not use
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      # A changed plan fails, naming the query with a diff from the accepted one. A reviewer accepts it on their own
+      # machine (docs/development.md, "Accept a changed query plan") and commits query_plans.json in the same pull
+      # request; this job never accepts one.
+      - name: Each hot query's plan on the NFR-6 data set is one a reviewer accepted (query_plans.json)
+        env:
+          BATON_NFR6: "1"
+        run: >-
+          uv run --frozen pytest packages/server/tests/integration/test_query_plans.py
+          --junitxml=reports/junit-query-plans.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-query-plans
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
   mcp:
     name: MCP suite and the application start (PostgreSQL 17)
     needs: lint
@@ -585,14 +632,14 @@ jobs:
     # The one check to require on main: it fails when any job above failed, was cancelled or was skipped.
     # A job added to `needs` goes into RESULTS too.
     if: always() && github.event.pull_request.draft == false
-    needs: [lint, contracts, security, installers, unit, floor, integration, mcp, oauth, e2e, console, brand, image]
+    needs: [lint, contracts, security, installers, unit, floor, integration, query-plans, mcp, oauth, e2e, console, brand, image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every job passed
         env:
-          RESULTS: ${{ needs.lint.result }} ${{ needs.contracts.result }} ${{ needs.security.result }} ${{ needs.installers.result }} ${{ needs.unit.result }} ${{ needs.floor.result }} ${{ needs.integration.result }} ${{ needs.mcp.result }} ${{ needs.oauth.result }} ${{ needs.e2e.result }} ${{ needs.console.result }} ${{ needs.brand.result }} ${{ needs.image.result }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.contracts.result }} ${{ needs.security.result }} ${{ needs.installers.result }} ${{ needs.unit.result }} ${{ needs.floor.result }} ${{ needs.integration.result }} ${{ needs.query-plans.result }} ${{ needs.mcp.result }} ${{ needs.oauth.result }} ${{ needs.e2e.result }} ${{ needs.console.result }} ${{ needs.brand.result }} ${{ needs.image.result }}
         run: |
           echo "job results: ${RESULTS}"
           for result in ${RESULTS}; do

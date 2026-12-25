@@ -1,4 +1,4 @@
-"""AC-256 (in part: the published budgets; CI has no query plan check a reviewer accepts yet): the budget table of
+"""AC-256 (in part: the published budgets; test_query_plans.py proves the plan check): the budget table of
 docs/architecture/overview.md publishes a budget for every path R53.1 names, each with its target. These read files
 only, so they run in every suite."""
 

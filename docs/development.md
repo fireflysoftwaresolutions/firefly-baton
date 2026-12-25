@@ -103,6 +103,41 @@ runs the tests in a copy of the repository, first unchanged, then once for each 
 | `warning: PATH differs from HEAD, …` | The mutated file has uncommitted changes, yours or another lane's, and the copy runs them. To prove what is committed, run again with `--from-head`. |
 | `--from-head needs a git checkout with a commit` | The root is no git checkout, or it has no commit yet: run without `--from-head`. |
 
+## Accept a changed query plan
+
+CI's `query-plans` job loads the NFR-6 data set and compares each hot query's plan with the plans a reviewer accepted
+in `packages/server/tests/integration/query_plans.json` ([ADR 0038](adr/0038-performance-budgets-and-caches.md),
+R53.3). A plan is compared by its shape: the nodes in their order and depth, each with its index and table, and
+none of its estimates or timings. A month partition's scan is one line with its table, since each partition picks
+its own index by its own size. When a change alters a plan, the check fails naming the query, with a diff from
+the closest accepted plan:
+
+```text
+The plan of 'claim check of one path (P2)' is not one a reviewer accepted in packages/server/tests/integration/query_plans.json:
+--- accepted
++++ planned
+@@ -1,3 +1,3 @@
+ Nested Loop
+-  Index Scan using claim_patterns_candidates_ix on claim_patterns
++  Seq Scan on claim_patterns
+   Index Scan using claims_pkey on claims
+```
+
+1. Read the new plan. A sequential scan of a large table, or a hot query that left its index, needs a fix, not an
+   acceptance: `test_query_plans.py` fails on those anyway, whatever the file accepts.
+2. To accept it, record the plans on your machine, which needs Docker, 17 GB of its disk and about 10 minutes:
+
+   ```bash
+   BATON_NFR6=1 BATON_ACCEPT_PLANS=1 uv run pytest packages/server/tests/integration/test_query_plans.py
+   ```
+
+   Each plan that is not accepted yet is added beside the query's accepted plans. CI refuses `BATON_ACCEPT_PLANS`.
+3. Commit `query_plans.json` in the same pull request, so the reviewer of the pull request reviews the new plan with
+   the change that made it. To stop accepting an old plan, delete it from its query's list.
+
+A query keeps more than one accepted plan when it sits on the edge between two: `ANALYZE` samples the large tables,
+so a fresh load can give either.
+
 ## Run two end-to-end suites side by side
 
 `npm run test:e2e` in `console/` starts its own fixture server and Angular dev server on ports that are free when

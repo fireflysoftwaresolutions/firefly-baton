@@ -6,7 +6,11 @@ the tenant policy on: each must use the index the table names, and none may scan
 The data set (nfr6_data.sql: 120,303 sessions, 650,000 claims and 666,666 patterns, 200,000 work items, inbox items
 and search documents, 1 million trace edges, 2.5 million journal entries and 2,023,492 paths over two months, and a
 year of history: 13.6 million claim versions, 6.7 million pattern versions and 3 million positions) takes about ten
-minutes to load, so the suite runs these only with ``BATON_NFR6=1`` (the performance job and this step's evidence).
+minutes to load, so the suite runs these only with ``BATON_NFR6=1``: CI's query-plans job sets it on every pull request.
+
+Each plan is also the plan check (ADR 0038, R53.3): its shape must be one a reviewer accepted in query_plans.json
+(plan_shapes.py), so a change that alters a hot query's plan fails, naming the query with a diff, until the pull
+request records the new plan there.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import datetime as dt
 import inspect
 import json
 import os
+import shutil
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -32,6 +37,7 @@ from baton_server.execution.adapters.persistence.execution import SqlRuns, SqlSe
 from baton_server.journal.adapters.persistence.journal import earliest_statement, positioned_keys_statement
 from baton_server.journal.application.ports import EntryQuery
 from baton_server.shared.persistence.positions import AsOfReader, Resolved
+from packages.server.tests.integration import plan_shapes
 from packages.server.tests.integration.test_privacy_query_plans import sent
 
 pytestmark = [
@@ -762,6 +768,7 @@ def nfr6(database_factory: Any) -> Any:
                 int(head["position"]) - 50000,
             )
             now = await connection.fetchval("SELECT now()")
+            parents = {row[0]: row[1] for row in await connection.fetch(plan_shapes.PARENTS)}
             large = {
                 row["relname"]
                 for row in await connection.fetch(
@@ -792,6 +799,7 @@ def nfr6(database_factory: Any) -> Any:
             "deep_after": (int(deep["position"]), deep["chain_id"], int(deep["seq"])),
             "moment": Resolved(int(deep["position"]), deep["committed_at"], int(head["position"])),
             "now": now,
+            "parents": parents,
         }
 
     large, values = database.run(load())
@@ -811,6 +819,7 @@ async def test_a_hot_query_uses_its_index_and_scans_no_large_table(
         await connection.fetch(sql)  # warm the cache once: the bounds are for a working set in memory
         document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}"))
     plan = document[0]
+    plan_shapes.check(hot.name, plan_shapes.shape(plan["Plan"], values["parents"]))
     nodes = walk(plan["Plan"])
     indexes = {node.get("Index Name", "") for node in nodes}
     scanned = {
@@ -842,23 +851,29 @@ def compiled(statement: Any) -> tuple[str, list[Any]]:
     return str(query), [query.params[name] for name in positions]
 
 
+async def built_plan(connection: Any, hot: Built, values: dict[str, Any]) -> dict[str, Any]:
+    """``hot``'s plan, run and measured as baton_app in the organization, in the transaction open on ``connection``."""
+    await connection.execute("SET LOCAL ROLE baton_app")
+    await connection.execute("SET LOCAL jit = off")
+    await connection.execute("SELECT set_config('baton.org_id', $1, true)", ORG)
+    if hot.before is not None:
+        first, first_arguments = compiled(hot.before(values))
+        values = {**values, "before": await connection.fetchrow(first, *first_arguments)}
+    statement = hot.statement(values)
+    sql, arguments = compiled(await statement if inspect.isawaitable(statement) else statement)
+    await connection.fetch(sql, *arguments)  # warm the cache once: the bounds are for a working set in memory
+    document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *arguments))
+    return document[0]
+
+
 @pytest.mark.parametrize("hot", BUILT, ids=[hot.name for hot in BUILT])
 async def test_a_hot_read_as_its_adapter_builds_it_uses_its_index_and_scans_no_large_table(
     nfr6: Any, hot: Built, record_property: Callable[[str, object], None]
 ) -> None:
     database, values, large = nfr6
     async with database.connect() as connection, connection.transaction():
-        await connection.execute("SET LOCAL ROLE baton_app")
-        await connection.execute("SET LOCAL jit = off")
-        await connection.execute("SELECT set_config('baton.org_id', $1, true)", ORG)
-        if hot.before is not None:
-            first, first_arguments = compiled(hot.before(values))
-            values = {**values, "before": await connection.fetchrow(first, *first_arguments)}
-        statement = hot.statement(values)
-        sql, arguments = compiled(await statement if inspect.isawaitable(statement) else statement)
-        await connection.fetch(sql, *arguments)  # warm the cache once: the bounds are for a working set in memory
-        document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *arguments))
-    plan = document[0]
+        plan = await built_plan(connection, hot, values)
+    plan_shapes.check(hot.name, plan_shapes.shape(plan["Plan"], values["parents"]))
     nodes = walk(plan["Plan"])
     indexes = {node.get("Index Name", "") for node in nodes}
     scanned = {
@@ -873,6 +888,43 @@ async def test_a_hot_read_as_its_adapter_builds_it_uses_its_index_and_scans_no_l
     assert any(any(wanted in name for name in indexes) for wanted in hot.uses), described
     assert not scanned & large, described
     assert plan["Execution Time"] < hot.limit_ms, (plan["Execution Time"], described)
+
+
+CLAIM_CHECK = "claim check of one path (P2)"
+
+
+async def test_a_claim_check_turned_into_a_sequential_scan_fails_the_plan_check_naming_it_until_a_reviewer_accepts_it(
+    nfr6: Any, tmp_path: Path
+) -> None:
+    """AC-256 (R53.3, with R53.1's published budgets in e2e/perf/test_published_budgets.py): a change that drops the
+    claim check's index, made here in a transaction that is rolled back, turns the claim check's query, as
+    ClaimRepository sends it, into a sequential scan of claim_patterns. The plan check that CI's query-plans job runs
+    against the committed query_plans.json fails naming the query, with the scan in its diff; once a reviewer accepts
+    the new plan (in a copy of the file, as ``BATON_ACCEPT_PLANS=1`` records it in the file), the same check passes."""
+    database, values, _ = nfr6
+    hot = next(hot for hot in BUILT if hot.name == CLAIM_CHECK)
+    async with database.connect() as connection:
+        change = connection.transaction()
+        await change.start()
+        try:
+            await connection.execute("DROP INDEX baton.claim_patterns_candidates_ix")
+            plan = await built_plan(connection, hot, values)
+        finally:
+            await change.rollback()  # the index stays for the other tests
+    planned = plan_shapes.shape(plan["Plan"], values["parents"])
+    accepted = tmp_path / plan_shapes.ACCEPTED.name
+    shutil.copyfile(plan_shapes.ACCEPTED, accepted)
+
+    with pytest.raises(AssertionError) as failure:
+        plan_shapes.check(CLAIM_CHECK, planned, accepted, accept=False)
+    message = str(failure.value)
+    assert f"The plan of {CLAIM_CHECK!r} is not one a reviewer accepted" in message
+    assert [line for line in message.splitlines() if line.startswith("+") and "Seq Scan on claim_patterns" in line], (
+        message
+    )
+
+    plan_shapes.check(CLAIM_CHECK, planned, accepted, accept=True)  # the reviewer accepts the new plan
+    plan_shapes.check(CLAIM_CHECK, planned, accepted, accept=False)
 
 
 LIVE_SESSIONS = (
