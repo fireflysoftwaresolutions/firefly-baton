@@ -2,6 +2,7 @@ import {Component, DestroyRef, Injector, ViewEncapsulation, afterNextRender, com
 import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   Banner,
   GiveDialog,
   Icon,
@@ -91,7 +92,7 @@ function undoReason(start: string, reason: string): string {
  */
 @Component({
   selector: 'bt-work-page',
-  imports: [AddItemDialog, Banner, GiveDialog, Icon, PageHeader, ProjectUnavailable, ReasonDialog, RouterLink, Sheet, Skeleton, StateChip, TimeControlButton, WorkBoard, WorkTabs],
+  imports: [CopyDetails, AddItemDialog, Banner, GiveDialog, Icon, PageHeader, ProjectUnavailable, ReasonDialog, RouterLink, Sheet, Skeleton, StateChip, TimeControlButton, WorkBoard, WorkTabs],
   templateUrl: './work.html',
   // The loading board draws with the work board's classes before the first board is created.
   styleUrls: ['./work.css', '../../../../../baton-ui/src/lib/board/board.css'],

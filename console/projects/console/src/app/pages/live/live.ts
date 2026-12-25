@@ -2,6 +2,7 @@ import {Component, DestroyRef, ElementRef, ViewEncapsulation, afterNextRender, c
 import {Router, RouterLink} from '@angular/router';
 import {Subscription, debounceTime, firstValueFrom, merge} from 'rxjs';
 import {
+  CopyDetails,
   AgentMark,
   Avatar,
   Banner,
@@ -112,7 +113,7 @@ interface Team {
  */
 @Component({
   selector: 'bt-live-page',
-  imports: [AgentMark, Avatar, Banner, Card, ClaimPill, ClaimSheet, Command, Icon, LiveTabs, NewProjectDialog, PageHeader, ProjectUnavailable, RouterLink, Rows, SessionMark, SessionSheet, Skeleton, Tip, TimeControlButton],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Card, ClaimPill, ClaimSheet, Command, Icon, LiveTabs, NewProjectDialog, PageHeader, ProjectUnavailable, RouterLink, Rows, SessionMark, SessionSheet, Skeleton, Tip, TimeControlButton],
   templateUrl: './live.html',
   // The session rows are global classes of the design system, loaded with the board that uses them.
   styleUrls: ['./live.css', '../../../../../baton-ui/src/styles/screens/sessions.css'],
@@ -145,7 +146,7 @@ export class LivePage {
   protected readonly report = signal<WhoReport | null>(null);
   protected readonly presence = signal<Presence | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
-  protected readonly presenceFailed = signal(false);
+  protected readonly presenceFailed = signal<ApiError | null>(null);
   protected readonly loading = signal(true);
   protected readonly slow = signal(false);
   protected readonly blockers = signal<Blockers>(new Map());
@@ -490,8 +491,8 @@ export class LivePage {
       const [answer, presence] = await Promise.all([
         firstValueFrom(this.api.getWithHeaders('/v1/reports/who', {query})),
         this.byDevice()
-          ? firstValueFrom(this.api.get('/v1/presence', {query: {project: project?.id, as_of: asOf}})).catch(() => {
-              this.presenceFailed.set(true);
+          ? firstValueFrom(this.api.get('/v1/presence', {query: {project: project?.id, as_of: asOf}})).catch((error: unknown) => {
+              this.presenceFailed.set(toApiError(error));
               return null;
             })
           : Promise.resolve(null),
@@ -500,7 +501,7 @@ export class LivePage {
       this.time.answeredWith(answer.asOf, answer.position);
       const [parked, handoffs] = await Promise.all([this.loadParked(project?.id), this.loadHandoffs(report)]);
       if (generation !== this.generation) return;
-      if (presence) this.presenceFailed.set(false);
+      if (presence) this.presenceFailed.set(null);
       this.parked.set(parked);
       this.handoffs.set(handoffs);
       this.report.set(report);

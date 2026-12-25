@@ -36,6 +36,7 @@
     <bt-banner tone="danger" icon="circle-x" live="alert" [heading]="'baton could not load the history of ' + scopeName()">
       Nothing changed. The page tries again in 10 seconds.
       <button actions type="button" class="btn" (click)="loadResults()">Try again</button>
+      <bt-copy-details actions [failure]="resultsFailed()" />
     </bt-banner>
   } @else if (!results()) {
     <section class="card list results-list" btSkeleton aria-label="Loading the results">
@@ -76,6 +77,7 @@
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not walk this trace">
     The journal is safe; only this view failed.
     <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
   </bt-banner>
 } @else if (loading() && !page()) {
   <section class="card list trace skeleton" aria-busy="true" inert aria-hidden="true">

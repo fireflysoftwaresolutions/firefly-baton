@@ -1,7 +1,7 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Icon, type GroupMapping, type GroupMappings, type IdentityProvider, type Team} from 'baton-ui';
-import {BatonApi} from '../../core/api';
+import {CopyDetails, Banner, Icon, type GroupMapping, type GroupMappings, type IdentityProvider, type Team} from 'baton-ui';
+import {BatonApi, type ApiError, toApiError} from '../../core/api';
 import {SignInChanges} from './sign-in-changes';
 
 interface Row {
@@ -33,7 +33,7 @@ function keptRows(before: readonly GroupMapping[], now: readonly GroupMapping[],
 @Component({
   selector: 'bt-sign-in-groups',
   styleUrl: '../../../../../baton-ui/src/styles/screens/sign-in-settings.css',
-  imports: [Banner, Icon],
+  imports: [CopyDetails, Banner, Icon],
   template: `
     <section class="signin-part groups" aria-labelledby="sp-groups-title">
       <h2 class="part-title" id="sp-groups-title">Teams from groups</h2>
@@ -41,6 +41,7 @@ function keptRows(before: readonly GroupMapping[], now: readonly GroupMapping[],
         <bt-banner tone="danger" live="alert" heading="baton could not load the group mappings">
           Teams keep their people as they are.
           <button actions type="button" class="btn" (click)="load()">Retry</button>
+          <bt-copy-details actions [failure]="failed()" />
         </bt-banner>
       } @else if (mappings(); as loaded) {
         @if (!loaded.groups_supported) {
@@ -111,7 +112,7 @@ export class GroupsSection {
   private readonly changes = inject(SignInChanges);
 
   protected readonly mappings = signal<GroupMappings | null>(null);
-  protected readonly failed = signal(false);
+  protected readonly failed = signal<ApiError | null>(null);
   protected readonly teams = signal<readonly Team[]>([]);
   protected readonly rows = signal<readonly Row[]>([]);
   protected readonly draftGroup = signal('');
@@ -144,7 +145,7 @@ export class GroupsSection {
   }
 
   async load(): Promise<void> {
-    this.failed.set(false);
+    this.failed.set(null);
     try {
       const [mappings, teams] = await Promise.all([
         firstValueFrom(this.api.get('/v1/organization/identity-providers/{providerId}/group-mappings', {path: {providerId: this.provider().id}})),
@@ -154,8 +155,8 @@ export class GroupsSection {
       this.mappings.set(mappings);
       this.rows.set(before ? keptRows(before.items, mappings.items, this.rows()) : mappings.items.map(rowOf));
       this.teams.set(teams.items.filter((team) => !team.archived).sort((a, b) => a.name.localeCompare(b.name)));
-    } catch {
-      this.failed.set(true);
+    } catch (error) {
+      this.failed.set(toApiError(error));
     }
   }
 

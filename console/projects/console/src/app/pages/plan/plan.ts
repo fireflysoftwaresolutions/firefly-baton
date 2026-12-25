@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {Banner, Icon, PageHeader, Skeleton, type Milestone, type Plan, type PlanRevision, type PlanWork, type Trail} from 'baton-ui';
+import {Banner, CopyDetails, Icon, PageHeader, Skeleton, type Milestone, type Plan, type PlanRevision, type PlanWork, type Trail} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {pageTitle} from '../../core/page-title';
@@ -23,7 +23,7 @@ export type PlanTab = 'who' | 'text' | 'changes';
  */
 @Component({
   selector: 'bt-plan-page',
-  imports: [Banner, Icon, PageHeader, PlanChanges, PlanSettings, PlanText, RouterLink, Skeleton, WhoDoesWhat],
+  imports: [Banner, CopyDetails, Icon, PageHeader, PlanChanges, PlanSettings, PlanText, RouterLink, Skeleton, WhoDoesWhat],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
     <header bt-page-header [heading]="heading()" [trail]="trail()" [context]="context()" [busy]="!plan() && !failure()">
@@ -60,6 +60,7 @@ export type PlanTab = 'who' | 'text' | 'changes';
         @if (failure.status !== 404) {
           <button actions type="button" class="btn" (click)="reload()">Try again</button>
         }
+        <bt-copy-details actions [failure]="failure" />
       </bt-banner>
     } @else if (plan(); as plan) {
       @if (superseded()) {
@@ -72,10 +73,11 @@ export type PlanTab = 'who' | 'text' | 'changes';
         @case ('who') {
           @if (work(); as work) {
             <bt-who-does-what [plan]="plan" [work]="work" [project]="project()" [readOnly]="superseded()" (changed)="reloadWork()" />
-          } @else if (workFailure()) {
+          } @else if (workFailure(); as workFailure) {
             <bt-banner tone="danger" live="alert" heading="Who does what could not load">
               Nothing changed. The work board still shows each item with its responsible.
               <button actions type="button" class="btn" (click)="reloadWork()">Retry</button>
+              <bt-copy-details actions [failure]="workFailure" />
             </bt-banner>
           } @else {
             <div class="grid plan-grid" btSkeleton>

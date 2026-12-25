@@ -1,7 +1,7 @@
 import {Component, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, ClaimPill, Command, Icon, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, Time, Toasts, problemSentence, type Claim, type IconName, type SourceBinding} from 'baton-ui';
+import {CopyDetails, Banner, ClaimPill, Command, Icon, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, Time, Toasts, problemSentence, type Claim, type IconName, type SourceBinding} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -25,7 +25,7 @@ const KINDS = [
  */
 @Component({
   selector: 'bt-project-sources',
-  imports: [Banner, ClaimPill, Command, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, Time],
+  imports: [CopyDetails, Banner, ClaimPill, Command, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, Time],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !bindings() && !failure()">
@@ -43,6 +43,7 @@ const KINDS = [
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load the sources of ' + name()">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="reload()">Try again</button>
+        <bt-copy-details actions [failure]="failure" />
       </bt-banner>
     } @else if (bindings(); as bindings) {
       @if (bindings.length) {

@@ -89,6 +89,9 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
     case 'rate-limited':
       return `Too many requests. Try again in ${problem.retry_after ?? 20} seconds.`;
     case 'unavailable':
+      // The server answers an unexpected error as unavailable with status 500. Read-only is not what happened, so
+      // the reader gets the generic sentence and Copy details for their admin.
+      if (problem.status === 500) return genericSentence(problem);
       return 'baton is read-only right now. Your change was not saved; try again in a moment.';
     case 'legal-hold':
       return `${organization} is under a legal hold, so this cannot be removed now.`;
@@ -101,8 +104,12 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
     case 'access-denied':
       return 'This sign-in was denied.';
     default:
-      return `baton could not do this (${problemSlug(problem)}). Try again; if it keeps failing, copy the details for your admin.`;
+      return genericSentence(problem);
   }
+}
+
+function genericSentence(problem: Problem): string {
+  return `baton could not do this (${problemSlug(problem)}). Try again; if it keeps failing, copy the details for your admin.`;
 }
 
 /** The details an admin needs from a failure the console has no sentence for: never a token, never a body. */

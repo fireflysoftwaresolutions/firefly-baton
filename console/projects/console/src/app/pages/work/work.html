@@ -88,6 +88,7 @@
     Nothing changed. Your agents keep working, and Live still shows who works now.
     <a actions class="btn quiet" [routerLink]="liveLink()">Open Live</a>
     <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
   </bt-banner>
 } @else if (loading() && !board()) {
   <section class="region" btSkeleton>

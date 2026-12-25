@@ -13,6 +13,7 @@
     <bt-banner tone="danger" live="alert" heading="baton could not load the sign-in settings">
       Everyone keeps signing in as before.
       <button actions type="button" class="btn" (click)="load()">Try again</button>
+      <bt-copy-details actions [failure]="failure()" />
     </bt-banner>
   }
 } @else if (!settings()) {

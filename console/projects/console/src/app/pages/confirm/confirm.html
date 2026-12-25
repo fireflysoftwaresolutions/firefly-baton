@@ -110,6 +110,7 @@
         <bt-banner tone="danger" icon="wifi-off" heading="baton could not read this request">
           Nothing was approved. Your terminal keeps waiting for up to 5 minutes; try again in a moment.
           <button actions type="button" class="btn" (click)="retry()">Try again</button>
+          <bt-copy-details actions [failure]="readFailure()" />
         </bt-banner>
       </div>
     }

@@ -1,7 +1,7 @@
 import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Clock, Icon, LiveAnnouncer, PageHeader, StateChip, TeamMark, Toasts, chipFor, type Board, type BoardCard, type Trail} from 'baton-ui';
+import {CopyDetails, AgentMark, Avatar, Banner, Clock, Icon, LiveAnnouncer, PageHeader, StateChip, TeamMark, Toasts, chipFor, type Board, type BoardCard, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
@@ -20,7 +20,7 @@ const PER_CELL = 100;
  */
 @Component({
   selector: 'bt-items-page',
-  imports: [AddItemDialog, AgentMark, Avatar, Banner, Icon, PageHeader, RouterLink, StateChip, TeamMark, WorkTabs],
+  imports: [CopyDetails, AddItemDialog, AgentMark, Avatar, Banner, Icon, PageHeader, RouterLink, StateChip, TeamMark, WorkTabs],
   templateUrl: './items.html',
   styleUrl: './items.css',
 })

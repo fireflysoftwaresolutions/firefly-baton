@@ -59,6 +59,14 @@ describe('problem sentences', () => {
     expect(isKnownProblem(problem('self-approval'))).toBe(true);
   });
 
+  it('reads a server’s unexpected error, which arrives as unavailable with status 500, as a problem with no sentence of its own', () => {
+    const internal = problem('unavailable', {status: 500, title: 'Internal error'});
+    expect(problemSentence(internal)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    expect(isKnownProblem(internal)).toBe(false);
+    expect(problemSentence(problem('unavailable', {status: 503}))).toBe('baton is read-only right now. Your change was not saved; try again in a moment.');
+    expect(isKnownProblem(problem('unavailable', {status: 503}))).toBe(true);
+  });
+
   it('copies details with the type, status, time and request id, nothing else', () => {
     const details = problemDetails(problem('import-chain-broken', {detail: 'secret body'}), new Date('2026-12-21T09:42:00Z'), 'req_1');
     expect(details).toBe('type: import-chain-broken\nstatus: 409\ntime: 2026-12-21T09:42:00.000Z\nrequest: req_1');

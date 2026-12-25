@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {Banner, Meter, PageHeader, Skeleton, StateChip, chipFor, listOf, type Board, type Note, type ProjectOverview, type SourceBinding, type Trail, type WhoReport} from 'baton-ui';
+import {CopyDetails, Banner, Meter, PageHeader, Skeleton, StateChip, chipFor, listOf, type Board, type Note, type ProjectOverview, type SourceBinding, type Trail, type WhoReport} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {ProjectPageBase} from './project-tabs';
@@ -29,7 +29,7 @@ interface Loaded {
  */
 @Component({
   selector: 'bt-project-overview',
-  imports: [Banner, Meter, PageHeader, RouterLink, Skeleton, StateChip],
+  imports: [CopyDetails, Banner, Meter, PageHeader, RouterLink, Skeleton, StateChip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   templateUrl: './overview.html',
 })

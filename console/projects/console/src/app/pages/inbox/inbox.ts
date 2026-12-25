@@ -2,6 +2,7 @@ import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, 
 import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   Banner,
   Clock,
   Icon,
@@ -53,7 +54,7 @@ interface SentRow {
  */
 @Component({
   selector: 'bt-inbox-page',
-  imports: [Banner, Icon, InboxDetail, InboxItemRow, PageHead, RouterLink, Rows, Sheet, Skeleton, StateChip, Time],
+  imports: [CopyDetails, Banner, Icon, InboxDetail, InboxItemRow, PageHead, RouterLink, Rows, Sheet, Skeleton, StateChip, Time],
   templateUrl: './inbox.html',
   styleUrl: './inbox.css',
   // The rows are plain links (keyboard and middle-click work as links); a plain click opens the item in place.

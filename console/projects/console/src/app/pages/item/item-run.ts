@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom, tap} from 'rxjs';
-import {Banner, Command, Empty, LiveAnnouncer, RunView, RunViewSkeleton, type AuthoredText, type PlaybookSummary, type Result, type Run, type RunPlaybook, type StepAsk, type WorkItem} from 'baton-ui';
+import {CopyDetails, Banner, Command, Empty, LiveAnnouncer, RunView, RunViewSkeleton, type AuthoredText, type PlaybookSummary, type Result, type Run, type RunPlaybook, type StepAsk, type WorkItem} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
@@ -58,7 +58,7 @@ export function pinnedPlaybook(ref: string | null | undefined, playbooks: readon
  */
 @Component({
   selector: 'bt-item-run',
-  imports: [Banner, Command, Empty, RouterLink, RunView, RunViewSkeleton],
+  imports: [CopyDetails, Banner, Command, Empty, RouterLink, RunView, RunViewSkeleton],
   template: `
     @if (failure(); as failure) {
       @if (failure.status === 404 && runId()) {
@@ -73,6 +73,7 @@ export function pinnedPlaybook(ref: string | null | undefined, playbooks: readon
         <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load this run">
           Its steps keep running; try again in a moment.
           <button actions type="button" class="btn" (click)="retry()">Try again</button>
+          <bt-copy-details actions [failure]="failure" />
         </bt-banner>
       }
     } @else if (loaded(); as loaded) {

@@ -74,6 +74,7 @@
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load Live">
     Your agents keep working. Live tries again in 10 seconds.
     <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
   </bt-banner>
 } @else if (loading() && !report()) {
   <!-- Loading: the loaded page's column heads and two cards at their real size, and no heading the page then lacks. -->
@@ -159,7 +160,7 @@
       <h2 class="vh" id="people-t">{{ byDevice() ? 'Devices' : 'People' }}</h2>
       <div class="row-head" aria-hidden="true"><span></span><span>Agent</span><span>Working in</span><span>Doing</span><span class="end">Last seen</span></div>
       @if (byDevice() && presenceFailed()) {
-        <p class="muted" role="status">Devices could not load. <button type="button" class="btn quiet" (click)="retry()">Retry</button></p>
+        <p class="muted" role="status">Devices could not load. <button type="button" class="btn quiet" (click)="retry()">Retry</button> <bt-copy-details quiet [failure]="presenceFailed()" /></p>
       }
       <div class="people" btRows>
         @for (group of groups(); track group.key) {

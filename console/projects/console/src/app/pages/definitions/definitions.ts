@@ -1,7 +1,7 @@
 import {Component, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, Rows, Skeleton, Tip, Toasts, type ItemType, type PlaybookSummary, type SchemaVersion, type Trail} from 'baton-ui';
+import {CopyDetails, Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, Rows, Skeleton, Tip, Toasts, type ItemType, type PlaybookSummary, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -33,7 +33,7 @@ import {keyFrom, prefixCheck} from './editor-model';
  */
 @Component({
   selector: 'bt-definitions-page',
-  imports: [Banner, DefinitionTabs, Icon, PageHeader, RouterLink, Rows, Skeleton, Tip],
+  imports: [CopyDetails, Banner, DefinitionTabs, Icon, PageHeader, RouterLink, Rows, Skeleton, Tip],
   templateUrl: './definitions.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/definitions.css',
 })

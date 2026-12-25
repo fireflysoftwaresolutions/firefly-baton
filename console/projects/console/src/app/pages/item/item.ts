@@ -2,6 +2,7 @@ import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inje
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   AgentMark,
   AttributionLine,
   Avatar,
@@ -94,7 +95,7 @@ type WorkRow = {readonly key: string; readonly activity: Activity; readonly resu
  */
 @Component({
   selector: 'bt-item-page',
-  imports: [AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Term, Time, TimeControlButton],
+  imports: [CopyDetails, AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Term, Time, TimeControlButton],
   templateUrl: './item.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/item.css',
 })
@@ -126,7 +127,7 @@ export class ItemPage {
 
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly comments = signal<readonly Comment[] | null>(null);
-  protected readonly commentsFailed = signal(false);
+  protected readonly commentsFailed = signal<ApiError | null>(null);
   protected readonly changelog = signal<readonly ChangelogEntry[] | null>(null);
   protected readonly candidates = signal<readonly MentionCandidate[]>([]);
   protected readonly failure = signal<ApiError | null>(null);
@@ -354,9 +355,9 @@ export class ItemPage {
       if (this.id() !== id) return;
       // The server lists comments oldest first (x-baton-sort); the console keeps its order.
       this.comments.set(page.items);
-      this.commentsFailed.set(false);
-    } catch {
-      if (this.id() === id) this.commentsFailed.set(true);
+      this.commentsFailed.set(null);
+    } catch (error) {
+      if (this.id() === id) this.commentsFailed.set(toApiError(error));
     }
   }
 

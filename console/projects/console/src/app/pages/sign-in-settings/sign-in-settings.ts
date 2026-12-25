@@ -1,6 +1,7 @@
 import {Component, DestroyRef, ElementRef, Injector, InjectionToken, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   Banner,
   Clock,
   CopyValue,
@@ -84,7 +85,7 @@ const SHORT_NAME: Record<ProviderForm['kind'], string> = {entra_id: 'Entra ID', 
  */
 @Component({
   selector: 'bt-sign-in-settings',
-  imports: [Banner, CopyValue, DomainsSection, Empty, GroupsSection, Icon, LinksSection, PageHeader, ReasonDialog, RulesSection, Skeleton, StateChip],
+  imports: [CopyDetails, Banner, CopyValue, DomainsSection, Empty, GroupsSection, Icon, LinksSection, PageHeader, ReasonDialog, RulesSection, Skeleton, StateChip],
   providers: [SignInChanges],
   templateUrl: './sign-in-settings.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/sign-in-settings.css',

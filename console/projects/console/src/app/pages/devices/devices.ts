@@ -2,6 +2,7 @@ import {Component, DestroyRef, ElementRef, computed, effect, inject, input, sign
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   AgentMark,
   Avatar,
   Banner,
@@ -82,7 +83,7 @@ interface RevokingToken {
  */
 @Component({
   selector: 'bt-devices-page',
-  imports: [AgentMark, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
   templateUrl: './devices.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/devices.css',
 })
@@ -120,14 +121,14 @@ export class DevicesPage {
   /** The reader's agents (listAgents): what My agents lists and counts, never its devices (R46.9). */
   protected readonly agents = signal<readonly Agent[]>([]);
   /** True when the agents could not be read: the page says so and claims no empty place, as for the sessions. */
-  protected readonly agentsFailed = signal(false);
+  protected readonly agentsFailed = signal<ApiError | null>(null);
   protected readonly tokens = signal<readonly Token[]>([]);
   protected readonly sessions = signal<readonly Session[]>([]);
   /** True when the sessions could not be read: where an agent runs and whether it works now are not known. */
-  protected readonly sessionsFailed = signal(false);
+  protected readonly sessionsFailed = signal<ApiError | null>(null);
   protected readonly organization = signal<Organization | null>(null);
   /** True when the organization could not be read: its surfaces and whom to ask are not known. */
-  protected readonly organizationFailed = signal(false);
+  protected readonly organizationFailed = signal<ApiError | null>(null);
   /** The organization's active admins, by display name (whom a refused agent names, R38.25). */
   protected readonly admins = signal<readonly Member[]>([]);
   protected readonly failure = signal<ApiError | null>(null);
@@ -294,6 +295,8 @@ export class DevicesPage {
   protected async load(): Promise<void> {
     if (this.closed()) return;
     const everyone = this.everyone();
+    // The failure each part's read met, for its banner's Copy details.
+    const met: {sessions?: ApiError; organization?: ApiError; agents?: ApiError} = {};
     try {
       const me = this.readerId();
       const [devices, tokens, sessions, organization, agents] = await Promise.all([
@@ -301,19 +304,28 @@ export class DevicesPage {
         firstValueFrom(this.api.get('/v1/devices', {query: {member: everyone ? undefined : (me ?? undefined), limit: 500}})),
         firstValueFrom(this.api.get('/v1/tokens', {query: {limit: 500}})).catch(() => ({items: [] as Token[], next_cursor: null})),
         // A failed sessions read is said, never shown as agents with no session (D597).
-        firstValueFrom(this.api.get('/v1/sessions', {query: {member: everyone ? undefined : 'me', limit: 500}})).catch(() => null),
-        firstValueFrom(this.api.get('/v1/organization')).catch(() => undefined),
+        firstValueFrom(this.api.get('/v1/sessions', {query: {member: everyone ? undefined : 'me', limit: 500}})).catch((error: unknown) => {
+          met.sessions = toApiError(error);
+          return null;
+        }),
+        firstValueFrom(this.api.get('/v1/organization')).catch((error: unknown) => {
+          met.organization = toApiError(error);
+          return undefined;
+        }),
         // A failed agents read is said, never shown as a page with no agent.
-        everyone || !me ? Promise.resolve({items: [] as Agent[]}) : firstValueFrom(this.api.get('/v1/agents', {query: {member: me, limit: 500}})).catch(() => null),
+        everyone || !me ? Promise.resolve({items: [] as Agent[]}) : firstValueFrom(this.api.get('/v1/agents', {query: {member: me, limit: 500}})).catch((error: unknown) => {
+              met.agents = toApiError(error);
+              return null;
+            }),
       ]);
       this.devices.set(devices.items);
       this.agents.set(agents?.items ?? []);
-      this.agentsFailed.set(!agents);
+      this.agentsFailed.set(agents ? null : (met.agents ?? null));
       this.tokens.set(tokens.items);
       this.sessions.set(sessions?.items ?? []);
-      this.sessionsFailed.set(!sessions);
+      this.sessionsFailed.set(sessions ? null : (met.sessions ?? null));
       this.organization.set(organization ?? null);
-      this.organizationFailed.set(organization === undefined);
+      this.organizationFailed.set(organization === undefined ? (met.organization ?? null) : null);
       this.failure.set(null);
       // The admins name whom to ask: in Whom to ask's preview, and on My agents while a surface is off.
       if (organization && (everyone || offSurfaces(organization.surfaces).length)) {
@@ -327,9 +339,13 @@ export class DevicesPage {
 
   /** Reads the organization again: after a save another admin's save made stale, or Retry. */
   protected async reloadOrganization(): Promise<void> {
-    const organization = await firstValueFrom(this.api.get('/v1/organization')).catch(() => undefined);
+    let failure: ApiError | null = null;
+    const organization = await firstValueFrom(this.api.get('/v1/organization')).catch((error: unknown) => {
+      failure = toApiError(error);
+      return undefined;
+    });
     if (organization) this.organization.set(organization);
-    this.organizationFailed.set(organization === undefined && !this.organization());
+    this.organizationFailed.set(organization === undefined && !this.organization() ? failure : null);
   }
 
   /** Leaving with whom to ask changed asks first (the router's canDeactivate and the window's beforeunload). */

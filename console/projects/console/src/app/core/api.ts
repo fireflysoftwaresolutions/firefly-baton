@@ -55,12 +55,16 @@ export type WriteOptions<P extends keyof paths, M extends Exclude<Method, 'get'>
     context?: HttpContext;
   };
 
-/** A failure as the console handles it: the problem detail, or a network failure with no answer. */
+/**
+ * A failure as the console handles it: the problem detail, or a network failure with no answer, with the request id
+ * baton answered with and the moment it arrived, which Copy details gives the reader's admin.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly problem: Problem | null,
     readonly requestId: string | null,
+    readonly at: Date = new Date(),
   ) {
     super(problem ? `${problem.status} ${problem.type}` : `HTTP ${status}`);
   }
@@ -77,7 +81,8 @@ export function toApiError(error: unknown): ApiError {
   if (error instanceof HttpErrorResponse) {
     const body = error.error as unknown;
     const problem = body && typeof body === 'object' && 'type' in body && 'status' in body ? (body as Problem) : null;
-    return new ApiError(error.status, problem, error.headers?.get('X-Request-Id') ?? null);
+    // baton's server names the request in the problem's instance; a proxy in front of it may send the header.
+    return new ApiError(error.status, problem, error.headers?.get('X-Request-Id') ?? problem?.instance ?? null);
   }
   return new ApiError(0, null, null);
 }

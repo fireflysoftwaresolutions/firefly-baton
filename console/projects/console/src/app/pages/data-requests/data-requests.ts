@@ -2,6 +2,7 @@ import {HttpClient} from '@angular/common/http';
 import {Component, DestroyRef, computed, inject, signal, viewChild, input} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
 import {Avatar,
+  CopyDetails,
   Banner,
   Clock,
   Icon,
@@ -34,7 +35,7 @@ const RETRY_MS = 10_000;
  */
 @Component({
   selector: 'bt-data-requests-page',
-  imports: [Avatar, Banner, Icon, PageHeader, ReasonDialog, Skeleton, StateChip],
+  imports: [CopyDetails, Avatar, Banner, Icon, PageHeader, ReasonDialog, Skeleton, StateChip],
   templateUrl: './data-requests.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/data-requests.css',
 })

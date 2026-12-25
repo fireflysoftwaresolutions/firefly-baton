@@ -2,6 +2,7 @@ import {Component, DestroyRef, computed, effect, inject, input, signal, untracke
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   AgentMark,
   Avatar,
   Banner,
@@ -66,7 +67,7 @@ function authorFrom(member: Member): Author {
  */
 @Component({
   selector: 'bt-lessons-page',
-  imports: [AgentMark, Avatar, Banner, Empty, PageHead, ReasonDialog, RouterLink, SettingsTabs],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Empty, PageHead, ReasonDialog, RouterLink, SettingsTabs],
   templateUrl: './lessons.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/lessons.css',
 })

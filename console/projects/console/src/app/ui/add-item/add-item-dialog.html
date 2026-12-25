@@ -23,6 +23,7 @@
       <bt-banner tone="danger" live="alert" heading="baton could not read the kinds of work">
         Nothing was added. Try again in a moment.
         <button actions type="button" class="btn" (click)="retryTypes()">Retry</button>
+        <bt-copy-details actions [failure]="typesFailed()" />
       </bt-banner>
     } @else if (!type()) {
       <p class="muted" role="status">Reading the kinds of work…</p>

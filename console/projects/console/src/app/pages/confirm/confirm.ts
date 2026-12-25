@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, absoluteTime, problemSlug, relativeTime, type PersonConfirmationView} from 'baton-ui';
+import {CopyDetails, Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, absoluteTime, problemSlug, relativeTime, type PersonConfirmationView} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {askedBy, confirmWords, isConfirmationId, operationWords, visibleState} from './confirm-model';
@@ -10,7 +10,7 @@ type Stage =
   | {readonly kind: 'loading'}
   | {readonly kind: 'shown'; readonly view: PersonConfirmationView; readonly justNow: boolean}
   | {readonly kind: 'missing'}
-  | {readonly kind: 'error'};
+  | {readonly kind: 'error'; readonly failure: ApiError | null};
 
 type Answer = 'approve' | 'decline';
 
@@ -22,7 +22,7 @@ type Answer = 'approve' | 'decline';
  */
 @Component({
   selector: 'bt-confirm-page',
-  imports: [Banner, Icon, RouterLink, Skeleton],
+  imports: [CopyDetails, Banner, Icon, RouterLink, Skeleton],
   templateUrl: './confirm.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/gates.css',
 })
@@ -38,6 +38,11 @@ export class ConfirmPage {
   private readonly result = viewChild<ElementRef<HTMLElement>>('result');
 
   protected readonly stage = signal<Stage>({kind: 'loading'});
+  /** The failure the read met, for the error banner's Copy details. */
+  protected readonly readFailure = computed(() => {
+    const stage = this.stage();
+    return stage.kind === 'error' ? stage.failure : null;
+  });
   protected readonly busy = signal<Answer | null>(null);
   protected readonly actionError = signal<string | null>(null);
   /** The one polite announcement while the request loads (the skeleton itself is hidden from screen readers). */
@@ -107,7 +112,8 @@ export class ConfirmPage {
       this.keys = new Map();
       this.stage.set({kind: 'shown', view, justNow: false});
     } catch (error) {
-      this.stage.set(this.missing(toApiError(error)) ? {kind: 'missing'} : {kind: 'error'});
+      const failure = toApiError(error);
+      this.stage.set(this.missing(failure) ? {kind: 'missing'} : {kind: 'error', failure});
     } finally {
       this.status.set('');
     }

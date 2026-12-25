@@ -1,6 +1,6 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {Clock, Empty, READER_TIME_ZONE, StateChip, timePhrase, type Run, type Trail} from 'baton-ui';
+import {CopyDetails, Clock, Empty, READER_TIME_ZONE, StateChip, timePhrase, type Run, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {pageTitle} from '../../core/page-title';
 import {Projects} from '../../core/projects';
@@ -18,7 +18,7 @@ import {ItemRun} from '../item/item-run';
  */
 @Component({
   selector: 'bt-run-page',
-  imports: [Empty, ItemPage, ItemRun, PageHead, StateChip, TimeControlButton],
+  imports: [CopyDetails, Empty, ItemPage, ItemRun, PageHead, StateChip, TimeControlButton],
   template: `
     @if (record(); as run) {
       @if (run.item; as item) {
@@ -48,6 +48,7 @@ import {ItemRun} from '../item/item-run';
         <bt-empty heading="baton could not load this run">
           <p>Its steps keep running; try again in a moment.</p>
           <button type="button" class="btn" (click)="retry()">Try again</button>
+          <bt-copy-details [failure]="failure" />
         </bt-empty>
       }
     } @else {

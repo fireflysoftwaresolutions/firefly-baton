@@ -1,8 +1,8 @@
 import {Component, ViewEncapsulation, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Icon, READER_TIME_ZONE, problemSlug, type MyIdentityLink} from 'baton-ui';
-import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
+import {CopyDetails, Banner, Icon, READER_TIME_ZONE, problemSlug, type MyIdentityLink} from 'baton-ui';
+import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession, LEAVE_CONSOLE} from '../../core/session';
 
 const LINK_ID = /^lnk_[0-9a-hjkmnp-tv-z]{26}$/;
@@ -13,7 +13,7 @@ type Stage =
   | {readonly kind: 'shown'; readonly link: MyIdentityLink}
   | {readonly kind: 'not-yours'}
   | {readonly kind: 'broken'}
-  | {readonly kind: 'error'};
+  | {readonly kind: 'error'; readonly failure: ApiError | null};
 
 /**
  * Move your sign-in (R61.9, ADR 0049 decision 3, D296): a link an admin sent. Its member signs in the way they do
@@ -23,7 +23,7 @@ type Stage =
  */
 @Component({
   selector: 'bt-link-page',
-  imports: [Banner, Icon, RouterLink],
+  imports: [CopyDetails, Banner, Icon, RouterLink],
   template: `
     <main class="gate" id="main">
       <div class="gate-card">
@@ -91,6 +91,7 @@ type Stage =
             <bt-banner tone="danger" live="alert" heading="baton could not read this link">
               Nothing changed. Try again in a moment.
               <button actions type="button" class="btn" (click)="load()">Try again</button>
+              <bt-copy-details actions [failure]="readFailure()" />
             </bt-banner>
           }
         }
@@ -109,6 +110,11 @@ export class LinkPage {
   private readonly zone = inject(READER_TIME_ZONE);
 
   protected readonly stage = signal<Stage>({kind: 'loading'});
+  /** The failure the read met, for the error banner's Copy details. */
+  protected readonly readFailure = computed(() => {
+    const stage = this.stage();
+    return stage.kind === 'error' ? stage.failure : null;
+  });
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly shown = computed(() => {
@@ -139,8 +145,8 @@ export class LinkPage {
     let me;
     try {
       me = await this.session.load(true);
-    } catch {
-      this.stage.set({kind: 'error'});
+    } catch (error) {
+      this.stage.set({kind: 'error', failure: toApiError(error)});
       return;
     }
     if (!me) {
@@ -152,7 +158,7 @@ export class LinkPage {
       this.stage.set({kind: 'shown', link});
     } catch (error) {
       const failure = toApiError(error);
-      this.stage.set(failure.status === 404 || failure.status === 403 ? {kind: 'not-yours'} : {kind: 'error'});
+      this.stage.set(failure.status === 404 || failure.status === 403 ? {kind: 'not-yours'} : {kind: 'error', failure});
     }
   }
 

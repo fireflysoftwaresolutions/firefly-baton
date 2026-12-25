@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Markdown, Rows, Skeleton, Time, count, type JournalEntry, type Plan, type PlanAnchor, type PlanRevision} from 'baton-ui';
+import {CopyDetails, Banner, Markdown, Rows, Skeleton, Time, count, type JournalEntry, type Plan, type PlanAnchor, type PlanRevision} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {historyLink} from '../../core/routes';
@@ -22,13 +22,14 @@ interface Detail {
  */
 @Component({
   selector: 'bt-plan-text',
-  imports: [Banner, Markdown, RouterLink, Rows, Skeleton, Time],
+  imports: [CopyDetails, Banner, Markdown, RouterLink, Rows, Skeleton, Time],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
     @if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="failure.status === 404 ? 'This version is not one you can see' : 'baton could not load the plan’s text'">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="reload()">Retry</button>
+        <bt-copy-details actions [failure]="failure" />
       </bt-banner>
     } @else if (detail(); as detail) {
       @if (detail.drift) {

@@ -2,6 +2,7 @@ import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, 
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {Avatar,
+  CopyDetails,
   Banner,
   Command,
   Icon,
@@ -57,7 +58,7 @@ interface Counts {
  */
 @Component({
   selector: 'bt-members-page',
-  imports: [Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, Skeleton],
+  imports: [CopyDetails, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, Skeleton],
   templateUrl: './members.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/members.css',
 })

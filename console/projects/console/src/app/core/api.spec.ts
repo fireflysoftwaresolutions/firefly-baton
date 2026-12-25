@@ -51,6 +51,28 @@ describe('BatonApi', () => {
     expect((error as ApiError).unreachable).toBe(false);
   });
 
+  it('keeps the moment a failure arrived, for the details a reader copies for an admin', async () => {
+    vi.useFakeTimers({now: new Date('2026-12-21T09:42:07Z'), toFake: ['Date']});
+    try {
+      const answer = firstValueFrom(api.get('/v1/me'));
+      http.expectOne('/v1/me').flush({type: 'https://baton.firefly.dev/problems/internal', title: 'internal', status: 500}, {status: 500, statusText: 'Internal Server Error', headers: {'X-Request-Id': 'req_5'}});
+      const error = (await answer.catch((failure: unknown) => failure)) as ApiError;
+      expect(error.at.toISOString()).toBe('2026-12-21T09:42:07.000Z');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes the request id from the problem’s instance, where baton’s server names it, when no header carries it', async () => {
+    const answer = firstValueFrom(api.get('/v1/me'));
+    http.expectOne('/v1/me').flush(
+      {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-4f1c9a2b7d3e8a60', slug: 'unavailable'},
+      {status: 500, statusText: 'Internal Server Error'},
+    );
+    const error = (await answer.catch((failure: unknown) => failure)) as ApiError;
+    expect(error.requestId).toBe('req-4f1c9a2b7d3e8a60');
+  });
+
   it('says when baton did not answer at all', async () => {
     const answer = firstValueFrom(api.get('/v1/me'));
     http.expectOne('/v1/me').error(new ProgressEvent('error'), {status: 0});

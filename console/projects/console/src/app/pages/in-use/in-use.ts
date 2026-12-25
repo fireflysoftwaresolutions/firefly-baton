@@ -2,6 +2,7 @@ import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inje
 import {Router, RouterLink} from '@angular/router';
 import {Subscription, debounceTime, firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   Banner,
   Clock,
   Empty,
@@ -64,7 +65,7 @@ interface ShownCard {
  */
 @Component({
   selector: 'bt-in-use-page',
-  imports: [Banner, ClaimSheet, Empty, Icon, LiveTabs, PageHead, PartTree, ProjectUnavailable, RouterLink, TimeControlButton],
+  imports: [CopyDetails, Banner, ClaimSheet, Empty, Icon, LiveTabs, PageHead, PartTree, ProjectUnavailable, RouterLink, TimeControlButton],
   templateUrl: './in-use.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/claims.css',
   host: {'(keydown.f6)': 'switchPane($event)'},

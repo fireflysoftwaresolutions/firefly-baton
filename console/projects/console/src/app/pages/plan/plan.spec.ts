@@ -116,7 +116,8 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: str
         continue;
       }
       const fails = url === '/v1/plans/P-launch' ? fake.planFails : url === '/v1/plans/P-launch/work' ? fake.workFails : undefined;
-      if (fails) request.flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'unavailable', status: fails}, {status: fails, statusText: 'Service Unavailable'});
+      // As baton's server answers: the request id in instance, and an unexpected error as unavailable with status 500.
+      if (fails) request.flush({type: 'https://baton.firefly.dev/problems/unavailable', title: fails === 500 ? 'Internal error' : 'unavailable', status: fails, instance: 'req-7c2e91d04a5b3f86', slug: 'unavailable'}, {status: fails, statusText: 'Failed'});
       else if (url === '/v1/plans/P-launch') request.flush(fake.plan ?? plan);
       else if (url === '/v1/plans/P-launch/revisions') request.flush({items: fake.revisions ?? [], next_cursor: null});
       else if (url === '/v1/board') request.flush(board());
@@ -203,6 +204,33 @@ describe('PlanPage, when it cannot load', () => {
     const banner = element.querySelector('bt-banner') as HTMLElement;
     expect(visibleText(banner.querySelector('.heading'))).toBe('Who does what could not load');
     expect([...banner.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Retry']);
+    expect(element.querySelector('.tabs')).not.toBeNull();
+  });
+
+  it('offers Copy details beside Try again when the plan fails with an error the console has no sentence for, and copies what an admin needs', async () => {
+    vi.useFakeTimers({now: new Date('2026-12-21T09:42:07Z'), toFake: ['Date']});
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    try {
+      const {element, fixture} = await render('lea', {writes: [], distribution: 'fresh', planFails: 500});
+      const banner = element.querySelector('bt-banner') as HTMLElement;
+      expect(visibleText(banner.querySelector('.heading'))).toBe('baton could not load this plan');
+      const buttons = [...banner.querySelectorAll('button')];
+      expect(buttons.map((button) => visibleText(button))).toEqual(['Try again', 'Copy details']);
+      buttons[1].click();
+      await fixture.whenStable();
+      expect(writes).toEqual(['type: unavailable\nstatus: 500\ntime: 2026-12-21T09:42:07.000Z\nrequest: req-7c2e91d04a5b3f86']);
+      await expectNoAxeViolations(banner);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('offers Copy details beside Retry in place when only who does what fails with such an error', async () => {
+    const {element} = await render('lea', {writes: [], distribution: 'fresh', workFails: 500});
+    const banner = element.querySelector('bt-banner') as HTMLElement;
+    expect(visibleText(banner.querySelector('.heading'))).toBe('Who does what could not load');
+    expect([...banner.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Retry', 'Copy details']);
     expect(element.querySelector('.tabs')).not.toBeNull();
   });
 });

@@ -2,6 +2,7 @@ import {NgTemplateOutlet} from '@angular/common';
 import {Component, DestroyRef, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   AssigneePicker,
   Banner,
   Icon,
@@ -15,7 +16,7 @@ import {
   type Project,
   type WorkItem,
 } from 'baton-ui';
-import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
+import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
@@ -65,7 +66,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-add-item-dialog',
-  imports: [AssigneePicker, Banner, Icon, NgTemplateOutlet],
+  imports: [CopyDetails, AssigneePicker, Banner, Icon, NgTemplateOutlet],
   templateUrl: './add-item-dialog.html',
   // Every rule is scoped by .add-item; the picker's button is styled as this form's field.
   styleUrl: './add-item-dialog.css',
@@ -85,7 +86,7 @@ export class AddItemDialog {
 
   protected readonly id = `bt-add-${next++}`;
   protected readonly types = signal<readonly ItemType[] | null>(null);
-  protected readonly typesFailed = signal(false);
+  protected readonly typesFailed = signal<ApiError | null>(null);
   private readonly words = signal<ReadonlyMap<string, TemplateWords>>(new Map());
   protected readonly plans = signal<readonly Plan[]>([]);
   protected readonly milestones = signal<readonly Milestone[]>([]);
@@ -265,9 +266,9 @@ export class AddItemDialog {
     if (!this.types()) {
       try {
         this.types.set(await firstValueFrom(this.api.get('/v1/item-types', {})));
-        this.typesFailed.set(false);
-      } catch {
-        this.typesFailed.set(true);
+        this.typesFailed.set(null);
+      } catch (error) {
+        this.typesFailed.set(toApiError(error));
         return;
       }
     }

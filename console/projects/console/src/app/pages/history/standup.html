@@ -92,6 +92,7 @@
     <bt-banner tone="danger" icon="circle-x" live="alert" [heading]="'baton could not load the standup for ' + label()">
       Nothing changed. The page tries again in 10 seconds.
       <button actions type="button" class="btn" (click)="load(false)">Try again</button>
+      <bt-copy-details actions [failure]="failure()" />
     </bt-banner>
   } @else if (!report()) {
     <!-- Loading: two person cards at their real size, busy and out of the tab order. -->

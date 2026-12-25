@@ -57,6 +57,7 @@
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load this item">
     Your agents keep working; the page retries in 10 seconds.
     <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
   </bt-banner>
 } @else if (!loaded()) {
   <div class="grid item-grid skeleton" aria-busy="true" inert aria-hidden="true">
@@ -200,7 +201,7 @@
         </header>
         <div class="comments">
           @if (commentsFailed()) {
-            <p class="quiet-text" role="status">Comments could not load. <button type="button" class="btn quiet" (click)="retry()">Retry</button></p>
+            <p class="quiet-text" role="status">Comments could not load. <button type="button" class="btn quiet" (click)="retry()">Retry</button> <bt-copy-details quiet [failure]="commentsFailed()" /></p>
           } @else if (comments(); as comments) {
             @if (comments.length) {
               <ol class="comment-list">

@@ -56,6 +56,7 @@ export {Rows} from './lib/rows/rows';
 export {Skeleton} from './lib/skeleton/skeleton';
 export {parseMarkdown, type MdBlock, type MdInline} from './lib/markdown/markdown-ast';
 export {isKnownProblem, problemDetails, problemSentence, problemSlug, type ProblemContext} from './lib/problem/problems';
+export {CopyDetails, type FailureDetails} from './lib/problem/copy-details';
 export {SessionLine, doneLine} from './lib/session-line/session-line';
 export {SessionPick} from './lib/session-pick/session-pick';
 export {canReceive, chatName, defaultDestinations, isCodingSession, isGitPath, sessionBound, sessionName, type ClaimDestination} from './lib/session-pick/claim-destinations';

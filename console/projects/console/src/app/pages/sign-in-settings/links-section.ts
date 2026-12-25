@@ -1,5 +1,6 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {
+  CopyDetails,
   Banner,
   Clock,
   Icon,
@@ -15,7 +16,7 @@ import {
   type IdentityProvider,
   type Member,
 } from 'baton-ui';
-import {BatonApi, everyPage} from '../../core/api';
+import {BatonApi, everyPage, type ApiError, toApiError} from '../../core/api';
 import {SignInChanges} from './sign-in-changes';
 import {linkChip} from './sign-in-settings-model';
 
@@ -32,7 +33,7 @@ const SKIPPED: Record<IdentityLinksCreated['skipped'][number]['reason'], string>
 @Component({
   selector: 'bt-sign-in-links',
   styleUrl: '../../../../../baton-ui/src/styles/screens/sign-in-settings.css',
-  imports: [Banner, Icon, StateChip],
+  imports: [CopyDetails, Banner, Icon, StateChip],
   template: `
     <section class="signin-part" aria-labelledby="sp-links-title">
       <h2 class="part-title" id="sp-links-title">Moving people to {{ provider().name }}</h2>
@@ -53,6 +54,7 @@ const SKIPPED: Record<IdentityLinksCreated['skipped'][number]['reason'], string>
         <bt-banner tone="danger" live="alert" heading="baton could not load the links">
           Links already sent keep working.
           <button actions type="button" class="btn" (click)="load()">Retry</button>
+          <bt-copy-details actions [failure]="failed()" />
         </bt-banner>
       } @else if (links(); as all) {
         @if (all.length) {
@@ -90,7 +92,7 @@ export class LinksSection {
   private readonly zone = inject(READER_TIME_ZONE);
 
   protected readonly links = signal<readonly IdentityLink[] | null>(null);
-  protected readonly failed = signal(false);
+  protected readonly failed = signal<ApiError | null>(null);
   protected readonly person = signal('');
   protected readonly people = computed(() => this.members().filter((member) => member.kind === 'person' && member.status === 'active').sort((a, b) => a.display_name.localeCompare(b.display_name)));
   protected readonly chip = (link: IdentityLink) => linkChip(link.state);
@@ -104,12 +106,12 @@ export class LinksSection {
   }
 
   async load(): Promise<void> {
-    this.failed.set(false);
+    this.failed.set(null);
     try {
       const links = await everyPage((cursor) => this.api.get('/v1/organization/identity-links', {query: {limit: 500, cursor}}));
       this.links.set(links.sort((a, b) => a.member.display_name.localeCompare(b.member.display_name) || a.id.localeCompare(b.id)));
-    } catch {
-      this.failed.set(true);
+    } catch (error) {
+      this.failed.set(toApiError(error));
     }
   }
 

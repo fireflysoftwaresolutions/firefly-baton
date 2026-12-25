@@ -44,6 +44,7 @@
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load what is in use">
     Claims still apply, and your agents keep working; only this view is missing. It tries again in 10 seconds.
     <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
   </bt-banner>
 } @else if (!loadedOnce()) {
   <div class="sources-map">
@@ -69,6 +70,7 @@
     <bt-banner tone="danger" live="alert" heading="Part of In use could not load">
       What shows is what baton sent last.
       <button actions type="button" class="btn" (click)="retry()">Retry</button>
+      <bt-copy-details actions [failure]="failure()" />
     </bt-banner>
   }
   <div class="toolbar">

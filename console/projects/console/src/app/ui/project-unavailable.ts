@@ -1,5 +1,5 @@
 import {Component, inject, input} from '@angular/core';
-import {Banner} from 'baton-ui';
+import {CopyDetails, Banner} from 'baton-ui';
 import {Projects} from '../core/projects';
 
 /**
@@ -8,13 +8,14 @@ import {Projects} from '../core/projects';
  */
 @Component({
   selector: 'bt-project-unavailable',
-  imports: [Banner],
+  imports: [CopyDetails, Banner],
   template: `
     <div class="unavailable">
       @if (state() === 'failed') {
         <bt-banner tone="danger" live="alert" heading="baton could not load your projects">
           So this page cannot tell whether {{ name() }} is one you can see. Your agents keep working.
           <button actions type="button" class="btn" (click)="retry()">Try again</button>
+          <bt-copy-details actions [failure]="projects.error()" />
         </bt-banner>
       } @else {
         <section class="empty" aria-labelledby="unavailable-title">
@@ -28,7 +29,7 @@ import {Projects} from '../core/projects';
 export class ProjectUnavailable {
   readonly state = input.required<'missing' | 'failed'>();
   readonly name = input.required<string>();
-  private readonly projects = inject(Projects);
+  protected readonly projects = inject(Projects);
 
   protected retry(): void {
     void this.projects.load(true);

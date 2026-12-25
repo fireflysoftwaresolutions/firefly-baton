@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {buffer, debounceTime, firstValueFrom} from 'rxjs';
-import {Avatar, Banner, Command, Icon, PageHeader, Rows, Skeleton, StateChip, Time, type Plan, type Trail} from 'baton-ui';
+import {CopyDetails, Avatar, Banner, Command, Icon, PageHeader, Rows, Skeleton, StateChip, Time, type Plan, type Trail} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream, type LiveEvent} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
@@ -29,7 +29,7 @@ function holdsWork(plan: Plan): boolean {
  */
 @Component({
   selector: 'bt-plans-page',
-  imports: [Avatar, Banner, Command, Icon, PageHeader, RouterLink, Rows, Skeleton, StateChip, Time, WorkTabs],
+  imports: [CopyDetails, Avatar, Banner, Command, Icon, PageHeader, RouterLink, Rows, Skeleton, StateChip, Time, WorkTabs],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
     <header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="!list() && !failure()"></header>
@@ -49,6 +49,7 @@ function holdsWork(plan: Plan): boolean {
       <bt-banner tone="danger" live="alert" heading="baton could not load the plans">
         Nothing changed, and your agents keep working; the list retries in 10 seconds.
         <button actions type="button" class="btn" (click)="retry()">Try again</button>
+        <bt-copy-details actions [failure]="failure()" />
       </bt-banner>
     } @else if (list(); as list) {
       @if (list.length) {

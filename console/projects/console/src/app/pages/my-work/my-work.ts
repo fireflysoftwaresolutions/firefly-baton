@@ -1,7 +1,7 @@
 import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Icon, LiveAnnouncer, Rows, Skeleton, StateChip, TeamMark, type Trail, type WorkUnit, type WorkUnitCounts} from 'baton-ui';
+import {CopyDetails, AgentMark, Avatar, Banner, Icon, LiveAnnouncer, Rows, Skeleton, StateChip, TeamMark, type Trail, type WorkUnit, type WorkUnitCounts} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {LiveStream} from '../../core/live-stream';
@@ -25,7 +25,7 @@ const SUMMARY_MS = 10_000;
  */
 @Component({
   selector: 'bt-my-work-page',
-  imports: [AgentMark, Avatar, Banner, Icon, PageHead, RouterLink, Rows, Skeleton, StateChip, TeamMark],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Icon, PageHead, RouterLink, Rows, Skeleton, StateChip, TeamMark],
   template: `
     <bt-page-head heading="My work" [trail]="trail" [answer]="context()" [busy]="!loaded() && !failure()" [phoneLines]="2" />
 
@@ -33,6 +33,7 @@ const SUMMARY_MS = 10_000;
       <bt-banner tone="danger" live="alert" heading="baton could not load your work">
         Nothing changed, and your agents keep working. Your Inbox still shows what waits for you. The page tries again in 10 seconds.
         <button actions type="button" class="btn" (click)="load()">Try again</button>
+        <bt-copy-details actions [failure]="failure()" />
       </bt-banner>
     } @else if (!loaded()) {
       <section class="card list mine-list" btSkeleton>

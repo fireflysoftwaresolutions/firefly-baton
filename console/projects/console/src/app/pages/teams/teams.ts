@@ -1,8 +1,8 @@
 import {Component, computed, inject, signal} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, PageHeader, Rows, Skeleton, TeamMark, type Team, type Trail} from 'baton-ui';
-import {BatonApi} from '../../core/api';
+import {CopyDetails, Banner, PageHeader, Rows, Skeleton, TeamMark, type Team, type Trail} from 'baton-ui';
+import {BatonApi, type ApiError, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {teamsContext} from './teams-model';
@@ -10,7 +10,7 @@ import {teamsContext} from './teams-model';
 /** Teams (console.md, Teams and a team): which teams the organization has, who leads each, and what they own. */
 @Component({
   selector: 'bt-teams-page',
-  imports: [Banner, PageHeader, RouterLink, Rows, Skeleton, TeamMark],
+  imports: [CopyDetails, Banner, PageHeader, RouterLink, Rows, Skeleton, TeamMark],
   styleUrl: '../../../../../baton-ui/src/styles/screens/teams.css',
   template: `
     <header bt-page-header heading="Teams" [trail]="orgTrail()" [context]="context()" [busy]="!teams() && !failed()"></header>
@@ -18,6 +18,7 @@ import {teamsContext} from './teams-model';
       <bt-banner tone="danger" live="alert" heading="baton could not load the teams">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="load()">Try again</button>
+        <bt-copy-details actions [failure]="failed()" />
       </bt-banner>
     } @else if (!teams()) {
       <section class="card list teams-list" btSkeleton>
@@ -52,7 +53,7 @@ export class TeamsPage {
   private readonly projects = inject(Projects);
   private readonly session = inject(ConsoleSession);
   protected readonly teams = signal<readonly Team[] | null>(null);
-  protected readonly failed = signal(false);
+  protected readonly failed = signal<ApiError | null>(null);
 
   protected readonly context = computed(() => {
     const teams = this.teams();
@@ -83,12 +84,12 @@ export class TeamsPage {
   }
 
   protected async load(): Promise<void> {
-    this.failed.set(false);
+    this.failed.set(null);
     try {
       const page = await firstValueFrom(this.api.get('/v1/teams', {query: {limit: 200}}));
       this.teams.set(page.items);
-    } catch {
-      this.failed.set(true);
+    } catch (error) {
+      this.failed.set(toApiError(error));
     }
   }
 }

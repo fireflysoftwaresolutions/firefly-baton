@@ -2,6 +2,7 @@ import {Component, DestroyRef, computed, effect, inject, input, signal, untracke
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   AttributionLine,
   Banner,
   Clock,
@@ -70,7 +71,7 @@ type Entry = OutlineEntry;
  */
 @Component({
   selector: 'bt-history-page',
-  imports: [AttributionLine, Banner, Command, Empty, HistoryTabs, Icon, PageHead, PartTree, ProjectUnavailable, RouterLink, Sheet, Skeleton, StateChip, Time, TimeControlButton],
+  imports: [CopyDetails, AttributionLine, Banner, Command, Empty, HistoryTabs, Icon, PageHead, PartTree, ProjectUnavailable, RouterLink, Sheet, Skeleton, StateChip, Time, TimeControlButton],
   templateUrl: './history.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/trace.css',
 })
@@ -115,7 +116,7 @@ export class HistoryPage {
   protected readonly here = computed(() => historyLink(this.projectKey()));
   /** History's home: the results of the last 14 days, newest first; null until read. */
   protected readonly results = signal<readonly ResultRow[] | null>(null);
-  protected readonly resultsFailed = signal(false);
+  protected readonly resultsFailed = signal<ApiError | null>(null);
   protected readonly projectOf = (id: string | null | undefined) => (id ? this.projects.byId(id)?.name ?? null : null);
   /** The past moment the URL names (`as_of`): sent with the walk and kept on links between traces. */
   protected readonly asOf = computed(() => {
@@ -354,9 +355,9 @@ export class HistoryPage {
     try {
       const page = await firstValueFrom(this.api.get('/v1/results', {query: {project: project?.id, limit: 100, as_of: this.asOf() ?? undefined}}));
       this.results.set(resultRows(page.items as readonly Result[], this.clock.now()));
-      this.resultsFailed.set(false);
-    } catch {
-      this.resultsFailed.set(true);
+      this.resultsFailed.set(null);
+    } catch (error) {
+      this.resultsFailed.set(toApiError(error));
       this.resultsTimer = setTimeout(() => void this.loadResults(), 10_000);
     }
   }

@@ -1,6 +1,6 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, problemSentence, type ProjectGrant, type ReasonDialogResult, type Team} from 'baton-ui';
+import {CopyDetails, AgentMark, Avatar, Banner, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, problemSentence, type ProjectGrant, type ReasonDialogResult, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {ProjectPageBase} from './project-tabs';
@@ -15,7 +15,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
  */
 @Component({
   selector: 'bt-project-members',
-  imports: [AgentMark, Avatar, Banner, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !rows() && !failure()">
@@ -33,6 +33,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load who works in ' + name()">
         Nothing changed. Try again in a moment.
         <button actions type="button" class="btn" (click)="reload()">Try again</button>
+        <bt-copy-details actions [failure]="failure" />
       </bt-banner>
     } @else if (rows(); as rows) {
       <section class="card list members-list" [attr.aria-label]="'Members of ' + name()">

@@ -2,7 +2,7 @@ import {HttpClient, HttpParams} from '@angular/common/http';
 import {Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Avatar, Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, StateChip, Toasts, type StandupReport, type Trail} from 'baton-ui';
+import {CopyDetails, Avatar, Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, StateChip, Toasts, type StandupReport, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {historyLink} from '../../core/routes';
@@ -48,7 +48,7 @@ interface TeamOption {
  */
 @Component({
   selector: 'bt-standup-page',
-  imports: [Avatar, Banner, HistoryTabs, Icon, PageHead, ProjectUnavailable, RouterLink, Skeleton, StateChip],
+  imports: [CopyDetails, Avatar, Banner, HistoryTabs, Icon, PageHead, ProjectUnavailable, RouterLink, Skeleton, StateChip],
   templateUrl: './standup.html',
   styleUrl: './standup.css',
 })

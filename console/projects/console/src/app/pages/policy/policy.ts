@@ -2,6 +2,7 @@ import {Component, DestroyRef, ElementRef, computed, effect, inject, input, sign
 import {DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {firstValueFrom} from 'rxjs';
 import {
+  CopyDetails,
   AuthoredTextBlock,
   Banner,
   Clock,
@@ -72,7 +73,7 @@ const clone = (document: PolicyDocument): PolicyDocument => JSON.parse(JSON.stri
  */
 @Component({
   selector: 'bt-policy-page',
-  imports: [AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHeader, ProjectUnavailable, ReasonDialog, SettingsTabs, Sheet, Skeleton, Time],
+  imports: [CopyDetails, AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHeader, ProjectUnavailable, ReasonDialog, SettingsTabs, Sheet, Skeleton, Time],
   templateUrl: './policy.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/policy.css',
 })

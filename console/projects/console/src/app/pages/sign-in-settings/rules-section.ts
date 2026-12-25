@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {listOf, type Member, type SignInPolicy, type SignInPolicyPreview, type SignInSettings} from 'baton-ui';
-import {BatonApi} from '../../core/api';
+import {CopyDetails, listOf, type Member, type SignInPolicy, type SignInPolicyPreview, type SignInSettings} from 'baton-ui';
+import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {SignInChanges} from './sign-in-changes';
 import {keepEdits, providerWord, requireBlockers, windowLine} from './sign-in-settings-model';
@@ -19,6 +19,7 @@ const rulesOf = (policy: SignInPolicy) => ({required: policy.required, breakGlas
  */
 @Component({
   selector: 'bt-sign-in-rules',
+  imports: [CopyDetails],
   styleUrl: '../../../../../baton-ui/src/styles/screens/sign-in-settings.css',
   template: `
     <section class="signin-part" aria-labelledby="sp-rules-title">
@@ -60,7 +61,7 @@ const rulesOf = (policy: SignInPolicy) => ({required: policy.required, breakGlas
             <label for="sp-window">Days without a sign-in through {{ providerName() }} before a member’s agents and devices stop</label>
             <input id="sp-window" type="number" inputmode="numeric" min="1" max="30" [value]="days()" aria-describedby="sp-window-hint sp-window-line" (input)="setDays($any($event.target).value)" />
             <span class="hint" id="sp-window-hint">1 to 30 days. Members get a notice 2 days before; their next sign-in lifts it at once.</span>
-            <p class="window-line"><span id="sp-window-line" role="status" [class.warn-text]="line().retry">{{ line().text ?? '' }}</span>@if (line().retry) { <button type="button" class="btn" (click)="count()">Retry</button>}</p>
+            <p class="window-line"><span id="sp-window-line" role="status" [class.warn-text]="line().retry">{{ line().text ?? '' }}</span>@if (line().retry) { <button type="button" class="btn" (click)="count()">Retry</button> <bt-copy-details [failure]="countFailed()" />}</p>
           </div>
         </fieldset>
         @if (changed()) {
@@ -85,7 +86,7 @@ export class RulesSection {
   protected readonly breakGlass = signal<readonly string[]>([]);
   protected readonly days = signal(7);
   private readonly preview = signal<SignInPolicyPreview | null>(null);
-  private readonly countFailed = signal(false);
+  protected readonly countFailed = signal<ApiError | null>(null);
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** The saved rules the form was last filled from. */
   private filledFrom: SignInPolicy | null = null;
@@ -110,7 +111,7 @@ export class RulesSection {
       on: provider?.status === 'on',
       provider: provider ? providerWord(provider) : 'the provider',
       preview: this.preview(),
-      failed: this.countFailed(),
+      failed: !!this.countFailed(),
     });
   });
   protected readonly changed = computed(() => {
@@ -139,7 +140,7 @@ export class RulesSection {
         const next = before ? keepEdits(rulesOf(before), now, {required: this.required(), breakGlass: [...this.breakGlass()].sort(), days: this.days()}) : now;
         if (next.days !== this.days() || !before) {
           this.preview.set(null);
-          this.countFailed.set(false);
+          this.countFailed.set(null);
         }
         this.required.set(next.required);
         this.breakGlass.set(next.breakGlass);
@@ -153,7 +154,7 @@ export class RulesSection {
 
   protected setDays(value: string): void {
     this.days.set(Number(value));
-    this.countFailed.set(false);
+    this.countFailed.set(null);
     if (this.timer) clearTimeout(this.timer);
     const settings = this.settings();
     if (!this.validDays() || settings.provider?.status !== 'on' || this.days() >= settings.policy.suspend_after_days) return;
@@ -164,12 +165,12 @@ export class RulesSection {
   /** previewSignInPolicy for the window typed: who it stops at once and who gets the notice at once (D347). */
   async count(): Promise<void> {
     const days = this.days();
-    this.countFailed.set(false);
+    this.countFailed.set(null);
     try {
       const preview = await firstValueFrom(this.api.get('/v1/organization/sign-in/policy:preview', {query: {suspend_after_days: days}}));
       if (this.days() === days) this.preview.set(preview);
-    } catch {
-      if (this.days() === days) this.countFailed.set(true);
+    } catch (error) {
+      if (this.days() === days) this.countFailed.set(toApiError(error));
     }
   }
 
@@ -183,7 +184,7 @@ export class RulesSection {
     this.breakGlass.set(policy.break_glass_admins.map((one) => one.id));
     this.days.set(policy.suspend_after_days);
     this.preview.set(null);
-    this.countFailed.set(false);
+    this.countFailed.set(null);
   }
 
   protected save(): void {
