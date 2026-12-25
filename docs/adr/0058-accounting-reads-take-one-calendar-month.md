@@ -124,11 +124,11 @@ every finished step.
    covers at least 3 people or the reader alone and, in every cell it touches, the scope's part may be shown (points
    3 and 5) and so may every kind's part of that cell, not only its own: each is empty, the reader's own, or covers
    at least 3 people, the reader among them (D1063). Otherwise it has suppressed "fewer than 3 people" and the
-   reader's own share. The total and the groups of day, item, project and kind of work stay decided over whole cells
+   reader's own share. The total and the groups of day, item, project, and kind of work stay decided over whole cells
    by point 3, whatever the kinds decide. Every shown number is then a sum of whole cells that may be shown, of kind
    parts that may each be shown, and of the reader's own time: a cell with a kind part that may not be shown counts
    only in numbers that hold it whole. Neither the total less the shown kinds, nor a day less them, nor a team's
-   kind less its project's, then gives one kind's part of fewer than 3 people. Ana, Ben and Cara worked one cell with
+   kind less its project's, then gives one kind's part of fewer than 3 people. Ana, Ben, and Cara worked one cell with
    Claude Code, and Ana alone with Codex: Lea, a lead, reads the cell's total of 3 people and neither kind's group,
    since the total less Claude Code's would be Ana's 45 Codex minutes; Ana reads both, the Codex part being her own.
 
@@ -200,10 +200,10 @@ For a group of agent kind (point 9, amended 2026-12-25):
 
 | Option | Gains | Costs | Verdict |
 | --- | --- | --- | --- |
-| **T. Kinds split cells; a kind numbers only where every kind's part of each cell it touches may be shown (chosen)** | Every total, day, item and project number shown before stays shown; one more check per cell; sound for project and narrowed reads | One person alone on another host in a cell withholds every kind's group that touches the cell, not only that host's | Chosen (D1121) |
+| **T. Kinds split cells; a kind numbers only where every kind's part of each cell it touches may be shown (chosen)** | Every total, day, item, and project number shown before stays shown; one more check per cell; sound for project and narrowed reads | One person alone on another host in a cell withholds every kind's group that touches the cell, not only that host's | Chosen (D1121) |
 | U. Check only the kind's own part of each cell | Shows more kinds | Unsound: the total less a shown Claude Code group is the Codex part of one person | Rejected |
 | V. Point 5 per kind: a kind's part numbers only when the other kinds' parts of its cell hold no one's time but the reader's | Reuses point 5 as written | Withholds every kind wherever two kinds share a cell, which a team using Claude Code and Codex does daily: AC-129's totals would rarely show | Rejected |
-| W. Agent kind joins the cell | Every kind's group is a union of whole cells | Smaller cells: project, day and item totals shown today are withheld wherever one person used a second host | Rejected |
+| W. Agent kind joins the cell | Every kind's group is a union of whole cells | Smaller cells: project, day, and item totals shown today are withheld wherever one person used a second host | Rejected |
 
 For the estimates in an export (point 9, D1135):
 
@@ -248,12 +248,12 @@ For the estimates in an export (point 9, D1135):
   beside other steps of its kind on the same item and day shows the reader only their own share.
 - `group_by=agent_kind` is an additive value of `accountingTime` (point 9). A team that mixes hosts sees a kind's
   number only where each host's part of each cell covers 3 people or is empty: one person alone on Codex in a cell
-  withholds every kind's group that touches the cell, and the total, days, items and projects keep their numbers.
+  withholds every kind's group that touches the cell, and the total, days, items, and projects keep their numbers.
 - A withheld kind's group keeps its key, as a withheld day or item does, so a rare host such as `mcp:zed` tells the
   reader that some session in the scope used it in the month, never whose.
 - Point 9 holds only while a span's agent kind never moves: an agent's `host_kind` is never updated, and no agent is
   removed while its intervals exist. A change to either reopens point 9, since a span that moves from one kind to
   another makes two reads of the month differ by that one person's time.
-- `accountingExport` answers `AccountingExportRow`s: the total, days, items and agent kinds for every scope, and
+- `accountingExport` answers `AccountingExportRow`s: the total, days, items, and agent kinds for every scope, and
   for a project the estimates rows too, with their columns null on time rows (point 9). The group values and the
   columns change the answer's shape before v1 is released.

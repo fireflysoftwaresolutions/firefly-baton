@@ -98,7 +98,7 @@ the next security pass.
 > **Amended by [ADR 0052](0052-what-a-revocation-ends-and-a-members-email-at-a-join.md)** (2026-12-22, D343): a parked claim belongs to the receiving member, so revoking a device or a token, the sender's or the receiver's, leaves it; it ends by the member's removal (transferred to the successor), the member's release, a break or its maximum hold. A claim that a session of the revoked device adopted is that session's and is released with `device_lost` or `token_revoked`.
 >
 > **Amended 2026-12-25 (D1127): counts of handoffs.** A count of handoffs counts only the handoffs named to its
-> reader by decision 6, as the standup lists them (R31.2): those the reader sent, received or decided, and every one
+> reader by decision 6, as the standup lists them (R31.2): those the reader sent, received, or decided, and every one
 > for an admin in the console. The project report's `handoffs` (R31.3, AC-114) is such a count, so a lead who is no
 > party to a handoff does not find it there, and two readers of one report can read different counts. A count of
 > others' handoffs names them by difference: two windows, or two `as_of` reads, a day apart differ by one handoff
@@ -106,6 +106,6 @@ the next security pass.
 > of every handoff of a project (rejected for v1) would first need: a new decision that a handoff's existence is
 > shown beyond its parties and admins, and to whom (the project's leads, ADR 0045), with the Product owner's reading
 > of AC-114; only accepted handoffs in it, whose parked claims others already see reserved for the receiver, never
-> proposed, declined, withdrawn or expired ones; the Security engineer's threat entry for differences of windows and
+> proposed, declined, withdrawn, or expired ones; the Security engineer's threat entry for differences of windows and
 > `as_of` reads, with its mitigation (a coarser window or a minimum count); and a contract field of its own beside
 > `handoffs`, so no client mistakes one count for the other.
