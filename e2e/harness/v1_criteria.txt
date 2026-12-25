@@ -57,7 +57,7 @@ AC-52	named	The MCP server offers the tools and the briefing
 AC-53	named	[e2e] MCP and REST give the same conflict answer
 AC-54	named	An MCP client without a token is told how to authenticate
 AC-55	named	A retried claim with the same key changes nothing
-AC-56	open	[e2e] Session start registers and briefs
+AC-56	named	[e2e] Session start registers and briefs
 AC-57	named	Post-tool records hold metadata; reads send nothing
 AC-58	named	A move checks both paths
 AC-59	named	A rebase creates no claims
