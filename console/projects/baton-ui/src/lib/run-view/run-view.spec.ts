@@ -126,6 +126,14 @@ describe('RunView', () => {
     expect(needs).toEqual(['Met:', 'Missing:']);
   });
 
+  it('underlines the folded row’s Show, so it reads as the link it is in both themes', async () => {
+    const {element} = await render();
+    const show = element.querySelector('.fold > details > summary .show') as HTMLElement;
+    expect(visibleText(show)).toBe('Show');
+    expect(getComputedStyle(show).textDecorationLine).toBe('underline');
+    expect(getComputedStyle(show).textUnderlineOffset).toBe('3px');
+  });
+
   it('never folds a step that needs attention: an unverified step stays in the list', async () => {
     const {element, step} = await render((host) => host.run.set(run({steps: run().steps.map((one) => (one.number === 3 ? {...one, state: 'unverified' as const} : one))})));
     expect(element.querySelector('.fold')?.contains(step(3))).toBe(false);

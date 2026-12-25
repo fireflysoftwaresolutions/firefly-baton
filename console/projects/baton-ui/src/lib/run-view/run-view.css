@@ -41,7 +41,7 @@
 .run-view .step-row .fact{color:var(--muted)}
 .run-view .fold-row{grid-template-columns:1rem minmax(0,1fr) auto}
 .run-view .fold-row .fold-label{font:var(--type-strong);color:var(--muted)}
-.run-view .fold-row .show{font:var(--type-strong);color:var(--link)}
+.run-view .fold-row .show{font:var(--type-strong);color:var(--link);text-decoration:underline;text-underline-offset:3px}
 
 /* An open step: the waits-for line first, then its parts, each a label and its value. */
 /* The body sits on the row's own first columns (caret, number), so its parts start under the step's name. */
