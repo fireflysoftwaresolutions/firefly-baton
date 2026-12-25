@@ -365,11 +365,13 @@ describe('the live board in a chat', () => {
     const {host, root} = await open({...euQuiet, board: {...euQuiet.board, refresh_seconds: 0.05}});
     const fresh = () => visibleText(root.querySelector('.fresh'));
     expect(root.querySelectorAll('[data-card]')).toHaveLength(0);
-    // Ben waits for Lea's section: the next read shows his wait, with the time baton answered.
-    host.world = {...euLive, board: {...euLive.board, generated_at: '2026-12-21T09:42:10Z', cursor: '4212', refresh_seconds: 0.05}};
+    // Ben waits for Lea's section: the next read shows his wait, with the time baton answered. That answer asks for
+    // the next read in a minute, so no read is due when Lea hides the board and every call after it is the hide's.
+    host.world = {...euLive, board: {...euLive.board, generated_at: '2026-12-21T09:42:10Z', cursor: '4212', refresh_seconds: 60}};
     await until(() => expect(fresh()).toBe('Updated 10:42:10'));
     expect(root.querySelectorAll('[data-card]').length).toBeGreaterThan(0);
     // Lea switches to another chat: the board says it is paused at once, and no tool call leaves it.
+    const atHide = host.calls.length;
     host.notify('ui/notifications/host-context-changed', {displayMode: 'hidden'});
     await until(() => expect(fresh()).toBe('Paused at 10:42'));
     let last = -1;
@@ -382,8 +384,26 @@ describe('the live board in a chat', () => {
       },
       {timeout: 4000, interval: 120},
     );
+    expect(host.calls.slice(atHide)).toEqual([]);
     expect(fresh()).toBe('Paused at 10:42');
   }, 20_000);
+
+  it('reads approvals every minute while shown, and leaves no approvals read armed while hidden', async () => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      const {host, root} = await open(euQuiet);
+      await vi.advanceTimersByTimeAsync(61_000);
+      const asked = host.callsOf('baton_inbox').length;
+      expect(asked).toBe(2);
+      host.notify('ui/notifications/host-context-changed', {displayMode: 'hidden'});
+      await until(() => expect(visibleText(root.querySelector('.fresh'))).toMatch(/^Paused at /));
+      // Two minutes hidden: the minute's approvals read never comes.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(host.callsOf('baton_inbox')).toHaveLength(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('stops reading while the host hides the frame, and says it was paused when shown again', async () => {
     const {host, text} = await open({...euQuiet, board: {...euQuiet.board, refresh_seconds: 0.05}});
