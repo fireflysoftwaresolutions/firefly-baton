@@ -443,4 +443,3 @@ export function withdrawRuns(total: number | null, version: number, fixed: numbe
   if (total === 0) return `No run follows version ${version}. ${next}`;
   return `${count(total, 'run')} ${total === 1 ? 'follows' : 'follow'} version ${version} and ${total === 1 ? 'keeps' : 'keep'} running on it. ${next}`;
 }
-

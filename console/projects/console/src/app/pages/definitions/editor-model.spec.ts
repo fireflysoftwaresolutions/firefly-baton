@@ -207,4 +207,3 @@ describe('Who it affects', () => {
     expect(withdrawRuns(null, 2, 3)).toBe('Runs that follow version 2 keep running on it. New runs start on version 3.');
   });
 });
-
