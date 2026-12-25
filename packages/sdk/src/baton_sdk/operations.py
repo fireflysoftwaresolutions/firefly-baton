@@ -3126,7 +3126,7 @@ class Operations(Transport):
         ).json()
 
     def get_calibration(self, *, project: str | None = None, kind_of_work: str | None = None) -> Calibration:
-        """Median actual-to-estimate ratio of the last 20 runs (R28.9) (``GET /v1/calibration``)."""
+        """Median actual-to-estimate ratio of the last complete block of 20 finished runs (R28.9) (``GET /v1/calibration``)."""
         return self.request("GET", "/v1/calibration", params={"project": project, "kind_of_work": kind_of_work}).json()
 
     def list_decisions(

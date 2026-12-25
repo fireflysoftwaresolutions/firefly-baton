@@ -3359,7 +3359,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Median actual-to-estimate ratio of the last 20 runs (R28.9) */
+        /** Median actual-to-estimate ratio of the last complete block of 20 finished runs (R28.9) */
         get: operations["getCalibration"];
         put?: never;
         post?: never;

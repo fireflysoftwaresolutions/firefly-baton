@@ -3416,7 +3416,7 @@ both.
 | State verification, the projects of a family (the nightly job past its budget) | the projects its entries with `after` name, a recursive skip scan of the projects and a `LATERAL … LIMIT 1` probe of each for the subject type (as `EXISTS` the planner made it a semi join over every entry of the type); the projects its rows name, a skip scan of each table | `journal_entries_project_subject_ix`; `<table>_project_id_ix` (0052) | On 20,000 claims in two projects and none, with 40,000 entries: the entries' projects 0.10 ms, the rows' 0.04 ms; the semi join read all 40,000 entries |
 | Journal by subject, session, member, item | `journal_entries WHERE org_id = $o AND <dimension> = $x ORDER BY recorded_at DESC LIMIT 50` | the dimension's index per partition | Index Scans per partition (Merge Append or Sort of few rows): by session 0.10 ms, the others 0.07 to 0.3 ms |
 | Journal list (`listJournalEntries`) in commit-position order | two statements per page: the positioned entries by `journal_transactions`, then the entries of their transactions; entries without a kept position come after every positioned one, as position 0, by chain then sequence, newest first | `journal_entries_time_ix` (0040) | A project's newest page 0.14 + 0.22 ms, 50,000 positions down 0.18 + 0.17, a session's newest page 0.09 + 0.09, a reader of 60 projects and their own entries 0.16 + 0.22, the whole organization 0.11 + 0.17 (65 + 66 ms before the index) |
-| Calibration (R28.9) | last 20 done runs of a project and kind of work | `progress_runs_calibration_ix` | Index Scan, `LIMIT 20`, 0.05 ms |
+| Calibration (R28.9) | the count of the done runs of a project and kind of work with an estimate and an active time, then those runs `ORDER BY ended_at DESC, id DESC OFFSET <the count mod 20> LIMIT 20`: the last complete block, none under 20 | `progress_runs_calibration_ix` | Not yet measured: the count reads every done run of the project and kind of work, so it grows with them, and runs with the same `ended_at` are sorted by id after the index (Incremental Sort). An `Index Scan` with `LIMIT 20` took 0.05 ms before the count |
 | Live stream read | `live_events WHERE org_id = $o AND id > $last ORDER BY id LIMIT 500` | `live_events_pkey` | Index Scan, 0.14 ms |
 | Token resolution | `baton_resolve_token($hash)` | `tokens_hash_uq` | 0.16 ms |
 | Documents claims (kind `doc`) | `doc_uri = ANY($ancestor_uris) OR (doc_uri ~>=~ $folder AND doc_uri ~<~ $folder_next)` | `claims_doc_ix` (`text_pattern_ops`) | Written with the pattern operators, which are leakproof; `LIKE 'prefix%'` is not, and under the tenant policy would not use the index. No companion index for synced folders (D75): a library's path, document and part claims share the library's scope and compare their candidates by `scope_key` on `claims_scope_live_ix`; no query filters on `doc_uri` |
@@ -3929,6 +3929,11 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: a run's calibration counts a complete block
+
+- **Changed, no revision:** the calibration counts the last complete block of 20 done runs of a project and kind of
+  work, numbered by `ended_at` then id (ADR 0057): a count, then the block at an offset, instead of the newest 20.
 
 ### 2026-12-25: a document claim keeps the address as sent
 

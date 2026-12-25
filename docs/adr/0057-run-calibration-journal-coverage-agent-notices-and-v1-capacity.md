@@ -6,7 +6,7 @@
   builds the calibration and the coverage; the Backend engineer (Tank) the agent notices and the per-check CPU; the
   SRE (Niobe) the release check
 - **Applies:** D977 (R28.9, AC-109); D976 (R13.7, R34.5, AC-124, the Metrics' journal coverage); D978 (R54.3, R37.6,
-  AC-293); D975 (NFR-1, NFR-6), replacing D961's measurement
+  AC-293); D975 (NFR-1, NFR-6), replacing D961's measurement; D1009 (`getCalibration` counts the same block)
 - **Amends:** nothing
 
 ## Context
@@ -30,8 +30,17 @@
    `calibration`: the median ratio of the last complete block of 20 finished runs of its project and kind of work,
    blocks fixed by each run's first close, and the estimate it suggests (OQ-171). The blocks are the accounting
    estimates' (C-SN-07), never a sliding last 20, so two run starts cannot be subtracted to show one run's time; the
-   suggestion is at most 19 runs older than a sliding one would be. Reads of a run leave it out. `baton run start` and `baton playbook start` print it on one line (contracts/hooks.md); the MCP
-   tools start no runs, and `baton_run` reads a run, so it shows none.
+   suggestion is at most 19 runs older than a sliding one would be. `getCalibration` counts the same block (D1009), so
+   the start, the read and the ETA agree. Reads of a run leave it out. `baton run start` and `baton playbook start`
+   print it on one line (contracts/hooks.md); the MCP tool `baton_playbook_start` answers `startPlaybookRun`'s run
+   with it, and `baton_run` reads a run, so it shows none. Runs are numbered by `ended_at`, then by id, so two runs
+   that close at the same instant keep one order in every read. A close whose transaction commits after that of a
+   run with a later `ended_at` is accepted as it is: until it commits, a reader may see a complete block that holds
+   the later run, and after it the earlier run takes that place and the later one moves to the block being filled.
+   The change lasts no longer than one transaction (at most the 30-second `transaction_timeout`), swaps one run for
+   another rather than adding one, and both answers are medians of 20 under the 3-person minimum. Numbering closes in
+   commit order would need a counter per project and kind of work that every close locks, which costs more than the
+   instant it removes. The accounting estimates count only final months, which no such close can still change.
 2. **`ProjectReport.journal_coverage`.** `reportProject` counts the live commit results recorded in its window (its
    `days`, before now or before `as_of`) in its scope's projects the reader may see, and those attributed to a
    session; `share` is their ratio, null with no commit. The window is the report's, so the rollout target reads as
@@ -79,3 +88,5 @@
   is in no count; the metric measures what baton saw.
 - An agent's two sessions that start close together show the same notices; a change that happens during an agent's
   session is shown at its next start.
+- A run started with the MCP tool `baton_playbook_start` shows its calibration as `baton playbook start` does; every
+  start reads it with one count and one offset read of `progress_runs_calibration_ix`, whichever client starts it.

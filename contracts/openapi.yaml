@@ -8950,7 +8950,7 @@ paths:
     get:
       operationId: getCalibration
       tags: [runs]
-      summary: Median actual-to-estimate ratio of the last 20 runs (R28.9)
+      summary: Median actual-to-estimate ratio of the last complete block of 20 finished runs (R28.9)
       parameters:
       - name: project
         in: query
