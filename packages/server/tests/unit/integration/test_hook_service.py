@@ -90,6 +90,8 @@ class HookRecords:
         self.committed: list[PathMention] = []
         self.works: list[tuple[uuid.UUID | None, uuid.UUID | None]] = []
         """Each commit's activity and run step, in the order the commits were recorded."""
+        self.queued: list[tuple[uuid.UUID, uuid.UUID, str, str]] = []
+        """Each commit a push named that no record holds: (project, source, branch, sha), each sha once."""
 
     async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
         self.activity.append(session.id)
@@ -116,6 +118,15 @@ class HookRecords:
         self.resolutions.append((session_resolution, tuple(session_candidates)))
         self.committed.extend(committed)
         self.works.append((activity_id, step_id))
+
+    async def queue_pushed_commits(
+        self, principal: Principal, *, project_id: uuid.UUID, source_id: uuid.UUID, branch: str, shas: Sequence[str]
+    ) -> None:
+        known = {sha for sha, _, _ in self.commits} | {queued[3] for queued in self.queued}
+        for sha in shas:
+            if sha not in known:
+                self.queued.append((project_id, source_id, branch, sha))
+                known.add(sha)
 
 
 class HolderNotes:

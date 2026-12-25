@@ -74,6 +74,13 @@ class MemoryResults:
         self.rows[result.id] = copy.deepcopy(result)
         return True
 
+    async def add_many_unless_live(self, results: Sequence[Result]) -> set[uuid.UUID]:
+        added: set[uuid.UUID] = set()
+        for result in results:
+            if await self.add_unless_live(result):
+                added.add(result.id)
+        return added
+
     async def save(self, result: Result, *, based_on: int) -> None:
         stored = self.rows[result.id]
         if stored.version != based_on:
