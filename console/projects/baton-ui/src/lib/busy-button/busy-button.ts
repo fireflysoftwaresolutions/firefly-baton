@@ -50,7 +50,8 @@ export class BusyButton {
     const resized = new ResizeObserver(() => this.measure(true));
     resized.observe(button);
     document.fonts?.ready.then(() => this.measure(true));
-    afterEveryRender({read: () => this.measure(false)});
+    // Measuring writes the button's styles for a moment to read its width: the read phase allows no writes.
+    afterEveryRender({mixedReadWrite: () => this.measure(false)});
     inject(DestroyRef).onDestroy(() => {
       button.removeEventListener('click', ignore, {capture: true});
       resized.disconnect();
