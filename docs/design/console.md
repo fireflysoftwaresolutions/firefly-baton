@@ -3214,8 +3214,8 @@ lea-studio · Mac Studio, macOS 15
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-**Connect Claude** is the page's primary for a reader with no connector, and opens the steps in the side sheet. The
-sketch follows [`prototypes/devices.html`](prototypes/devices.html) (states `connect`, `none`, `token-form`).
+For a reader with no connector, **Connect in your chats** and **Connect on a computer** are two equal secondary
+actions (D936), and Connect in your chats opens the steps in the side sheet. The sketch follows [`prototypes/devices.html`](prototypes/devices.html) (states `connect`, `none`, `token-form`).
 
 - **The steps** follow Claude's help page as verified for v1 (ADR 0023: Customize, then Connectors). The release
   check (R38.16) records whether the phone app can add a connector; until it does, step 1 names only claude.ai and
@@ -3302,7 +3302,7 @@ sketch follows [`prototypes/devices.html`](prototypes/devices.html) (states `con
 
 | State | Copy |
 | --- | --- |
-| No agent yet (a member who is not a developer, or one whose computers have run only their own CLI) | Context **No agent acts for you yet**; a computer with no agent keeps its group with **No agent has run here.**; under it, **Work with your team from Claude** **Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.** with **See the steps** (the sheet; the header's **Connect Claude** stays the primary); last, in `--muted`, **For coding agents on a computer, sign in from its terminal with `baton login`.** |
+| No agent yet (a member who is not a developer, or one whose computers have run only their own CLI) | Context **No agent acts for you yet**; a computer with no agent keeps its group with **No agent has run here.**; under it, **Work with your team from Claude** **Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.** with **See the steps** (secondary; it opens the sheet on its chats steps); last, in `--muted`, **For coding agents on a computer, sign in from its terminal with `baton login`.** The page actions keep their two equal choices, **Connect in your chats** and **Connect on a computer**, both secondary as in every other state, so the page has no amber button (D936, R16.22, AC-354) |
 | An agent with no listed place (D616, AC-464; Ben after ben-xps was revoked) | The agent keeps its row in a last group headed **Place not known yet** (the `circle-dashed` icon), with Can do and **Last worked 10:42**, and one muted line under the heading: **They ran on a computer or connector that was revoked or is no longer listed. Sign a computer in again with `baton login`, or connect Claude in your chats, and they show under it.** The context line counts them: **2 agents act for you: 2 with no known place; none is working now**. My agents never hides an agent |
 | Connector not added yet (R40) | The context line counts only the computers' agents (**1 agent acts for you: 1 on your computer; 1 is working now**); **In your chats** is not listed, and **Connect in your chats** stays in the page actions |
 | Token form, token shown once, token ends soon, token expired | As above |
