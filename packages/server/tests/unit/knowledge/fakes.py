@@ -305,6 +305,7 @@ class FakeTeamSources:
         *,
         claims_per_session: int | None = None,
         listed_bytes: int | None = None,
+        measure: Any = None,
         moment: Any = None,
     ) -> Sequence[Mapping[str, Any]]:
         self.asked_projects.append(list(project_ids))

@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Final
 
 from pyfly.container import Provider, bean, component, configuration
@@ -182,9 +182,14 @@ WHO_BATCH = 8
 """Sessions whose claims ``who`` reads at a time when the answer has a ceiling."""
 
 
-def listed_size(session: Mapping[str, Any], claims: Sequence[Mapping[str, Any]]) -> int:
-    """The bytes of a session's entry in ``baton_who``'s answer, as its ceiling counts them (compact JSON, UTF-8)."""
+def listed_size(
+    session: Mapping[str, Any], claims: Sequence[Mapping[str, Any]], measure: Callable[[Any], int] | None = None
+) -> int:
+    """The bytes of a session's entry in ``baton_who``'s answer, as its ceiling counts them: by ``measure`` (the MCP
+    answer counts it as it is sent, each authored text in its frame), else as compact JSON, UTF-8."""
     entry = {"session": dict(session), "claims": list(claims)}
+    if measure is not None:
+        return measure(entry)
     return len(json.dumps(entry, separators=(",", ":"), ensure_ascii=False, default=str).encode())
 
 
@@ -213,11 +218,13 @@ class ContextTeamViewSources(TeamViewSources):
         *,
         claims_per_session: int | None = None,
         listed_bytes: int | None = None,
+        measure: Callable[[Any], int] | None = None,
         moment: AsOf | None = None,
     ) -> Sequence[Mapping[str, Any]]:
         """With ``listed_bytes`` (the MCP answer's ceiling), the claims are read ``WHO_BATCH`` sessions at a time and
-        no further once the listed sessions alone pass it: the answer cuts sessions from the end, so the claims of
-        the later sessions never reach it, and those sessions come with none. As of ``moment``, the sessions live
+        no further once the listed sessions alone pass it, each counted by ``measure`` as the answer counts it: the
+        answer cuts sessions from the end, so the claims of the later sessions never reach it, and those sessions come
+        with none. As of ``moment``, the sessions live
         then and the claims they held then."""
         rows = await self._execution.get().live_session_rows(principal, project_ids, member_ids, moment=moment)
         sessions = [session for _, _, _, session in rows]
@@ -235,7 +242,7 @@ class ContextTeamViewSources(TeamViewSources):
                     principal, [session for *_, session in batch], limit=claims_per_session, moment=moment
                 )
                 claims.update(read)
-                listed += sum(listed_size(body, read.get(session, [])) + 1 for body, _, _, session in batch)
+                listed += sum(listed_size(body, read.get(session, []), measure) + 1 for body, _, _, session in batch)
                 if listed > listed_bytes:
                     break
         return [

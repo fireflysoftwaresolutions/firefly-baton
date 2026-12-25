@@ -227,6 +227,7 @@ class ReportWhoHandler(_ReportHandler, QueryHandler[ReportWho, Body | str]):
             team_id=query.team_id,
             claims_per_session=query.claims_per_session,
             listed_bytes=query.listed_bytes,
+            measure=query.measure,
             moment=query.moment,
         )
         return who_markdown(report) if query.markdown else who_body(report)

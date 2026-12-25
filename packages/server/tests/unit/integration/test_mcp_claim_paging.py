@@ -7,6 +7,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
+from baton_server.integration.mcp.answers import framed_for_agents
 from baton_server.integration.mcp.tools.status import (
     PER_SESSION,
     STRUCTURED_LIMIT,
@@ -17,6 +20,10 @@ from baton_server.integration.mcp.tools.status import (
     structured_size,
     who_text,
 )
+from baton_server.shared.kernel.text import frame
+
+CHECKS = ("Checks before Friday's review of the German market figures:\n" + "- recounted\n" * 40)[:500]
+"""A reason of many short lines, within ``Claim.reason``'s 500 characters: its frame adds a quote mark to each."""
 
 
 def _claim(index: int) -> dict[str, Any]:
@@ -96,3 +103,26 @@ def test_who_keeps_a_few_claims_per_session_and_names_the_rest() -> None:
     lines = text.splitlines()
     assert lines[0] == f"300 live sessions; {300 - listed.shown} more are not listed, to keep the answer within 64 KiB."
     assert f"  ({70 - PER_SESSION} more claims of this session)" in lines
+
+
+def _reasoned(index: int) -> dict[str, Any]:
+    reason = {"text": CHECKS, "author": {"display_name": "Ana Ruiz"}, "framed": frame(CHECKS, "Ana Ruiz", None, 500)}
+    return {**_claim(index), "reason": reason}
+
+
+@pytest.mark.parametrize("listed", ["sessions", "path_holders"])
+def test_who_fits_as_it_is_sent_with_reasons_of_many_lines(listed: str) -> None:
+    """Each reason's frame adds a quote mark to each of its lines, so the answer is longer sent than written: the
+    sessions, and the holders of the path, are cut until it fits as it is sent, keeping as many as fit, in order."""
+    entries: list[dict[str, Any]] = (
+        [{"session": _session(index), "run_step": None, "claims": [_reasoned(index)]} for index in range(80)]
+        if listed == "sessions"
+        else [_reasoned(index) for index in range(80)]
+    )
+    body: dict[str, Any] = {"sessions": [], "path_holders": [], listed: list(entries)}
+    fit_who(body)
+    kept = body[listed]
+    assert _bytes(framed_for_agents(body)) <= STRUCTURED_LIMIT
+    assert 0 < len(kept) < len(entries)
+    assert kept == entries[: len(kept)]
+    assert _bytes(framed_for_agents({**body, listed: entries[: len(kept) + 1]})) > STRUCTURED_LIMIT, "as many as fit"

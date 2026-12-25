@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -143,7 +144,8 @@ class ListLessons(Query[Body]):
 class ReportWho(Query[Body | str]):
     """``markdown`` answers the Markdown of a handoff note (R31.5) instead of the body; ``claims_per_session`` lists
     only each session's newest claims (the MCP answer, which stays within 64 KiB), every claim when None;
-    ``listed_bytes`` is that answer's ceiling, past which no session's claims are read."""
+    ``listed_bytes`` is that answer's ceiling, past which no session's claims are read, and ``measure`` counts a
+    session's entry as that answer does (as it is sent, each authored text in its frame), compact JSON when None."""
 
     principal: Principal
     project_id: uuid.UUID | None = None
@@ -151,6 +153,7 @@ class ReportWho(Query[Body | str]):
     markdown: bool = False
     claims_per_session: int | None = None
     listed_bytes: int | None = None
+    measure: Callable[[Any], int] | None = None
     moment: AsOf | None = None
     """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 

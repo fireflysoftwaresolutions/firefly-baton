@@ -11,7 +11,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -277,12 +277,13 @@ class ReportService:
         team_id: uuid.UUID | None,
         claims_per_session: int | None = None,
         listed_bytes: int | None = None,
+        measure: Callable[[Any], int] | None = None,
         moment: AsOf | None = None,
     ) -> WhoReport:
         """Every live session the reader may see, with its step and claims (R31.1): every claim, or each session's
-        newest ``claims_per_session``, read only as far as an answer of ``listed_bytes`` can list them. As of
-        ``moment`` (ADR 0036), the sessions live then with the claims they held then, generated at its commit time;
-        who may see them, and the team's members, are read as they are now."""
+        newest ``claims_per_session``, read only as far as an answer of ``listed_bytes`` can list them, each session's
+        entry counted by ``measure``. As of ``moment`` (ADR 0036), the sessions live then with the claims they held
+        then, generated at its commit time; who may see them, and the team's members, are read as they are now."""
         require_scope(principal, Scope.READ)
         projects = await self._scope(principal, project_id, moment=moment)
         members = list(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
@@ -295,6 +296,7 @@ class ReportService:
                 members,
                 claims_per_session=claims_per_session,
                 listed_bytes=listed_bytes,
+                measure=measure,
                 moment=moment,
             )
         return WhoReport(moment.committed_at if moment is not None else await self._clock.now(), rows)

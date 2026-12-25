@@ -16,9 +16,10 @@ operations' queries as the contract maps them.
 - ``baton_who`` (``reportWho``, ``checkPaths``): the live sessions of a project with their claims, and, for a path,
   who holds it.
 
-Each answer's structured content stays within 64 KiB (ADR 0038): a project's live board can hold thousands of claims
-and hundreds of sessions, so the lists are cut from their ends, the longest first (``fit``), ``baton_who`` lists
-at most ``PER_SESSION`` claims of each session, and the text says how many more there are.
+Each answer's structured content stays within 64 KiB (ADR 0038) as it is sent, each authored text in its frame
+(``sent_size``): a project's live board can hold thousands of claims and hundreds of sessions, so the lists are cut
+from their ends, the longest first (``fit``), ``baton_who`` lists at most ``PER_SESSION`` claims of each session, and
+the text says how many more there are.
 
 Every name, title and path in the text goes through ``sanitize_inline()``; every reason through ``frame()``.
 """
@@ -186,8 +187,9 @@ class Listing:
 
 
 def fit_who(body: dict[str, Any]) -> Listing:
-    """``baton_who``'s answer within the ceiling: at most ``PER_SESSION`` claims of each session, then as many
-    sessions as fit, then as many holders of the path as fit; answers how many sessions it lists."""
+    """``baton_who``'s answer within the ceiling as it is sent (``sent_size``): at most ``PER_SESSION`` claims of each
+    session, then as many sessions as fit, then as many holders of the path as fit; answers how many sessions it
+    lists."""
     rows = cast("list[Mapping[str, Any]]", body["sessions"])
     body["sessions"] = [
         {
@@ -197,8 +199,8 @@ def fit_who(body: dict[str, Any]) -> Listing:
         }
         for row in rows
     ]
-    fit(body, ("sessions",))
-    fit(body, ("path_holders",))
+    fit(body, ("sessions",), measure=sent_size)
+    fit(body, ("path_holders",), measure=sent_size)
     return Listing(len(body["sessions"]), len(rows))
 
 
@@ -432,7 +434,8 @@ class StatusTools(ToolSet):
         }
         hooks = cast("Mapping[str, Any]", body["session"] or {}).get("hooks_state")
         body["hooks_note"] = HOOKS_NOTE if body["session"] is not None and hooks != "active" else None
-        cut = fit(body, ("claims", "conflicts_for_me", "pending_handoffs"), STRUCTURED_LIMIT - NOTICES_ROOM)
+        lists = ("claims", "conflicts_for_me", "pending_handoffs")
+        cut = fit(body, lists, STRUCTURED_LIMIT - NOTICES_ROOM, measure=sent_size)
         view = await self._board_view(call, project, body, mine, _items(inbox))
         view = dataclasses.replace(view, inbox_more=inbox.get("next_cursor") is not None)
         if session is not None:  # last: a notice is taken once, so nothing after this may fail and lose it
@@ -780,7 +783,11 @@ class StatusTools(ToolSet):
     async def who(self, call: ToolCall) -> ToolAnswer:
         project = await project_id(self._kit, call)
         who = ReportWho(
-            call.principal, project_id=project, claims_per_session=PER_SESSION, listed_bytes=STRUCTURED_LIMIT
+            call.principal,
+            project_id=project,
+            claims_per_session=PER_SESSION,
+            listed_bytes=STRUCTURED_LIMIT,
+            measure=sent_size,  # as fit_who counts the answer, so no session it lists comes without its claims
         )
         report = cast("Mapping[str, Any]", await self._kit.ask(who))
         rows = cast("list[Mapping[str, Any]]", report.get("sessions") or [])
