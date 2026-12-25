@@ -1,7 +1,8 @@
 // A mock MCP Apps host (2026-01-26) for the live board: a page that frames the built board in a sandboxed iframe,
 // as Claude and ChatGPT do, and plays the host's side of the bridge from the fixture worlds: ui/initialize, the
-// tool's input and result, baton_board and baton_inbox, and the member's writes, which it records. The Playwright
-// flows serve it through page.route; `node e2e/live-board-host.ts [port]` serves it on 127.0.0.1 for dev visual.
+// tool's input and result, baton_board (as baton answers it: each text a person wrote in its frame, as written in
+// _meta) and baton_inbox, and the member's writes, which it records. The Playwright flows serve it through
+// page.route; `node e2e/live-board-host.ts [port]` serves it on 127.0.0.1 for dev visual.
 //
 //   ?state=live|answered|asked-only|handed-over|none|empty|first|granted|many|ben|ben-accepted|pay|pay-chat-only
 //         |no-project   a fixture world
@@ -14,6 +15,7 @@ import {existsSync, readFileSync, readdirSync, statSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {dirname, join, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {boardAnswer} from '../projects/live-board/testing/board-answer.ts';
 import {ORGANIZATION, WORLDS, acmeContact} from '../projects/live-board/testing/worlds.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -55,9 +57,23 @@ export function boardHtml(): string {
   return readFileSync(BOARD_FILE, 'utf8');
 }
 
+/**
+ * The fixture worlds with each board as `baton_board` answers it (`boardAnswer`): the snapshot with every text a person
+ * or agent wrote in its frame, which a host may hand the model, and the texts as written in `boardMeta`, the answer's
+ * `_meta`, which the board puts back before it shows them.
+ */
+function answeredWorlds() {
+  return Object.fromEntries(
+    Object.entries(WORLDS).map(([name, world]) => {
+      const {structuredContent, _meta} = boardAnswer(world.board);
+      return [name, {...world, board: structuredContent, boardMeta: _meta}];
+    }),
+  );
+}
+
 /** The host page; `board` is the address the frame loads the board from. */
 export function hostPage(board: string): string {
-  const worlds = JSON.stringify(WORLDS).replace(/</g, '\\u003c');
+  const worlds = JSON.stringify(answeredWorlds()).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -108,7 +124,7 @@ function board(id, args) {
   if (state === 'stale' && reads > 1) return reply(id, {result: {isError: true, structuredContent: {problem: problem('unavailable', 503)}, content: [{type: 'text', text: 'unavailable'}]}});
   if (state === 'paused' && reads > 1) return; // shown again: the read is out, the header says so
   const snapshot = {...host.world.board, changed: args.since !== host.world.board.cursor, ...(state === 'stale' ? {refresh_seconds: 0.2} : {})};
-  reply(id, {result: {structuredContent: snapshot, content: [{type: 'text', text: 'board'}]}});
+  reply(id, {result: {structuredContent: snapshot, _meta: host.world.boardMeta, content: [{type: 'text', text: 'board'}]}});
   if (state === 'paused' && reads === 1) {
     setTimeout(() => notify('ui/notifications/host-context-changed', {displayMode: 'hidden'}), 50);
     setTimeout(() => notify('ui/notifications/host-context-changed', {displayMode: 'inline'}), 300);

@@ -400,8 +400,9 @@ WCAG 2.2 AA inside the frame (R38.15, NFR-12, AC-171):
   server would choose, so a live coding session comes first, also for a handoff of documents.
 - **To see it.** `node e2e/live-board-host.ts` serves a mock host at `http://127.0.0.1:4290/?state=live` (the states
   are listed at the top of that file); `&csp=spec` frames the board under the policy MCP Apps hosts build, and with
-  `&font=system` it shows the fallback font as on a machine without Manrope. `npm run build:board && npx playwright
-  test -c e2e/live-board.config.ts` runs the flows in it; the config refuses a build older than its sources, and CI
-  runs the same two commands.
+  `&font=system` it shows the fallback font as on a machine without Manrope. It answers `baton_board` as baton does,
+  each text a person wrote in its frame and as written in `_meta`, so the flows see the board put the texts back.
+  `npm run build:board && npx playwright test -c e2e/live-board.config.ts` runs the flows in it; the config refuses
+  a build older than its sources, and CI runs the same two commands.
 
 See also: [the console design](console.md), [the chat board prototype](prototypes/mcp-board.html), [the MCP App contract](../../contracts/mcp-app.md), [ADR 0018](../adr/0018-console-and-mcp-app-build.md).
