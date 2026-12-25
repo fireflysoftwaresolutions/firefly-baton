@@ -103,6 +103,7 @@ class ReportController:
         since: QueryParam[str],
         project: QueryParam[str | None] = None,
         member: QueryParam[str | None] = None,
+        team: QueryParam[str | None] = None,
         tz: QueryParam[str | None] = None,
         format: QueryParam[str | None] = None,
         as_of: QueryParam[str | None] = None,
@@ -110,16 +111,17 @@ class ReportController:
         start = query_time(since, "since")
         assert start is not None  # noqa: S101 - since is required
         principal = current_principal()
-        project_id, member_id, markdown = (
+        project_id, member_id, team_id, markdown = (
             query_id(project, "prj", "project"),
             query_id(member, "mbr", "member"),
+            query_id(team, "team", "team"),
             markdown_wanted(format),
         )
         found, at = await self._reads.read(
             principal,
             parse_as_of(as_of),
             lambda moment: self._queries.query(
-                ReportStandup(principal, start, project_id, member_id, tz, markdown, moment=moment)
+                ReportStandup(principal, start, project_id, member_id, tz, markdown, team_id=team_id, moment=moment)
             ),
         )
         return _answer(found, at)

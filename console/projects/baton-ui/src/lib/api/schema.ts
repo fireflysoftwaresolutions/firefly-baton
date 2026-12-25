@@ -22786,6 +22786,8 @@ export interface operations {
                 /** @description Filter by project */
                 project?: string;
                 member?: string;
+                /** @description Only the entries of the team's members, in the answer and in its Markdown; work with no person named is left out */
+                team?: string;
                 /** @description The reader's IANA time zone (EC-33): the answer's since and the Markdown's times show in it, with the zone named; UTC when absent. A client reads a since the reader says as a day and a time ("Friday 17:00") in this zone. A name that is no IANA zone is 422 */
                 tz?: string;
                 /** @description json (default) or markdown for a handoff note (R31.5) */

@@ -163,6 +163,8 @@ class ReportStandup(Query[Body | str]):
     member_id: uuid.UUID | None = None
     time_zone: str | None = None
     markdown: bool = False
+    team_id: uuid.UUID | None = None
+    """Only the entries of this team's members."""
     moment: AsOf | None = None
     """The past moment read (``as_of``), resolved in the read's unit; None for now."""
 

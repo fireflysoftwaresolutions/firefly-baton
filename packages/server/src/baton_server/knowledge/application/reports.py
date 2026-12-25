@@ -329,21 +329,28 @@ class ReportService:
         project_id: uuid.UUID | None,
         member_id: uuid.UUID | None,
         time_zone: str | None,
+        team_id: uuid.UUID | None = None,
         moment: AsOf | None = None,
     ) -> StandupReport:
         """What happened since a time, per member and project (R31.2); as of ``moment`` (ADR 0036), what happened
-        from that time up to the moment."""
+        from that time up to the moment. With ``team_id``, only what the team's members did, as the team is now:
+        work with no person named is left out."""
         require_scope(principal, Scope.READ)
         if since.tzinfo is None:
             raise ValidationFailed("since carries a time zone.", errors=[("/since", "no time zone")])
         zone = reader_zone(time_zone)
         projects = await self._scope(principal, project_id, moment=moment)
+        team = set(await self._directory.team_members(principal.org_id, team_id)) if team_id else None
         entries: dict[tuple[uuid.UUID | None, uuid.UUID | None], StandupEntry] = {}
+
+        def kept(member: uuid.UUID | None) -> bool:
+            return team is None or member in team
 
         def entry(member: uuid.UUID | None, project: uuid.UUID | None) -> StandupEntry:
             return entries.setdefault((member, project), StandupEntry(None, project))
 
         transitions = await self._transitions(principal, projects, since, member_id, moment)
+        transitions = [t for t in transitions if kept(t.attribution.member_id)]
         items = await self._work.summaries(principal.org_id, {uuid.UUID(t.subject_id) for t in transitions})
         for transition in transitions:
             item = items.get(uuid.UUID(transition.subject_id))
@@ -361,14 +368,18 @@ class ReportService:
             if target is not None and item.human_id not in target:
                 target.append(item.human_id)
         results = await self._sources.results_since(principal, since, projects, member_id, moment=moment)
+        results = [result for result in results if kept(result.member_id)]
         for result in results:
             entry(result.member_id, result.project_id).results.append(result.id)
         handoffs = await self._sources.handoffs_since(principal, since, projects, member_id, moment=moment)
+        handoffs = [handoff for handoff in handoffs if kept(handoff.member_id)]
         for handoff in handoffs:
             entry(handoff.member_id, handoff.project_id).handoffs.append(handoff.id)
         for line in await self._sources.session_lines(principal, since, projects, member_id, moment=moment):
             member_ref = cast("Mapping[str, Any]", line.get("attribution", {})).get("member")
             member = _member_uuid(member_ref)
+            if not kept(member):
+                continue
             project = _project_uuid(line.get("project"))
             entry(member, project).session_lines.append(line)
         people = await self._people(principal.org_id, {m for m, _ in entries if m is not None})

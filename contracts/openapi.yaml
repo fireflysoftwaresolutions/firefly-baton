@@ -11887,6 +11887,15 @@ paths:
           type: string
           pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
           examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+      - name: team
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        description: Only the entries of the team's members, in the answer and in its Markdown; work with no person
+          named is left out
       - name: tz
         in: query
         required: false

@@ -194,7 +194,9 @@ describe('History, Standup', () => {
     fixture.componentRef.setInput('person', undefined);
     fixture.componentRef.setInput('team', 'team_ledger');
     await settle(fixture);
-    for (const request of reads()) request.flush({...friday, entries: friday.entries.filter((one) => one.member?.id !== cara.id)});
+    const [byTeam] = reads();
+    expect([byTeam.request.params.get('team'), byTeam.request.params.has('member')]).toEqual(['team_ledger', false]);
+    byTeam.flush({...friday, entries: []});
     await settle(fixture);
     expect(context(fixture)).toBe('Nobody matches these filters on Fri, Dec 18');
     expect(visibleText(element(fixture).querySelector('.empty'))).toContain('Nobody of Ledger recorded anything in EU fee launch that day.');
@@ -212,6 +214,19 @@ describe('History, Standup', () => {
     await settle(fixture);
     expect(write).toHaveBeenCalledWith('## Ana Ruiz\n- Closed: Desk research');
     expect(TestBed.inject(Toasts).message()?.text).toBe('Copied the standup for Fri, Dec 18 as Markdown.');
+  });
+
+  it('copies the Markdown of the Team filter’s people only, as the page shows them', async () => {
+    const fixture = await open(null, {team: 'team_ledger'});
+    const [read] = reads();
+    expect(read.request.params.get('team')).toBe('team_ledger');
+    read.flush({...friday, entries: [entry(cara, {blocked: ['FEA-1']})]});
+    await settle(fixture);
+    expect([...element(fixture).querySelectorAll('section.standup-person h3')].map((name) => visibleText(name))).toEqual(['Cara Lind']);
+    vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    await userEvent.click(page.getByRole('button', {name: 'Copy as Markdown'}));
+    const markdown = http().expectOne((request) => request.url === '/v1/reports/standup' && request.params.get('format') === 'markdown');
+    expect(markdown.request.params.get('team')).toBe('team_ledger');
   });
 
   it('shows the Markdown in a dialog when the browser refuses the clipboard', async () => {

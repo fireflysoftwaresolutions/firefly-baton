@@ -4,7 +4,7 @@
 // December 21, has one entry so far; every other day is empty. Across projects, Ana also worked in Fee pricing study.
 import type {SessionLogLine, StandupReport, StandupTitle} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
-import {AGENTS, ref, type AgentKey, type Person} from '../world.ts';
+import {AGENTS, ref, teams, type AgentKey, type Person} from '../world.ts';
 
 type Entry = StandupReport['entries'][number];
 const LAUNCH = 'prj_eu_fee_launch';
@@ -144,9 +144,12 @@ const standupRoutes: RouteModule = ({path, method, url, response, json, problem,
   const full = reportOf(since, scenario);
   const project = url.searchParams.get('project');
   const member = url.searchParams.get('member');
+  const team = url.searchParams.get('team');
+  // A team keeps its members' entries only; work with no person named belongs to no team.
+  const inTeam = team ? new Set(teams.find((one) => one.id === team)?.members?.map((one) => one.member.id) ?? []) : null;
   const report: StandupReport = {
     ...full,
-    entries: full.entries.filter((one) => (!project || one.project === project) && (!member || one.member?.id === member)),
+    entries: full.entries.filter((one) => (!project || one.project === project) && (!member || one.member?.id === member) && (!inTeam || (!!one.member && inTeam.has(one.member.id)))),
   };
   if (url.searchParams.get('format') === 'markdown') {
     response.writeHead(200, {'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'no-store'});

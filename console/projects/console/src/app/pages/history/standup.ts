@@ -176,17 +176,13 @@ export class StandupPage {
     const report = this.report();
     if (!report) return [];
     const types = this.typeNames();
-    const all = standupCards(report, {
+    return standupCards(report, {
       reader: this.readerId(),
       zone: this.zone(),
       typeName: types === undefined ? undefined : types === null ? null : (key) => types.get(key) ?? null,
       projectName: this.across() ? (id) => this.projects.byId(id)?.name ?? null : null,
       history: historyLink(this.projectKey()),
     });
-    const team = this.teamFilter();
-    if (!team) return all;
-    const ids = new Set(team.members.map((member) => member.id));
-    return all.filter((card) => card.memberId !== null && ids.has(card.memberId));
   });
   protected readonly answer = computed(() => {
     if (this.unavailable() === 'missing') return `No project ${this.projectKey()} that you can see`;
@@ -217,6 +213,7 @@ export class StandupPage {
       this.shownDay();
       this.zone();
       this.memberParam();
+      this.team();
       this.time.param();
       const ready = this.readable() && !this.tooOld();
       untracked(() => {
@@ -254,18 +251,20 @@ export class StandupPage {
     });
   }
 
-  /** The read's parameters: the day's window, the place, the zone, the Person filter, and a past moment. */
+  /** The read's parameters: the day's window, the place, the zone, the Person and Team filters, and a past moment. */
   private query(): Record<string, string> {
     const window = standupWindow(this.shownDay(), this.zone(), this.today());
     const scope = this.scope();
     const asOf = this.time.param() ?? window.asOf;
     const member = this.memberParam();
+    const team = this.team();
     return {
       since: window.since,
       ...(asOf ? {as_of: asOf} : {}),
       ...(scope.kind === 'project' ? {project: scope.project.id} : {}),
       tz: this.zone(),
       ...(member ? {member} : {}),
+      ...(team ? {team} : {}),
     };
   }
 

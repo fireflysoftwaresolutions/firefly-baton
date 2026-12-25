@@ -4016,6 +4016,7 @@ class Operations(Transport):
         since: str,
         project: str | None = None,
         member: str | None = None,
+        team: str | None = None,
         tz: str | None = None,
         as_of: str | None = None,
         min_position: int | str | None = None,
@@ -4024,7 +4025,7 @@ class Operations(Transport):
         return self.request(
             "GET",
             "/v1/reports/standup",
-            params={"since": since, "project": project, "member": member, "tz": tz, "as_of": as_of},
+            params={"since": since, "project": project, "member": member, "team": team, "tz": tz, "as_of": as_of},
             headers={"Baton-Min-Position": text(min_position)},
         ).json()
 
@@ -4034,6 +4035,7 @@ class Operations(Transport):
         since: str,
         project: str | None = None,
         member: str | None = None,
+        team: str | None = None,
         tz: str | None = None,
         as_of: str | None = None,
         min_position: int | str | None = None,
@@ -4047,6 +4049,7 @@ class Operations(Transport):
                 "since": since,
                 "project": project,
                 "member": member,
+                "team": team,
                 "tz": tz,
                 "as_of": as_of,
             },

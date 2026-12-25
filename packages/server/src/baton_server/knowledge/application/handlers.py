@@ -243,6 +243,7 @@ class ReportStandupHandler(_ReportHandler, QueryHandler[ReportStandup, Body | st
             project_id=query.project_id,
             member_id=query.member_id,
             time_zone=query.time_zone,
+            team_id=query.team_id,
             moment=query.moment,
         )
         if not query.markdown:

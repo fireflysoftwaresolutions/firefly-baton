@@ -425,6 +425,30 @@ async def test_the_standup_answers_a_title_for_each_kind_of_id_it_lists(reports:
     ]
 
 
+async def test_the_standup_of_a_team_holds_only_its_peoples_work_in_json_and_in_the_markdown(reports: Web) -> None:
+    """Ben of payments started an item and Carl of web recorded a result in the same project: the payments
+    standup, and the Markdown a reader copies from it, hold Ben's work and nothing of Carl's."""
+    harness = reports.harness
+    research = (
+        await harness.work.create_item(
+            principal(BEN), NewItem(type="task", title="Desk research", project_id=harness.project)
+        )
+    ).item
+    await harness.work.transition_item(principal(BEN), research.human_id, TransitionInput("start", branch="feat/a"))
+    carls = uuid.UUID(int=9)
+    harness.team_sources.results = [Contribution(carls, CARL, harness.project, kind="finding", title="Churn drivers")]
+    path = f"/v1/reports/standup?since=2026-12-01T00:00:00Z&team={encode('team', TEAM)}"
+
+    standup = answer(reports.client.get(path, headers=bearer("ana")), "reportStandup", 200)
+    markdown = reports.client.get(f"{path}&format=markdown", headers=bearer("ana")).body.decode()
+
+    assert [(entry["member"]["display_name"], entry["started"]) for entry in standup["entries"]] == [
+        ("Ben", [research.human_id])
+    ]
+    assert encode("res", carls) not in standup["titles"]
+    assert [line for line in markdown.splitlines() if line.startswith("## ")] == ["## Ben · acme/payments"]
+
+
 def test_the_team_view_and_the_project_overview_answer_the_contracts_shapes(reports: Web) -> None:
     reports.harness.directory.rosters[TEAM] = TeamRoster(TEAM, "payments", ())
     team = answer(
