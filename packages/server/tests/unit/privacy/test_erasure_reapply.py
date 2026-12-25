@@ -14,9 +14,11 @@ from typing import Any
 
 import pytest
 import structlog
+from pyfly.logging import get_logger
 
 from baton_protocol.ids import encode
 from baton_server.privacy.adapters import restore_command
+from baton_server.privacy.application import work as work_module
 from baton_server.privacy.application.restore import (
     ErasureListError,
     ErasureReapplication,
@@ -125,8 +127,14 @@ async def test_a_request_asked_before_and_done_after_the_restored_moment_complet
     assert texts_of(world, approved) == texts_of(world, completed) == [("reason", CITED, None)]
 
 
-async def test_an_erasure_with_no_request_logs_the_replaced_databases_entry_it_applied(world: World) -> None:
+async def test_an_erasure_with_no_request_logs_the_replaced_databases_entry_it_applied(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     world.people.people[member("ana")] = MemberRow("deactivated")
+    # pyfly caches a logger on its first use, bound to the processors configured then: once an app in this process
+    # used the module's logger and another app configured logging again, ``capture_logs`` no longer reaches it. A new
+    # one, as the module gets it, is assembled under the capture.
+    monkeypatch.setattr(work_module, "_log", get_logger(work_module.__name__))
 
     with structlog.testing.capture_logs() as logs:
         assert await work(world).reapply(ORG, member("ana"), None, ERASED) is Reapplied.REAPPLIED
