@@ -3017,12 +3017,14 @@ Merge ana@old-mac into a member?
   ana@old-mac is a placeholder the devkit import made for a name it could not match to a member.
   Member  [ Ana Ruiz ▾ ]
   • 1,204 imported records, 312 items and 2,400 lessons are attributed to Ana Ruiz from now on.
-  • The 2,400 lessons keep waiting in Lessons to confirm; merging confirms none of them.
+  • 2,400 lessons still wait for confirmation in Lessons to confirm; merging confirms none of them.
   • ana@old-mac leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.
   • This cannot be undone.
   Reason (kept in the organization journal)  [                                                ]  10 to 2,000 characters
                                                          [Keep the placeholder]  [Merge into Ana Ruiz]
 ```
+
+The lessons line counts the placeholder's lessons nobody has confirmed yet, the ones Lessons to confirm lists, and is left out when none waits.
 
 - The counts come from the merge preview (`GET` before `mergeMember`) and change with the member picked; the
   button names the member. **Merge into …** is the danger style, enabled at 10 characters of reason, and needs the
