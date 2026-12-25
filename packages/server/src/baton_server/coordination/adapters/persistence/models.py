@@ -38,7 +38,6 @@ class ClaimModel(Base):
     branch_scope: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     branch_key: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     doc_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
-    doc_display_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
     named_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
@@ -52,7 +51,6 @@ class ClaimModel(Base):
     granted_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     hold_until: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     lease_end: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    last_renewed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     linked_branch: Mapped[str | None] = mapped_column(Text, nullable=True)
     carried_by_handoff_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
@@ -70,6 +68,9 @@ class ClaimModel(Base):
     partition: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    # added by later revisions, which PostgreSQL appends after the columns above (0081, 0083)
+    last_renewed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    doc_display_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ClaimPatternModel(Base):

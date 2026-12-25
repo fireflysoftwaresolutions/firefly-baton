@@ -177,6 +177,18 @@ class ActiveIntervalModel(Base):
     last_event_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
 
 
+class ActivityRetentionFloorModel(Base):
+    """The furthest cutoff an organization's retention of ended sessions and active intervals applied (revision 0086):
+    the accounting reads refuse a month that starts before it."""
+
+    __tablename__ = "activity_retention_floors"
+    __table_args__ = (PrimaryKeyConstraint("org_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    cutoff: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    raised_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
 class FindingModel(Base):
     __tablename__ = "findings"
     __table_args__ = (PrimaryKeyConstraint("org_id", "result_id"), {"schema": "baton"})

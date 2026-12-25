@@ -146,9 +146,9 @@ class ActivityModel(Base):
     started_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     paused_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    running_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    running_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class ProgressRunModel(Base):
@@ -201,8 +201,6 @@ class RunStepModel(Base):
     needs_recheck: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     started_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     closed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    first_closed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
-    """When it first closed (0084); null for a step closed only before, whose ``closed_at`` is that close."""
     active_minutes: Mapped[Decimal | None] = mapped_column(Numeric(10, 1), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     definition_key: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -217,6 +215,8 @@ class RunStepModel(Base):
     accountable_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     part_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     """The part of the work an instance of a many-instance step works on (D761); null for one instance."""
+    first_closed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    """When it first closed (0084); null for a step closed only before, whose ``closed_at`` is that close."""
 
 
 class RunStepRoleModel(Base):
