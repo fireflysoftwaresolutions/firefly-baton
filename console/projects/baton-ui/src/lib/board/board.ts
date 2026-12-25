@@ -404,6 +404,14 @@ export class WorkBoard {
     }, {injector: this.injector});
   }
 
+  /**
+   * Puts keyboard focus on a card's Give to…, once the board has drawn it: a give baton refused draws the card anew on
+   * its own lane, so the button that opened Give to… is gone.
+   */
+  focusGive(card: string): void {
+    afterNextRender(() => this.host.querySelector<HTMLElement>(`#${this.id}-c-${CSS.escape(card)} .grab button`)?.focus(), {injector: this.injector});
+  }
+
   /** The menu's Give to group opens Give to… with that person or team chosen; its Nobody yet is a move to that lane. */
   protected giveFromMenu(lane: string): void {
     const card = this.menuCard();

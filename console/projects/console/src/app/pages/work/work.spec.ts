@@ -339,6 +339,36 @@ describe('WorkPage', () => {
     expect(visibleText(element.querySelector('.toast .msg'))).toBe('Given to Ana Ruiz. Ben sees your reason when back.');
   });
 
+  it('puts keyboard focus back on the card’s Give to… when baton refuses the give, with the refusal in the card', async () => {
+    const {fixture, element, cardEl} = await render(boardOf([interview, volumes]));
+    const give = () => cardEl('DAT-1').querySelector<HTMLButtonElement>('.grab button')!;
+    give().focus();
+    give().click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    const dialog = element.querySelector('bt-give-dialog dialog') as HTMLDialogElement;
+    dialog.querySelector<HTMLInputElement>('input[value="person:mbr_ana"]')!.click();
+    await fixture.whenStable();
+    const reason = dialog.querySelector('textarea')!;
+    reason.value = 'Ana knows the volumes data.';
+    reason.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    dialog.querySelector<HTMLButtonElement>('button.primary')!.click();
+    // The card shows on Ana's lane at once, while baton has not answered yet.
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(cardEl('DAT-1').closest('.wb-col')?.getAttribute('aria-label')).toBe('In progress, Ana Ruiz');
+    await serve(fixture, boardOf([interview, volumes]), (request) =>
+      request.flush(
+        {type: 'https://baton.firefly.dev/problems/work-in-progress', title: 'Work in progress', status: 409, slug: 'work-in-progress', detail: "Another member holds this item's lock.", holder: {member: ben, your_other_session: false}},
+        {status: 409, statusText: 'Conflict'},
+      ),
+    );
+    expect(cardEl('DAT-1').closest('.wb-col')?.getAttribute('aria-label')).toBe('In progress, Ben Okafor');
+    expect(visibleText(cardEl('DAT-1').querySelector('.refused [role=alert]'))).toBe('Ben Okafor is working on it: ask for a handoff instead.');
+    expect(document.activeElement).toBe(give());
+  });
+
   it('offers the project’s people in Give to… on a board grouped by plan, and keeps the card in place until baton answers', async () => {
     const byPlan = boardOf([volumes], {by: 'plan', lane_moves: false});
     const planBoard: Board = {...byPlan, lanes: [{...byPlan.lanes[2], key: 'plan:P-1', kind: 'plan', label: 'EU fee launch plan', holder: null}]};

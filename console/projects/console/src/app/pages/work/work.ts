@@ -465,7 +465,11 @@ export class WorkPage {
       : undefined;
     const move: WorkMove = {card: giving.card, from: {column: giving.card.column, lane: giving.card.lane}, to: {column: giving.card.column, lane: lane?.key ?? giving.card.lane}, how: 'menu'};
     this.sheetCard.set(null);
-    void this.send(move, {base_version: card.version, responsible: write, assignment_reason: given.reason || undefined}, given.toast);
+    void this.send(move, {base_version: card.version, responsible: write, assignment_reason: given.reason || undefined}, given.toast).then((moved) => {
+      // A refused give draws the card again on its own lane, so the Give to… that opened the dialog is gone: focus
+      // goes to the new one, beside the refusal the card reads out, unless the reader went on elsewhere meanwhile.
+      if (!moved && (!document.activeElement || document.activeElement === document.body)) this.workBoard()?.focusGive(giving.card.id);
+    });
   }
 
   /** Who has a card now: a person (with an away date) or a team. */
@@ -586,10 +590,11 @@ export class WorkPage {
   /**
    * Shows the move at once, sends it, and confirms it with Undo; a refusal puts the card back and says why. `back`
    * is the Undo of a move that took the card from someone: it gives the card back with its own request and toast.
+   * Answers false when baton refused the move.
    */
-  private async send(move: WorkMove, request: MoveRequest, toast?: string, back?: {readonly request: Pick<MoveRequest, 'responsible' | 'assignment_reason'>; readonly toast: GiveBack['toast']}): Promise<void> {
+  private async send(move: WorkMove, request: MoveRequest, toast?: string, back?: {readonly request: Pick<MoveRequest, 'responsible' | 'assignment_reason'>; readonly toast: GiveBack['toast']}): Promise<boolean> {
     const before = this.board();
-    if (!before) return;
+    if (!before) return false;
     this.board.set(this.moved(before, move));
     this.refusals.update((now) => {
       const next = new Map(now);
@@ -615,7 +620,7 @@ export class WorkPage {
             ? `You asked to take “${move.card.title}”. ${decider} has your request. ${skipped.join(' ')} Until then ${until}.`
             : `You asked to take “${move.card.title}”. ${decider} decides; until then ${until}.`,
         );
-        return;
+        return true;
       }
       const after = this.board();
       if (after) this.board.set(this.replace(after, answer.card));
@@ -629,12 +634,12 @@ export class WorkPage {
         const event = moved ? answer.card.moves.find((one) => one.to === move.from.column && !one.needs_reason)?.event : undefined;
         if (moved && !event) {
           this.toasts.show(words);
-          return;
+          return true;
         }
         const reverse: WorkMove = {card: move.card, from: move.to, to: move.from, how: move.how};
         const giveBack = {base_version: answer.card.version, ...(event ? {event} : {}), ...back.request};
         this.toasts.undoable(words, () => void this.send(reverse, giveBack, back.toast(event ? this.columnLabel(move.from.column) : null)));
-        return;
+        return true;
       }
       const undo = this.undoOf(move, answer.card.moves);
       if (undo) this.toasts.undoable(words, () => this.onMove(undo));
@@ -644,7 +649,9 @@ export class WorkPage {
       const failure = toApiError(error);
       const why = saidFor(failure, 'baton did not answer, so the card did not move. Try again in a moment.', {project: this.scopeName()});
       this.refusals.update((now) => new Map(now).set(move.card.id, why));
+      return false;
     }
+    return true;
   }
 
   /** The move back, when the card's state machine allows it without a reason and nobody else's work changed hands. */
