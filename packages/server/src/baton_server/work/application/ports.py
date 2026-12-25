@@ -1142,3 +1142,37 @@ class PlanRuns(Protocol):
         """A distribution's change of one step's responsible through execution's rule, with the apply's reason and
         confirmation; ``tell`` False leaves the notice to the distribution's one entry per person (R55.5)."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class RoleNotice:
+    """A journaled change of an item an agent is consulted or informed on (R54.3, ADR 0057 decision 3): ``kind``
+    consulted for the item's start, informed for any change of its state or responsible; ``state`` the state it
+    moved to (None for a change of responsible), ``responsible`` who holds the item after a change of responsible
+    (None: nobody, or a change of state), ``actor_member_id`` the person the entry names."""
+
+    kind: str
+    ref: str
+    state: str | None
+    responsible: Holder | None
+    actor_member_id: uuid.UUID | None
+    at: dt.datetime
+
+
+class RoleNotices(Protocol):
+    """The journal's changes of the items an agent holds a role on, for its briefing (ADR 0057 decision 3)."""
+
+    async def agent_notices(
+        self,
+        org_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID],
+        since: dt.datetime,
+        until: dt.datetime,
+        limit: int,
+    ) -> tuple[list[RoleNotice], int]:
+        """Of the projects' items the agent is consulted or informed on, the changes whose journal entries were
+        recorded after ``since`` and up to ``until``: a consulted agent the item's start, an informed one every
+        change of state or responsible; the newest ``limit``, newest first, the entry id last, and how many there
+        are."""
+        ...

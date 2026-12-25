@@ -33,7 +33,7 @@ GRANTED = "reads the study's results for the Web team"
 
 
 async def test_the_consulted_hears_once_and_nothing_waits_for_her(harness: Harness) -> None:
-    """AC-293 (in part: an informed agent's briefing does not list the state changes): DOC-3 has Dana as consulted and
+    """AC-293 (the agent's briefing lists the changes: tests/mcp/test_agent_notices.py): DOC-3 has Dana as consulted and
     the Web team and Ana's agent as informed. Dana gets one inbox notice of kind consulted; Ben starts DOC-3 and
     submits it for review, and neither waits for Dana or tells her again; Carl and Eve, of the Web team, are told of
     both state changes, and neither Hal, who may not see the project, nor Ivy, a viewer of the team, of either; Ana's

@@ -31,6 +31,7 @@ from baton_server.execution.application.notices import QUEUE_GRANT, observed_tex
 from baton_server.execution.application.playbooks import PlaybookRuns
 from baton_server.execution.application.ports import (
     ActivityRepository,
+    AgentSessionStarts,
     DecisionRepository,
     IdentityGateway,
     InboxGateway,
@@ -111,6 +112,7 @@ __all__ = [
     "Liveness",
     "NodeView",
     "Notice",
+    "NoticeWindow",
     "OwnSession",
     "OwnSessionFacts",
     "PartKind",
@@ -224,6 +226,16 @@ class OwnSessionFacts:
     project_id: uuid.UUID | None
     branch: str | None
     live: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeWindow:
+    """The changes a session's briefing shows its agent (ADR 0057 decision 3): those recorded after ``since``, the
+    start of that agent's previous session, and up to ``until``, this session's start."""
+
+    agent_id: uuid.UUID
+    since: dt.datetime
+    until: dt.datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,7 +359,9 @@ class ExecutionApi:
         playbooks: PlaybookRuns | None = None,
         unverified: UnverifiedSteps | None = None,
         procedures: Procedures | None = None,
+        agent_starts: AgentSessionStarts | None = None,
     ) -> None:
+        self._agent_starts = agent_starts
         self._unverified = unverified
         self._procedures = procedures
         self._playbooks = playbooks
@@ -1051,6 +1065,18 @@ class ExecutionApi:
         if not own or (acting and not SessionService.binds(principal, session)):
             raise NotFound("session")
         return OwnSessionFacts(session.id, session.member_id, session.project_id, session.branch, session.live)
+
+    async def notice_window(self, principal: Principal, session_id: uuid.UUID) -> NoticeWindow | None:
+        """The window of the agent notices the caller's own session's briefing shows (R54.3, ADR 0057 decision 3);
+        None for its agent's first session, and for a session that is not the caller's or its member's."""
+        session = await self._session_rows.get(principal.org_id, session_id)
+        if session is None or self._agent_starts is None:
+            return None
+        own = principal.session_id == session.id or (
+            principal.member_id is not None and session.member_id == principal.member_id
+        )
+        since = await self._agent_starts.previous_start(principal.org_id, session) if own else None
+        return NoticeWindow(session.agent_id, since, session.started_at) if since is not None else None
 
     async def live_sessions(
         self, principal: Principal, project_id: uuid.UUID, exclude_session_id: uuid.UUID, limit: int

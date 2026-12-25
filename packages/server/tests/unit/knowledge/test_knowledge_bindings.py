@@ -28,6 +28,7 @@ from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from baton_server.work.application.api import WorkApi
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
@@ -146,6 +147,7 @@ def sources(
         provided(cast("ExecutionApi", Execution(branch))),
         provided(cast("CoordinationApi", coordination)),
         provided(cast("PortfolioApi", Portfolio(source))),
+        provided(cast("WorkApi", None)),
     )
     return bound, handoffs, coordination
 

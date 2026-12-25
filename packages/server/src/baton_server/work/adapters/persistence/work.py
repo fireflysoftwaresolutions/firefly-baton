@@ -19,14 +19,17 @@ from typing import Any
 
 from pyfly.container import repository
 from pyfly.data import Order
-from pyfly.data.relational.sqlalchemy import Repository, Specification
+from pyfly.data.relational.sqlalchemy import Repository, Specification, UtcDateTime
 from pyfly.data.relational.upsert import insert_if_absent, upsert
 from sqlalchemy import (
     ColumnElement,
     Select,
     Table,
+    Text,
     Uuid,
     and_,
+    case,
+    cast,
     column,
     delete,
     exists,
@@ -40,7 +43,7 @@ from sqlalchemy import (
     text,
     update,
 )
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -102,6 +105,8 @@ from baton_server.work.application.ports import (
     MilestoneCounts,
     PlanQuery,
     PlanRepository,
+    RoleNotice,
+    RoleNotices,
     ScopedTitle,
     SearchHit,
     SearchIndex,
@@ -2208,3 +2213,104 @@ class SqlWorkHistory(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], Wor
             select(rows.c.milestone_id, rows.c.state, func.count(), overdue).group_by(rows.c.milestone_id, rows.c.state)
         )
         return _milestone_counts(counted)
+
+
+# -- the changes of an agent's work for its briefing ---------------------------------------------------------------
+_journal = table(
+    "journal_entries",
+    column("org_id", Uuid()),
+    column("id", Uuid()),
+    column("type", Text()),
+    column("subject_type", Text()),
+    column("subject_id", Text()),
+    column("recorded_at", UtcDateTime()),
+    column("member_id", Uuid()),
+    column("payload", JSONB()),
+    schema="baton",
+)
+"""Read-only: the journal's entries of items, by name (layout.md): never through the journal's models."""
+_ITEM_CHANGES = ("item.transitioned", "item.assigned", "item.delegated")
+
+
+def _responsible_after(payload: Mapping[str, Any]) -> Holder | None:
+    """Who holds the item after an ``item.assigned`` or ``item.delegated`` entry: an agent with its person, a team,
+    a person, or nobody."""
+    member = uuid.UUID(payload["to_member"]) if payload.get("to_member") else None
+    if payload.get("to_agent"):
+        return Holder.agent(uuid.UUID(payload["to_agent"]), person=member)
+    if payload.get("to_team"):
+        return Holder.team(uuid.UUID(payload["to_team"]))
+    return Holder.person(member) if member is not None else None
+
+
+@repository
+class SqlRoleNotices(Repository[WorkItemRoleModel, tuple[uuid.UUID, uuid.UUID, str, uuid.UUID]], RoleNotices):
+    """``RoleNotices``: one read of the agent's roles (``work_item_roles_holder_ix``) joined to its items and to their
+    journal entries in the window (``journal_entries_subject_ix``, one probe per item and partition)."""
+
+    async def agent_notices(
+        self,
+        org_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID],
+        since: dt.datetime,
+        until: dt.datetime,
+        limit: int,
+    ) -> tuple[list[RoleNotice], int]:
+        if not project_ids:
+            return [], 0
+        held = (
+            select(
+                WorkItemRoleModel.item_id,
+                func.bool_or(WorkItemRoleModel.role == CONSULTED).label("consulted"),
+                func.bool_or(WorkItemRoleModel.role == INFORMED).label("informed"),
+            )
+            .where(WorkItemRoleModel.org_id == org_id, WorkItemRoleModel.holder_id == agent_id)
+            .group_by(WorkItemRoleModel.item_id)
+            .cte("held")
+        )
+        transitioned = _journal.c.type == "item.transitioned"
+        started = and_(transitioned, _journal.c.payload["event"].astext == "start")
+        consulted = and_(held.c.consulted, started)
+        rows = await self._require_session().execute(
+            select(
+                case((consulted, literal(CONSULTED)), else_=literal(INFORMED)).label("kind"),
+                WorkItemModel.human_id,
+                _journal.c.type,
+                _journal.c.payload,
+                _journal.c.member_id,
+                _journal.c.recorded_at,
+                func.count().over().label("total"),
+            )
+            .select_from(held)
+            .join(WorkItemModel, and_(WorkItemModel.org_id == org_id, WorkItemModel.id == held.c.item_id))
+            .join(
+                _journal,
+                and_(
+                    _journal.c.org_id == org_id,
+                    _journal.c.subject_type == "item",
+                    _journal.c.subject_id == cast(held.c.item_id, Text),
+                    _journal.c.recorded_at > since,
+                    _journal.c.recorded_at <= until,
+                ),
+            )
+            .where(
+                WorkItemModel.project_id.in_(sorted(set(project_ids))),
+                or_(consulted, and_(held.c.informed, _journal.c.type.in_(_ITEM_CHANGES))),
+            )
+            .order_by(_journal.c.recorded_at.desc(), _journal.c.id.desc())
+            .limit(limit)
+        )
+        found = list(rows)
+        notices = [
+            RoleNotice(
+                kind=row.kind,
+                ref=row.human_id,
+                state=row.payload.get("to") if row.type == "item.transitioned" else None,
+                responsible=None if row.type == "item.transitioned" else _responsible_after(row.payload),
+                actor_member_id=row.member_id,
+                at=row.recorded_at,
+            )
+            for row in found
+        ]
+        return notices, int(found[0].total) if found else 0

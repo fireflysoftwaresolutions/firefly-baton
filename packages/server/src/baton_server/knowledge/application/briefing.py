@@ -4,9 +4,10 @@ Its first line names the claims parked for the member that the session's start a
 handoffs for the member, the member's steps left unverified with their last checkpoint (R52.8), the note's current
 state, the member's Now items, the member's claims held by their other sessions or parked for them (R41.6), items
 locked by others, other live sessions in the project, claims of others overlapping the session's branch scope, the
-three most relevant lessons, then decisions of the last seven days and accepted handoffs. Each list shows five
-entries and counts the rest; the text form stays within 2,000 characters (about 500 tokens, inside the 1,500-token
-ceiling of agent text) and frames or sanitizes every person-written value (C-SN-01).
+three most relevant lessons, then decisions of the last seven days, accepted handoffs and the changes of work the
+session's agent is consulted or informed on (R54.3, ADR 0057). Each list shows five entries and counts the rest;
+the text form stays within 2,000 characters (about 500 tokens, inside the 1,500-token ceiling of agent text) and
+frames or sanitizes every person-written value (C-SN-01).
 """
 
 from __future__ import annotations
@@ -30,12 +31,15 @@ from baton_server.knowledge.application.ports import (
     Sessions,
     StepsToResume,
     StepToResume,
+    WorkChange,
 )
 from baton_server.knowledge.domain.briefing import AdoptedClaims, BriefingSection, Entry, compose
 from baton_server.knowledge.domain.recall import PER_ANSWER, RecallQuery
 from baton_server.portfolio.application.api import NoteSection, PortfolioApi
+from baton_server.shared.kernel.assignment import HolderKind
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.work.application.api import ItemList, WorkApi
 
 SHOWN: Final = 5
@@ -45,6 +49,9 @@ LIVE_SHOWN: Final = 3
 DECISION_WINDOW: Final = dt.timedelta(days=7)
 PENDING_HANDOFFS: Final = "Pending handoffs for you"
 """The title of the pending handoffs' section; a start acknowledges the handoffs it shows."""
+AGENT_NOTICES: Final = "Changes of work you follow"
+"""The title of the agent notices' section, after the handoffs. It never folds: derived from the journal between the
+agent's sessions, a notice the text leaves out is not shown again (ADR 0057 decision 3)."""
 _FOLDING: Final = {
     "Other live sessions here": 0,
     "Your Now items": 1,
@@ -59,6 +66,52 @@ _FOLDING: Final = {
 handoffs, the member's unverified steps and claims by others overlapping the session's place never fold."""
 TTL_MS: Final = 30_000
 NOTE_DIGEST: Final = 400
+
+
+@dataclass(frozen=True, slots=True)
+class AgentNotice:
+    """A change of work the session's agent is consulted or informed on (the contract's ``AgentNotice``): baton's
+    words as a fixed template and the values of its slots, which the summary and the text's line both fill through
+    ``sanitize_inline()``."""
+
+    kind: str
+    ref: str
+    template: str
+    values: tuple[str, ...]
+    at: dt.datetime
+
+    @property
+    def summary(self) -> str:
+        return self.template.format(*(sanitize_inline(value) for value in self.values))
+
+
+@dataclass(frozen=True, slots=True)
+class AgentNotices:
+    items: Sequence[AgentNotice]
+    total: int
+
+
+def _notice(change: WorkChange, names: Mapping[uuid.UUID, str], teams: Mapping[uuid.UUID, str]) -> AgentNotice:
+    """The words of a change (R54.3): the start for a consulted agent, the new state or the new responsible for an
+    informed one, then who made it."""
+    holder = change.responsible
+    values: tuple[str, ...]
+    if change.state is not None and change.kind == "consulted":
+        template, values = "{} started", (change.ref,)
+    elif change.state is not None:
+        template, values = "{} moved to {}", (change.ref, change.state.replace("_", " "))
+    elif holder is None:
+        template, values = "{} responsible changed to nobody", (change.ref,)
+    elif holder.kind is HolderKind.TEAM and holder.team_id is not None:
+        template, values = "{} responsible changed to {}", (change.ref, teams.get(holder.team_id, "a team"))
+    else:
+        person = names.get(holder.member_id, "a teammate") if holder.member_id is not None else "a teammate"
+        agent = holder.kind is HolderKind.AGENT
+        template, values = "{} responsible changed to {}" + ("'s agent" if agent else ""), (change.ref, person)
+    actor = names.get(change.actor_member_id) if change.actor_member_id is not None else None
+    if actor is not None:
+        template, values = template + " ({})", (*values, actor)
+    return AgentNotice(change.kind, change.ref, template, values, change.at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +135,7 @@ class Briefing:
     """Claims parked for the member that are still being adopted after the start (claims.md P16)."""
     own_claims: Listing = field(default_factory=lambda: Listing((), 0))
     unverified_steps: StepsToResume = field(default_factory=lambda: StepsToResume((), 0))
+    agent_notices: AgentNotices = field(default_factory=lambda: AgentNotices((), 0))
 
     @property
     def counts(self) -> dict[str, int]:
@@ -95,6 +149,7 @@ class Briefing:
             "recent_decisions": self.recent_decisions.total,
             "accepted_handoffs": self.accepted_handoffs.total,
             "adopted_claims": self.adopted_claims.total,
+            "agent_notices": self.agent_notices.total,
         }
         counts = {
             name: max(0, total - (LIVE_SHOWN if name == "live_sessions" else SHOWN)) for name, total in lists.items()
@@ -245,13 +300,21 @@ class BriefingService:
         )
         decisions = await self._sources.recent_decisions(principal, project_id, now - DECISION_WINDOW, SHOWN)
         accepted = await self._sources.accepted_handoffs(principal, project_id, SHOWN)
+        changes = await self._sources.agent_changes(principal, session_id, SHOWN)
         authors = {note.updated_by_member_id if note else None} | {r.lesson.recorded_by_member_id for r in lessons}
+        authors |= {c.actor_member_id for c in changes.items} | {
+            c.responsible.member_id for c in changes.items if c.responsible
+        }
         found = await self._directory.members(principal.org_id, {a for a in authors if a is not None})
         names = {member.id: member.display_name for member in found.values()}
+        held = {c.responsible.team_id for c in changes.items if c.responsible and c.responsible.team_id is not None}
+        teams = await self._directory.team_names(principal.org_id, held) if held else {}
+        notices = AgentNotices([_notice(change, names, teams) for change in changes.items], changes.total)
         header = f"baton briefing for {info.key if info else 'this project'}"
         sections = self._sections(
             pending, note, now_items, locked, live, claims, lessons, decisions, accepted, names, steps, own, now
         )
+        sections.append(self._notices_section(notices))
         keys = [_what(record) for record in adopted_claims.items[:SHOWN]]
         composed = compose(
             [dataclasses.replace(section, fold=_FOLDING.get(section.title)) for section in sections],
@@ -285,6 +348,7 @@ class BriefingService:
             adopting=adopting,
             own_claims=own,
             unverified_steps=steps,
+            agent_notices=notices,
         )
 
     @staticmethod
@@ -300,6 +364,12 @@ class BriefingService:
 
         entries = [entry(step) for step in steps.items[:SHOWN]]
         return BriefingSection("Your unverified steps", entries, max(0, steps.total - len(entries)))
+
+    @staticmethod
+    def _notices_section(notices: AgentNotices) -> BriefingSection:
+        """The changes of work the session's agent is consulted or informed on, one line each (ADR 0057)."""
+        entries: list[Entry] = [(notice.template, notice.values, None) for notice in notices.items[:SHOWN]]
+        return BriefingSection(AGENT_NOTICES, entries, max(0, notices.total - len(entries)))
 
     @staticmethod
     def _own_section(own: Listing) -> BriefingSection:

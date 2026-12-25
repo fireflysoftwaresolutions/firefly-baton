@@ -67,6 +67,7 @@ from baton_server.execution.adapters.persistence.models import (
 )
 from baton_server.execution.application.ports import (
     ActivityRepository,
+    AgentSessionStarts,
     CheckpointRepository,
     ClientEventLog,
     DecisionRepository,
@@ -401,10 +402,14 @@ def _session_criteria(root: Any, org_id: uuid.UUID, session_filter: SessionFilte
 
 @repository
 class SqlSessions(
-    Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], SessionRepository, SessionLeases, MemberSessions
+    Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]],
+    SessionRepository,
+    SessionLeases,
+    MemberSessions,
+    AgentSessionStarts,
 ):
-    """``SessionRepository``, ``MemberSessions`` and coordination's ``SessionLeases``: the one writer of
-    ``sessions``."""
+    """``SessionRepository``, ``MemberSessions``, ``AgentSessionStarts`` and coordination's ``SessionLeases``: the
+    one writer of ``sessions``."""
 
     async def get(self, org_id: uuid.UUID, session_id: uuid.UUID, *, moment: Moment | None = None) -> Session | None:
         """The session now, or as it stood at ``moment`` (None when it did not exist then, ADR 0036)."""
@@ -626,6 +631,24 @@ class SqlSessions(
             if row.member_id is not None:
                 found.setdefault(row.member_id, []).append(_mapper.project(row, Session))
         return found
+
+    async def previous_start(self, org_id: uuid.UUID, session: Session) -> dt.datetime | None:
+        """One probe of ``sessions_member_ix`` (org, member, start), the agent filtered among its person's sessions."""
+        return await self._require_session().scalar(
+            select(SessionModel.started_at)
+            .where(
+                SessionModel.org_id == org_id,
+                SessionModel.member_id == session.member_id,
+                SessionModel.agent_id == session.agent_id,
+                SessionModel.id != session.id,
+                or_(
+                    SessionModel.started_at < session.started_at,
+                    and_(SessionModel.started_at == session.started_at, SessionModel.id < session.id),
+                ),
+            )
+            .order_by(SessionModel.started_at.desc(), SessionModel.id.desc())
+            .limit(1)
+        )
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]:
         rows = await self._require_session().scalars(

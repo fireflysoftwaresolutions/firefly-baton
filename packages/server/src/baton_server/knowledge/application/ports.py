@@ -275,6 +275,29 @@ class StepsToResume:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkChange:
+    """A change of work the session's agent is consulted or informed on (R54.3, ADR 0057 decision 3): ``kind``
+    consulted or informed, ``ref`` the work, ``state`` the state it moved to (None for a change of responsible),
+    ``responsible`` who holds it after a change of responsible (None: nobody, or a change of state),
+    ``actor_member_id`` the person who made it, ``at`` when the journal recorded it."""
+
+    kind: str
+    ref: str
+    state: str | None
+    responsible: Holder | None
+    actor_member_id: uuid.UUID | None
+    at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class WorkChanges:
+    """Up to ``limit`` changes, newest first, and how many there are in all."""
+
+    items: Sequence[WorkChange]
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
 class ClaimsHere:
     """``BriefingSources.claims_here``: others' claims and the member's own elsewhere."""
 
@@ -306,6 +329,12 @@ class BriefingSources(Protocol):
     async def unverified_steps(self, principal: Principal, project_id: uuid.UUID, limit: int) -> StepsToResume:
         """The member's unverified steps in the project's unfinished runs (R52.8), orphaned ones included, each with
         its newest checkpoint's time, at most ``limit`` and how many there are."""
+        ...
+
+    async def agent_changes(self, principal: Principal, session_id: uuid.UUID, limit: int) -> WorkChanges:
+        """The changes of work the session's agent is consulted or informed on, recorded after the start of that
+        agent's previous session and up to this session's start (R54.3, R37.6, ADR 0057 decision 3): the newest
+        ``limit``, newest first, and how many there are; none for the agent's first session."""
         ...
 
     async def claims_here(

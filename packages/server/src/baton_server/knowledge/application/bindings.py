@@ -38,11 +38,14 @@ from baton_server.knowledge.application.ports import (
     StepToResume,
     TeamViewSources,
     WaitingRequest,
+    WorkChange,
+    WorkChanges,
     WorkNowSources,
 )
 from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.principal import Principal
+from baton_server.work.application.api import WorkApi
 
 COUNTED: Final = 50
 """Handoffs are read up to this many to count them; a briefing shows only the first few."""
@@ -107,11 +110,13 @@ class ContextBriefingSources(BriefingSources):
         execution: Provider[ExecutionApi],
         coordination: Provider[CoordinationApi],
         portfolio: Provider[PortfolioApi],
+        work: Provider[WorkApi],
     ) -> None:
         self._handoffs = handoffs
         self._execution = execution
         self._coordination = coordination
         self._portfolio = portfolio
+        self._work = work
 
     async def pending_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         found, more = await self._handoffs.get().pending(principal, project_id, limit=max(limit, COUNTED))
@@ -161,6 +166,16 @@ class ContextBriefingSources(BriefingSources):
         found, total = await self._execution.get().unverified_steps(principal, project_id, limit=limit)
         steps = [StepToResume(step.step_id, step.number, step.name, step.checkpoint_at) for step in found]
         return StepsToResume(steps, total)
+
+    async def agent_changes(self, principal: Principal, session_id: uuid.UUID, limit: int) -> WorkChanges:
+        window = await self._execution.get().notice_window(principal, session_id)
+        if window is None:
+            return WorkChanges((), 0)
+        found, total = await self._work.get().agent_notices(
+            principal, window.agent_id, window.since, window.until, limit=limit
+        )
+        changes = [WorkChange(n.kind, n.ref, n.state, n.responsible, n.actor_member_id, n.at) for n in found]
+        return WorkChanges(changes, total)
 
 
 WHO_BATCH = 8

@@ -25,6 +25,8 @@ from baton_server.knowledge.application.ports import (
     StepToResume,
     WaitingLessons,
     WaitingRequest,
+    WorkChange,
+    WorkChanges,
 )
 from baton_server.knowledge.domain.lessons import Lesson, LessonStatus, ScopeKind
 from baton_server.shared.kernel.errors import NotFound, StaleVersion
@@ -245,6 +247,7 @@ class FakeBriefingSources:
         self.own: list[Mapping[str, Any]] = []
         self.steps: list[StepToResume] = []
         self.acknowledged: list[str] = []
+        self.changes: list[WorkChange] = []
 
     async def pending_handoffs(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> Listing:
         return Listing(self.handoffs[:limit], len(self.handoffs))
@@ -275,6 +278,9 @@ class FakeBriefingSources:
         self, principal: Principal, session_id: uuid.UUID, project_id: uuid.UUID, branch: str | None, limit: int
     ) -> ClaimsHere:
         return ClaimsHere(Listing(self.claims[:limit], len(self.claims)), Listing(self.own[:limit], len(self.own)))
+
+    async def agent_changes(self, principal: Principal, session_id: uuid.UUID, limit: int) -> WorkChanges:
+        return WorkChanges(self.changes[:limit], len(self.changes))
 
 
 class FakeTeamSources:

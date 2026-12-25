@@ -44,6 +44,8 @@ from baton_server.work.application.ports import (
     LoadCount,
     MilestoneCounts,
     PlanRepository,
+    RoleNotice,
+    RoleNotices,
     SearchIndex,
     WorkItemRepository,
     WorkLoad,
@@ -69,6 +71,7 @@ __all__ = [
     "ItemSummary",
     "ItemView",
     "PlanSummary",
+    "RoleNotice",
     "SearchDocument",
     "WorkApi",
     "new_human_id",
@@ -210,6 +213,7 @@ class WorkApi:
         board: BoardService | None = None,
         titles: ItemTitles | None = None,
         plan_work: PlanWorkService | None = None,
+        notices: RoleNotices | None = None,
     ) -> None:
         self.service = service
         self.plans = plans
@@ -222,6 +226,7 @@ class WorkApi:
         self._board = board
         self._titles = titles
         self._plan_work = plan_work
+        self._notices = notices
 
     # -- titles of items other records name (the live board's pending handoffs) ------------------------------------
 
@@ -603,6 +608,17 @@ class WorkApi:
         page = await self._items.now_items(principal.org_id, principal.member_id, visible, 200)
         views = await self.service.views(principal, list(page.items)[:limit], dict(roles))
         return ItemList(views, len(page.items))
+
+    async def agent_notices(
+        self, principal: Principal, agent_id: uuid.UUID, since: dt.datetime, until: dt.datetime, *, limit: int = 5
+    ) -> tuple[list[RoleNotice], int]:
+        """The changes of items in projects the caller may see that the agent is consulted or informed on, recorded
+        after ``since`` and up to ``until`` (R54.3, ADR 0057 decision 3): the newest ``limit``, and how many there
+        are."""
+        if self._notices is None:
+            return [], 0
+        roles = await self._portfolio.roles(principal)
+        return await self._notices.agent_notices(principal.org_id, agent_id, list(roles), since, until, limit)
 
     async def locked_by_others(self, principal: Principal, project_id: uuid.UUID, *, limit: int = 5) -> ItemList:
         """Items of the project whose lock another member holds (R29.4)."""

@@ -155,6 +155,10 @@ class KnowledgeBodies:
             "recent_decisions": list(briefing.recent_decisions.items[:SHOWN]),
             "accepted_handoffs": list(briefing.accepted_handoffs.items[:SHOWN]),
             "adopted_claims": list(briefing.adopted_claims.items[:SHOWN]),
+            "agent_notices": [
+                {"kind": notice.kind, "ref": notice.ref, "summary": notice.summary, "at": format_time(notice.at)}
+                for notice in briefing.agent_notices.items[:SHOWN]
+            ],
             "counts": briefing.counts,
             "ttl_ms": TTL_MS,
         }
