@@ -36,19 +36,20 @@
 <div id="standup-filter" class="pop" popover role="dialog" aria-labelledby="standup-filter-t">
   <header><div class="t"><h3 id="standup-filter-t">Show in the standup</h3></div></header>
   <label class="field">Person
-    <select [value]="person() ?? ''" (change)="setParam('person', $any($event.target).value || null)">
-      <option value="">Everyone</option>
-      <option value="me">Only me</option>
+    <!-- Each option says whether it is chosen: the lists load after the address sets the filters. -->
+    <select (change)="setParam('person', $any($event.target).value || null)">
+      <option value="" [selected]="!person()">Everyone</option>
+      <option value="me" [selected]="person() === 'me'">Only me</option>
       @for (option of people(); track option.id) {
-        <option [value]="option.id">{{ option.name }}</option>
+        <option [value]="option.id" [selected]="option.id === person()">{{ option.name }}</option>
       }
     </select>
   </label>
   <label class="field">Team
-    <select [value]="team() ?? ''" (change)="setParam('team', $any($event.target).value || null)">
-      <option value="">All teams</option>
+    <select (change)="setParam('team', $any($event.target).value || null)">
+      <option value="" [selected]="!team()">All teams</option>
       @for (option of teams(); track option.id) {
-        <option [value]="option.id">{{ option.name }}</option>
+        <option [value]="option.id" [selected]="option.id === team()">{{ option.name }}</option>
       }
     </select>
   </label>

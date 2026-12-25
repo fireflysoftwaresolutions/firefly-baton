@@ -203,6 +203,13 @@ describe('History, Standup', () => {
     expect(page.getByRole('button', {name: 'Clear filters'}).query()).not.toBeNull();
   });
 
+  it('opens with the Person and Team filters of the address chosen in their lists, once the lists load', async () => {
+    const fixture = await open(friday, {person: 'mbr_cara', team: 'team_ledger'});
+    const [person, team] = [...element(fixture).querySelectorAll<HTMLSelectElement>('#standup-filter select')];
+    expect([person.value, team.value]).toEqual(['mbr_cara', 'team_ledger']);
+    expect([visibleText(person.selectedOptions[0]), visibleText(team.selectedOptions[0])]).toEqual(['Cara Lind', 'Ledger']);
+  });
+
   it('copies the server’s Markdown of the same day and filters, and says so', async () => {
     const fixture = await open(friday, {person: 'mbr_ana'});
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
