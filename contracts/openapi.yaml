@@ -12187,11 +12187,12 @@ paths:
         server accepts it only when it re-derives the reason from that tail; the server decides that a record was
         cleaned only from what it can check. Each imported record says whether baton checked its hash and its link
         (imported.audit_record.hash_checked, link_checked), and the report counts the unverified ones (D339). A batch
-        of an import whose identity map names a member deactivated or erased since the mapping answers 422 validation
-        with former member at each such /identity_map/<identity>: it applies nothing, the import stays open, and the
+        of an import whose identity map names a member deactivated since the mapping answers 422 validation with
+        former member at each such /identity_map/<identity>: it applies nothing, the import stays open, and the
         detail says how many records the earlier batches applied, which stay. The import goes on once the entry maps
         an active member (updateImport; an identity whose records it applied keeps its member) or the member is
-        reactivated; otherwise abandonImport ends it.'
+        reactivated; otherwise abandonImport ends it. An erasure renames the member''s entries in the same unit (ADR
+        0016), so the next batch goes on without that identity.'
       parameters:
       - {$ref: '#/components/parameters/P_importId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
