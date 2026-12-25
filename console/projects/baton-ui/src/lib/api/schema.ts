@@ -3774,7 +3774,7 @@ export interface paths {
         };
         /**
          * Export time and estimates as JSON for one calendar month and a scope (R36.6; CSV next release)
-         * @description The month's time as accountingTime answers it and its estimates as accountingEstimates answers them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day with the total's complement rule, the estimates only once the month is final. Breaking change from from and to (ADR 0058).
+         * @description The month's time as accountingTime answers it and its estimates as accountingEstimates answers them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day with the total's complement rule and others' time of a day only once the 7-day replay bound has passed after it (D1019), the estimates only once the month is final. Breaking change from from and to (ADR 0058).
          */
         get: operations["accountingExport"];
         put?: never;
