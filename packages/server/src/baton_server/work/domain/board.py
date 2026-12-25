@@ -165,7 +165,8 @@ def group(
             lane = lanes[key] = Lane(key, {state: Cell(state) for state in columns})
         lane.cells[card.state].cards.append(card)
     if not lanes:
-        key = "all" if by is LaneBy.NONE else "unassigned"
+        # Every card has a priority, so a board by priority, like one in no lanes, has no lane for nobody.
+        key = "all" if by in (LaneBy.NONE, LaneBy.PRIORITY) else "unassigned"
         lanes[key] = Lane(key, {state: Cell(state) for state in columns})
     return list(lanes.values())
 

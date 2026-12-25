@@ -77,6 +77,12 @@ def test_an_empty_board_has_one_lane_with_empty_cells() -> None:
     assert (lane.key, lane.cells[ItemState.READY].count) == ("all", 0)
 
 
+def test_an_empty_board_by_priority_has_its_one_lane_and_no_lane_for_nobody() -> None:
+    """Every card has a priority, so a board by priority never has an unassigned lane, empty or not."""
+    [lane] = group([], LaneBy.PRIORITY, [ItemState.READY])
+    assert (lane.key, lane.cells[ItemState.READY].count) == ("all", 0)
+
+
 def test_a_move_after_or_before_a_card_takes_its_neighbors_ranks() -> None:
     """AC-315 (in part: shared readers, journal, version unchanged): A move in a column takes its neighbors' ranks."""
     column = [card(1, ItemState.READY, "a1"), card(2, ItemState.READY, "a2"), card(3, ItemState.READY, "a3")]
