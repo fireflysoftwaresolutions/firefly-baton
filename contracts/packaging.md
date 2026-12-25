@@ -394,7 +394,10 @@ no `direct_url.json`, or one that names no file of the release, came from an ind
 (a protocol or an SDK installed by name next to it): doctor reports it as a failure that names the distribution
 (baton was installed from a package index, where anyone can publish its name), with the command that removes it
 (`uv tool uninstall firefly-baton-cli`, `pipx uninstall firefly-baton-cli`, or `pip uninstall` with the
-distribution's name) and the paste command. Messages that tell a person to install
+distribution's name) and the paste command. In an environment of the install script, `<root>/cli/<V>` beside
+`<root>/.baton-install`, the removal is the script's own uninstall and the install its paste command, each with
+`BATON_INSTALL_DIR` set to that `<root>`: the script builds the environment with uv and no pip, and its paste
+command alone keeps a current install of the same version (step 8). Messages that tell a person to install
 part of the CLI, such as the devkit importer's, give the paste command, never an index install.
 
 `baton --version` prints `baton <V>`, the version in the installed metadata of `firefly-baton-cli`, and exits 0. It
@@ -462,6 +465,12 @@ so a re-run of a published release pushes, signs and attests nothing; the draft 
 error other than `release not found`.
 
 ## Changelog
+
+### 2026-12-25: doctor's removal of an install script's environment
+
+- **Changed:** for a distribution that did not come from the release, in an environment of the install script,
+  `baton doctor` names the script's uninstall and its paste command, both with `BATON_INSTALL_DIR` set to that
+  `<root>`, instead of `pip uninstall`, which that environment does not have.
 
 ### 2026-12-25: the installed version on the command line
 

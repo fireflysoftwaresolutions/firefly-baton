@@ -107,6 +107,65 @@ def test_an_install_by_name_from_an_index_fails_with_its_removal_and_the_paste_c
     )
 
 
+LOOPBACK = "http://127.0.0.1:8123/firefly_baton_cli-26.12.0-py3-none-any.whl"
+"""A local copy of the release, as the install scripts' tests serve it: the install script installs from it."""
+
+
+def _script_root(root: Path) -> str:
+    """The environment the install script builds, ``<root>/cli/<V>``, beside the marker it writes in ``<root>``."""
+    (root / "cli" / "26.12.0").mkdir(parents=True)
+    (root / ".baton-install").write_text("This folder holds the baton CLI's installation\n", encoding="utf-8")
+    return str(root / "cli" / "26.12.0")
+
+
+def test_the_install_script_s_environment_is_removed_with_its_uninstall_and_installed_again_in_its_folder(
+    tmp_path: Path,
+) -> None:
+    """The script builds the environment with uv and no pip, and the paste command alone keeps a current release of
+    the same version: its own uninstall of that folder removes it, and the paste command into it installs again."""
+    root = tmp_path / "Lea Park" / "firefly-baton"
+
+    state, detail = check(_direct(LOOPBACK), "26.12.0", _script_root(root), "linux")
+
+    assert state == "fail"
+    assert detail == (
+        f"baton was installed from {LOOPBACK}, which is not its wheel on baton's GitHub release: remove it with "
+        "curl --proto '=https' --tlsv1.2 -fsSL "
+        "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | "
+        f"BATON_INSTALL_DIR='{root}' BATON_ACTION=uninstall sh, then install it with "
+        "curl --proto '=https' --tlsv1.2 -fsSL "
+        "https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.sh | "
+        f"BATON_INSTALL_DIR='{root}' sh"
+    )
+
+
+def test_on_windows_the_install_script_s_environment_is_removed_and_installed_again_in_powershell(
+    tmp_path: Path,
+) -> None:
+    """PowerShell takes a quote in a single-quoted string doubled."""
+    root = tmp_path / "O'Neil" / "firefly-baton"
+    quoted = str(root).replace("'", "''")
+    paste = "irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex"
+
+    _, detail = check(None, "26.12.0", _script_root(root), "win32", distribution="firefly-baton-sdk")
+
+    assert detail == (
+        "firefly-baton-sdk was installed from a package index, where anyone can publish its name: remove it with "
+        f"$env:BATON_INSTALL_DIR = '{quoted}'; $env:BATON_ACTION = 'uninstall'; {paste}; "
+        "Remove-Item Env:BATON_ACTION, Env:BATON_INSTALL_DIR, then install baton with "
+        f"$env:BATON_INSTALL_DIR = '{quoted}'; {paste}; Remove-Item Env:BATON_INSTALL_DIR"
+    )
+
+
+def test_a_cli_folder_without_the_install_script_s_marker_is_removed_with_pip(tmp_path: Path) -> None:
+    prefix = tmp_path / "work" / "cli" / "26.12.0"
+    prefix.mkdir(parents=True)
+
+    _, detail = check(_direct(LOOPBACK), "26.12.0", str(prefix), "linux")
+
+    assert detail.endswith(f"remove it with pip uninstall firefly-baton-cli, then install it with {PASTE}")
+
+
 @pytest.mark.parametrize(
     "url",
     [

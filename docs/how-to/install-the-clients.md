@@ -111,8 +111,16 @@ release, `FOLDER` is where it is installed, and `PASTE` is the install command o
 | `warn  installed by: no installed metadata of firefly-baton-cli: it runs from files` | Not installed as a package at all | Install it with `PASTE` |
 
 `REMOVAL` is the command that removes that install, chosen by where it is installed:
-`uv tool uninstall firefly-baton-cli` for `uv tool`, `pipx uninstall firefly-baton-cli` for pipx, and
-`pip uninstall` with the package's name otherwise. A `FAIL` line makes `baton doctor` end with exit code 2.
+`uv tool uninstall firefly-baton-cli` for `uv tool`, `pipx uninstall firefly-baton-cli` for pipx, the install
+script's own uninstall for a folder the script installed, and `pip uninstall` with the package's name otherwise. A
+`FAIL` line makes `baton doctor` end with exit code 2.
+
+For a folder the install script installed, such as one it installed from a copy of the release instead of baton's
+GitHub release, both commands name that folder with `BATON_INSTALL_DIR`: the script's uninstall
+([Remove the command](#remove-the-command)) removes it, and the install command puts the release back in it. Running
+the install command alone changes nothing while the same version is installed, and the folder has no `pip`. The
+uninstall removes baton's hooks too, so install them again afterwards
+([3. Install the hooks for your agents](#3-install-the-hooks-for-your-agents)).
 
 ## Upgrade to the next release
 
