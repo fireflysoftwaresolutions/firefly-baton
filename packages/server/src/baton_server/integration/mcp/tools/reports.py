@@ -53,6 +53,7 @@ OVERVIEW_LISTS = {
     "over_limit_columns": "columns over their limit",
     "take_requests_waiting": "take requests",
     "step_approvals_waiting": "step approvals",
+    "runs_active": "active runs",
     "needs_new_responsible": "units that need a new responsible",
 }
 """The overview's lists, cut from their ends to fit, with the words its text counts what it left out in."""
@@ -180,6 +181,12 @@ def overview_text(overview: Mapping[str, Any], budget: int, cut: Mapping[str, in
     if isinstance(latest, Mapping):
         lines.add(f"Latest status: {quoted(cast('Mapping[str, Any]', latest).get('text'), 400)}")
     return lines.text()
+
+
+def fit_overview(overview: dict[str, Any]) -> dict[str, int]:
+    """The overview within the structured ceiling as it is sent (ADR 0038): each of its lists cut from its end, the
+    longest first (``fit``); answers how many entries each list left out."""
+    return fit(overview, tuple(OVERVIEW_LISTS), measure=sent_size)
 
 
 def _named(titles: Mapping[str, Any], ref: object) -> str:
@@ -328,7 +335,7 @@ class ReportTools(ToolSet):
     async def project_overview(self, call: ToolCall) -> ToolAnswer:
         query = ReportProjectOverview(call.principal, call.required_id("project", "prj"))
         overview = dict(cast("Mapping[str, Any]", await self._kit.ask(query)))
-        cut = fit(overview, tuple(OVERVIEW_LISTS), measure=sent_size)
+        cut = fit_overview(overview)
         return ToolAnswer(overview, overview_text(overview, call.spec.text_budget, cut), position_meta())
 
     async def standup(self, call: ToolCall) -> ToolAnswer:

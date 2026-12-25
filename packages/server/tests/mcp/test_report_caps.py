@@ -18,7 +18,7 @@ import pytest
 
 from baton_protocol.ids import encode
 from baton_server.integration.mcp.answers import framed_for_agents
-from baton_server.integration.mcp.tools.reports import fit_standup
+from baton_server.integration.mcp.tools.reports import fit_overview, fit_standup, overview_text
 from baton_server.integration.mcp.tools.status import STRUCTURED_LIMIT, structured_size
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
@@ -103,6 +103,42 @@ async def test_a_large_projects_overview_lists_what_fits_and_says_how_many_miles
     assert "the project's Overview in the baton console lists them all" in text
 
 
+def overview_in_flight(runs: int) -> dict[str, Any]:
+    """A project's overview as its REST answer gives it, with ``runs`` runs in flight and every list else empty."""
+    project = {"id": "prj_01jfb0q4z6x8n2m4k6h8g0f2d4", "key": "FIELD", "name": "Field research", "status": "active"}
+    return {
+        "project": {**project, "priority": "normal", "health": "on_track", "health_reason": None, "time_zone": "UTC"},
+        "milestones": [],
+        "open_by_state": {},
+        "open_by_person": [],
+        "unassigned_items": 0,
+        "unassigned_steps": 0,
+        "overdue_items": 0,
+        "blocked_items": 0,
+        "over_limit_columns": [],
+        "take_requests_waiting": [],
+        "step_approvals_waiting": [],
+        "runs_active": [f"run_01jfb0q4z6x8n2m4k6h{n:07d}" for n in range(runs)],
+        "needs_new_responsible": [],
+        "live_sessions": runs,
+        "latest_status": None,
+    }
+
+
+async def test_a_project_with_many_runs_in_flight_lists_the_runs_that_fit_and_says_how_many_are_not_listed() -> None:
+    """Every other list is empty: the runs in flight alone pass 64 KiB, so they are the list cut."""
+    report = overview_in_flight(2100)
+    assert structured_size(framed_for_agents(report)) > STRUCTURED_LIMIT
+    overview = dict(report)
+    cut = fit_overview(overview)
+    assert structured_size(framed_for_agents(overview)) <= STRUCTURED_LIMIT
+    runs = overview["runs_active"]
+    assert 0 < len(runs) < 2100
+    assert overview == {**report, "runs_active": report["runs_active"][: len(runs)]}
+    text = overview_text(overview, 6000, cut)
+    assert f"{2100 - len(runs)} more active runs are not listed, {WITHIN}" in text.splitlines()[1]
+
+
 async def test_a_large_standup_lists_the_entries_that_fit_and_says_how_to_narrow_it(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
@@ -141,18 +177,14 @@ async def test_a_large_standup_lists_the_entries_that_fit_and_says_how_to_narrow
     assert "narrow it to a project, a person or a team, or a later since" in text
 
 
-def entry(number: int, closed: list[str]) -> dict[str, Any]:
+LISTS = ("closed", "started", "blocked", "results", "handoffs")
+"""The lists of a standup entry that name ids its titles describe."""
+
+
+def entry(number: int, closed: list[str], **others: list[str]) -> dict[str, Any]:
     member = {"id": f"mbr_01jfb0q4z6x8n2m4k6h8g{number:05d}", "display_name": f"Researcher {number:03d}"}
-    return {
-        "member": member,
-        "project": None,
-        "closed": closed,
-        "started": [],
-        "blocked": [],
-        "results": [],
-        "handoffs": [],
-        "session_lines": [],
-    }
+    lists = {"closed": closed, "started": [], "blocked": [], "results": [], "handoffs": [], **others}
+    return {"member": member, "project": None, **lists, "session_lines": []}
 
 
 def title(ref: str) -> dict[str, Any]:
@@ -160,13 +192,21 @@ def title(ref: str) -> dict[str, Any]:
 
 
 async def test_a_cut_standup_keeps_the_titles_of_the_entries_it_lists_and_only_those() -> None:
-    """The titles of the entries left out make room too, and the first entries keep theirs."""
+    """The titles of the entries left out make room too, and the first entries keep theirs, whichever list names
+    the id: the first entry has one in each list besides what it closed."""
     refs = [f"T-{n:012d}" for n in range(600)]
+    others = {
+        "started": ["T-started00001"],
+        "blocked": ["T-blocked00001"],
+        "results": ["res_01jfb0q4z6x8n2m4k6h8g0f2d4"],
+        "handoffs": ["hof_01jfb0q4z6x8n2m4k6h8g0f2d4"],
+    }
+    firsts = [ref for named in others.values() for ref in named]
     report = {
         "since": "2026-12-18T17:00:00+01:00",
         "time_zone": "Europe/Madrid",
-        "entries": [entry(n, refs[n * 3 : n * 3 + 3]) for n in range(200)],
-        "titles": {ref: title(ref) for ref in refs},
+        "entries": [entry(0, refs[:3], **others)] + [entry(n, refs[n * 3 : n * 3 + 3]) for n in range(1, 200)],
+        "titles": {ref: title(ref) for ref in refs + firsts},
     }
     fitted, missing = fit_standup(report)
     kept = fitted["entries"]
@@ -174,9 +214,9 @@ async def test_a_cut_standup_keeps_the_titles_of_the_entries_it_lists_and_only_t
     assert kept
     assert missing == 200 - len(kept)
     assert kept == report["entries"][: len(kept)]
-    assert fitted["titles"] == {ref: report["titles"][ref] for ref in refs[: len(kept) * 3]}
+    assert fitted["titles"] == {ref: report["titles"][ref] for ref in refs[: len(kept) * 3] + firsts}
     # The cut keeps as many entries as fit: one more would pass the ceiling.
     one_more = report["entries"][: len(kept) + 1]
-    named = {ref for one in one_more for ref in one["closed"]}
+    named = {ref for one in one_more for key in LISTS for ref in one[key]}
     larger = {**report, "entries": one_more, "titles": {ref: report["titles"][ref] for ref in named}}
     assert structured_size(larger) > STRUCTURED_LIMIT
