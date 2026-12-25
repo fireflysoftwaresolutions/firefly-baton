@@ -742,7 +742,8 @@ Admin tokens (`baton login --admin`) need no confirmation.
 
 - **Changed:** `createDelegation`, `revokeDelegation` and `revokeToken` of a token other than the calling one take a
   person confirmation from the device CLI, and a token an agent holds (a session, connector or delegated token)
-  answers 403 `person-required`; a logout still revokes the calling token at once
+  answers 403 `person-required` (a delegated or service token's `createDelegation` stays 403 `forbidden`: only a
+  member delegates); a logout still revokes the calling token at once
   ([person confirmations](#cli-commands-of-plans-the-board-projects-and-teams)).
 
 ### 2026-12-25: the first source is the oldest binding; what a start with no source answers

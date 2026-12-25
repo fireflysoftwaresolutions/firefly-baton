@@ -129,6 +129,13 @@ link needs its member's own sign-in the old way in the same browser and then a p
 grants nothing, and the admin can copy the link again from the list. Request logs and traces still replace the id
 in those paths with `lnk_…`, because it ties a member to a move.
 
+> **Amended** (2026-12-25): revision 0089 is the contract migration that removes `members.oidc_issuer` and
+> `oidc_subject`, in `members_history` too, with `members_oidc_uq`, `members_oidc_subject_ix` and
+> `baton_sign_in_memberships`. It first links, under a lock on `members`, each member that still has an issuer and a
+> subject and no deployment provider identity, as 0047 did, and fails naming the first ten it cannot link before it
+> drops anything. `member_identities` alone links a member to a sign-in, and an erasure clears the member's email
+> while the identities are unlinked as erased.
+
 ### 4. Who signs in where (R61.6, OQ-115)
 
 `GET /auth/login` chooses the provider in this order:

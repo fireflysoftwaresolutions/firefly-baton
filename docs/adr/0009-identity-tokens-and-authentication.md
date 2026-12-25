@@ -100,3 +100,7 @@ attribution chain member → agent → device → session must live somewhere ev
 > organization may sign its people in through its own provider (Entra ID, Google Workspace or another OIDC
 > provider), which baton calls directly; members link by issuer and the kind's subject (Entra `oid`) in
 > `member_identities`; the Keycloak realm of the MCP connectors holds no people and federates to baton's broker.
+>
+> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-25, C-BE-07): only the
+> person grants a delegation and revokes their own: the console session, or the device CLI with a person
+> confirmation; a session, connector or delegated token answers 403 `person-required`.

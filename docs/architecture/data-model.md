@@ -3865,10 +3865,10 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   each row keeps its member's version and no journal entry is written; its last transaction per organization fails
   the revision when a member whose version began 30 seconds or more before it still has none, and names the first
   ten. A member whose issuer or subject is longer than an identity holds (500 and 255 characters) is left out of the
-  insert, so that check names them instead of a constraint stopping a batch. The contract,
-  revision 0089, runs it again before it drops `members.oidc_issuer`, `oidc_subject`,
-  `members_oidc_uq` and `baton_sign_in_memberships`. Once 0047 has run, the previous version's erasure of a member
-  with a sign-in subject is refused (`baton_erase_member_history` waits for the identities, and that version does
+  insert, so that check names them instead of a constraint stopping a batch. The contract, revision 0089, runs it
+  again before it drops `members.oidc_issuer`, `oidc_subject`, `members_oidc_uq`, `members_oidc_subject_ix` and
+  `baton_sign_in_memberships`. Once 0047 has run, the previous version's erasure of a member with a sign-in subject
+  is refused (`baton_erase_member_history` waits for the identities, and that version does
   not unlink them), so the version that unlinks them ships in the same release as 0046 and 0047. Revision 0050 adds
   `data_requests.artifact` (nullable, so only the catalog changes) with `data_requests_artifact_ck` validated after
   the commit, and builds `data_requests_open_uq`, `data_requests_created_ix`, `data_requests_member_ix` and

@@ -1296,7 +1296,7 @@ export interface paths {
         put?: never;
         /**
          * Let a service account act on the caller's behalf (D11)
-         * @description Only the person grants a delegation: the console session, or the device CLI with a person confirmation (ADR 0047). A token an agent holds (a session, connector, delegated or service token) answers 403 person-required and stores nothing; the device token's first call answers 403 person-confirmation-required.
+         * @description Only the person grants a delegation: the console session, or the device CLI with a person confirmation (ADR 0047). A session or connector token answers 403 person-required and stores nothing; a delegated or service token answers 403 forbidden, since only a member delegates, for themself; the device token's first call answers 403 person-confirmation-required.
          */
         post: operations["createDelegation"];
         delete?: never;

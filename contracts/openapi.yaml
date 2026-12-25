@@ -2974,8 +2974,9 @@ paths:
       tags: [service-accounts]
       summary: Let a service account act on the caller's behalf (D11)
       description: 'Only the person grants a delegation: the console session, or the device CLI with a person
-        confirmation (ADR 0047). A token an agent holds (a session, connector, delegated or service token) answers 403
-        person-required and stores nothing; the device token''s first call answers 403 person-confirmation-required.'
+        confirmation (ADR 0047). A session or connector token answers 403 person-required and stores nothing; a
+        delegated or service token answers 403 forbidden, since only a member delegates, for themself; the device
+        token''s first call answers 403 person-confirmation-required.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       - {$ref: '#/components/parameters/PersonConfirmation'}
@@ -3040,7 +3041,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
-      x-baton-problems: [person-confirmation-required, person-required]
+      x-baton-problems: [person-confirmation-required, person-required, recent-sign-in-required]
       x-baton-authorization:
         scopes: [read]
         roles: the delegating member, as the person, or an admin
