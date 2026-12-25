@@ -306,7 +306,8 @@ export class RunControls {
 
   private refused(act: 'start' | StepMove, failure: ApiError, step: Step, after: Run | null): void {
     const fresh = after?.steps.find((one) => one.id === step.id) ?? step;
-    const words = stepRefusal(act, failure, fresh, after ?? this.run(), {project: this.projectName(), now: this.clock.now(), zone: this.zone});
+    const reader = this.session.me()?.member.id ?? null;
+    const words = stepRefusal(act, failure, fresh, after ?? this.run(), {project: this.projectName(), reader, now: this.clock.now(), zone: this.zone});
     const slug = failure.problem ? problemSlug(failure.problem) : null;
     // A step someone moved first has other moves now: the dialog closes and the step says it in place.
     const inDialog = act !== 'start' && act !== 'unblock' && slug !== 'transition-not-allowed';

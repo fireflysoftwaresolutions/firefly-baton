@@ -9,12 +9,16 @@ const STATE_WORDS: Record<Step['state'], string> = {pending: 'pending', running:
 
 const clock = (iso: string, now: Date, zone: string) => timePhrase(new Date(iso), now, zone).replace(/^today at /, '');
 
-/** "Step 6 is running now: Ana Ruiz has it, since 10:43.": the step as someone else moved it first. */
-function stepNow(step: Step, now: Date, zone: string): string {
+/**
+ * "Step 6 is running now: Ana Ruiz has it, since 10:43.": the step as someone else moved it first; "it is yours" when
+ * it is the reader's, whom her own agent may have beaten to it.
+ */
+function stepNow(step: Step, reader: string | null, now: Date, zone: string): string {
   const head = `Step ${step.number} is ${STATE_WORDS[step.state]} now`;
   if ((step.state === 'done' || step.state === 'skipped') && step.ended_at) return `${head}: it closed at ${clock(step.ended_at, now, zone)}.`;
-  const who = step.assignee?.member?.display_name;
-  if ((step.state === 'running' || step.state === 'blocked') && who) return `${head}: ${who} has it${step.started_at ? `, since ${clock(step.started_at, now, zone)}` : ''}.`;
+  const holder = step.assignee?.member;
+  const since = step.started_at ? `, since ${clock(step.started_at, now, zone)}` : '';
+  if ((step.state === 'running' || step.state === 'blocked') && holder) return `${head}: ${holder.id === reader ? 'it is yours' : `${holder.display_name} has it`}${since}.`;
   return `${head}.`;
 }
 
@@ -26,9 +30,9 @@ function fallback(failure: ApiError): string {
 
 /**
  * The refusal of Start step n or of a move, said in place (Start) or in its dialog (a move): `step` is the step as
- * baton reads it after the refusal, `run` the run it belongs to.
+ * baton reads it after the refusal, `run` the run it belongs to, `reader` the member reading it.
  */
-export function stepRefusal(act: 'start' | StepMove, failure: ApiError, step: Step, run: Run, context: {project: string | null; now: Date; zone: string}): string {
+export function stepRefusal(act: 'start' | StepMove, failure: ApiError, step: Step, run: Run, context: {project: string | null; reader: string | null; now: Date; zone: string}): string {
   const problem = failure.problem;
   if (!problem) return fallback(failure);
   const project = context.project ?? 'This project';
@@ -37,7 +41,7 @@ export function stepRefusal(act: 'start' | StepMove, failure: ApiError, step: St
     case 'run-in-another-project':
       return problem.detail ?? fallback(failure);
     case 'transition-not-allowed':
-      return stepNow(step, context.now, context.zone);
+      return stepNow(step, context.reader, context.now, context.zone);
     case 'reason-required':
       return 'Write a reason of at least 10 characters.';
     case 'forbidden': {

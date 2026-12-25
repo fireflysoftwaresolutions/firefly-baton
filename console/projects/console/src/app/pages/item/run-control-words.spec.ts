@@ -9,7 +9,8 @@ import {actToast, carryBannerOf, carryChoices, carryRefusal, closeConsequence, c
 
 const now = new Date('2026-12-21T09:43:30Z');
 const zone = 'Europe/Madrid';
-const context = {project: 'EU fee launch', now, zone};
+/** Lea reads the Run view. */
+const context = {project: 'EU fee launch', now, zone, reader: lea.id};
 const refused = (status: number, slug: string, extra: Partial<Problem> = {}) => new ApiError(status, {type: `https://baton.firefly.dev/problems/${slug}`, title: slug, status, ...extra} as Problem, null);
 const leaCode = {id: 'agt_lea_code', host_kind: 'claude-code', label: 'Claude Code'};
 const numbered = (of: Run, number: number): Step => of.steps.find((one) => one.number === number)!;
@@ -32,6 +33,11 @@ describe('run control words', () => {
     // The shared sentences of console.md, Errors.
     expect(say(refused(503, 'unavailable'))).toBe('baton is read-only right now. Your change was not saved; try again in a moment.');
     expect(say(new ApiError(0, null, null))).toBe('baton did not answer, so nothing changed. Try again in a moment.');
+  });
+
+  it('says a step her own agent started first is hers, never in the third person', () => {
+    const startedByHerAgent = numbered(withSix({state: 'running', started_at: '2026-12-21T09:43:00Z', assignee: {kind: 'agent', member: lea, agent: leaCode, team: null}}), 6);
+    expect(stepRefusal('start', refused(409, 'transition-not-allowed'), startedByHerAgent, run(), context)).toBe('Step 6 is running now: it is yours, since 10:43.');
   });
 
   it('says the refusals of a move: a short reason, and a step someone moved first', () => {
