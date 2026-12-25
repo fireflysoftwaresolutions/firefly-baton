@@ -55,6 +55,22 @@ async def test_with_no_accountable_and_no_plan_a_maintainer_decides_and_an_away_
     assert [summary for members, _, summary in harness.inbox.summaries if ANA in members and rs in summary] == []
 
 
+async def test_a_responsible_who_decides_the_request_gets_it_once(harness: Harness) -> None:
+    """R54.6, R56.3: the survey is Carl's and nobody else answers for it, so Carl, a maintainer, decides Ben's request
+    to take it; his inbox holds the request and no second notice that someone asked to take his work."""
+    rs = await harness.new("RS-15", by=ANA, assignee_member_id=CARL)
+    nobody = RoleChange(accountable=None, reason="Nobody answers for the survey yet")
+    await harness.service.assign_item(principal(ANA), rs, nobody, based_on=None)
+    harness.directory.away(ANA, harness.clock.current.date() + dt.timedelta(days=8))
+
+    asked = await harness.service.take_item(principal(BEN), rs, for_person=True, note=None, based_on=None)
+
+    assert asked.request is not None
+    assert harness.inbox.takes[asked.request.id].to.member_id == CARL
+    told = [summary for members, _, summary in harness.inbox.summaries if CARL in members and rs in summary]
+    assert [summary for summary in told if "asked to take" in summary] == []
+
+
 async def test_a_request_for_work_an_agent_holds_tells_its_person_nothing(harness: Harness) -> None:
     """R54.3: an agent that is responsible hears of a take request in its briefing, never in its person's inbox. Ana's
     agent holds the vendor landscape; Ben asks to take it, and Ana gets no notice of it, only the request she

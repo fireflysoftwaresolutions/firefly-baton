@@ -1622,9 +1622,10 @@ class WorkService:
 
     async def _tell_responsible_of_take(self, item: WorkItem, *, requester: uuid.UUID, decider: uuid.UUID) -> None:
         """The person responsible for the work is told who asked to take it and who decides (AC-305); an agent that
-        is responsible hears in its briefing, never in its person's inbox (R54.3)."""
+        is responsible hears in its briefing, never in its person's inbox (R54.3), and a responsible who decides
+        already holds the request itself, so one request is one entry for them."""
         holder = item.assignee_member_id
-        if self._d.inbox is None or holder is None or item.assignee_agent_id is not None:
+        if self._d.inbox is None or holder is None or item.assignee_agent_id is not None or holder == decider:
             return
         asker = await self._name_of(item.org_id, requester) or "Someone"
         decides = await self._name_of(item.org_id, decider) or "a maintainer"
