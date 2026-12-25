@@ -102,6 +102,8 @@ def test_the_stream_needs_a_read_token(client: PyFlyTestClient) -> None:
 
 
 def test_a_reconnect_replays_the_later_events_the_reader_may_see(client: PyFlyTestClient) -> None:
+    """AC-50 (in part: the stream's replay after Last-Event-ID; no test drops a console's connection for 2 minutes
+    while 5 events happen, or times a grant's arrival on the board): a reconnect replays the later events in order."""
     response = client.get("/v1/stream", headers=bearer("ana", **{"Last-Event-ID": "10"}))
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")

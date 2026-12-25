@@ -73,6 +73,7 @@ test('closes the decline field with Esc and returns focus to Decline…', async 
   await expect(board.getByRole('button', {name: 'Decline…'})).toBeFocused();
 });
 
+// AC-171 (in part: the board takes the host's dark theme; no axe scan or keyboard walk of the dark board in a frame)
 test('takes dark from the host', async ({page}) => {
   const {board} = await openBoard(page, 'none', 'dark');
   await expect(board.locator('html')).toHaveAttribute('data-theme', 'dark');

@@ -156,7 +156,7 @@ AC-154	named	Imported history survives the first retention run
 AC-155	named	[e2e] devkit's parity operations pass their contract tests
 AC-156	named	A one-member organization's agent approvals are labeled
 AC-157	named	A figure over fewer than 3 people shows no number
-AC-159	open	[e2e] An unauthenticated connector call is told where to sign in
+AC-159	named	[e2e] An unauthenticated connector call is told where to sign in
 AC-160	named	[e2e] The reference client signs in with PKCE; a token for another audience is refused
 AC-161	named	[e2e] A chat agent's claim is attributed to its connector
 AC-162	named	A connector session survives a quiet chat
@@ -244,7 +244,7 @@ AC-244	named	A dataset is an address only, and a corpus is versioned
 AC-245	named	A research question queues like a file
 AC-246	open	An agent's capabilities are recorded and shown
 AC-247	named	The watcher leaves git repositories to the hooks
-AC-248	open	An organization adds a check kind
+AC-248	named	An organization adds a check kind
 AC-249	named	The contract test fails on a difference
 AC-250	named	A retried command answers the first answer; another body is refused
 AC-251	named	The choice of lessons is fixed, and no model decides

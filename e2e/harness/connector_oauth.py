@@ -22,7 +22,7 @@ from __future__ import annotations
 import base64
 import itertools
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -133,15 +133,18 @@ def register(keycloak: Keycloak, realm: str, discovery: Discovery, host: ChatHos
     return str(answer.json()["client_id"])
 
 
-def authorize(discovery: Discovery, host: ChatHost, client_id: str, person: Person) -> ConnectorGrant:
-    """Steps 4 and 5: the person's sign-in and consent in a browser of their own, then the vendor's code exchange."""
+def authorize(
+    discovery: Discovery, host: ChatHost, client_id: str, person: Person, scopes: Sequence[str] = CONNECTOR_SCOPES
+) -> ConnectorGrant:
+    """Steps 4 and 5: the person's sign-in and consent in a browser of their own, then the vendor's code exchange;
+    ``scopes`` narrows what the connector asks for."""
     verifier, code_challenge = pkce_pair()
     state = secrets.token_urlsafe(16)
     query = {
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": host.redirect_uri,
-        "scope": " ".join(CONNECTOR_SCOPES),
+        "scope": " ".join(scopes),
         "state": state,
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
@@ -193,11 +196,18 @@ def next_browser_address() -> str:
     return f"198.51.{100 + number // 254 % 100}.{1 + number % 254}"
 
 
-def connect_chat_host(mcp_url: str, keycloak: Keycloak, realm: str, host: ChatHost, person: Person) -> ConnectorGrant:
+def connect_chat_host(
+    mcp_url: str,
+    keycloak: Keycloak,
+    realm: str,
+    host: ChatHost,
+    person: Person,
+    scopes: Sequence[str] = CONNECTOR_SCOPES,
+) -> ConnectorGrant:
     """The whole connector sign-in of ``person`` at ``host``, from the connector's address alone."""
     discovery = discover(mcp_url)
     client_id = register(keycloak, realm, discovery, host)
-    return authorize(discovery, host, client_id, person)
+    return authorize(discovery, host, client_id, person, scopes)
 
 
 @asynccontextmanager
