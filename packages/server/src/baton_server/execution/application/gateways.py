@@ -416,6 +416,9 @@ class InboxDecisions(InboxGateway):
             ends_at=decision.due_at,
         )
 
+    async def decision_answered(self, decision: Decision) -> None:
+        await self._inbox.get().close(decision.org_id, ref_type="decision", ref_id=encode("dec", decision.id))
+
     async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
         return await self._inbox.get().open_step_approval_requests(org_id, step_id)
 

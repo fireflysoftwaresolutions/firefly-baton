@@ -1066,6 +1066,8 @@ class Ledger:
 class Inbox:
     def __init__(self) -> None:
         self.waiting: list[tuple[uuid.UUID | None, uuid.UUID]] = []
+        self.answered: list[uuid.UUID] = []
+        """Decisions taken or withdrawn, in order (``decision_answered``)."""
         self.told: list[tuple[uuid.UUID, str, str, str]] = []
         self.opened: list[uuid.UUID] = []
         """Steps whose approval requests were opened, in order."""
@@ -1080,6 +1082,9 @@ class Inbox:
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None:
         self.waiting.append((decision.addressee_member_id, decision.id))
+
+    async def decision_answered(self, decision: Decision) -> None:
+        self.answered.append(decision.id)
 
     async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
         self.opened.append(step_id)

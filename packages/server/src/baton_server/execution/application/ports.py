@@ -873,6 +873,10 @@ class InboxGateway(Protocol):
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None: ...
 
+    async def decision_answered(self, decision: Decision) -> None:
+        """The decision was taken or withdrawn: its inbox item closes, as nothing about it waits any more."""
+        ...
+
     async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
         """One approval request to each member who may approve the step and has none open; none, and one notice
         to the run's owner, when nobody may (D121)."""

@@ -1278,6 +1278,7 @@ class RunService:
         events = decision.decide(letter=letter, by=principal.member_id, as_person=as_person, now=now)
         await self._decisions.save(decision, based_on)
         await self._record(principal, decision.project_id, events)
+        await self._inbox.decision_answered(decision)
         return decision
 
     async def withdraw_decision(self, principal: Principal, decision_id: uuid.UUID, reason: str) -> Decision:
@@ -1295,6 +1296,7 @@ class RunService:
         events = decision.withdraw(TextField("reason", reason, principal.member_id))
         await self._decisions.save(decision, based_on)
         await self._record(principal, decision.project_id, events)
+        await self._inbox.decision_answered(decision)
         return decision
 
     async def list_decisions(
