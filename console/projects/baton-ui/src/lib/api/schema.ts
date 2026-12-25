@@ -9020,6 +9020,15 @@ export interface components {
             errors?: {
                 pointer: string;
                 message: string;
+                /** @description publishSchemaVersion of a playbook: a check its item type's template requires on a result kind that no step asks for (R16.14, ADR 0034), so a client places the problem without reading the message */
+                required_check?: {
+                    /** @description The item type whose template requires the check */
+                    item_type: string;
+                    /** @description The check kind */
+                    kind: string;
+                    /** @description The result kind the check is on */
+                    on: string;
+                };
             }[];
             retry_after?: number;
             surface?: string;

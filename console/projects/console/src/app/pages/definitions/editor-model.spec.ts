@@ -74,13 +74,21 @@ describe('The check’s problems', () => {
 describe('A publication baton refused (AC-275)', () => {
   const review = {key: 'review', name: 'Review', checks: [{kind: 'fact_check', on: 'finding', min: 1}]};
   const before = {title: 'Vendor due diligence', item_type: 'research', steps: [{key: 'profile', name: 'Profile the vendor'}, review]};
-  const dropped = {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it'};
+  const factCheck = {item_type: 'research', kind: 'fact_check', on: 'finding'};
+  const dropped = {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it', required_check: factCheck};
 
   it('places a dropped check at the steps, when the step that asked for it is gone', () => {
     const text = editableText({...before, steps: [before.steps[0]]});
     const [problem] = refusedProblems(text, before, [dropped]);
     expect(problem.text).toBe(`Line ${text.split('\n').findIndex((line) => line.includes('"steps"')) + 1}, steps: No step asks for the fact check of the finding that the research type requires. A playbook can add requirements, never remove them.`);
     expect(text.slice(problem.offset, problem.offset + 1)).toBe('[');
+  });
+
+  it('places a dropped check by its fields at the step that asked for it, whatever words its message has', () => {
+    const text = editableText({...before, steps: [before.steps[0], {...review, checks: []}]});
+    const [problem] = refusedProblems(text, before, [{...dropped, message: 'La plantilla de research exige un fact_check sobre finding.'}]);
+    const checksLine = text.split('\n').findIndex((line) => line.includes('"checks"')) + 1;
+    expect(problem.text).toBe(`Line ${checksLine}, steps › 2 › checks: Review no longer asks for the fact check of the finding that the research type requires. A playbook can add requirements, never remove them.`);
   });
 
   it('places any other error in the document as the check places its own', () => {
@@ -97,8 +105,8 @@ describe('A publication baton refused (AC-275)', () => {
     ];
     const playbook = {...before, steps: [before.steps[0], {...review, checks: [{kind: 'fact_check', on: 'finding', min: 1}, {kind: 'peer_review', on: 'finding'}]}]};
     expect(droppedChecks(playbook, required)).toEqual([
-      {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it'},
-      {pointer: '/document/steps', message: 'the research template requires a peer_review check on report: no step asks for it'},
+      {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it', required_check: factCheck},
+      {pointer: '/document/steps', message: 'the research template requires a peer_review check on report: no step asks for it', required_check: {item_type: 'research', kind: 'peer_review', on: 'report'}},
     ]);
     const kept = {...playbook, steps: [before.steps[0], {...review, checks: [{kind: 'fact_check', on: 'finding', min: 3}, {kind: 'peer_review', on: 'report'}]}]};
     expect(droppedChecks(kept, required)).toEqual([]);

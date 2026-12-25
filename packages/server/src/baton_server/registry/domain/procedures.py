@@ -146,18 +146,39 @@ def playbook_problems(playbook: Json, known: Known) -> list[Problem]:
     return found
 
 
-def dropped_requirements(playbook: Json, template: Json, item_type: str) -> list[Problem]:
+@dataclass(frozen=True, slots=True)
+class DroppedCheck:
+    """A check an item type's template requires on a result kind that no step of a playbook asks for: the problem at
+    the playbook's steps, and the fields a client places it by (``Problem.errors[].required_check``)."""
+
+    item_type: str
+    kind: str
+    on: str
+
+    @property
+    def problem(self) -> Problem:
+        return (
+            "/steps",
+            f"the {self.item_type} template requires a {self.kind} check on {self.on}: no step asks for it",
+        )
+
+    @property
+    def fields(self) -> dict[str, str]:
+        return {"item_type": self.item_type, "kind": self.kind, "on": self.on}
+
+
+def dropped_requirements(playbook: Json, template: Json, item_type: str) -> list[DroppedCheck]:
     """The checks ``template`` requires on a result kind that no step of ``playbook`` asks for, at the template's
     minimum: a playbook adds requirements, never removes them (ADR 0034 decision 4). A check without a result kind
     joins the steps that end the work whatever the playbook says (D760), so no step needs to name it."""
     asked = [check for step in _list(playbook, "steps") for check in _list(step, "checks")]
-    found: list[Problem] = []
+    found: list[DroppedCheck] = []
     for required in _list(template, "required_checks"):
         kind, on, least = required.get("kind"), required.get("on"), int(required.get("min", 1))
         if on is None:
             continue
         if not any(c.get("kind") == kind and c.get("on") == on and int(c.get("min", 1)) >= least for c in asked):
-            found.append(("/steps", f"the {item_type} template requires a {kind} check on {on}: no step asks for it"))
+            found.append(DroppedCheck(item_type, str(kind), str(on)))
     return found
 
 

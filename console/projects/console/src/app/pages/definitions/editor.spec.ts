@@ -334,7 +334,13 @@ const dropsReview = {
   status: 422,
   slug: 'validation',
   detail: 'A playbook can add requirements, never remove them.',
-  errors: [{pointer: '/document/steps', message: 'the document template requires a peer_review check on document_version: no step asks for it'}],
+  errors: [
+    {
+      pointer: '/document/steps',
+      message: 'the document template requires a peer_review check on document_version: no step asks for it',
+      required_check: {item_type: 'document', kind: 'peer_review', on: 'document_version'},
+    },
+  ],
 };
 
 describe('A playbook that drops its type’s requirement (AC-275)', () => {

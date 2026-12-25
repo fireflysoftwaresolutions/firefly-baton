@@ -504,7 +504,10 @@ class RegistryService:
             return
         dropped = dropped_requirements(playbook, template.document, item_type.key)
         if dropped:
-            raise _invalid("A playbook can add requirements, never remove them.", dropped, "/document")
+            raise ValidationFailed(
+                "A playbook can add requirements, never remove them.",
+                errors=[(f"/document{c.problem[0]}", c.problem[1], {"required_check": c.fields}) for c in dropped],
+            )
 
     async def _publish(
         self,

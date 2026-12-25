@@ -21129,6 +21129,17 @@ components:
             properties:
               pointer: {type: string}
               message: {type: string}
+              required_check:
+                type: object
+                properties:
+                  item_type: {type: string, description: The item type whose template requires the check}
+                  kind: {type: string, description: The check kind}
+                  'on': {type: string, description: The result kind the check is on}
+                required: [item_type, kind, 'on']
+                additionalProperties: false
+                description: 'publishSchemaVersion of a playbook: a check its item type''s template requires on a
+                  result kind that no step asks for (R16.14, ADR 0034), so a client places the problem without
+                  reading the message'
             required: [pointer, message]
             additionalProperties: false
         retry_after: {type: integer, minimum: 0}

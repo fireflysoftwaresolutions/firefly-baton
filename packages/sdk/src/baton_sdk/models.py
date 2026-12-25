@@ -3526,9 +3526,18 @@ class ProblemOpenImport(TypedDict):
     started_by: MemberRef
 
 
+class ProblemErrorsItemRequiredCheck(TypedDict):
+    """publishSchemaVersion of a playbook: a check its item type's template requires on a result kind that no step a..."""
+
+    item_type: str
+    kind: str
+    on: str
+
+
 class ProblemErrorsItem(TypedDict):
     pointer: str
     message: str
+    required_check: NotRequired[ProblemErrorsItemRequiredCheck]
 
 
 class ProblemOrganization(TypedDict):

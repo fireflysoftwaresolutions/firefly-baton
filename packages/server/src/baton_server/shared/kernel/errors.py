@@ -90,12 +90,18 @@ class ValidationFailed(DomainError, ValidationException):
     status = 422
     title = "Validation failed"
 
-    def __init__(self, detail: str, *, errors: Sequence[tuple[str, str]] = (), slug: ProblemType | None = None) -> None:
-        super().__init__(
-            detail,
-            extensions={"errors": [{"pointer": pointer, "message": message} for pointer, message in errors]},
-            slug=slug,
-        )
+    def __init__(self, detail: str, *, errors: Sequence[ErrorEntry] = (), slug: ProblemType | None = None) -> None:
+        super().__init__(detail, extensions={"errors": [_error_body(error) for error in errors]}, slug=slug)
+
+
+type ErrorEntry = tuple[str, str] | tuple[str, str, Mapping[str, Any]]
+"""One error of a ``ValidationFailed``: its JSON pointer, its message, and the fields the contract gives that kind of
+error (``Problem.errors``), which a client reads instead of the message."""
+
+
+def _error_body(error: ErrorEntry) -> dict[str, Any]:
+    pointer, message, *fields = error
+    return {"pointer": pointer, "message": message, **(fields[0] if fields else {})}
 
 
 class Unauthorized(DomainError, UnauthorizedException):

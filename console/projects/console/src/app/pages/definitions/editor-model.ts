@@ -75,8 +75,19 @@ function placed(text: string, offsets: Map<string, number>, pointer: string, wor
   return {offset, line, text: `Line ${line}${place ? `, ${place}` : ''}: ${words}`};
 }
 
-/** publishSchemaVersion's error for a check the type's template requires that no step asks for (422). */
-const DROPPED = /^the (.+) template requires an? (\S+) check on (\S+): no step asks for it$/;
+/** A check the type's template requires that no step asks for, as publishSchemaVersion's 422 names it in fields. */
+interface RequiredCheck {
+  readonly item_type: string;
+  readonly kind: string;
+  readonly on: string;
+}
+
+/** One error of a refused publication; a dropped check carries its fields, which place it whatever its words. */
+interface RefusedError {
+  readonly pointer: string;
+  readonly message: string;
+  readonly required_check?: RequiredCheck;
+}
 
 /**
  * The problems of a document baton refused to publish (422 validation), each error under /document at its line and
@@ -85,22 +96,21 @@ const DROPPED = /^the (.+) template requires an? (\S+) check on (\S+): no step a
  * steps › 2 › checks: Developmental review no longer asks for the peer review of the document version that the
  * document type requires. A playbook can add requirements, never remove them."
  */
-export function refusedProblems(text: string, before: Record<string, unknown>, errors: readonly {readonly pointer: string; readonly message: string}[]): EditorProblem[] {
+export function refusedProblems(text: string, before: Record<string, unknown>, errors: readonly RefusedError[]): EditorProblem[] {
   const inside = errors.filter((error) => error.pointer === '/document' || error.pointer.startsWith('/document/')).map((error) => ({...error, pointer: error.pointer.slice('/document'.length)}));
   const offsets = valueOffsets(text);
   const read = readDocument(text);
   const steps = 'document' in read ? array<Step>(read.document['steps']) : [];
   const idWords = (id: string) => id.replace(/_/g, ' ');
   const dropped = inside.flatMap((error) => {
-    const found = DROPPED.exec(error.message);
-    if (!found) return [];
-    const [, type, kind, on] = found;
+    if (!error.required_check) return [];
+    const {item_type: type, kind, on} = error.required_check;
     const asks = (step: Step) => array<{readonly kind?: string; readonly on?: string}>(step['checks']).some((check) => check.kind === kind && check.on === on);
     const at = steps.findIndex((step) => !asks(step) && array<Step>(before['steps']).some((was) => was.key === step.key && asks(was)));
     const need = `the ${idWords(kind)} of the ${idWords(on)} that the ${type} type requires. A playbook can add requirements, never remove them.`;
     return [at < 0 ? placed(text, offsets, error.pointer, `No step asks for ${need}`) : placed(text, offsets, `/steps/${at}/checks`, `${steps[at].name ?? steps[at].key} no longer asks for ${need}`)];
   });
-  const others = checkProblems(text, inside.filter((error) => !DROPPED.test(error.message)));
+  const others = checkProblems(text, inside.filter((error) => !error.required_check));
   return [...others, ...dropped].sort((a, b) => a.offset - b.offset);
 }
 
@@ -112,11 +122,16 @@ interface CheckNeed {readonly kind?: string; readonly on?: string | null; readon
  * types, and refusedProblems words and places them either way. A check on no result kind joins the steps that end
  * the work at run time, so no step needs to name it.
  */
-export function droppedChecks(playbook: Record<string, unknown>, required: readonly CheckNeed[]): {readonly pointer: string; readonly message: string}[] {
+export function droppedChecks(playbook: Record<string, unknown>, required: readonly CheckNeed[]): RefusedError[] {
   const asked = array<Step>(playbook['steps']).flatMap((step) => array<CheckNeed>(step['checks']));
+  const type = String(playbook['item_type']);
   return required
     .filter((need) => !!need.on && !asked.some((one) => one.kind === need.kind && one.on === need.on && (one.min ?? 1) >= (need.min ?? 1)))
-    .map((need) => ({pointer: '/document/steps', message: `the ${String(playbook['item_type'])} template requires a ${need.kind} check on ${need.on}: no step asks for it`}));
+    .map((need) => ({
+      pointer: '/document/steps',
+      message: `the ${type} template requires a ${need.kind} check on ${need.on}: no step asks for it`,
+      required_check: {item_type: type, kind: String(need.kind), on: String(need.on)},
+    }));
 }
 
 /** "/fields/1/value_kind" → "fields › 2 › value_kind": places count from 1, as people do. */

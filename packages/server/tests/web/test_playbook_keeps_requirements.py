@@ -35,7 +35,8 @@ def test_a_document_playbook_that_drops_the_peer_review_is_refused_with_422_and_
 ) -> None:
     """AC-275 (in part: the API; the console's editor names the problem and offers no publishing): the document type
     requires a peer review of the document version; Lea's document playbook whose steps no longer ask for it is
-    refused with 422 naming the requirement, and the playbook has no version."""
+    refused with 422 naming the requirement, in words and in fields a client places it by, and the playbook has no
+    version."""
     refused = publish(web, "ada", "playbook", "market-study-doc", document=edited(peer_review=False), reason=REASON)
     problem = answer(refused, "publishSchemaVersion", 422)
     listed = web.client.get("/v1/schemas/playbook/market-study-doc/versions", headers=bearer("may"))
@@ -47,6 +48,7 @@ def test_a_document_playbook_that_drops_the_peer_review_is_refused_with_422_and_
                 "pointer": "/document/steps",
                 "message": "the document template requires a peer_review check on document_version: no step asks"
                 " for it",
+                "required_check": {"item_type": "document", "kind": "peer_review", "on": "document_version"},
             }
         ],
     )

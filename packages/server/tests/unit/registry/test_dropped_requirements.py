@@ -1,10 +1,10 @@
 """Which template checks a playbook drops (ADR 0034 decision 4, D760): a check on a result kind is kept only by a step
 that asks for the same kind of check on the same result kind, at the template's minimum or more."""
 
-from baton_server.registry.domain.procedures import dropped_requirements
+from baton_server.registry.domain.procedures import DroppedCheck, dropped_requirements
 
 TEMPLATE = {"required_checks": [{"kind": "peer_review", "on": "document_version", "min": 2}]}
-DROPPED = [("/steps", "the document template requires a peer_review check on document_version: no step asks for it")]
+DROPPED = [DroppedCheck("document", "peer_review", "document_version")]
 
 
 def playbook(*checks: dict[str, object]) -> dict[str, object]:
@@ -19,6 +19,10 @@ def test_a_peer_review_on_another_result_kind_or_below_the_minimum_drops_the_tem
 
     assert dropped_requirements(on_the_outline, TEMPLATE, "document") == DROPPED
     assert dropped_requirements(once, TEMPLATE, "document") == DROPPED
+    assert DROPPED[0].problem == (
+        "/steps",
+        "the document template requires a peer_review check on document_version: no step asks for it",
+    )
 
 
 def test_a_peer_review_on_the_document_version_at_the_minimum_or_more_keeps_it() -> None:
