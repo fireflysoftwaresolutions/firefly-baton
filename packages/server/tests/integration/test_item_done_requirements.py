@@ -74,6 +74,13 @@ async def test_a_reason_does_not_replace_the_peer_review_and_approval_a_document
         "exit-criteria-unmet",
         ["1 passed peer_review check on document_version by someone independent", "1 approval by contributor"],
     )
+    # the problem as transitionItem's contract names it: its type, its status and a detail naming the first need
+    assert (refused["type"], refused["status"], refused["detail"]) == (
+        "https://baton.firefly.dev/problems/exit-criteria-unmet",
+        409,
+        f"{ref} cannot be done yet: it needs 1 passed peer_review check on document_version by someone independent; "
+        "no reason replaces a required check or approval.",
+    )
     async with http(ana) as rest:
         assert (await rest.get(f"{application.url}/v1/items/{ref}")).json()["state"] == "in_progress"
 
