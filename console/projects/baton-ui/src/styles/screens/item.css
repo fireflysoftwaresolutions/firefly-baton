@@ -40,7 +40,7 @@
 .changelog{display:grid;gap:var(--space-4)}
 .changelog li{display:grid;gap:var(--space-1);padding-bottom:var(--space-4);border-bottom:1px solid var(--line)}
 .changelog li:last-child{padding-bottom:0;border-bottom:0}
-.change b{font:var(--type-strong)}
+.change-line b{font:var(--type-strong)}
 .quiet-text bt-attribution{color:inherit}
 .finding .fhead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
 .steps-list{--cols:minmax(0,1.3fr) 7.5rem minmax(0,1.2fr);--cols-phone:minmax(0,1fr) auto}

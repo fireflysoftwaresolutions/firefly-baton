@@ -271,6 +271,17 @@ describe('ItemPage', () => {
     await expectNoAxeViolations(element);
   });
 
+  it('puts a change’s version right after its words, the comma with no gap before it', async () => {
+    const change = {at: '2026-12-21T09:00:00Z', attribution: consoleBy(lea), type: 'item.assigned', change: {via: 'assign'}, reason: null, version: 14, entry: 'jre_1'};
+    const fixture = await render(refunds, {'/v1/items/T-ihu5cyodam75/changelog': {items: [change], next_cursor: null}}, 'changes');
+    const line = (fixture.nativeElement as HTMLElement).querySelector('.changelog li p')!;
+    const words = line.querySelector('b')!.getBoundingClientRect();
+    const version = line.querySelector('span')!;
+    expect(visibleText(line)).toMatch(/, version 14$/);
+    // The comma follows the bold words as text does; a flex gap would open 8 px before it.
+    expect(Math.abs(version.getBoundingClientRect().left - words.right)).toBeLessThan(1);
+  });
+
   it('shows the item’s latest run in the Run tab, read with the item’s own runs filter, and links its earlier runs', async () => {
     const benchmarks = run({item: 'T-ihu5cyodam75', project: 'prj_payments'});
     const older = run({id: 'run_01jfb0q4z6x8n2m4k6h8g0f2a0', item: 'T-ihu5cyodam75', project: 'prj_payments', state: 'ended', started_at: '2026-12-02T09:00:00Z'});

@@ -77,7 +77,7 @@
           <ol class="changelog">
             @for (entry of entries; track entry.entry) {
               <li>
-                <p class="change"><b>{{ changeWords(entry) }}</b>@if (entry.version) {<span class="quiet-text">, version {{ entry.version }}</span>}</p>
+                <p class="change-line"><b>{{ changeWords(entry) }}</b>@if (entry.version) {<span class="quiet-text">, version {{ entry.version }}</span>}</p>
                 <p class="quiet-text"><bt-attribution [chain]="entry.attribution" />, <bt-time [at]="entry.at" /></p>
                 @if (entry.reason; as reason) {
                   <p dir="auto">“{{ reason.text }}”</p>
