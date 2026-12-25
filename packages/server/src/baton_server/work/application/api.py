@@ -184,6 +184,13 @@ class ItemDirectory:
         found = await self._plans.many_by_human_id(org_id, human_ids)
         return {human_id: _plan_summary(plan) for human_id, plan in found.items()}
 
+    async def plan_summaries(
+        self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, PlanSummary]:
+        """The plans of ``plan_ids`` that exist, by id, in one read (the trace edges of runs and decisions)."""
+        found = await self._plans.many(org_id, plan_ids) if plan_ids else {}
+        return {plan_id: _plan_summary(plan) for plan_id, plan in found.items()}
+
     async def plan_summary(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanSummary | None:
         """One plan by its id, with its owner and whether it is open to take (a run step's take, R56)."""
         plan = await self._plans.get(org_id, plan_id)

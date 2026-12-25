@@ -80,6 +80,7 @@ from baton_server.execution.application.ports import (
     PlannedWork,
     PlanRuns,
     RunningSteps,
+    RunPlans,
     RunRepository,
     RunsSeen,
     SessionFilter,
@@ -1441,6 +1442,7 @@ def runs_seen(run: Any, seen: RunsSeen) -> Any:
 class SqlRuns(
     Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]],
     RunRepository,
+    RunPlans,
     RunningSteps,
     PlanRuns,
     ItemRuns,
@@ -1644,6 +1646,18 @@ class SqlRuns(
             )
         )
         return {row.id: row.project_id for row in rows}
+
+    async def run_plans(self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        if not run_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(ProgressRunModel.id, ProgressRunModel.plan_id).where(
+                ProgressRunModel.org_id == org_id,
+                ProgressRunModel.id.in_(sorted(set(run_ids))),
+                ProgressRunModel.plan_id.is_not(None),
+            )
+        )
+        return {row.id: row.plan_id for row in rows}
 
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None:
         """The session's running or blocked run (``progress_runs_live_uq``)."""

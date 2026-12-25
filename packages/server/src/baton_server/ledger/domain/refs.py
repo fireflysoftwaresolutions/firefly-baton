@@ -156,6 +156,8 @@ _ENDPOINTS: Final[dict[Relation, tuple[tuple[frozenset[NodeType], frozenset[Node
         (frozenset({NodeType.ITEM}), frozenset({NodeType.INITIATIVE, NodeType.ITEM})),
         (frozenset({NodeType.ACTIVITY}), frozenset({NodeType.ITEM})),
         (frozenset({NodeType.STEP}), frozenset({NodeType.RUN})),
+        # A run is part of its item and of its plan (R26.9; ADR 0012 as amended for D1014).
+        (frozenset({NodeType.RUN}), frozenset({NodeType.ITEM, NodeType.PLAN})),
         # A result that names a work item but no activity (a reported merge) is part of that item.
         (RESULT_NODES, frozenset({NodeType.ITEM})),
     ),
@@ -163,7 +165,9 @@ _ENDPOINTS: Final[dict[Relation, tuple[tuple[frozenset[NodeType], frozenset[Node
     Relation.APPROVES: (
         (frozenset({NodeType.APPROVAL}), RESULT_NODES | {NodeType.STEP, NodeType.PLAN, NodeType.ITEM}),
     ),
-    Relation.DECIDES: ((frozenset({NodeType.DECISION}), frozenset({NodeType.RUN, NodeType.ITEM, NodeType.PROJECT})),),
+    Relation.DECIDES: (
+        (frozenset({NodeType.DECISION}), frozenset({NodeType.RUN, NodeType.ITEM, NodeType.PLAN, NodeType.PROJECT})),
+    ),
     Relation.CARRIES: ((frozenset({NodeType.HANDOFF}), frozenset({NodeType.CLAIM, NodeType.ITEM, NodeType.RUN})),),
     Relation.RAN_ON: ((frozenset({NodeType.SESSION}), frozenset({NodeType.DEVICE})),),
     # ADR 0032: a finding cites its citations; each citation was quoted from its source; the first is the primary.

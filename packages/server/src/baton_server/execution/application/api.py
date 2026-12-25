@@ -41,6 +41,7 @@ from baton_server.execution.application.ports import (
     PlannedWork,
     PlanRuns,
     RunningSteps,
+    RunPlans,
     RunRepository,
     SessionFilter,
     SessionLogRepository,
@@ -344,8 +345,10 @@ class ExecutionApi:
         unverified: UnverifiedSteps | None = None,
         procedures: Procedures | None = None,
         agent_starts: AgentSessionStarts | None = None,
+        run_plans: RunPlans | None = None,
     ) -> None:
         self._agent_starts = agent_starts
+        self._run_plans = run_plans
         self._unverified = unverified
         self._procedures = procedures
         self._playbooks = playbooks
@@ -868,6 +871,11 @@ class ExecutionApi:
         """Each run's project (None for a run of no project), in one read; unknown ids are absent: the ledger files
         the edge of a handoff that carries a run under the run's project (D463)."""
         return await self._run_rows.run_projects(org_id, run_ids) if run_ids else {}
+
+    async def run_plans(self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        """The plan of each of the runs that has one, in one read; the others are absent: the ledger links a decision
+        taken in a run to the run's plan too (ADR 0012 as amended for D1014)."""
+        return await self._run_plans.run_plans(org_id, run_ids) if run_ids and self._run_plans is not None else {}
 
     async def session_projects(
         self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]

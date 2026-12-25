@@ -10,7 +10,9 @@ writes the edges of its facts there, on the fact's own entry, so an edge commits
   the item as the association's plan.
 - ``handoff.proposed``: the handoff ``baton:carries`` each claim, item and run.
 - ``handoff.accepted``: the session that got the claims, or else the accepting caller's, ``wasInformedBy`` it.
-- ``decision.opened``: the decision ``baton:decides`` its run, or else its project.
+- ``run.started``: the run is ``baton:partOf`` its item and its plan (R26.9).
+- ``decision.opened``: the decision ``baton:decides`` its run and that run's plan, or else its project, so a walk up
+  from a commit reaches a decision taken in the run of its item or on its plan (D1014).
 
 One edge per fact: ``trace_edges_uq`` keeps the first of an edge, so an entry seen twice, or an activity's end after
 its start, writes nothing more; the end writes the edges of an activity whose start came before the ledger wrote
@@ -19,7 +21,8 @@ them.
 An edge is filed under the project of the work it points to, never under its entry's alone (D463, D497): the entry
 of an activity names the session's project, and a member's handoff across projects has none, while the item, claim
 or run belongs to one. An activity's edges take its item's project; a handoff's carried edges take each claim's,
-item's and run's own; a decision's edge takes its run's project, or the decision's own when it names no run; a
+item's and run's own; a run's edges take its item's and its plan's, or the run's own for a plan of no project; a
+decision's edges take its run's project and its plan's, or the decision's own when it names no run; a
 session's ``wasInformedBy`` takes the handoff's project, or the session's own when the handoff has none. Who an
 agent or a service account acts for is the same in every project, so that edge has no project; a session's edges to
 its agent and device have their entry's, the session's own.
@@ -33,14 +36,14 @@ write and rolls the fact back with them, so a fact never commits without its edg
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import component
 from pyfly.logging import get_logger
 
 from baton_server.journal.application.api import Entry, EntryObserver
-from baton_server.ledger.application.ports import ActivityAgents, CarriedProjects, TraceEdge, TraceGraph
+from baton_server.ledger.application.ports import ActivityAgents, CarriedProjects, RunPlanSource, TraceEdge, TraceGraph
 from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
@@ -55,7 +58,7 @@ type Placed = Mapping[uuid.UUID, tuple[NodeRef, uuid.UUID | None]]
 _log = get_logger(__name__)
 
 ACTIVITY_FACTS = frozenset({"activity.started", "activity.ended"})
-FACTS = ACTIVITY_FACTS | {"session.started", "handoff.proposed", "handoff.accepted", "decision.opened"}
+FACTS = ACTIVITY_FACTS | {"session.started", "handoff.proposed", "handoff.accepted", "run.started", "decision.opened"}
 
 
 def _uuid(value: object) -> uuid.UUID | None:
@@ -85,12 +88,18 @@ class FactEdges(EntryObserver):
     """One edge per fact of the sessions, activities, handoffs and decisions a batch journals."""
 
     def __init__(
-        self, graph: TraceGraph, items: ItemDirectory, carried: CarriedProjects, agents: ActivityAgents | None = None
+        self,
+        graph: TraceGraph,
+        items: ItemDirectory,
+        carried: CarriedProjects,
+        agents: ActivityAgents | None = None,
+        plans: RunPlanSource | None = None,
     ) -> None:
         self._graph = graph
         self._items = items
         self._carried = carried
         self._agents = agents
+        self._plans = plans
 
     async def observe(self, entries: Sequence[Entry]) -> None:
         facts = [entry for entry in entries if entry.type in FACTS]
@@ -103,11 +112,12 @@ class FactEdges(EntryObserver):
             await self._write(org_id, own)
 
     async def _write(self, org_id: uuid.UUID, entries: Sequence[Entry]) -> None:
-        work = await self._work_nodes(org_id, entries)
+        run_plans = await self._decided_run_plans(org_id, entries)
+        work = await self._work_nodes(org_id, entries, run_plans.values())
         agents = await self._activity_agents(org_id, entries)
         edges: list[TraceEdge] = []
         for entry in entries:
-            for from_ref, relation, to_ref, project_id, plan_ref in self._links(entry, work, agents):
+            for from_ref, relation, to_ref, project_id, plan_ref in self._links(entry, work, agents, run_plans):
                 check_edge(from_ref, relation, to_ref)
                 edges.append(
                     TraceEdge(
@@ -125,16 +135,32 @@ class FactEdges(EntryObserver):
         if edges:
             await self._graph.add(edges)
 
-    async def _work_nodes(self, org_id: uuid.UUID, entries: Sequence[Entry]) -> Placed:
-        """The items, claims, runs and sessions the batch's entries name, with their projects: one read of each kind.
-        A session is read only when it was informed by a handoff of no project."""
+    async def _decided_run_plans(self, org_id: uuid.UUID, entries: Sequence[Entry]) -> Mapping[uuid.UUID, uuid.UUID]:
+        """The plan of each run a decision of the batch was taken in (one read for the batch)."""
+        runs = {
+            run
+            for entry in entries
+            if entry.type == "decision.opened" and (run := _uuid(entry.payload.get("run"))) is not None
+        }
+        if not runs or self._plans is None:
+            return {}
+        return await self._plans.run_plans(org_id, runs)
+
+    async def _work_nodes(self, org_id: uuid.UUID, entries: Sequence[Entry], decided: Iterable[uuid.UUID]) -> Placed:
+        """The items, plans, claims, runs and sessions the batch's entries name, and the plans of the runs its
+        decisions were taken in (``decided``), with their projects: one read of each kind. A session is read only
+        when it was informed by a handoff of no project."""
         items: set[uuid.UUID] = set()
+        plans: set[uuid.UUID] = set(decided)
         claims: set[uuid.UUID] = set()
         runs: set[uuid.UUID] = set()
         sessions: set[uuid.UUID] = set()
         for entry in entries:
             if entry.type in ACTIVITY_FACTS and (item := _uuid(entry.payload.get("item"))) is not None:
                 items.add(item)
+            elif entry.type == "run.started":
+                items.update(found for found in (_uuid(entry.payload.get("item")),) if found is not None)
+                plans.update(found for found in (_uuid(entry.payload.get("plan")),) if found is not None)
             elif entry.type == "handoff.proposed":
                 items.update(_uuids(entry.payload.get("items")))
                 claims.update(_uuids(entry.payload.get("claims")))
@@ -156,6 +182,12 @@ class FactEdges(EntryObserver):
                     _log.warning(
                         "trace edges skip an item without a human id", org_id=str(org_id), item_id=str(item_id)
                     )
+        if plans:
+            for plan_id, plan in (await self._items.plan_summaries(org_id, plans)).items():
+                try:
+                    placed[plan_id] = (NodeRef.plan(plan.human_id), plan.project_id)
+                except ValidationFailed:
+                    _log.warning("trace edges skip a plan without a human id", org_id=str(org_id), plan_id=str(plan_id))
         if claims:
             for claim_id, project_id in (await self._carried.claim_projects(org_id, claims)).items():
                 placed[claim_id] = (NodeRef.of(NodeType.CLAIM, claim_id), project_id)
@@ -180,7 +212,13 @@ class FactEdges(EntryObserver):
             return {}
         return await self._agents.activity_agents(org_id, unnamed)
 
-    def _links(self, entry: Entry, work: Placed, agents: Mapping[uuid.UUID, uuid.UUID]) -> list[Link]:
+    def _links(
+        self,
+        entry: Entry,
+        work: Placed,
+        agents: Mapping[uuid.UUID, uuid.UUID],
+        run_plans: Mapping[uuid.UUID, uuid.UUID],
+    ) -> list[Link]:
         subject = _uuid(entry.subject_id)
         if subject is None:
             return []
@@ -188,6 +226,14 @@ class FactEdges(EntryObserver):
         project = entry.project_id
         if entry.type == "session.started":
             return _session_links(entry, subject)
+        if entry.type == "run.started":
+            run = NodeRef.of(NodeType.RUN, subject)
+            wholes = [
+                placed
+                for key, node_type in (("item", NodeType.ITEM), ("plan", NodeType.PLAN))
+                if (placed := _placed(work, payload.get(key), node_type)) is not None
+            ]
+            return [(run, Relation.PART_OF, whole, whole_project or project, None) for whole, whole_project in wholes]
         if entry.type in ACTIVITY_FACTS:
             node = NodeRef.of(NodeType.ACTIVITY, subject)
             placed = _placed(work, payload.get("item"), NodeType.ITEM)
@@ -219,9 +265,15 @@ class FactEdges(EntryObserver):
             return [(session, Relation.WAS_INFORMED_BY, NodeRef.of(NodeType.HANDOFF, subject), project, None)]
         # decision.opened: the decision's entry has the decision's own project, which decides when it names no run
         decision = NodeRef.of(NodeType.DECISION, subject)
-        if _uuid(payload.get("run")) is not None:
-            placed = _placed(work, payload.get("run"), NodeType.RUN)
-            return [(decision, Relation.DECIDES, placed[0], placed[1], None)] if placed is not None else []
+        if (run_id := _uuid(payload.get("run"))) is not None:
+            placed = _placed(work, run_id, NodeType.RUN)
+            if placed is None:
+                return []
+            links = [(decision, Relation.DECIDES, placed[0], placed[1], None)]
+            plan = _placed(work, run_plans.get(run_id), NodeType.PLAN)
+            if plan is not None:
+                links.append((decision, Relation.DECIDES, plan[0], plan[1] or placed[1], None))
+            return links
         if project is None:
             return []
         return [(decision, Relation.DECIDES, NodeRef.of(NodeType.PROJECT, project), project, None)]

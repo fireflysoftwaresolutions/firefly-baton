@@ -1090,3 +1090,11 @@ class AgentSessionStarts(Protocol):
         """The start of the newest other session of ``session``'s agent and person that started before it (by start
         time, then id); None for the agent's first session."""
         ...
+
+
+class RunPlans(Protocol):
+    """The plan of each run, for the trace edge of a decision taken in it (ADR 0012 as amended for D1014)."""
+
+    async def run_plans(self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        """The plan of each of the runs that has one, in one read of the runs alone; the others are absent."""
+        ...

@@ -333,6 +333,13 @@ class CarriedProjects(Protocol):
     ) -> Mapping[uuid.UUID, uuid.UUID | None]: ...
 
 
+class RunPlanSource(Protocol):
+    """The plan of each run (execution's ``run_plans``): a decision taken in a run of a plan decides the plan too
+    (ADR 0012 as amended for D1014). Runs of no plan and unknown runs are absent."""
+
+    async def run_plans(self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]: ...
+
+
 class ExecutionNodes(Protocol):
     """The execution, identity, coordination and handoffs contexts' nodes: sessions, activities, steps, runs, agents,
     devices, members, service accounts, decisions, handoffs and claims. Unknown or invisible nodes are absent."""

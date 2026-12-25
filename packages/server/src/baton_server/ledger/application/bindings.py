@@ -41,6 +41,7 @@ from baton_server.ledger.application.ports import (
     NodeFacts,
     Planned,
     ProducingSession,
+    RunPlanSource,
     WorkSite,
 )
 from baton_server.ledger.domain.refs import NodeRef, NodeType
@@ -211,6 +212,15 @@ class ExecutionActivityAgents(ActivityAgents):
             return {}
         found = await self._execution.get().activity_sessions(org_id, activity_ids)
         return {activity_id: session.agent_id for activity_id, session in found.items()}
+
+
+@service
+class ExecutionRunPlans(RunPlanSource):
+    def __init__(self, execution: Provider[ExecutionApi]) -> None:
+        self._execution = execution
+
+    async def run_plans(self, org_id: uuid.UUID, run_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return await self._execution.get().run_plans(org_id, run_ids) if run_ids else {}
 
 
 @service
