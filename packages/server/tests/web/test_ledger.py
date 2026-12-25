@@ -47,6 +47,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
     BEN,
     BENS_SESSION,
     CARA,
+    LEA,
     OTHER_SHA,
     OUTSIDER,
     SHA,
@@ -85,6 +86,7 @@ CALLERS = {
         principal(BEN, session=BENS_SESSION), token_kind=None, token_id=None, console_session_id=uuid.UUID(int=0xC0)
     ),
     "cara": principal(CARA),
+    "lea": principal(LEA),
     "outsider": principal(OUTSIDER),
 }
 
@@ -439,7 +441,7 @@ def test_lea_reading_the_estimates_from_and_to_one_day_answers_422_validation(we
     refused = web.client.get(
         f"/v1/accounting/estimates?project={encode('prj', web.harness.project)}"
         "&from=2026-12-14T00:00:00Z&to=2026-12-15T00:00:00Z",
-        headers=bearer("ana"),
+        headers=bearer("lea"),
     )
     problem = answer(refused, "accountingEstimates", 422)
     assert (problem["type"].rsplit("/", 1)[-1], [e["pointer"] for e in problem["errors"]]) == (
