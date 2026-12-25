@@ -302,17 +302,13 @@ def test_the_who_body_names_each_sessions_run_step_and_none_for_a_session_that_r
 
 
 class FlightRuns:
-    """Execution's runs in flight in a project, and each run as the reader reads it."""
+    """Execution's runs in flight in a project, as the reader reads them."""
 
     def __init__(self, run: ProgressRun) -> None:
         self._run = run
-        self.runs = self
 
-    async def runs_in_flight(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
-        return [self._run.id]
-
-    async def run(self, principal: Principal, run_id: uuid.UUID) -> ProgressRun:
-        return self._run
+    async def read_runs_in_flight(self, principal: Principal, project_id: uuid.UUID) -> list[ProgressRun]:
+        return [self._run]
 
 
 async def test_an_open_step_carries_its_runs_item_goal_and_the_step_it_waits_for() -> None:

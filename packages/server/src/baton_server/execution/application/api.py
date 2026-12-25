@@ -571,15 +571,26 @@ class ExecutionApi:
 
     async def runs_in_flight(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
         """The project's running and blocked runs, by id: archiving refuses while there is one (ADR 0045)."""
-        found: list[uuid.UUID] = []
+        return [run.id for run in await self._in_flight(org_id, project_id)]
+
+    async def read_runs_in_flight(self, principal: Principal, project_id: uuid.UUID) -> list[ProgressRun]:
+        """The project's running and blocked runs the reader may see, with their steps, by id: where a project's
+        overview finds its open steps. One read of the reader's projects and the pages of ``runs_in_flight``, never a
+        read of each run."""
+        visible = await self.sessions.visible_projects(principal)
+        return [run for run in await self._in_flight(principal.org_id, project_id) if sees_run(principal, run, visible)]
+
+    async def _in_flight(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[ProgressRun]:
+        """The project's running and blocked runs with their steps, by id, read 500 runs at a time."""
+        found: list[ProgressRun] = []
         cursor: str | None = None
         while True:
             page = await self._run_rows.list(
                 org_id, PageRequest.of(500, cursor), project_id=project_id, states=_IN_FLIGHT
             )
-            found.extend(run.id for run in page.items)
+            found.extend(page.items)
             if page.next_cursor is None:
-                return sorted(found)
+                return sorted(found, key=lambda run: run.id)
             cursor = page.next_cursor
 
     async def assign_step_for_distribution(

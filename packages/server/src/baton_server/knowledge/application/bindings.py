@@ -372,10 +372,8 @@ class ContextWorkNow(WorkNowSources):
         return await self._coordination.get().claims_held(org_id, member_ids)
 
     async def open_steps(self, principal: Principal, project_id: uuid.UUID) -> Sequence[OpenStep]:
-        execution = self._execution.get()
         found: list[OpenStep] = []
-        for run_id in await execution.runs_in_flight(principal.org_id, project_id):
-            run = await execution.runs.run(principal, run_id)
+        for run in await self._execution.get().read_runs_in_flight(principal, project_id):
             for step in sorted(run.steps, key=lambda step: step.number):
                 if step.state.closed:
                     continue
