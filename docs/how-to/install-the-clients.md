@@ -240,7 +240,7 @@ that removes it and the install command
 | 2 | A setting has a wrong value, or `BATON_INSTALL_DIR` names a folder that holds other files | Correct the variable the message names: `BATON_PYPI_MIRROR` must start with `https://`, and `BATON_INSTALL_DIR` must name a new or empty folder |
 | 3 | The computer's system or processor is not one the release serves | Use an x86_64 or arm64 computer with macOS 14 or later, Windows 11, or Linux with glibc 2.31 or later |
 | 4 | The hash of uv or of the requirements file differs; nothing changed | Run the command again; when it fails the same way, do not work around it, and tell your baton administrator |
-| 5 | The install, or its check, failed; the release you had is kept | Read the error the script printed before it stopped, then run the command again |
+| 5 | The install, or its check, failed; the release you had is kept | Read the error the script printed before it stopped, then run the command again. When the last line says that a downloaded file did not match its recorded hash, the file changed after the release recorded it, which no network setting causes: when it fails the same way again, do not work around it, and tell your baton administrator |
 | 6 | The command's folder holds a `baton` that the script did not write | Run the removal command it prints, then the install command ([Replace an earlier install](#replace-an-earlier-install)) |
 
 baton has no Homebrew tap yet. Cloud agent environments run the same install script from their setup scripts:

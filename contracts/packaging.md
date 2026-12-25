@@ -331,7 +331,9 @@ line, so a truncated download runs nothing:
    on with the launcher and the `PATH`.
 9. It creates `<root>/cli/<V>/`, a virtual environment of uv-managed CPython 3.13 (`--managed-python`, kept in
    `<root>/python/`), and runs `uv pip install --require-hashes --only-binary :all: -r <the checked file>` into it.
-   With `BATON_PYPI_MIRROR` set, that URL is the index for third-party packages (`--default-index`).
+   With `BATON_PYPI_MIRROR` set, that URL is the index for third-party packages (`--default-index`). uv's output
+   reaches the terminal as it comes; when it reports a hash mismatch, the script's last line says that a downloaded
+   file did not match its recorded hash, so nothing was installed, instead of naming the hosts.
 10. It runs the new environment's Python, which must print `<V>` for
     `importlib.metadata.version("firefly-baton-cli")`, and its `baton --help`. When step 9 or 10 fails, it removes
     `<root>/cli/<V>/` and leaves the current install as it was (exit 5).
@@ -465,6 +467,12 @@ so a re-run of a published release pushes, signs and attests nothing; the draft 
 error other than `release not found`.
 
 ## Changelog
+
+### 2026-12-25: the install scripts name a hash mismatch
+
+- **Changed:** when uv stops on a file whose hash differs from the one the requirements file records, the install
+  scripts' last line says that a downloaded file did not match its recorded hash, so nothing was installed (exit 5),
+  instead of naming `pypi.org` and the mirror, which read as a network problem.
 
 ### 2026-12-25: doctor's removal of an install script's environment
 

@@ -56,6 +56,26 @@ function Install-FireflyBaton {
             $ErrorActionPreference = $previous
         }
     }
+    # Invoke-Native for a program whose failure is named from what it printed: each line goes to the error stream as it
+    # comes, and into $Lines. uv writes UTF-8 to a pipe, so its lines are read as UTF-8 where the console allows it,
+    # and a folder whose name is not ASCII stays readable.
+    function Invoke-NativeKept([string] $Program, [string[]] $Arguments, [System.Collections.Generic.List[string]] $Lines) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $encoding = [Console]::OutputEncoding
+        try {
+            try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
+            & $Program @Arguments 2>&1 | ForEach-Object {
+                $line = "$_"
+                $Lines.Add($line)
+                [Console]::Error.WriteLine($line)
+            }
+            return $LASTEXITCODE
+        } finally {
+            try { [Console]::OutputEncoding = $encoding } catch { }
+            $ErrorActionPreference = $previous
+        }
+    }
     function Get-LinkLeaf([string] $Path) {
         if (-not (Test-Path -LiteralPath $Path)) { return '' }
         $target = @((Get-Item -LiteralPath $Path -Force).Target)
@@ -243,8 +263,12 @@ function Install-FireflyBaton {
             }
             $install = @('--no-config', 'pip', 'install', '--python', $python, '--require-hashes', '--only-binary', ':all:', '--requirements', $checked)
             if ($mirror) { $install += @('--default-index', $mirror) }
-            if ((Invoke-Native $uv $install) -ne 0) {
+            $printed = [System.Collections.Generic.List[string]]::new()
+            if ((Invoke-NativeKept $uv $install $printed) -ne 0) {
                 if ($previousVersion -ne $version) { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction SilentlyContinue }
+                if ($printed | Where-Object { $_.Contains('Hash mismatch for ') }) {
+                    Stop-Install 5 "a downloaded file did not match its recorded hash (uv names it above), so nothing was installed; the current install is kept"
+                }
                 Stop-Install 5 "could not install baton $version (third-party packages come from pypi.org and files.pythonhosted.org, or BATON_PYPI_MIRROR); the current install is kept"
             }
             if (-not (Test-Runs)) {

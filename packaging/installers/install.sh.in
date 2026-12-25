@@ -227,8 +227,15 @@ baton_install() {
         if [ -n "$mirror" ]; then
             set -- "$@" --default-index "$mirror"
         fi
-        "$uv" --no-config pip install --python "$venv/bin/python" "$@" ||
-            { rm -rf "$venv"; fail 5 "could not install baton $version (third-party packages come from pypi.org and files.pythonhosted.org, or BATON_PYPI_MIRROR); the current install is kept"; }
+        # uv's lines reach the terminal as it prints them, and a copy stays in <tmp>, where a hash mismatch is found.
+        { "$uv" --no-config pip install --python "$venv/bin/python" "$@" 2>&1 || : >"$tmp/uv-failed"; } | tee "$tmp/uv-output" >&2
+        if [ -f "$tmp/uv-failed" ]; then
+            rm -rf "$venv"
+            if grep -q 'Hash mismatch for ' "$tmp/uv-output"; then
+                fail 5 "a downloaded file did not match its recorded hash (uv names it above), so nothing was installed; the current install is kept"
+            fi
+            fail 5 "could not install baton $version (third-party packages come from pypi.org and files.pythonhosted.org, or BATON_PYPI_MIRROR); the current install is kept"
+        fi
         runs "$venv" || { rm -rf "$venv"; fail 5 "baton $version installed, but it does not run; the current install is kept"; }
         relink "$version" "$root/cli/current" || fail 5 "could not point $root/cli/current at $version"
         # The current and the previous version stay: a hook that started from the previous one keeps its files.
