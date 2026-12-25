@@ -21,7 +21,7 @@ from typing import Any, Protocol
 
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.confirmations import PersonConfirmation
+from baton_server.identity.domain.confirmations import Name, PersonConfirmation
 from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization
 from baton_server.identity.domain.devices import Agent, Device
@@ -617,20 +617,22 @@ class ProjectDirectory(Protocol):
 
 class SummaryNames(Protocol):
     """The names a person confirmation's summary reads its ids by (ADR 0047): for every id of a kind in
-    ``NAMED_KINDS``, its record's name, only where ``principal`` may read that record by the rule its own reads
-    follow; an id it may not read, or that names nothing in the organization, is left out and stays the id."""
+    ``NAMED_KINDS``, its record's name, the part a person or an agent chose apart from baton's own words
+    (``Name``), only where ``principal`` may read that record by the rule its own reads follow; an id it may not
+    read, or that names nothing in the organization, is left out and stays the id."""
 
-    async def of(self, principal: Principal, ids: Collection[str]) -> Mapping[str, str]: ...
+    async def of(self, principal: Principal, ids: Collection[str]) -> Mapping[str, Name]: ...
 
 
 class RecordNames(Protocol):
     """What a person confirmation's summary asks the other contexts (bound in ``bindings``): the names of their
     records of one kind (a TypeID prefix: ``prj``, ``mst``, ``ini``, ``run``, ``stp``, ``ses``, ``lan``, ``res``,
-    ``chk``) that ``principal`` may read, by id; the others are left out."""
+    ``chk``) that ``principal`` may read, by id, each with the part a person or an agent chose apart from baton's
+    own words (``Name``); the others are left out."""
 
     kinds: frozenset[str]
 
-    async def names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+    async def names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Name]: ...
 
 
 class TeamHandover(Protocol):

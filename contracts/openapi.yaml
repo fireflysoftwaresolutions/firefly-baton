@@ -20538,10 +20538,14 @@ components:
         summary:
           type: string
           maxLength: 500
-          description: 'What the request changes, in baton''s fixed words with names sanitized, such as "Set your
-            capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75": built from the validated request,
-            it names every field the request sets and the target its path or query names, never text the requester
-            chose'
+          description: 'What the request changes, in baton''s fixed words, such as "Set the capacity and capabilities
+            of «Ana». Sets capacity to 8." or "Revoke token (device, «ana-mbp»).": built from the validated request,
+            it names every field the request sets and the target its path or query names, never free text the
+            requester chose. Each id reads as its record''s name where the confirming member may read it, else as the
+            id. A name a person or an agent chose stands in « » after sanitizing, which turns « and » inside it into
+            ‹ and ›, so no name can close its quote and read as baton''s words; baton''s own words and ids stand bare
+            ("Remove an away period of «Ben», from 2027-01-04 to 2027-01-08."). When names would make it longer than
+            500 characters, every target reads as its id instead, never a mix of names and ids'
         device: {$ref: '#/components/schemas/DeviceRef'}
         created_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}

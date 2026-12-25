@@ -9,7 +9,14 @@ import uuid
 import pytest
 
 from baton_server.ledger.domain.results import DatasetRef, ResultDetails, ResultKind
-from baton_server.ledger.domain.titles import TITLE_LIMIT, ResultLabel, result_title, result_words
+from baton_server.ledger.domain.titles import (
+    TITLE_LIMIT,
+    ResultLabel,
+    check_parts,
+    result_parts,
+    result_title,
+    result_words,
+)
 
 
 @pytest.mark.parametrize(
@@ -94,3 +101,31 @@ def test_a_result_in_words_is_its_kind_then_its_title_or_its_kind_alone(
 ) -> None:
     """How baton's own texts name a result, an approval request's subject among them."""
     assert result_words(ResultLabel(uuid.UUID(int=1), kind, title)) == words
+
+
+@pytest.mark.parametrize(
+    ("kind", "title", "parts"),
+    [
+        (ResultKind.REPORT, "EU pricing.docx", ("report ", "EU pricing.docx")),
+        (ResultKind.FINDING, "fee caps", ("finding ", "fee caps")),
+        (ResultKind.CI_RUN, "github 812", ("CI run ", "github 812")),
+        (ResultKind.COMMIT, "3cff637466e3", ("commit 3cff637466e3", None)),
+        (ResultKind.PULL_REQUEST, "#42", ("pull request #42", None)),
+        (ResultKind.TEST_REPORT, "junit", ("test report junit", None)),
+        (ResultKind.FINDING, None, ("a finding", None)),
+    ],
+)
+def test_a_results_title_someone_chose_stands_apart_from_baton_s_words(
+    kind: ResultKind, title: str | None, parts: tuple[str, str | None]
+) -> None:
+    """For a slot that quotes what a person or an agent chose: a title they wrote stands apart; one baton derives from
+    a value it validates (a commit's sha, a pull request's number, a test report's format) is baton's words."""
+    assert result_parts(ResultLabel(uuid.UUID(int=1), kind, title)) == parts
+
+
+def test_a_check_names_the_title_of_the_result_it_checks_apart() -> None:
+    report = ResultLabel(uuid.UUID(int=1), ResultKind.REPORT, "EU pricing.docx")
+    commit = ResultLabel(uuid.UUID(int=2), ResultKind.COMMIT, "3cff637466e3")
+
+    assert check_parts("peer_review", "passed", report) == ("peer review passed on report ", "EU pricing.docx")
+    assert check_parts("tests", "failed", commit) == ("tests failed on commit 3cff637466e3", None)

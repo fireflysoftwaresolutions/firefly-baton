@@ -38,7 +38,7 @@ from baton_server.identity.application.ports import (
     TokenStore,
 )
 from baton_server.identity.application.work_profiles import WorkProfileService
-from baton_server.identity.domain.confirmations import NAMED_KINDS, away_words, delegation_words, token_words
+from baton_server.identity.domain.confirmations import NAMED_KINDS, Name, away_name, delegation_name, token_name
 from baton_server.shared.kernel.principal import OrgRole, Principal
 
 _OVERSEERS = (OrgRole.ADMIN, OrgRole.AUDITOR)
@@ -84,32 +84,36 @@ class ConfirmationNames(SummaryNames):
         self._profiles = profiles
         self._records = records
 
-    async def of(self, principal: Principal, ids: Collection[str]) -> Mapping[str, str]:
-        names: dict[str, str] = {}
+    async def of(self, principal: Principal, ids: Collection[str]) -> Mapping[str, Name]:
+        names: dict[str, Name] = {}
         for kind, wanted in sorted(_by_kind(ids).items()):
             found = await self._of_kind(principal, kind, list(wanted))
             names.update({wanted[record_id]: name for record_id, name in found.items() if record_id in wanted})
         return names
 
-    async def _of_kind(self, principal: Principal, kind: str, ids: list[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+    async def _of_kind(self, principal: Principal, kind: str, ids: list[uuid.UUID]) -> Mapping[uuid.UUID, Name]:
         org_id = principal.org_id
         match kind:
             case "mbr":
-                return await self._members.display_names(org_id, ids)
+                return {member: Name(name) for member, name in (await self._members.display_names(org_id, ids)).items()}
             case "team":
                 teams = [await self._teams.get(org_id, team_id) for team_id in ids]
-                return {team.id: team.name for team in teams if team is not None}
+                return {team.id: Name(team.name) for team in teams if team is not None}
             case "sva":
-                return {account.id: account.name for account in (await self._accounts.get_many(org_id, ids)).values()}
+                accounts = await self._accounts.get_many(org_id, ids)
+                return {account.id: Name(account.name) for account in accounts.values()}
             case "dev":
                 devices = await self._devices.get_many(org_id, ids)
                 return {
-                    device.id: device.name for device in devices.values() if self._sees_own(principal, device.member_id)
+                    device.id: Name(device.name)
+                    for device in devices.values()
+                    if self._sees_own(principal, device.member_id)
                 }
             case "agt":
                 agents = await self._agents.get_many(org_id, ids)
                 return {
-                    agent.id: agent.label or agent.host_kind
+                    # An agent without a label reads as its host kind, baton's word for the program it runs in.
+                    agent.id: Name(agent.label) if agent.label else Name.words(agent.host_kind)
                     for agent in agents.values()
                     if agent.member_id is not None and self._sees_own(principal, agent.member_id)
                 }
@@ -129,7 +133,7 @@ class ConfirmationNames(SummaryNames):
         """A record of one member that its member, admins and auditors read."""
         return principal.org_role in _OVERSEERS or (member_id is not None and member_id == principal.member_id)
 
-    async def _token_names(self, principal: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    async def _token_names(self, principal: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, Name]:
         tokens = [await self._tokens.get(principal.org_id, token_id) for token_id in ids]
         readable = [
             token
@@ -143,27 +147,27 @@ class ConfirmationNames(SummaryNames):
         devices = await self._devices.get_many(
             principal.org_id, {token.device_id for token in readable if token.device_id is not None}
         )
-        names: dict[uuid.UUID, str] = {}
+        names: dict[uuid.UUID, Name] = {}
         for token in readable:
             device = devices.get(token.device_id) if token.device_id is not None else None
-            names[token.id] = token_words(token.kind.value, device.name if device is not None else None)
+            names[token.id] = token_name(token.kind.value, device.name if device is not None else None)
         return names
 
-    async def _delegation_names(self, principal: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    async def _delegation_names(self, principal: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, Name]:
         delegations = [await self._delegations.get(principal.org_id, delegation_id) for delegation_id in ids]
         readable = [d for d in delegations if d is not None and self._sees_own(principal, d.member_id)]
         accounts = await self._accounts.get_many(principal.org_id, {d.service_account_id for d in readable})
         return {
-            delegation.id: delegation_words(accounts[delegation.service_account_id].name)
+            delegation.id: delegation_name(accounts[delegation.service_account_id].name)
             for delegation in readable
             if delegation.service_account_id in accounts
         }
 
-    async def _away_names(self, principal: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    async def _away_names(self, principal: Principal, ids: list[uuid.UUID]) -> dict[uuid.UUID, Name]:
         periods = [period for period in [await self._away.get(principal.org_id, i) for i in ids] if period is not None]
         viewers = await self._profiles.viewers(principal, {period.member_id for period in periods})
         return {
-            period.id: away_words(period.starts_on, period.ends_on)
+            period.id: away_name(period.starts_on, period.ends_on)
             for period in periods
             if principal.org_role is OrgRole.ADMIN or viewers[period.member_id].sees_dates
         }

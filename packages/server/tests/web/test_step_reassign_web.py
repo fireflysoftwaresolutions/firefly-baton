@@ -14,7 +14,7 @@ from pyfly.testing import PyFlyTestClient
 
 from baton_protocol.ids import decode, encode
 from baton_server.identity.application.confirmations import PersonConfirmationService
-from baton_server.identity.domain.confirmations import ConfirmationState
+from baton_server.identity.domain.confirmations import ConfirmationState, Name
 from baton_server.identity.domain.devices import Device
 from baton_server.shared.kernel.confirmations import PersonConfirmationGate
 from baton_server.shared.kernel.principal import OrgRole, Principal
@@ -122,10 +122,10 @@ class SliceNames:
     def __init__(self, world: Slice) -> None:
         self._world = world
 
-    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, str]:
+    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, Name]:
         members = {decode(value, "mbr"): value for value in ids if value.startswith("mbr_")}
         return {
-            value: self._world.identity.names[found]
+            value: Name(self._world.identity.names[found])
             for found, value in members.items()
             if found in self._world.identity.names
         }

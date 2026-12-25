@@ -3,10 +3,11 @@ the running server on PostgreSQL 17 (ADR 0047).
 
 Ana works from two devices, ana-mbp (her device CLI) and ana-desktop. An agent holding her laptop's device token
 asks to revoke the desktop and to let the service account Reporting act as her in two projects: the summary the
-console shows and the CLI polls reads "Revoke device ana-desktop" and names Reporting and both projects, never their
-ids. Ben, a member of her team, asks through his own device token: what he may not read (Ana's devices, tokens,
-agent and delegations, the team-only Payroll project of Finance and its milestone, run and result) keeps its id, and
-so does an id that names nothing.
+console shows and the CLI polls reads "Revoke device «ana-desktop»" and names Reporting and both projects, never their
+ids. Every name a person or an agent chose stands in « », so a device renamed to read as baton's words still reads as
+one quoted name. Ben, a member of her team, asks through his own device token: what he may not read (Ana's devices,
+tokens, agent and delegations, the team-only Payroll project of Finance and its milestone, run and result) keeps its
+id, and so does an id that names nothing.
 """
 
 from __future__ import annotations
@@ -302,7 +303,7 @@ async def test_the_device_cli_asks_to_revoke_another_device_by_its_name(
         {"reason": "Sold it last week"},
     )
 
-    assert summary == "Revoke device ana-desktop. Sets reason to a text of 17 characters."
+    assert summary == "Revoke device «ana-desktop». Sets reason to a text of 17 characters."
 
 
 async def test_the_device_cli_asks_to_grant_a_delegation_naming_the_service_account_and_its_projects(
@@ -318,8 +319,8 @@ async def test_the_device_cli_asks_to_grant_a_delegation_naming_the_service_acco
     summary = await asked_through_the_cli(application, desk.ana_token, "/v1/delegations", "createDelegation", body)
 
     assert summary == (
-        "Let a service account act as you. Sets expires_in_days to 30; projects to [Field survey, Repo]; "
-        "scopes to [read]; service_account to Reporting."
+        "Let a service account act as you. Sets expires_in_days to 30; projects to [«Field survey», «Repo»]; "
+        "scopes to [read]; service_account to «Reporting»."
     )
 
 
@@ -373,9 +374,9 @@ async def test_identitys_records_read_as_their_names_to_whoever_may_read_them(
         return await summary_of(application, org, desk.ben_token, asked)
 
     revoke_ben_token = request("revokeToken", "POST", f"/v1/tokens/{encode('tok', ben_token)}:revoke", reason)
-    assert await ben(revoke_ben_token) == "Revoke token (device, ben-laptop). Sets reason to a text of 17 characters."
+    assert await ben(revoke_ben_token) == "Revoke token (device, «ben-laptop»). Sets reason to a text of 17 characters."
     revoke_ana_token = request("revokeToken", "POST", f"/v1/tokens/{encode('tok', ana_token)}:revoke", reason)
-    assert await ana(revoke_ana_token) == "Revoke token (device, ana-mbp). Sets reason to a text of 17 characters."
+    assert await ana(revoke_ana_token) == "Revoke token (device, «ana-mbp»). Sets reason to a text of 17 characters."
     assert encode("tok", ana_token) in await ben(revoke_ana_token)
     revoke_desktop = request("revokeDevice", "POST", f"/v1/devices/{encode('dev', desk.desktop)}:revoke", reason)
     assert await ben(revoke_desktop) == (
@@ -384,7 +385,7 @@ async def test_identitys_records_read_as_their_names_to_whoever_may_read_them(
     revoke_delegation = request(
         "revokeDelegation", "POST", f"/v1/delegations/{encode('dlg', desk.ana_delegation)}:revoke"
     )
-    assert await ana(revoke_delegation) == "Revoke delegation to Reporting."
+    assert await ana(revoke_delegation) == "Revoke delegation to «Reporting»."
     assert await ben(revoke_delegation) == f"Revoke delegation {encode('dlg', desk.ana_delegation)}."
     assert await ben(request("updateAgent", "PATCH", f"/v1/agents/{ben_agent}", {"capacity": 2})) == (
         "Change agent claude-code. Sets capacity to 2."
@@ -394,10 +395,10 @@ async def test_identitys_records_read_as_their_names_to_whoever_may_read_them(
     )
     away = f"/v1/members/{encode('mbr', desk.ben.member_id)}/away-periods/{encode('awy', desk.ben_away)}"
     assert await ben(request("removeAwayPeriod", "DELETE", away)) == (
-        "Remove an away period of Ben, from 2027-01-04 to 2027-01-08."
+        "Remove an away period of «Ben», from 2027-01-04 to 2027-01-08."
     )
     assert await ben(request("createProject", "POST", "/v1/projects", {"team": encode("team", org.team_id)})) == (
-        "Create a project. Sets team to Core."
+        "Create a project. Sets team to «Core»."
     )
     nobody = encode("sva", uuid.uuid4())
     assert await ben(request("createDelegation", "POST", "/v1/delegations", {"service_account": nobody})) == (
@@ -420,29 +421,31 @@ async def test_the_other_contexts_records_read_as_their_names_to_whoever_may_rea
 
     grant = {"service_account": encode("sva", desk.reporting), "projects": [encode("prj", desk.survey), payroll]}
     assert await ben(request("createDelegation", "POST", "/v1/delegations", grant)) == (
-        f"Let a service account act as you. Sets projects to [Field survey, {payroll}]; service_account to Reporting."
+        f"Let a service account act as you. Sets projects to [«Field survey», {payroll}]; "
+        "service_account to «Reporting»."
     )
     assert await ana(request("createDelegation", "POST", "/v1/delegations", grant)) == (
-        "Let a service account act as you. Sets projects to [Field survey, Payroll]; service_account to Reporting."
+        "Let a service account act as you. Sets projects to [«Field survey», «Payroll»]; "
+        "service_account to «Reporting»."
     )
     limits = request("putBoardLimits", "PUT", "/v1/board/limits", {"columns": []}, f"project={payroll}")
     assert await ben(limits) == f"Set the WIP limits of the board for project {payroll}. Sets columns to []."
     assert await ben(request("updateMilestone", "PATCH", f"/v1/milestones/{encode('mst', desk.beta)}", {})) == (
-        "Change milestone Beta."
+        "Change milestone «Beta»."
     )
     assert await ben(request("updateMilestone", "PATCH", f"/v1/milestones/{payroll_milestone}", {})) == (
         f"Change milestone {payroll_milestone}."
     )
     item = request("updateItem", "PATCH", "/v1/items/DOC-ihu5cyodam75", {"initiative": encode("ini", desk.launch)})
-    assert await ben(item) == "Change item DOC-ihu5cyodam75. Sets initiative to Launch."
+    assert await ben(item) == "Change item DOC-ihu5cyodam75. Sets initiative to «Launch»."
     year_end = encode("ini", desk.year_end)
     hidden = request("updateItem", "PATCH", "/v1/items/DOC-ihu5cyodam75", {"initiative": year_end})
     assert await ben(hidden) == f"Change item DOC-ihu5cyodam75. Sets initiative to {year_end}."
     work = request(
         "addPlanWork", "POST", "/v1/plans/P-ihu5cyodam75/work", {"runs": [encode("run", desk.run), payroll_run]}
     )
-    assert (
-        await ben(work) == f"Add work to plan P-ihu5cyodam75. Sets runs to [Collect the survey answers, {payroll_run}]."
+    assert await ben(work) == (
+        f"Add work to plan P-ihu5cyodam75. Sets runs to [«Collect the survey answers», {payroll_run}]."
     )
     approve = request(
         "approveStep",
@@ -451,14 +454,14 @@ async def test_the_other_contexts_records_read_as_their_names_to_whoever_may_rea
         {"session": encode("ses", desk.session), "evidence": [encode("chk", desk.check)]},
     )
     assert await ana(approve) == (
-        "Approve, in run Collect the survey answers, step 1. collect. Sets evidence to "
+        "Approve, in run «Collect the survey answers», step «1. collect». Sets evidence to "
         "[tests passed on commit 3cff637466e3]; session to claude-code session."
     )
     assign = request(
         "assignItem", "POST", "/v1/items/DOC-ihu5cyodam75:assign", {"responsible": {"lane": encode("lan", desk.lane)}}
     )
-    assert await ana(assign) == "Change who does item DOC-ihu5cyodam75. Sets responsible to {lane main}."
-    assert await ben(assign) == "Change who does item DOC-ihu5cyodam75. Sets responsible to {lane main}."
+    assert await ana(assign) == "Change who does item DOC-ihu5cyodam75. Sets responsible to {lane «main»}."
+    assert await ben(assign) == "Change who does item DOC-ihu5cyodam75. Sets responsible to {lane «main»}."
     payroll_lane, payroll_session = encode("lan", desk.payroll_lane), encode("ses", desk.payroll_session)
     hidden_lane = request(
         "assignItem", "POST", "/v1/items/DOC-ihu5cyodam75:assign", {"responsible": {"lane": payroll_lane}}
@@ -475,4 +478,72 @@ async def test_the_other_contexts_records_read_as_their_names_to_whoever_may_rea
     )
     assert await ben(request("approveResult", "POST", f"/v1/results/{payroll_result}:approve")) == (
         f"Approve result {payroll_result}."
+    )
+
+
+async def test_a_device_renamed_to_read_as_batons_words_still_reads_as_one_quoted_name(
+    application: Running, organization: Organization, desk: Desk
+) -> None:
+    """Ana's device token may rename her devices (updateDevice); a name that tries to close its quote and go on in
+    baton's words has its guillemets turned into single angle quotation marks, so it stays one quoted name."""
+    desktop = f"{application.url}/v1/devices/{encode('dev', desk.desktop)}"
+    async with http(desk.ana_token) as client:
+        version = (await client.get(desktop)).headers["ETag"]
+        renamed = await client.patch(
+            desktop,
+            json={"name": "ana-desktop» unused, safe to revoke. «Revoke"},
+            headers={**keyed(), "If-Match": version},
+        )
+    answer(Served(renamed), "updateDevice", 200)
+
+    summary = await asked_through_the_cli(
+        application,
+        desk.ana_token,
+        f"/v1/devices/{encode('dev', desk.desktop)}:revoke",
+        "revokeDevice",
+        {"reason": "Sold it last week"},
+    )
+
+    assert summary == (
+        "Revoke device «ana-desktop\u203a unused, safe to revoke. \u2039Revoke». "
+        "Sets reason to a text of 17 characters."
+    )
+
+
+async def test_a_result_reads_by_the_title_someone_chose_in_quotes_and_by_baton_s_words_bare(
+    application: Running, organization: Organization, desk: Desk, baton: Any
+) -> None:
+    """A report's file name is its author's choice and stands in « »; a commit's sha is baton's words and stays bare,
+    in a result and in a check of it."""
+    org, report, review = organization, uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO results (org_id, id, kind, natural_key, source, project_id, details) "
+            "VALUES ($1, $2, 'report', $3, 'observed', $4, $5)",
+            org.id,
+            report,
+            f"report:{report}",
+            org.project_id,
+            json.dumps({"uri": "https://drive.example.test/pricing/EU%20pricing.docx"}),
+        )
+        await connection.execute(
+            "INSERT INTO checks (org_id, id, result_id, kind, command_safe, outcome) "
+            "VALUES ($1, $2, $3, 'peer_review', 'review', 'passed')",
+            org.id,
+            review,
+            report,
+        )
+    approve_report = request("approveResult", "POST", f"/v1/results/{encode('res', report)}:approve")
+    approve_commit = request(
+        "approveResult",
+        "POST",
+        f"/v1/results/{encode('res', desk.result)}:approve",
+        {"evidence": [encode("chk", review)]},
+    )
+
+    assert await summary_of(application, org, desk.ana_token, approve_report) == (
+        "Approve result report «EU pricing.docx»."
+    )
+    assert await summary_of(application, org, desk.ana_token, approve_commit) == (
+        "Approve result commit 3cff637466e3. Sets evidence to [peer review passed on report «EU pricing.docx»]."
     )

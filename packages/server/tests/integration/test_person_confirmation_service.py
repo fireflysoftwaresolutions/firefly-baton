@@ -23,6 +23,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.identity.adapters.persistence.confirmations import SqlPersonConfirmations
 from baton_server.identity.adapters.persistence.identity import SqlDevices, SqlMembers
 from baton_server.identity.application.confirmations import PersonConfirmationService
+from baton_server.identity.domain.confirmations import Name
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.adapters.persistence import ChainRepository, JournalRepository, TextRepository
 from baton_server.journal.application.api import Journal
@@ -55,7 +56,7 @@ async def context(baton: Any) -> AsyncIterator[ApplicationContext]:
 class NoNames:
     """The slice reads no names: every id stays the id (test_confirmation_summary_names covers the names)."""
 
-    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, str]:
+    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, Name]:
         return {}
 
 

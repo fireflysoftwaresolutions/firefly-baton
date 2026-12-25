@@ -30,7 +30,7 @@ from baton_server.identity.application.handlers import (
 from baton_server.identity.application.people import MemberService
 from baton_server.identity.application.ports import ConsoleSessionStore
 from baton_server.identity.application.work_profiles import WorkProfileService
-from baton_server.identity.domain.confirmations import ConfirmationState, PersonConfirmation
+from baton_server.identity.domain.confirmations import ConfirmationState, Name, PersonConfirmation
 from baton_server.identity.domain.devices import Device, DeviceKind
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.application.api import Journal
@@ -118,10 +118,10 @@ class MemberNames:
     def __init__(self, members: Any) -> None:
         self._members = members
 
-    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, str]:
+    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, Name]:
         wanted = {decode(value, "mbr"): value for value in ids if value.startswith("mbr_")}
         found = await self._members.display_names(principal.org_id, list(wanted)) if wanted else {}
-        return {wanted[member_id]: name for member_id, name in found.items() if member_id in wanted}
+        return {wanted[member_id]: Name(name) for member_id, name in found.items() if member_id in wanted}
 
 
 @pytest.fixture
@@ -198,7 +198,7 @@ def test_the_capacity_change_with_the_device_token_waits_for_the_person_then_run
         "setMemberWork",
         "bea-laptop",
     )
-    assert pending["summary"] == "Set the capacity and capabilities of Bea. Sets base_version to 1; capacity to 8."
+    assert pending["summary"] == "Set the capacity and capabilities of «Bea». Sets base_version to 1; capacity to 8."
     assert pending["used_at"] is None
     assert pending["other_pending"] == 0
 

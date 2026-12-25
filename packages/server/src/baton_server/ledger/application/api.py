@@ -46,7 +46,7 @@ from baton_server.ledger.domain.approvals import (
 )
 from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
-from baton_server.ledger.domain.titles import check_words, result_words
+from baton_server.ledger.domain.titles import check_parts, result_parts, result_words
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
@@ -176,15 +176,30 @@ class LedgerApi:
         label, project_id = found
         return result_words(label), project_id
 
-    async def check_words(
+    async def result_name(
+        self, org_id: uuid.UUID, result_id: uuid.UUID
+    ) -> tuple[str, str | None, uuid.UUID | None] | None:
+        """``result_words`` with the title a person or an agent chose apart: baton's words (``report ``), that title
+        (``EU pricing.docx``; None when baton's words name the result whole, ``commit 3cff637466e3``), and its
+        project; None for an id that names no result. Names, never text to show as it is: they reach agents only
+        through ``sanitize_inline()`` in a fixed slot."""
+        found = await self._results.named(org_id, result_id)
+        if found is None:
+            return None
+        label, project_id = found
+        return *result_parts(label), project_id
+
+    async def check_names(
         self, org_id: uuid.UUID, check_ids: Collection[uuid.UUID]
-    ) -> dict[uuid.UUID, tuple[str, uuid.UUID | None]]:
-        """Each check as baton's own texts name it, its kind and outcome on the result it checks (``tests passed on
-        commit 3cff637466e3``), and that result's project; never its command. Ids that name no check are absent. A
-        name, never text to show as it is: it reaches agents only through ``sanitize_inline()`` in a fixed slot."""
+    ) -> dict[uuid.UUID, tuple[str, str | None, uuid.UUID | None]]:
+        """Each check as baton's own texts name it, its kind and outcome on the result it checks, with that result's
+        title a person or an agent chose apart (``tests passed on report `` and ``EU pricing.docx``; ``tests passed
+        on commit 3cff637466e3`` and None), and that result's project; never its command. Ids that name no check are
+        absent. Names, never text to show as it is: they reach agents only through ``sanitize_inline()`` in a fixed
+        slot."""
         found = await self._results.named_checks(org_id, check_ids)
         return {
-            check_id: (check_words(check.kind, check.outcome.value, label), project_id)
+            check_id: (*check_parts(check.kind, check.outcome.value, label), project_id)
             for check_id, (check, label, project_id) in found.items()
         }
 

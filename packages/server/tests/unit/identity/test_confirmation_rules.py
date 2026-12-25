@@ -19,6 +19,7 @@ from baton_server.identity.domain.confirmations import (
     QUERY_PARAMETERS,
     Binding,
     ConfirmationState,
+    Name,
     PersonConfirmation,
     summarize,
     typeids_in,
@@ -88,10 +89,10 @@ def test_the_capacity_summary_names_the_person_and_every_field() -> None:
     path = f"/v1/members/{BEA}/work-profile"
     body = {"capacity": 8, "capabilities": ["research", "writing"], "base_version": 3}
 
-    summary = summarize("setMemberWork", path, {}, body, {BEA: "Bea Lopez"})
+    summary = summarize("setMemberWork", path, {}, body, {BEA: Name("Bea Lopez")})
 
     assert summary == (
-        "Set the capacity and capabilities of Bea Lopez. "
+        "Set the capacity and capabilities of «Bea Lopez». "
         "Sets base_version to 3; capabilities to [research, writing]; capacity to 8."
     )
 

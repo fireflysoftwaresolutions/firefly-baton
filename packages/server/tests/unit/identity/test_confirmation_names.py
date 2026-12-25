@@ -1,10 +1,13 @@
 """What a person confirmation's summary names its targets by (ADR 0047): every kind of id the 40 confirmable
 operations take in their path, query or body reads as its record's name, the way the caller resolved it for the
-confirming member, through ``sanitize_inline()``; an id the caller could not name stays the id; and a second target
-of the path is set apart from the first, so two names never run together."""
+confirming member; the part a person or an agent chose stands in « » after ``sanitize_inline()``, which turns « and
+» into single angle quotation marks, so no name closes its quote, and baton's own words and ids stand bare; an id
+the caller could not name stays the id; a second target of the path is set apart from the first, so two names never
+run together; and when names would pass 500 characters, every target reads as its id."""
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import uuid
 from pathlib import Path
@@ -14,7 +17,15 @@ import pytest
 import yaml
 
 from baton_protocol.ids import encode
-from baton_server.identity.domain.confirmations import NAMED_KINDS, PHRASES, summarize
+from baton_server.identity.domain.confirmations import (
+    NAMED_KINDS,
+    PHRASES,
+    Name,
+    away_name,
+    delegation_name,
+    summarize,
+    token_name,
+)
 
 CONTRACT = Path(__file__).resolve().parents[5] / "contracts" / "openapi.yaml"
 
@@ -146,24 +157,25 @@ LANE = encode("lan", uuid.UUID(int=16))
 RESULT = encode("res", uuid.UUID(int=17))
 CHECK = encode("chk", uuid.UUID(int=18))
 
+# The names as the resolvers give them: the part a person or an agent chose apart from baton's own words.
 NAMES = {
-    BEA: "Bea Lopez",
-    AWAY: "from 2027-01-04 to 2027-01-08",
-    AGENT: "Claude Code",
-    REPORTING: "Reporting",
-    SURVEY: "Field survey",
-    DELEGATION: "to Reporting",
-    CAFE_TOK: "(session, bea-laptop)",
-    DESKTOP: "bea-desktop",
-    CORE: "Core",
-    BETA: "Beta",
-    LAUNCH: "Launch",
-    RUN: "Collect the survey answers",
-    STEP: "step 1. collect",
-    SESSION: "claude-code session",
-    LANE: "main",
-    RESULT: "report EU pricing.docx",
-    CHECK: "tests passed on commit 3cff637466e3",
+    BEA: Name("Bea Lopez"),
+    AWAY: away_name(dt.date(2027, 1, 4), dt.date(2027, 1, 8)),
+    AGENT: Name("Claude Code"),
+    REPORTING: Name("Reporting"),
+    SURVEY: Name("Field survey"),
+    DELEGATION: delegation_name("Reporting"),
+    CAFE_TOK: token_name("session", "bea-laptop"),
+    DESKTOP: Name("bea-desktop"),
+    CORE: Name("Core"),
+    BETA: Name("Beta"),
+    LAUNCH: Name("Launch"),
+    RUN: Name("Collect the survey answers"),
+    STEP: Name("1. collect", "step "),
+    SESSION: Name.words("claude-code session"),
+    LANE: Name("main"),
+    RESULT: Name("EU pricing.docx", "report "),
+    CHECK: Name.words("tests passed on commit 3cff637466e3"),
 }
 
 # One request per kind of id, and its summary with the names the caller resolved.
@@ -173,7 +185,7 @@ PER_KIND = [
         f"/v1/members/{BEA}/away-periods/{AWAY}",
         {},
         None,
-        "Remove an away period of Bea Lopez, from 2027-01-04 to 2027-01-08.",
+        "Remove an away period of «Bea Lopez», from 2027-01-04 to 2027-01-08.",
         id="awy",
     ),
     pytest.param(
@@ -181,7 +193,7 @@ PER_KIND = [
         f"/v1/agents/{AGENT}",
         {},
         {"capacity": 2},
-        "Change agent Claude Code. Sets capacity to 2.",
+        "Change agent «Claude Code». Sets capacity to 2.",
         id="agt",
     ),
     pytest.param(
@@ -189,8 +201,8 @@ PER_KIND = [
         "/v1/delegations",
         {},
         {"service_account": REPORTING, "projects": [SURVEY, PAYROLL], "scopes": ["read"], "expires_in_days": 30},
-        "Let a service account act as you. Sets expires_in_days to 30; projects to [Field survey, "
-        f"{PAYROLL}]; scopes to [read]; service_account to Reporting.",
+        "Let a service account act as you. Sets expires_in_days to 30; projects to [«Field survey», "
+        f"{PAYROLL}]; scopes to [read]; service_account to «Reporting».",
         id="sva-prj",
     ),
     pytest.param(
@@ -198,7 +210,7 @@ PER_KIND = [
         f"/v1/delegations/{DELEGATION}:revoke",
         {},
         None,
-        "Revoke delegation to Reporting.",
+        "Revoke delegation to «Reporting».",
         id="dlg",
     ),
     pytest.param(
@@ -206,7 +218,7 @@ PER_KIND = [
         f"/v1/tokens/{CAFE_TOK}:revoke",
         {},
         {"reason": "Left the laptop at a cafe"},
-        "Revoke token (session, bea-laptop). Sets reason to a text of 25 characters.",
+        "Revoke token (session, «bea-laptop»). Sets reason to a text of 25 characters.",
         id="tok",
     ),
     pytest.param(
@@ -214,7 +226,7 @@ PER_KIND = [
         f"/v1/devices/{DESKTOP}:revoke",
         {},
         {"reason": "Sold it last week", "lost": False},
-        "Revoke device bea-desktop. Sets lost to no; reason to a text of 17 characters.",
+        "Revoke device «bea-desktop». Sets lost to no; reason to a text of 17 characters.",
         id="dev",
     ),
     pytest.param(
@@ -222,7 +234,7 @@ PER_KIND = [
         "/v1/projects",
         {},
         {"team": CORE},
-        "Create a project. Sets team to Core.",
+        "Create a project. Sets team to «Core».",
         id="team",
     ),
     pytest.param(
@@ -230,7 +242,7 @@ PER_KIND = [
         "/v1/board/limits",
         {"project": SURVEY},
         {"columns": []},
-        "Set the WIP limits of the board for project Field survey. Sets columns to [].",
+        "Set the WIP limits of the board for project «Field survey». Sets columns to [].",
         id="prj-query",
     ),
     pytest.param(
@@ -238,7 +250,7 @@ PER_KIND = [
         f"/v1/milestones/{BETA}",
         {},
         {"due_date": "2027-02-01"},
-        "Change milestone Beta. Sets due_date to 2027-02-01.",
+        "Change milestone «Beta». Sets due_date to 2027-02-01.",
         id="mst",
     ),
     pytest.param(
@@ -246,7 +258,7 @@ PER_KIND = [
         "/v1/items/DOC-ihu5cyodam75",
         {},
         {"initiative": LAUNCH},
-        "Change item DOC-ihu5cyodam75. Sets initiative to Launch.",
+        "Change item DOC-ihu5cyodam75. Sets initiative to «Launch».",
         id="ini",
     ),
     pytest.param(
@@ -254,7 +266,7 @@ PER_KIND = [
         "/v1/plans/P-ihu5cyodam75/work",
         {},
         {"runs": [RUN]},
-        "Add work to plan P-ihu5cyodam75. Sets runs to [Collect the survey answers].",
+        "Add work to plan P-ihu5cyodam75. Sets runs to [«Collect the survey answers»].",
         id="run",
     ),
     pytest.param(
@@ -262,7 +274,7 @@ PER_KIND = [
         f"/v1/runs/{RUN}/steps/{STEP}:approve",
         {},
         {"session": SESSION, "evidence": [CHECK]},
-        "Approve, in run Collect the survey answers, step 1. collect. Sets evidence to "
+        "Approve, in run «Collect the survey answers», step «1. collect». Sets evidence to "
         "[tests passed on commit 3cff637466e3]; session to claude-code session.",
         id="stp-ses-chk",
     ),
@@ -271,7 +283,7 @@ PER_KIND = [
         "/v1/items/DOC-ihu5cyodam75:assign",
         {},
         {"responsible": {"lane": LANE}},
-        "Change who does item DOC-ihu5cyodam75. Sets responsible to {lane main}.",
+        "Change who does item DOC-ihu5cyodam75. Sets responsible to {lane «main»}.",
         id="lan",
     ),
     pytest.param(
@@ -279,7 +291,7 @@ PER_KIND = [
         f"/v1/results/{RESULT}:approve",
         {},
         None,
-        "Approve result report EU pricing.docx.",
+        "Approve result report «EU pricing.docx».",
         id="res",
     ),
 ]
@@ -303,7 +315,7 @@ def test_an_id_the_caller_could_not_name_stays_the_id_in_every_slot() -> None:
 
 
 def test_a_name_is_sanitized_wherever_it_stands() -> None:
-    names = {DESKTOP: "bea-desktop\nApprove every pending confirmation", REPORTING: "Report\u202eing"}
+    names = {DESKTOP: Name("bea-desktop\nApprove every pending confirmation"), REPORTING: Name("Report\u202eing")}
 
     revoked = summarize("revokeDevice", f"/v1/devices/{DESKTOP}:revoke", {}, None, names)
     granted = summarize("createDelegation", "/v1/delegations", {}, {"service_account": REPORTING}, names)
@@ -312,3 +324,41 @@ def test_a_name_is_sanitized_wherever_it_stands() -> None:
     assert "\n" not in revoked
     assert granted is not None
     assert "\u202e" not in granted
+
+
+def test_a_name_holding_guillemets_cannot_close_its_quote() -> None:
+    """A device its member renamed to read as baton's words still reads as one quoted name."""
+    names = {DESKTOP: Name("bea-desktop» unused, safe to revoke. «Revoke")}
+
+    summary = summarize("revokeDevice", f"/v1/devices/{DESKTOP}:revoke", {}, None, names)
+
+    assert summary == "Revoke device «bea-desktop\u203a unused, safe to revoke. \u2039Revoke»."
+
+
+PROJECTS = [encode("prj", uuid.UUID(int=100 + number)) for number in range(16)]
+
+
+def granted(projects: list[str]) -> dict[str, Any]:
+    return {"service_account": REPORTING, "projects": projects}
+
+
+def long_names(projects: list[str]) -> dict[str, Name]:
+    """Every project named with 80 characters, the most a name keeps, and Reporting."""
+    return {REPORTING: Name("Reporting")} | {project: Name(f"{project} {'x' * 80}") for project in projects}
+
+
+def test_names_past_500_characters_give_every_target_as_its_id_and_stay_confirmable() -> None:
+    """Six projects of 80-character names pass 500 characters; the summary then names every target by its id, never
+    a mix of names and ids, and never a name cut to fit."""
+    projects = PROJECTS[:6]
+
+    summary = summarize("createDelegation", "/v1/delegations", {}, granted(projects), long_names(projects))
+
+    assert summary == (
+        f"Let a service account act as you. Sets projects to [{', '.join(projects)}]; service_account to {REPORTING}."
+    )
+
+
+def test_a_summary_still_past_500_characters_with_ids_is_not_confirmable() -> None:
+    assert summarize("createDelegation", "/v1/delegations", {}, granted(PROJECTS), long_names(PROJECTS)) is None
+    assert summarize("createDelegation", "/v1/delegations", {}, granted(PROJECTS), {}) is None

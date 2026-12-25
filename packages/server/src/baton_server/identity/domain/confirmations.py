@@ -8,10 +8,13 @@ approves or declines it in the console; the retried request uses an approved one
 The summary the person reads is baton's own words: a fixed phrase per operation, the target its path and query name,
 and every field the body sets. Values the requester chose as free text are never shown, only how long they are;
 the ids of the kinds in ``NAMED_KINDS`` read as their records' names where the confirming member may read them, and
-any other id as the id; a body key that is not a contract field name, or a query key that is not
-one of the operation's declared query parameters, makes the request not confirmable, so no text the requester
-chose reaches the summary. A request whose every change does not fit in the
-summary is not confirmable.
+any other id as the id. A record's name is the one text a person or an agent chose that the summary shows, so it
+stands in « » after ``sanitize_inline()``, which turns « and » into single angle quotation marks, and can never
+read as baton's words; baton's own words around it (a token's kind, an away period's days) and ids stand bare. A
+body key that is not a contract field name, or a query key that is not one of the operation's declared query
+parameters, makes the request not confirmable, so no other text the requester chose reaches the summary. When names
+make the summary longer than 500 characters, it names every target by its id instead; a request whose every change
+does not fit in 500 characters even so is not confirmable.
 """
 
 from __future__ import annotations
@@ -208,11 +211,50 @@ def _strings(value: Any, depth: int) -> Iterator[str]:
             yield from _strings(item, depth + 1)
 
 
+@dataclass(frozen=True, slots=True)
+class Name:
+    """A record as a summary names it: the part a person or an agent chose (``chosen``: a member's, a device's, a
+    run's name) apart from baton's own words around it (``before`` and ``after``: a token's kind, a delegation's
+    "to", an away period's days); ``chosen`` is None when baton's words name the record whole."""
+
+    chosen: str | None
+    before: str = ""
+    after: str = ""
+
+    @classmethod
+    def words(cls, text: str) -> Name:
+        """A record baton's own words name whole: an away period's days, a session's host."""
+        return cls(None, text)
+
+    def shown(self) -> str:
+        """The chosen part in « » after ``sanitize_inline()``, which turns « and » into single angle quotation marks,
+        so no name can close its quote and go on as baton's words; baton's words bare around it:
+        ``(device, «ana-mbp»)``."""
+        quoted = f"«{sanitize_inline(self.chosen)}»" if self.chosen is not None else ""
+        return f"{sanitize_inline(self.before)}{quoted}{sanitize_inline(self.after)}"
+
+
+def token_name(kind: str, device: str | None) -> Name:
+    """A token as the summary names it: its kind and its device, ``(session, «ana-mbp»)``; its kind alone when it
+    has no device, ``(connector)``."""
+    return Name(device, f"({kind}, ", ")") if device else Name.words(f"({kind})")
+
+
+def delegation_name(service_account: str) -> Name:
+    """A delegation as the summary names it: the service account it lets act, ``to «Reporting»``."""
+    return Name(service_account, "to ")
+
+
+def away_name(starts_on: dt.date, ends_on: dt.date) -> Name:
+    """An away period as the summary names it: its days, ``from 2027-01-04 to 2027-01-08``."""
+    return Name.words(f"from {starts_on.isoformat()} to {ends_on.isoformat()}")
+
+
 class _NotSummarizableError(Exception):
     """The body holds something the summary cannot name in full."""
 
 
-def _value(value: Any, names: Mapping[str, str], depth: int) -> str:
+def _value(value: Any, names: Mapping[str, Name], depth: int) -> str:
     if depth > _MAX_DEPTH:
         raise _NotSummarizableError
     if value is None:
@@ -223,7 +265,7 @@ def _value(value: Any, names: Mapping[str, str], depth: int) -> str:
         return str(value)
     if isinstance(value, str):
         if value in names:
-            return sanitize_inline(names[value])
+            return names[value].shown()
         if _TOKEN.fullmatch(value) or _HUMAN_ID.fullmatch(value):
             return value
         return f"a text of {len(value)} characters" if value else "an empty text"
@@ -246,39 +288,32 @@ def _key(key: str) -> str:
     return key
 
 
-def _target(value: str, names: Mapping[str, str]) -> str:
-    return sanitize_inline(names[value]) if value in names else value
-
-
-def token_words(kind: str, device: str | None) -> str:
-    """A token as the summary names it: its kind and its device, ``(session, ana-mbp)``; its kind alone when it has
-    no device, ``(connector)``."""
-    return f"({kind}, {device})" if device else f"({kind})"
-
-
-def delegation_words(service_account: str) -> str:
-    """A delegation as the summary names it: the service account it lets act, ``to Reporting``."""
-    return f"to {service_account}"
-
-
-def away_words(starts_on: dt.date, ends_on: dt.date) -> str:
-    """An away period as the summary names it: its days, ``from 2027-01-04 to 2027-01-08``."""
-    return f"from {starts_on.isoformat()} to {ends_on.isoformat()}"
+def _target(value: str, names: Mapping[str, Name]) -> str:
+    return names[value].shown() if value in names else value
 
 
 def summarize(
-    operation: str, path: str, query: Mapping[str, str], body: Any, names: Mapping[str, str] | None = None
+    operation: str, path: str, query: Mapping[str, str], body: Any, names: Mapping[str, Name] | None = None
 ) -> str | None:
     """What the request changes, in baton's words: the operation's phrase, the targets its path and query name,
-    and every field its body sets; None when the operation is not confirmable, the query names a key the operation
-    does not declare, or the summary cannot name every field within 500 characters (then the request is not
-    confirmable)."""
+    and every field its body sets, each id as its name in ``names``; None when the operation is not confirmable, the
+    query names a key the operation does not declare, or the summary cannot name every field within 500 characters
+    (then the request is not confirmable). When the names make it longer than 500 characters, the whole summary is
+    built again with every target as its id, never a mix of names and ids and never a name cut to fit, so a
+    requester who lengthens a name it may set cannot make the request not confirmable."""
+    named = _summary(operation, path, query, body, names or {})
+    if named is None or len(named) <= SUMMARY_LIMIT:
+        return named
+    by_id = _summary(operation, path, query, body, {}) if names else None
+    return by_id if by_id is not None and len(by_id) <= SUMMARY_LIMIT else None
+
+
+def _summary(operation: str, path: str, query: Mapping[str, str], body: Any, known: Mapping[str, Name]) -> str | None:
     phrase = PHRASES.get(operation)
     if phrase is None:
         return None
-    known = names or {}
     declared = QUERY_PARAMETERS.get(operation, frozenset())
-    # The path's targets are set apart by commas, so two names never run together ("in run Field survey, step 1").
+    # The path's targets are set apart by commas, so two names never run together: "in run «Survey», step «1. collect»".
     path_targets = [
         _target(part, known) for part in re.split(r"[/:]", path) if _TYPEID.fullmatch(part) or _HUMAN_ID.fullmatch(part)
     ]
@@ -300,5 +335,4 @@ def summarize(
             return None
         if parts:
             text += ". Sets " + "; ".join(parts)
-    text += "."
-    return text if len(text) <= SUMMARY_LIMIT else None
+    return text + "."

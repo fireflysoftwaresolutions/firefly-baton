@@ -67,7 +67,7 @@ the import's integrity check (a modified importer gets nothing in).
    - Without a valid `X-Baton-Confirmation`, the write changes nothing and answers 403
      `person-confirmation-required`. In its own unit, baton records a pending confirmation (`pcf_`) of that exact
      request: member, device, operation, method, path, the SHA-256 of its RFC 8785 body, and a summary in baton's
-     fixed words with names sanitized, valid 5 minutes (database time). The problem's `confirmation` names its id,
+     fixed words with every name a person or an agent chose in « », valid 5 minutes (database time). The problem's `confirmation` names its id,
      console page, end, and polling interval. At most 5 pending per member (429 `rate-limited` past that).
    - The person approves or declines in the console at `/confirm/<pcf_ id>` (`approvePersonConfirmation`, console
      session only, which an agent does not hold; `declinePersonConfirmation`, also from the asking device).
@@ -79,6 +79,17 @@ the import's integrity check (a modified importer gets nothing in).
      limits cannot be applied to another board. The summary the person reads names every field the request sets;
      a request baton cannot summarize in full is not confirmable and answers 403 `person-required`. The refused call
      stores nothing under its idempotency key, so the retry runs the write once.
+   - Names in the summary (amended 2026-12-25). Each id reads as its record's name where the person may read the
+     record, else as the id. A name is text a person or an agent chose, and a device token can set some (it renames
+     its member's devices; agents name runs, steps and lanes), so every name stands in « » after
+     `sanitize_inline()`, which turns « and » inside it into ‹ and ›: no name can close its quote and go on as
+     baton's words. Baton's own words and ids stand bare: `Revoke token (device, «ana-mbp»).`, `Remove an away
+     period of «Ben», from 2027-01-04 to 2027-01-08.`, `Approve, in run «Collect the survey answers», step
+     «1. collect». Sets evidence to [tests passed on commit 3cff637466e3]; session to claude-code session.` A value
+     baton validates as a token (a host kind, a commit's sha, an enum value) is baton's words. When names would make
+     the summary longer than 500 characters, it is built again with every target as its id, never a mix and never a
+     name cut to fit, so lengthening a name cannot make a request not confirmable; a summary still over 500
+     characters with ids is not confirmable.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
      agent (`person-required`), in 40 operations that carry the header (putProjectGrant and revokeProjectGrant
      added on 2026-12-22; approvePlan, approveStep, approveResult, rejectResult and deleteProjectGrant later that
@@ -140,8 +151,8 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 | A refused write and its retry | Tampering or a lost write: the refused call's answer is replayed under its `Idempotency-Key`, or the retry runs twice | The refused call stores nothing under its key (the write's unit rolls back; the confirmation commits in its own unit), so the retry with the same key and the header runs the write once |
 | `approvePersonConfirmation` | Spoofing: the agent approves its own request | Console session only (an httpOnly cookie and the CSRF header an agent does not hold), the confirmation's member only; reading the browser's cookie store is same-user code, the residual risk of TM-02 |
 | `approvePersonConfirmation` | Spoofing by browser automation: an agent drives the person's signed-in browser (the DevTools protocol, a Playwright profile, computer use) to `/confirm/<pcf_ id>` and clicks Approve | Accepted for v1 as same-user code (D182, TM-02); each approval is journaled with its console session; to revisit with a passkey user-verification step on approval and DPoP (R17.6) |
-| `approvePersonConfirmation` | Elevation through habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never text the requester chose, and says when other confirmations of the member are pending; the CLI prints the same summary next to the link; declining is one click; at most 5 pending |
-| The confirmation's summary | Elevation by an incomplete summary: the body changes more than the summary says (a project's team next to its name), and the person approves the part they see | The summary is built from the validated request and names every field it sets and the target its path or query names; a request baton cannot summarize in full is not confirmable and answers 403 `person-required`; a test per operation compares the summary with the fields the write changes |
+| `approvePersonConfirmation` | Elevation through habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never free text the requester chose, and says when other confirmations of the member are pending; a record's name, which the requester may have set, stands in « » and cannot close its quote, so it never reads as baton's words; the CLI prints the same summary next to the link; declining is one click; at most 5 pending |
+| The confirmation's summary | Elevation by an incomplete summary: the body changes more than the summary says (a project's team next to its name), and the person approves the part they see | The summary is built from the validated request and names every field it sets and the target its path or query names; a request baton cannot summarize in full is not confirmable and answers 403 `person-required`; names that would pass 500 characters give way to ids, so a long name cannot hide a field; a test per operation compares the summary with the fields the write changes |
 | `getPersonConfirmation` | Information disclosure of what a person changes | Its member and its device only; 404 for anyone else |
 | A refused write that records a confirmation | Denial of service: an agent floods the person with confirmations | At most 5 pending per member (429); each journaled `person_confirmation.requested` |
 | `declinePersonConfirmation` from the asking device | Denial of service: an agent declines the person's pending confirmations of its device | Changes nothing but the confirmation's state; journaled `person_confirmation.declined`; the person runs the command again |

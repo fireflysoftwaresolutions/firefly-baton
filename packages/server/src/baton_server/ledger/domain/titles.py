@@ -92,16 +92,39 @@ def result_title(kind: ResultKind, details: ResultDetails, topic: str | None) ->
 _KIND_WORDS: Final = {ResultKind.CI_RUN: "CI run"}
 
 
+# The kinds whose title baton derives from a value it validates (a commit's hex sha, a pull request's number, a test
+# report's format), never from words a person or an agent chose.
+_DERIVED_TITLES: Final = frozenset({ResultKind.COMMIT, ResultKind.PULL_REQUEST, ResultKind.TEST_REPORT})
+
+
+def result_parts(label: ResultLabel) -> tuple[str, str | None]:
+    """``result_words`` in two parts, for a slot that quotes what a person or an agent chose: baton's words, then the
+    title they chose (``("report ", "EU pricing.docx")``); None for the title when baton's words name the result
+    whole (``("commit 3cff637466e3", None)``, ``("a finding", None)``)."""
+    kind = _KIND_WORDS.get(label.kind, label.kind.value.replace("_", " "))
+    if not label.title:
+        return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}", None
+    if label.kind in _DERIVED_TITLES:
+        return f"{kind} {label.title}", None
+    return f"{kind} ", label.title
+
+
 def result_words(label: ResultLabel) -> str:
     """A result as baton's own texts name it: its kind in words, then its title (``commit 3cff637466e3``, ``report EU
     pricing.docx``); its kind alone with its article when it has no title (``a finding``, ``an analysis``)."""
-    kind = _KIND_WORDS.get(label.kind, label.kind.value.replace("_", " "))
-    if label.title:
-        return f"{kind} {label.title}"
-    return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}"
+    words, title = result_parts(label)
+    return f"{words}{title or ''}"
+
+
+def check_parts(kind: str, outcome: str, result: ResultLabel) -> tuple[str, str | None]:
+    """``check_words`` in two parts, as ``result_parts`` splits the result it checks: (``"tests passed on report "``,
+    ``"EU pricing.docx"``), (``"tests passed on commit 3cff637466e3"``, None)."""
+    words, title = result_parts(result)
+    return f"{kind.replace('_', ' ')} {outcome} on {words}", title
 
 
 def check_words(kind: str, outcome: str, result: ResultLabel) -> str:
     """A check as baton's own texts name it: its kind and outcome on the result it checks (``tests passed on commit
     3cff637466e3``); never its command."""
-    return f"{kind.replace('_', ' ')} {outcome} on {result_words(result)}"
+    words, title = check_parts(kind, outcome, result)
+    return f"{words}{title or ''}"

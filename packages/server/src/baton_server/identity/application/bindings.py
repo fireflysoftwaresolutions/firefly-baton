@@ -22,6 +22,7 @@ from baton_server.identity.application.ports import (
     TeamHandover,
     TeamProject,
 )
+from baton_server.identity.domain.confirmations import Name
 from baton_server.inbox.application.api import InboxApi, InboxKind
 from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
@@ -59,42 +60,56 @@ class ContextRecordNames(RecordNames):
         self._execution = execution
         self._ledger = ledger
 
-    async def names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+    async def names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Name]:
         portfolio, org_id = self._portfolio.get(), principal.org_id
         match kind:
             case "prj":
                 visible = await portfolio.visible_projects(principal)
                 found = await portfolio.projects(org_id, [project for project in ids if project in visible])
-                return {project.id: project.name for project in found.values()}
+                return {project.id: Name(project.name) for project in found.values()}
             case "mst":
-                return await portfolio.milestone_names(principal, ids)
+                return {
+                    milestone: Name(name)
+                    for milestone, name in (await portfolio.milestone_names(principal, ids)).items()
+                }
             case "ini":
                 readable = await portfolio.initiatives(principal)
                 found = await portfolio.initiative_summaries(org_id, [i for i in ids if i in readable])
-                return {initiative.id: initiative.name for initiative in found.values()}
-            case "run" | "stp" | "ses":
+                return {initiative.id: Name(initiative.name) for initiative in found.values()}
+            case "run" | "stp":
                 views = await self._execution.get().describe(principal, _DESCRIBED[kind], ids)
-                prefix = "step " if kind == "stp" else ""
-                return {record: f"{prefix}{view.label}" for record, view in views.items()}
+                before = "step " if kind == "stp" else ""
+                return {record: Name(view.label, before) for record, view in views.items()}
+            case "ses":
+                # A session reads as its host kind, baton's word for the program it runs in: "claude-code session".
+                views = await self._execution.get().describe(principal, _DESCRIBED[kind], ids)
+                return {record: Name.words(view.label) for record, view in views.items()}
             case "lan":
-                return await self._execution.get().lane_labels(principal, ids)
+                return {
+                    lane: Name(label)
+                    for lane, label in (await self._execution.get().lane_labels(principal, ids)).items()
+                }
             case "res" | "chk":
                 return await self._ledger_names(principal, kind, ids)
             case _:
                 return {}
 
-    async def _ledger_names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+    async def _ledger_names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Name]:
         ledger = self._ledger.get()
         if kind == "chk":
-            found = await ledger.check_words(principal.org_id, ids)
+            found = await ledger.check_names(principal.org_id, ids)
         else:
             found = {
-                result: words
+                result: named
                 for result in ids
-                if (words := await ledger.result_words(principal.org_id, result)) is not None
+                if (named := await ledger.result_name(principal.org_id, result)) is not None
             }
         visible = await self._portfolio.get().visible_projects(principal)
-        return {record: text for record, (text, project) in found.items() if project is not None and project in visible}
+        return {
+            record: Name(chosen, words)
+            for record, (words, chosen, project) in found.items()
+            if project is not None and project in visible
+        }
 
 
 _DESCRIBED = {"run": "run", "stp": "step", "ses": "session"}
