@@ -4,7 +4,7 @@
 import type {Comment, WorkItem} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
-import {buildItemsWorld, itemTime, itemsState, launchItem, readerTime} from '../worlds/items.ts';
+import {buildItemsWorld, itemTime, itemsState, launchItem, readerTime, spentMinutes} from '../worlds/items.ts';
 import {workState} from '../worlds/work.ts';
 
 /** An item by id: Payments' items, or a card of the EU fee launch board opened as its item page. */
@@ -44,7 +44,8 @@ const PAGE = 50;
 const items: RouteModule = async (context) => {
   const {path, method, url, json, problem, scenario, reader, emit} = context;
   const world = itemsState.world;
-  const withWatching = (item: WorkItem): WorkItem => ({...item, watching: itemsState.watching.has(item.id)});
+  // An item as the reader reads it: whether they watch it, and the time spent on it they may see.
+  const withWatching = (item: WorkItem): WorkItem => ({...item, watching: itemsState.watching.has(item.id), spent_minutes: spentMinutes(world, item.id, reader)});
 
   if (path === '/v1/labels' && method === 'GET') {
     json(200, {items: world.labels, next_cursor: null});

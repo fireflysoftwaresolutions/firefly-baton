@@ -25,7 +25,6 @@ import {
   problemSentence,
   problemSlug,
   resultTitle,
-  type AccountingTime,
   type Activity,
   type ChangelogEntry,
   type Comment,
@@ -59,6 +58,7 @@ import {
   criterionParts,
   estimateText,
   lockLine,
+  SPENT_RULE,
   spentLine,
   typeWord,
 } from './item-model';
@@ -78,8 +78,6 @@ interface Loaded {
   readonly activities: readonly Activity[];
   readonly sessions: ReadonlyMap<string, Session>;
   readonly results: readonly Result[];
-  readonly total: AccountingTime | null;
-  readonly own: number | null;
   /** The plan's default accountable, read only when the item has none of its own. */
   readonly planDefault: MemberRef | null;
 }
@@ -231,9 +229,10 @@ export class ItemPage {
   });
   protected readonly estimate = computed(() => estimateText(this.item()?.estimate_minutes));
   protected readonly spent = computed(() => {
-    const loaded = this.loaded();
-    return loaded ? spentLine(loaded.total, loaded.own) : null;
+    const item = this.item();
+    return item ? spentLine(item) : null;
   });
+  protected readonly spentRule = SPENT_RULE;
   protected readonly lockedByOther = computed(() => {
     const lock = this.item()?.lock;
     return !!lock && lock.holder.id !== this.readerId();
@@ -287,17 +286,6 @@ export class ItemPage {
     void this.load(this.id());
   }
 
-  /**
-   * This month as accounting counts it: in the organization's time zone (UTC when it names none), so at 00:30 UTC on
-   * the 1st an organization in New York still reads the month before, which has started there; one not started there
-   * answers 422.
-   */
-  private accountingMonth(): string {
-    const zone = this.session.me()?.organization.time_zone || 'UTC';
-    // en-CA writes a date as year-month-day.
-    return new Intl.DateTimeFormat('en-CA', {timeZone: zone, year: 'numeric', month: '2-digit'}).format(this.clock.now()).slice(0, 7);
-  }
-
   private async load(id: string, quiet = false): Promise<void> {
     const generation = ++this.generation;
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -306,7 +294,7 @@ export class ItemPage {
       const as_of = this.time.param();
       const item = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: id}, query: {as_of}}));
       const path = {itemId: id};
-      const [parents, children, dependencies, activities, results, total, own] = await Promise.all([
+      const [parents, children, dependencies, activities, results] = await Promise.all([
         this.parentsOf(item),
         firstValueFrom(this.api.get('/v1/items/{itemId}/children', {path})).then((page) => page.items).catch(() => [] as WorkItem[]),
         firstValueFrom(this.api.get('/v1/items/{itemId}/dependencies', {path}))
@@ -314,10 +302,6 @@ export class ItemPage {
           .catch(() => [] as Dependency[]),
         firstValueFrom(this.api.get('/v1/activities', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Activity[]),
         firstValueFrom(this.api.get('/v1/results', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Result[]),
-        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'item', id, month: this.accountingMonth()}})).catch(() => null),
-        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'member', id: 'me', group_by: 'item', month: this.accountingMonth()}}))
-          .then((time) => time.groups?.find((group) => group.key === id)?.wall_minutes ?? null)
-          .catch(() => null),
       ]);
       const blockers = await Promise.all(
         dependencies.map(async (dependency) => ({
@@ -336,7 +320,7 @@ export class ItemPage {
       // Without an accountable of its own, an item in a plan answers to the plan's default, as the plan says (console.md).
       const planDefault = item.plan && !item.accountable ? await firstValueFrom(this.api.get('/v1/plans/{planId}', {path: {planId: item.plan.id}})).then((plan) => plan.settings?.default_accountable ?? null).catch(() => null) : null;
       if (generation !== this.generation) return;
-      this.loaded.set({item, parents, children, blockers, activities, sessions, results, total, own, planDefault});
+      this.loaded.set({item, parents, children, blockers, activities, sessions, results, planDefault});
       this.failure.set(null);
       void this.loadComments(id);
       void this.loadChangelog(id);

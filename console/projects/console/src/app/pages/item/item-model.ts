@@ -1,4 +1,4 @@
-import {absoluteTime, firstName, type AccountingTime, type ChangelogEntry, type Criterion, type WorkItem} from 'baton-ui';
+import {absoluteTime, firstName, type ChangelogEntry, type Criterion, type WorkItem} from 'baton-ui';
 
 /** The sections of an item's description, in reading order, with their headings. */
 export const DESCRIPTION_SECTIONS: readonly {readonly key: keyof NonNullable<WorkItem['description']>; readonly heading: string}[] = [
@@ -59,21 +59,18 @@ export function minutesShort(minutes: number): string {
 }
 
 /**
- * Time spent, under the privacy rule (R36.2, EC-42): the total only when at least 3 people worked on it,
- * otherwise "fewer than 3 people"; and the reader's own time when they worked on it.
+ * An item's spent time as its read gives it (spent_minutes, ADR 0058), over every retained month: the number with
+ * no words beyond it; Not shown yet when the item has time and none of it may be counted for this reader; None yet
+ * when nobody has spent time on it.
  */
-export function spentLine(total: AccountingTime | null, own: number | null): string | null {
-  if (!total && !own) return null;
-  const parts: string[] = [];
-  if (total) {
-    const suppressed = total.suppressed === 'fewer than 3 people' || (total.contributors ?? 0) < 3;
-    if (suppressed) parts.push('fewer than 3 people');
-    else if (total.wall_minutes != null) parts.push(minutesShort(total.wall_minutes));
-  }
-  if (own) parts.push(`your time: ${minutesShort(own)}`);
-  if (!parts.length) return null;
-  return parts.length === 2 ? `${parts[0]} (${parts[1]})` : parts[0];
+export function spentLine(item: Pick<WorkItem, 'spent_minutes'>): string {
+  const minutes = item.spent_minutes;
+  if (minutes === null) return 'Not shown yet';
+  return minutes ? minutesShort(minutes) : 'None yet';
 }
+
+/** Whose time Spent counts, in the term's hint (console.md, the item page's Time). */
+export const SPENT_RULE = 'Your own time, and others’ time on days you and at least 2 others worked on it, from a week after each day.';
 
 /** "1 of 2 done." */
 export function criteriaSummary(criteria: readonly Criterion[]): string {

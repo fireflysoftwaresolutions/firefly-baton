@@ -1,10 +1,9 @@
-import type {AccountingTime, WorkItem} from 'baton-ui';
+import type {WorkItem} from 'baton-ui';
 import {changeWords, closedLine, criteriaSummary, criterionParts, lockLine, minutesShort, spentLine, typeWord} from './item-model';
 
 const now = new Date('2026-12-21T10:42:00+01:00');
 const zone = 'Europe/Madrid';
 const lock: WorkItem['lock'] = {claim: 'clm_lock', holder: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, linked_branch: 'feat/refunds', lease_end: {at: '2026-12-21T17:02:00Z', seconds_remaining: 26_000}};
-const time = (extra: Partial<AccountingTime>): AccountingTime => ({scope: {kind: 'item', id: 'T-1'}, from: '2026-12-01T00:00:00Z', to: '2026-12-21T00:00:00Z', ...extra});
 
 describe('item model', () => {
   it('says who holds the lock, on which branch, and when it lapses unless they keep working, in one short line', () => {
@@ -13,11 +12,12 @@ describe('item model', () => {
     expect(lockLine({lock: null}, 'mbr_ana', now, zone)).toBeNull();
   });
 
-  it('keeps spent time private under 3 people and adds the reader’s own time', () => {
-    expect(spentLine(time({contributors: 2, wall_minutes: 300, suppressed: 'fewer than 3 people'}), 80)).toBe('fewer than 3 people (your time: 1 h 20)');
-    expect(spentLine(time({contributors: 4, wall_minutes: 410}), null)).toBe('6 h 50');
-    expect(spentLine(time({contributors: 1}), null)).toBe('fewer than 3 people');
-    expect(spentLine(null, null)).toBeNull();
+  it('writes the spent time the item read gives: the number alone, Not shown yet when held back, None yet with none', () => {
+    expect(spentLine({spent_minutes: 410})).toBe('6 h 50');
+    expect(spentLine({spent_minutes: 45})).toBe('45 min');
+    expect(spentLine({spent_minutes: null})).toBe('Not shown yet');
+    expect(spentLine({spent_minutes: 0})).toBe('None yet');
+    expect(spentLine({})).toBe('None yet');
   });
 
   it('writes minutes short', () => {

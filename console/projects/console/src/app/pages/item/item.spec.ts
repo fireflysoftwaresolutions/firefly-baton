@@ -2,7 +2,7 @@ import {Component, input, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
-import {LiveAnnouncer, ToastOutlet, Toasts, provideFixedClock, type Comment, type WorkItem} from 'baton-ui';
+import {LiveAnnouncer, ToastOutlet, Toasts, type Comment, type WorkItem} from 'baton-ui';
 import {expectNoAxeViolations, run, spokenText, visibleText} from 'baton-ui/testing';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
@@ -30,6 +30,7 @@ const refunds: WorkItem = {
     {text: {text: 'Webhook retries are idempotent', author: ana}, checked: false},
   ],
   estimate_minutes: 360,
+  spent_minutes: 410,
   labels: ['refunds', 'api'],
   watching: false,
   allowed_transitions: [],
@@ -113,27 +114,40 @@ async function render(item: WorkItem | {status: number; slug: string} = refunds,
   return fixture;
 }
 
-/** The months the page's two time reads ask for, at a moment, for an organization in a time zone (none: UTC). */
-async function accountingMonths(at: string, zone: string | null): Promise<(string | null)[]> {
-  requested.length = 0;
-  TestBed.configureTestingModule({providers: [...consoleProviders(), provideFixedClock(new Date(at))]});
-  const session = TestBed.inject(ConsoleSession);
-  const loading = session.load();
-  const reader = me();
-  http().expectOne('/v1/me').flush({...reader, organization: {...reader.organization, time_zone: zone}});
-  await loading;
-  const fixture = TestBed.createComponent(Host);
-  await serve(fixture, refunds);
-  return requested.filter((url) => url.startsWith('/v1/accounting/time')).map((url) => new URL(url, 'http://console').searchParams.get('month'));
+/** The Details row of a term: its term and its value. */
+function detail(fixture: {nativeElement: HTMLElement}, term: string): {term: HTMLElement; value: HTMLElement} {
+  const found = [...fixture.nativeElement.querySelectorAll<HTMLElement>('aside .facts dt')].find((dt) => visibleText(dt) === term)!;
+  return {term: found, value: found.nextElementSibling as HTMLElement};
 }
 
+/** A month of the time report that counts this item's time and holds none of it back. */
+const thisMonth = {'/v1/accounting/time': {scope: {kind: 'item', id: refunds.id}, from: '2026-12-01T00:00:00Z', to: '2026-12-21T00:00:00Z', contributors: 4, wall_minutes: 90, groups: [{key: refunds.id, wall_minutes: 90}]}};
+
 describe('ItemPage', () => {
-  it('asks for the month of the organization’s time zone, which is the month before at 00:30 UTC on the 1st in New York', async () => {
-    expect(await accountingMonths('2026-03-01T00:30:00Z', 'America/New_York')).toEqual(['2026-02', '2026-02']);
+  it('shows the spent time the item read gives over every retained month, and reads no month of the time report for it', async () => {
+    const fixture = await render(refunds, thisMonth);
+    expect(visibleText(detail(fixture, 'Spent').value)).toBe('6 h 50');
+    expect(requested.filter((url) => url.startsWith('/v1/accounting/time'))).toEqual([]);
   });
 
-  it('asks for the UTC month when the organization names no time zone', async () => {
-    expect(await accountingMonths('2026-03-01T00:30:00Z', null)).toEqual(['2026-03', '2026-03']);
+  it('says Not shown yet when the item has time none of which the reader may see, whatever this month’s time report counts', async () => {
+    const fixture = await render({...refunds, spent_minutes: null}, thisMonth);
+    expect(visibleText(detail(fixture, 'Spent').value)).toBe('Not shown yet');
+  });
+
+  it('says None yet when nobody has spent time on the item', async () => {
+    const fixture = await render({...refunds, spent_minutes: 0});
+    expect(visibleText(detail(fixture, 'Spent').value)).toBe('None yet');
+  });
+
+  it('gives the rule of whose time Spent counts in the term’s hint, and to screen readers with the number', async () => {
+    const fixture = await render();
+    const rule = 'Your own time, and others’ time on days you and at least 2 others worked on it, from a week after each day.';
+    const spent = detail(fixture, 'Spent');
+    expect(spent.term.getAttribute('data-tip')).toBe(rule);
+    const spoken = spokenText(spent.value);
+    expect([spoken.startsWith('6 h 50'), spoken.endsWith(rule)]).toEqual([true, true]);
+    expect(visibleText(spent.value)).toBe('6 h 50');
   });
 
   it('names who answers for an item the way its plan does: its own accountable, else the plan’s default, said as such', async () => {
@@ -153,7 +167,7 @@ describe('ItemPage', () => {
     expect([...element.querySelectorAll('.card h2')].map((heading) => visibleText(heading))).toEqual(['What it is', 'Work and results', 'Comments', 'Who does what', 'Details']);
     const facts = visibleText(element.querySelector('aside .facts'));
     expect(facts).toContain('Kind Feature State In progress Now Priority High priority');
-    expect(facts).toContain('Spent fewer than 3 people');
+    expect(facts).toContain('Spent 6 h 50');
     expect(visibleText(element.querySelector('aside .card .meta.key'))).toBe('T-ihu5cyodam75');
     expect(visibleText(element.querySelector('.raci-row .name'))).toBe('Ana Ruiz');
     await expectNoAxeViolations(element);

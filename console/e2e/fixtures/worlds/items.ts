@@ -362,6 +362,19 @@ export function buildItemsWorld(): ItemsWorld {
   return {items, comments, changelog, dependencies, activities, results, labels, minutes};
 }
 
+/**
+ * An item's spent_minutes as the server reads it to a reader (ADR 0058), without its days: the reader's own time, and
+ * everyone's once at least 3 people worked on it, the reader among them; null when the item has time and none of it
+ * counts for the reader; 0 when nobody worked on it.
+ */
+export function spentMinutes(world: ItemsWorld, item: string, reader: Person): number | null {
+  const people = Object.entries(world.minutes.get(item) ?? {}) as [Person, number][];
+  if (!people.length) return 0;
+  const own = people.find(([person]) => person === reader)?.[1] ?? 0;
+  if (own && people.length >= 3) return people.reduce((sum, [, value]) => sum + value, 0);
+  return own || null;
+}
+
 /** The item total under the privacy rule: totals only with 3 people or more (R36.2). */
 export function itemTime(world: ItemsWorld, item: string): AccountingTime {
   const people = Object.values(world.minutes.get(item) ?? {});
