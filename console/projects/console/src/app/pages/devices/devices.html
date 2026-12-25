@@ -1,8 +1,8 @@
 <header bt-page-header [heading]="everyone() ? 'Agents and devices' : 'My agents'" [trail]="trail()" [context]="context()" [busy]="!closed() && !devices() && !failure()">
   @if (!everyone()) {
-    <!-- Two choices, chats first (D262), their labels shown at every width: both secondary while an agent acts for the
-         reader; with none, the chats path is the view's one primary (console.md, My agents, No agent yet). -->
-    <button type="button" class="btn" [class.primary]="noAgentYet()" (click)="openConnect(false, 'chats')"><bt-icon name="message-square" />Connect in your chats</button>
+    <!-- Two equal choices, chats first, their labels shown at every width, both secondary in every state, an agent
+         or none (R16.22, D262, D936). -->
+    <button type="button" class="btn" (click)="openConnect(false, 'chats')"><bt-icon name="message-square" />Connect in your chats</button>
     <button type="button" class="btn" (click)="openConnect(false, 'computer')"><bt-icon name="laptop" />Connect on a computer</button>
   }
 </header>

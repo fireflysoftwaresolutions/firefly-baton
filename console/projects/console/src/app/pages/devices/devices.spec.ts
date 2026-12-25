@@ -178,8 +178,8 @@ describe('DevicesPage', () => {
     const element = await render('member', true, [], undefined, undefined, []);
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('No agent acts for you yet');
     expect([...element.querySelectorAll('.page-head .page-actions .btn')].map((button) => visibleText(button))).toEqual(['Connect in your chats', 'Connect on a computer']);
-    // The one amber action of the view is the header's chats path (console.md, My agents, No agent yet).
-    expect([...element.querySelectorAll('.btn.primary')].map((button) => visibleText(button))).toEqual(['Connect in your chats']);
+    // Two equal choices with no agent too: nothing on the view is amber (R16.22, D936).
+    expect(element.querySelectorAll('.btn.primary')).toHaveLength(0);
     const empty = element.querySelector('.empty')!;
     expect(visibleText(empty.querySelector('h2'))).toBe('Work with your team from Claude');
     expect([...empty.querySelectorAll('p')].map((line) => visibleText(line))).toEqual([

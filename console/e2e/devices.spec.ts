@@ -46,6 +46,43 @@ test.describe('My agents, and the organization’s Agents and devices', () => {
     await expect(context).toHaveText('2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now');
   });
 
+  // AC-354: All projects lists Live and History, History opens on the results newest first, and My agents offers two equal ways to connect
+  test('an auditor with no agent finds Live and History in All projects, and two equal ways to connect in My agents', async ({page, world, isMobile, consoleErrors}) => {
+    await world('full', 'ida');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+    await page.getByRole('button', {name: /^EU fee launch.*change project$/}).filter({visible: true}).click();
+    await page.getByRole('dialog', {name: 'Change where you work'}).filter({visible: true}).getByRole('link', {name: /^All projects/}).click();
+    await expect(page).toHaveURL(/\/live$/);
+    if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+    const place = page.locator('section.place').filter({visible: true});
+    await expect(place.locator('.nav-list a .nav-label')).toHaveText(['Live', 'History']);
+    await place.getByRole('link', {name: 'History'}).click();
+    await expect(page).toHaveURL(/\/history$/);
+    await expect(page.locator('.page-head .context')).toHaveText(/ results across Acme in the last 14 days$/);
+    const times = await page.locator('main .row-item .cell.end').allTextContents();
+    expect(times.length).toBeGreaterThan(2);
+    expect([...times].sort().reverse()).toEqual(times);
+
+    await page.goto('/my-agents');
+    await expect(page.locator('.page-head .context')).toHaveText('No agent acts for you yet');
+    const choices = page.locator('.page-head .page-actions .btn');
+    await expect(choices).toHaveText(['Connect in your chats', 'Connect on a computer']);
+    // Two equal choices: neither is the primary, and both draw the same.
+    await expect(page.locator('main .btn.primary')).toHaveCount(0);
+    const looks = await choices.evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button).backgroundColor));
+    expect(looks[0]).toBe(looks[1]);
+    await page.getByRole('button', {name: 'Connect on a computer'}).click();
+    const sheet = page.getByRole('dialog', {name: 'Connect an agent'});
+    await expect(sheet.getByRole('radio', {name: /^On a computer/})).toBeChecked();
+    await expect(sheet.locator('bt-command code')).toHaveText(/^baton login --url /);
+    await expect(sheet).toContainText('Open the link it prints, check that the code matches, and approve the computer.');
+    await sheet.getByRole('radio', {name: /^In your chats/}).check();
+    await expect(sheet).toContainText('Open Customize, then Connectors, then Add custom connector.');
+    await expectAccessible(page);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('opens, from an agent in the chats, the connector it runs on when the reader has two', async ({page, world}) => {
     await world('full', 'ben');
     await signIn(page, '/my-agents');
