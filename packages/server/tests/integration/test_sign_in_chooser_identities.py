@@ -7,6 +7,10 @@ names it in ``oidc_issuer`` and ``oidc_subject``, which stay until the contract 
 Omar, Acme's admin, unlinked her old deployment provider identity there through ``unlinkMemberIdentity``. Her next
 deployment provider sign-in lists Harbor Studio only: choosing Acme anyway answers 403 ``membership-inactive`` and
 opens no session there, and choosing Harbor Studio opens hers.
+
+The chooser and the callback's membership count also leave out an organization that requires its own provider, a
+break-glass admin's included (ADR 0049 decision 4 as amended): the provider and the policy are written through their
+repositories, and each policy is read under the tenant policy in its organization's unit.
 """
 
 from __future__ import annotations
@@ -14,29 +18,67 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 
 from baton_protocol.ids import encode
-from baton_server.identity.adapters.persistence.sign_in import SqlIdentityProviders, SqlMemberIdentities
+from baton_server.identity.adapters.persistence.sign_in import (
+    SqlIdentityProviders,
+    SqlMemberIdentities,
+    SqlSignInPolicies,
+)
 from baton_server.identity.application.console_login import ConsoleLoginService
+from baton_server.identity.application.ports import SignInPolicy
 from baton_server.identity.application.views import PendingSignInView
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
+from baton_server.identity.domain.sign_in_policy import ProviderStatus
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.conftest import Organization, create_organization
 from packages.server.tests.integration.test_console_logout import console_sign_in
 from packages.server.tests.integration.test_sign_in_repositories import identity, provider
+from packages.server.tests.integration.test_sign_in_unlinked_deployment_identity import ISSUER, DeploymentProvider
 from packages.server.tests.integration.units import in_unit
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
     Running,
+    add_member,
     application,
     organization,
     port,
 )
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
+
+
+async def ana_in(served: Running, baton: Any, *orgs: Organization, subject: str) -> dict[uuid.UUID, uuid.UUID]:
+    """Ana in each of ``orgs``, an admin of the first, her deployment provider identity linked in each."""
+    anas = {org.id: (await add_member(baton, org, "Ana")).member_id for org in orgs}
+    async with baton.transaction("baton_app", orgs[0].id) as connection:
+        await connection.execute(
+            "UPDATE members SET org_role = 'admin' WHERE org_id = $1 AND id = $2", orgs[0].id, anas[orgs[0].id]
+        )
+    for org in orgs:
+        linked = identity(org, anas[org.id], subject)
+        await served.in_unit(org.id, org.member_id, lambda linked=linked: SqlMemberIdentities().add(linked))
+    return anas
+
+
+async def require_provider(served: Running, org: Organization, break_glass: uuid.UUID) -> None:
+    """``org`` turns its own provider on and requires it, naming ``break_glass`` its break-glass admin."""
+    now = await in_unit(TransactionSettings.resolver("req-require"), served.bean(DatabaseClock).now)
+    entra = provider(org, status=ProviderStatus.ON, turned_on_at=now - dt.timedelta(days=1))
+
+    async def write() -> None:
+        await SqlIdentityProviders().add(entra, created_by_member_id=org.member_id)
+        policies = SqlSignInPolicies()
+        current = await policies.get(org.id)
+        assert current is not None
+        required = SignInPolicy(True, current.suspend_after_days, current.version + 1, now, (break_glass,))
+        await policies.save(org.id, required, based_on=current.version)
+
+    await served.in_unit(org.id, org.member_id, write)
 
 
 async def add_ana(baton: Any, org: Organization, issuer: str | None, subject: str | None) -> uuid.UUID:
@@ -134,3 +176,46 @@ async def test_an_unlinked_deployment_identity_is_neither_listed_nor_chosen_in_i
     assert chosen.status_code == 200, chosen.text
     assert chosen.json()["organization"]["slug"] == harbor.slug
     assert await console_sessions_of(baton, harbor, anas[harbor.id]) == 1
+
+
+async def test_the_chooser_leaves_out_an_organization_that_requires_its_provider_a_break_glass_admins_too(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+) -> None:
+    acme, harbor, lumen = organization, await create_organization(baton), await create_organization(baton)
+    subject = f"sub-ana-{uuid.uuid4().hex[:8]}"
+    anas = await ana_in(application, baton, acme, harbor, lumen, subject=subject)
+    await require_provider(application, acme, anas[acme.id])
+
+    pending = await pending_sign_in(application, ISSUER, subject)
+    async with httpx.AsyncClient(base_url=application.url) as client:
+        listed = await client.get("/auth/organizations", headers={"Cookie": f"baton_signin={pending.cookie}"})
+
+    assert listed.status_code == 200, listed.text
+    assert [item["slug"] for item in listed.json()["items"]] == sorted([harbor.slug, lumen.slug])
+
+
+async def test_one_ordinary_membership_beside_a_required_one_signs_in_straight_there(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acme, harbor = organization, await create_organization(baton)
+    subject, email = f"sub-ana-{uuid.uuid4().hex[:8]}", f"ana-{uuid.uuid4().hex[:8]}@example.org"
+    anas = await ana_in(application, baton, acme, harbor, subject=subject)
+    await require_provider(application, acme, acme.member_id)
+    now = await in_unit(TransactionSettings.resolver("req-ana-provider"), application.bean(DatabaseClock).now)
+    monkeypatch.setattr(application.bean(ConsoleLoginService), "_provider", DeploymentProvider(subject, email, now))
+
+    async with httpx.AsyncClient(base_url=application.url) as browser:
+        login = await browser.get("/auth/login", params={"provider": "deployment", "return_to": "/board"})
+        state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+        signed = await browser.get("/auth/callback", params={"code": "ana-code", "state": state})
+
+    assert signed.status_code == 302, signed.text
+    assert signed.headers["location"] == "/board"
+    assert "baton_signin" not in signed.cookies
+    assert await console_sessions_of(baton, harbor, anas[harbor.id]) == 1
+    assert await console_sessions_of(baton, acme, anas[acme.id]) == 0

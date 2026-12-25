@@ -40,6 +40,7 @@ from baton_server.identity.application.ports import (
     OrganizationRepository,
     PendingSignInStore,
     ProjectDirectory,
+    SignInPolicy,
     SignInPolicyRepository,
     TeamRepository,
 )
@@ -341,11 +342,8 @@ class ConsoleLoginService:
         admin with a second factor (``claims`` None: a chooser's choice, which keeps no second factor). A member who
         follows their own open identity link (``consoleLogin?link=``, which returns to ``/link/<id>``) gets a
         link-only session instead (ADR 0049 decision 3)."""
-        if self._policies is None or self._providers is None:
-            return SessionPurpose.FULL, None
-        policy = await self._policies.get(org_id)
-        stored = await self._providers.current(org_id) if policy is not None and policy.required else None
-        if policy is None or not policy.required or stored is None or stored.provider.status is not ProviderStatus.ON:
+        policy = await self._requirement(org_id)
+        if policy is None:
             return SessionPurpose.FULL, None
         member_id = member.id if member is not None else None
         if member is not None and await self._follows_link(org_id, member, return_to):
@@ -367,6 +365,23 @@ class ConsoleLoginService:
                 member_id=member_id,
             )
         return SessionPurpose.BREAK_GLASS, factor
+
+    async def requires_provider(self, org_id: uuid.UUID) -> bool:
+        """In ``org_id``'s read-only unit: whether the organization requires its own provider, so the deployment
+        provider signs in only its break-glass admins with a second factor (R61.8), and the chooser neither lists nor
+        counts it (ADR 0049 decision 4)."""
+        return await self._requirement(org_id) is not None
+
+    async def _requirement(self, org_id: uuid.UUID) -> SignInPolicy | None:
+        """The sign-in policy while it requires the organization's provider and that provider is on, else None; a
+        slice without policies or providers requires nothing."""
+        if self._policies is None or self._providers is None:
+            return None
+        policy = await self._policies.get(org_id)
+        if policy is None or not policy.required:
+            return None
+        stored = await self._providers.current(org_id)
+        return policy if stored is not None and stored.provider.status is ProviderStatus.ON else None
 
     async def _follows_link(self, org_id: uuid.UUID, member: Member, return_to: str | None) -> bool:
         """Whether ``return_to`` is the console page of this active person's own open identity link."""
@@ -539,16 +554,15 @@ class ConsoleLoginService:
         await self._pending.put(pending)
         return PendingSignInView(cookie, csrf, pending.return_to, pending.expires_at)
 
-    async def choices(self, cookie: str | None) -> SignInChoicesView:
-        """In a read-only resolver unit: the pending sign-in's organizations by name, then slug, and its email."""
+    async def pending_memberships(self, cookie: str | None) -> tuple[Sequence[IdentityMembership], str | None]:
+        """In a read-only resolver unit: the pending sign-in's memberships and its verified email; 401 once it is
+        gone. The chooser lists only the listable ones (``requires_provider``, read in each organization's unit)."""
         pending = (
             await self._pending.find(secret_hash(cookie)) if cookie is not None and secret_shaped(cookie) else None
         )
         if pending is None:
             raise Unauthorized(_PENDING_GONE)
-        found = await self._memberships(pending.issuer, pending.subject)
-        named = sorted({(membership.name, membership.slug) for membership in found})
-        return SignInChoicesView(tuple(SignInOrganization(slug, name) for name, slug in named), pending.email)
+        return await self._memberships(pending.issuer, pending.subject), pending.email
 
     async def choice(self, cookie: str, slug: str) -> Choice | None:
         """In a read-only resolver unit: the active membership ``slug`` names for the pending sign-in; None when the
@@ -631,6 +645,12 @@ class ConsoleLoginService:
         session.end(await self._clock.now())
         await self._sessions.save(session)
         await self._sessions_starter.end_console_session(session.org_id, session.baton_session_id)
+
+
+def sign_in_choices(memberships: Sequence[IdentityMembership], email: str | None) -> SignInChoicesView:
+    """``listSignInOrganizations``: the organizations by name, then slug, and the email of who signed in."""
+    named = sorted({(membership.name, membership.slug) for membership in memberships})
+    return SignInChoicesView(tuple(SignInOrganization(slug, name) for name, slug in named), email)
 
 
 _CHECK_REASONS = {

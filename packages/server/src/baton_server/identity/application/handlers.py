@@ -11,8 +11,9 @@ never inside one.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import uuid
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import service
@@ -27,6 +28,7 @@ from baton_server.identity.application.console_login import (
     ConsoleLoginService,
     SignedIn,
     deployment_refusal,
+    sign_in_choices,
     validate_callback,
 )
 from baton_server.identity.application.device_login import (
@@ -113,6 +115,7 @@ from baton_server.identity.application.ports import (
     AgentRepository,
     ConsoleSessionStore,
     DeviceRepository,
+    IdentityMembership,
     MemberRepository,
     OrganizationRepository,
 )
@@ -166,6 +169,21 @@ async def _in_unit[T](
     """One unit for ``settings``: a resolver unit (no organization yet) or one organization's."""
     with bind_transaction_settings(settings):
         return await TransactionTemplate(isolation=Isolation.READ_COMMITTED, read_only=read_only).execute(work)
+
+
+async def _listable(
+    logins: ConsoleLoginService, memberships: Sequence[IdentityMembership], request_id: str
+) -> list[IdentityMembership]:
+    """The memberships the chooser lists and the callback counts (ADR 0049 decision 4): those whose organization does
+    not require its own provider. The policy is read only where the organization's provider is on, each in that
+    organization's read-only unit, since the tenant policy hides it from the resolver unit."""
+    listable: list[IdentityMembership] = []
+    for membership in memberships:
+        requires = functools.partial(logins.requires_provider, membership.org_id)
+        unit = TransactionSettings.system(membership.org_id, request_id)
+        if membership.provider_id is None or not await _in_unit(unit, requires, read_only=True):
+            listable.append(membership)
+    return listable
 
 
 # -- the caller and the organization ---------------------------------------------------------------------------------
@@ -1293,12 +1311,14 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         request_id: str,
     ) -> tuple[uuid.UUID | None, bool]:
         """The organization to sign in to (D160), or None for the chooser, and whether a refusal there may name it
-        (openapi ``consoleCallback``): the one the login named; a deployment's only one; the person's one active
-        membership; for a step-up, the organization of the session it renews; with several active memberships, the
-        chooser. Without any, the one organization that admits the person through an open invitation or its
-        auto-join group, each asked in a read-only unit bound to it. A refusal names the organization the person
-        chose, the only one and the admitting one, never one found among their memberships. A slug no organization
-        has, and a sign-in no organization admits, ask for an invitation."""
+        (openapi ``consoleCallback``): the one the login named; a deployment's only one. Otherwise the listable active
+        memberships count, those whose organization does not require its provider (ADR 0049 decision 4): one, there;
+        several, the chooser, or for a step-up the organization of the session it renews when it is one of them; none
+        listable, the person's one membership, where its requirement decides with the ID token, or among several
+        ``provider-required``. Without any membership, the one organization that admits the person through an open
+        invitation or its auto-join group, each asked in a read-only unit bound to it. A refusal names the
+        organization the person chose, the only one and the admitting one, never one found among their memberships.
+        A slug no organization has, and a sign-in no organization admits, ask for an invitation."""
         resolver = TransactionSettings.resolver(request_id)
         if attempt.org_id is not None:
             return attempt.org_id, True
@@ -1318,11 +1338,21 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
             return organizations[0], True
         memberships = await _in_unit(resolver, lambda: self._logins.memberships(claims), read_only=True)
         held = {membership.org_id for membership in memberships}
+        listable = {membership.org_id for membership in await _listable(self._logins, memberships, request_id)}
+        if len(listable) == 1:
+            return next(iter(listable)), False
+        if listable:
+            stepping_up = attempt.max_age_seconds is not None and replaced is not None
+            return (replaced[0] if stepping_up and replaced is not None and replaced[0] in listable else None), False
         if len(held) == 1:
+            # Its requirement decides there, with the ID token in hand: a break-glass admin's second factor is read.
             return next(iter(held)), False
         if held:
-            stepping_up = attempt.max_age_seconds is not None and replaced is not None
-            return (replaced[0] if stepping_up and replaced is not None and replaced[0] in held else None), False
+            raise SignInRefused(
+                "Each of your organizations signs in through its own provider; sign in with the organization named.",
+                slug=ProblemType.PROVIDER_REQUIRED,
+                reason=RefusalReason.PROVIDER_REQUIRED,
+            )
         admitting: list[uuid.UUID] = []
         for org_id in organizations:
 
@@ -1353,11 +1383,14 @@ class ListSignInOrganizationsHandler(QueryHandler[ListSignInOrganizations, SignI
         self._logins = logins
 
     async def do_handle(self, query: ListSignInOrganizations) -> SignInChoicesView:
-        return await _in_unit(
+        """The pending sign-in's memberships, read in a resolver unit, less those whose organization requires its
+        provider, a break-glass admin's included (ADR 0049 decision 4)."""
+        memberships, email = await _in_unit(
             TransactionSettings.resolver(query.request_id),
-            lambda: self._logins.choices(query.pending_cookie),
+            lambda: self._logins.pending_memberships(query.pending_cookie),
             read_only=True,
         )
+        return sign_in_choices(await _listable(self._logins, memberships, query.request_id), email)
 
 
 @command_handler
