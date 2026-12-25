@@ -8,6 +8,7 @@ per hook event; the caller's handler holds the unit of work.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -46,6 +47,7 @@ from baton_server.execution.application.ports import (
     GitSource,
     IdentityGateway,
     KnowledgeGateway,
+    ReplayCounts,
     SessionRepository,
 )
 from baton_server.integration.hooks.answers import (
@@ -65,7 +67,7 @@ from baton_server.integration.hooks.refusals import replay_refusal
 from baton_server.journal.application.api import ClientInfo, Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed, with_aftermath
+from baton_server.shared.kernel.errors import Forbidden, NotFound, RateLimited, ValidationFailed, with_aftermath
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, PathMention
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import NAME_LIMIT, sanitize_inline
@@ -80,6 +82,9 @@ SHORTEST_PATH = 16
 """The shortest a named path is cut to; three of them and the fixed words always fit the limit."""
 _REPLAY_NOTICE = "baton: a session edited {listed} inside your claim while it was offline"
 MAX_REPLAY_EVENTS = 500
+MAX_REPLAY_EVENTS_A_DAY = 10_000
+"""The events one device's replays bring in a UTC day of database time, counted for every replica in the database
+(``ReplayCounts``, contracts/hooks.md "Replay"): a long outage's buffer replays the rest the next day."""
 CANDIDATE_LIMIT = 20
 """The most candidates an ambiguous commit names: the sessions started last (contracts/hooks.md "Git hooks")."""
 CONNECTOR_TOKEN = "connector"  # noqa: S105 - a token kind, not a secret
@@ -352,6 +357,7 @@ class HookService:
         authors: CommitAuthors,
         inbox: HolderInbox,
         clock: DatabaseClock,
+        replay_counts: ReplayCounts,
     ) -> None:
         self._sessions = sessions
         self._coordination = coordination
@@ -364,6 +370,7 @@ class HookService:
         self._authors = authors
         self._inbox = inbox
         self._clock = clock
+        self._replay_counts = replay_counts
 
     async def _record(
         self, session: Session, events: Sequence[EntryDraft], trust: TrustLevel, client: ClientInfo | None = None
@@ -809,7 +816,9 @@ class HookService:
         total = sum(len(entry.get("events") or []) + (1 if entry.get("start") else 0) for entry in sessions)
         if total > MAX_REPLAY_EVENTS:
             raise ValidationFailed("At most 500 events per replay call.", errors=[("/sessions", f"{total} events")])
-        await self._check_device(principal, str(batch.get("install_id_hash", "")))
+        device_id = await self._check_device(principal, str(batch.get("install_id_hash", "")))
+        if await self._replay_counts.today(principal.org_id, device_id) >= MAX_REPLAY_EVENTS_A_DAY:
+            raise await self._too_many_today()
         outcome = ReplayOutcome()
         for index, entry in enumerate(sessions):
             session, outage_from = await self._replay_session(principal, entry)
@@ -818,8 +827,22 @@ class HookService:
                 await self._gap(session, batch["gap"])
             for replayed in entry.get("events") or []:
                 await self._replay_event(principal, session, replayed, outage_from, outcome)
+        # The starts and the events the call recorded, not its duplicates: a call that takes the device's day past
+        # its bound is refused whole, and its unit rolls back with everything it wrote, this count included.
+        brought = outcome.accepted + sum(1 for entry in sessions if entry.get("start"))
+        if await self._replay_counts.add(principal.org_id, device_id, brought) > MAX_REPLAY_EVENTS_A_DAY:
+            raise await self._too_many_today()
         await self._tell_holders(principal.org_id, outcome)
         return outcome
+
+    async def _too_many_today(self) -> RateLimited:
+        """429 until the next UTC midnight of database time, when the device's count starts again."""
+        now = await self._clock.now()
+        midnight = dt.datetime.combine(now.astimezone(dt.UTC).date() + dt.timedelta(days=1), dt.time(), dt.UTC)
+        return RateLimited(
+            max(1, math.ceil((midnight - now).total_seconds())),
+            detail="A device replays at most 10,000 events a day; replay the rest after midnight UTC.",
+        )
 
     async def _tell_holders(self, org_id: uuid.UUID, outcome: ReplayOutcome) -> None:
         """One inbox notice per holder member and claim for the whole call, naming the edited paths in baton's fixed
@@ -828,13 +851,14 @@ class HookService:
             summary = replay_notice(paths)
             await self._inbox.tell(org_id, member_id, claim_id=claim_id, project_id=project_id, summary=summary)
 
-    async def _check_device(self, principal: Principal, install_id_hash: str) -> None:
+    async def _check_device(self, principal: Principal, install_id_hash: str) -> uuid.UUID:
+        """The replaying device: the token's own, active, and the installation the batch names."""
         if principal.device_id is None:
             raise Forbidden("A replay comes from a registered device.")
         device = (await self._identity.devices(principal.org_id, [principal.device_id])).get(principal.device_id)
         expected = device.install_id_hash.hex() if device is not None and device.install_id_hash else None
         if device is not None and device.status.value == "active" and expected == install_id_hash:
-            return
+            return principal.device_id
         reason = "revoked device" if device is not None and device.status.value != "active" else "another installation"
         refusal = Forbidden(f"baton refuses a replay from {reason}.")
         raise with_aftermath(refusal, lambda: self._journal_refusal(principal, reason))

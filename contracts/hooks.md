@@ -529,7 +529,10 @@ library (lazy imports for everything else).
 - **Replay.** When a probe succeeds, the CLI sends the buffer in local order: `POST /v1/replay` with
   `ReplayBatch = {"install_id_hash": "<SHA-256 of the installation id>", "sessions": [{"local_key",
   "server_session?", "start": <session.start event>, "events": [<HookEvent>…]}], "gap?"}`, at most 500 events per
-  call across at most 50 sessions (a larger batch answers 422), and 10,000 per device per day. An `install_id_hash`
+  call across at most 50 sessions (a larger batch answers 422), and 10,000 per device per UTC day of database time,
+  counted for every replica: a call whose starts and new events take the device's day past 10,000 answers 429
+  `rate-limited`, with `Retry-After` until the next midnight UTC, and records none of them; an event already
+  recorded counts no second time. An `install_id_hash`
   that is not the device token's device is refused and journaled (C-BE-14). The server creates a
   session for a local session that never reached it: the session starts at the replay time, and the start's
   `client.time` is kept as the session's outage start, never later than its start and never earlier than the replay
@@ -713,6 +716,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: a device's replays are bounded to 10,000 events a day
+
+- **Changed:** `POST /v1/replay` enforces its 10,000 events per device per day, on the UTC day of database time and
+  for every replica: a call whose starts and new events take the day past it answers 429 `rate-limited` with
+  `Retry-After` until midnight UTC and records none of them.
 
 ### 2026-12-25: a replayed event buffered in a pause counts to the project
 

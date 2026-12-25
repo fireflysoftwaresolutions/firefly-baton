@@ -36,6 +36,7 @@ from baton_server.execution.adapters.persistence.execution import (
     SqlSessions,
     SqlStatusBlocks,
 )
+from baton_server.execution.adapters.persistence.replay_counts import SqlReplayCounts
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.identity.domain.devices import Agent, Device, DeviceKind
@@ -77,6 +78,7 @@ REPOSITORIES = (
     SqlSessionLog,
     SqlNotices,
     SqlClientEvents,
+    SqlReplayCounts,
     JournalRepository,
     ChainRepository,
     TextRepository,
@@ -270,6 +272,7 @@ async def baton_for(baton: Any, org: Any) -> Baton:
         Authors(),
         notes,
         clock,
+        SqlReplayCounts(),
     )
     return Baton(org, await another_members_session(baton, org), sessions, claims, hooks, notes)
 

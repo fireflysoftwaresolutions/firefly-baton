@@ -25,7 +25,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from baton_server.integration.hooks.service import HolderLookup, HookService, client_time
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, NotFound, RateLimited, ValidationFailed
 from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
@@ -40,6 +40,7 @@ from packages.server.tests.unit.execution.fakes import (
     MemoryExecution,
     Notices,
     Projects,
+    ReplayDays,
     Runs,
     SessionLog,
     Sessions,
@@ -228,6 +229,7 @@ class World:
         self.records = HookRecords()
         self.authors = Authors()
         self.inbox = HolderNotes()
+        self.replay_days = ReplayDays(self.clock)
         self.hooks = HookService(
             self.sessions,
             self.coordination,
@@ -240,6 +242,7 @@ class World:
             self.authors,
             self.inbox,
             self.clock,
+            self.replay_days,
         )
 
     async def session_of(self, name: str) -> Principal:
@@ -1488,3 +1491,52 @@ async def test_a_replay_from_a_revoked_device_is_refused() -> None:
     device.status = DeviceStatus.REVOKED
     with pytest.raises(Forbidden, match="revoked device"):
         await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id))  # type: ignore[arg-type]
+
+
+def offline_prompts(*seqs: int, at: dt.datetime) -> list[dict[str, object]]:
+    """Prompts of the session born offline, buffered at ``at``."""
+    return [
+        {
+            **event("turn.start", seq=seq, host=OFFLINE_HOST),
+            "client": {"seq": seq, "idempotency_key": f"k:{seq}", "time": format_time(at)},
+        }
+        for seq in seqs
+    ]
+
+
+async def test_a_replay_counts_its_start_and_new_events_to_the_devices_day_but_not_its_duplicates() -> None:
+    """Ana's laptop replays a session born offline, its start and two prompts, then the same two prompts again, as
+    a retry after a lost answer would: the device's day counts the start and the two prompts once."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    laptop = device_principal("ana")
+    born = world.clock.current
+    world.clock.advance(minutes=30)
+    first = (
+        await world.hooks.replay(laptop, offline_batch(offline_prompts(2, 3, at=born), start=born_offline_start(born)))
+    ).wire()
+    named = first["sessions"][0]["session"]
+
+    await world.hooks.replay(laptop, offline_batch(offline_prompts(2, 3, at=born), server_session=named))
+
+    assert laptop.device_id is not None
+    assert await world.replay_days.today(ORG, laptop.device_id) == 3
+
+
+async def test_a_device_at_its_days_replay_limit_is_refused_before_its_replay_writes_anything() -> None:
+    """Ana's laptop has replayed 10,000 events today. Its next replay, a session born offline, is refused with the
+    seconds until midnight UTC, before it starts the session or records an event."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    laptop = device_principal("ana")
+    assert laptop.device_id is not None
+    await world.replay_days.add(ORG, laptop.device_id, 10_000)
+    born = world.clock.current - dt.timedelta(hours=1)
+    midnight = dt.datetime.combine(world.clock.current.date() + dt.timedelta(days=1), dt.time(), dt.UTC)
+
+    with pytest.raises(RateLimited) as refused:
+        await world.hooks.replay(laptop, offline_batch(offline_prompts(2, at=born), start=born_offline_start(born)))
+
+    assert refused.value.retry_after_seconds == int((midnight - world.clock.current).total_seconds())
+    assert [session for session in world.state.sessions.values() if session.host_session_id == "offline"] == []
+    assert await world.replay_days.today(ORG, laptop.device_id) == 10_000
