@@ -178,9 +178,13 @@ describe('run view model', () => {
       action: {kind: 'command', command: 'baton step resume stp_01jfb0q4z6x8n2m4k6h8g0s006'},
     });
     expect(waitsFor(six, unverified, {reader: ana.id, asks: [], past: false, now, zone})).toEqual({
-      line: 'Ben Okafor’s Claude Cowork session ended at 10:31 before the step closed.',
+      line: 'Ben Okafor’s Claude chat ended at 10:31 before the step closed.',
       action: {kind: 'give', link: ['/plans', 'P-ii8w0plan01'], query: {unit: 'step:stp_01jfb0q4z6x8n2m4k6h8g0s006'}, label: 'Give to… in Who does what'},
     });
+    // Any other host keeps its agent and session, with where it ran.
+    const codex = {id: 'agt_ben_codex', host_kind: 'codex', label: 'Codex', device: {id: null, name: 'ben-xps', kind: 'local' as const}};
+    const onLaptop = {...six, assignee: {...six.assignee!, agent: codex}};
+    expect(waitsFor(onLaptop, unverified, {reader: ana.id, asks: [], past: false, now, zone})?.line).toBe('Ben Okafor’s Codex session on ben-xps ended at 10:31 before the step closed.');
     expect(waitsFor(six, unverified, {reader: lea.id, asks: [], past: false, now, zone})?.action).toBeNull();
   });
 

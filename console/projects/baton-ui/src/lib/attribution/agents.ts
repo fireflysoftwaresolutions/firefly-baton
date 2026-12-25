@@ -83,6 +83,20 @@ export function agentListName(agent: Pick<AgentRef, 'host_kind' | 'label' | 'dev
 }
 
 /**
+ * The session an agent worked in, as a sentence names it after its person's name: a chat by what it is ("Claude chat"),
+ * on a connector or by a chat app's host when the agent names no device; any other host as its agent's session, with
+ * where it runs ("Codex session on ben-xps", "Claude Code session on the web").
+ */
+export function agentSessionName(agent: Pick<AgentRef, 'host_kind' | 'label' | 'device'>): string {
+  const where = agent.device;
+  if (where ? where.kind === 'connector' : !!CHAT_APPS[agent.host_kind]) return `${HOSTS[agent.host_kind] ?? agentName(agent)} chat`;
+  const name = agentName(agent);
+  if (where?.kind === 'local') return `${name} session on ${where.name}`;
+  if (where?.kind === 'cloud') return `${name} session on the web`;
+  return `${name} session`;
+}
+
+/**
  * Whether the record is the person herself, her console sign-in or her CLI outside an agent (host_kind direct, D726):
  * never an agent, so no list counts or offers it. A session takes its agent's host kind, so a session answers too.
  */

@@ -1,5 +1,5 @@
 import type {Approval, Result, ResultMark, Run, Step} from '../api';
-import {agentName} from '../attribution/agents';
+import {agentName, agentSessionName} from '../attribution/agents';
 import {count, listOf, possessive} from '../text/words';
 import {absoluteTime, dayWords, timePhrase} from '../time/format';
 
@@ -343,7 +343,8 @@ export function waitsFor(step: Step, run: Run, context: ReaderContext): WaitsFor
   if (step.state === 'unverified') {
     const at = step.last_checkpoint?.cause === 'session_ended' ? ` ${when(step.last_checkpoint.recorded_at, now, zone)}` : '';
     if (mine) return {line: `Your session ended${at} before the step closed. Your next session names it in its briefing. Or resume it now:`, action: act({kind: 'command', command: `baton step resume ${step.id}`})};
-    const whose = person ? `${possessive(person.display_name)} ${agent ? `${agent} ` : ''}session` : 'Its session';
+    const ran = step.assignee?.agent;
+    const whose = person ? `${possessive(person.display_name)} ${ran ? agentSessionName(ran) : 'session'}` : 'Its session';
     return {line: `${whose} ended${at} before the step closed.`, action: steers ? giveTo(step, run) : null};
   }
 
