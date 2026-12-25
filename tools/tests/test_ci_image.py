@@ -11,6 +11,7 @@ from tools.ci_image import (
     DOCKERIGNORE,
     IMAGE_BOARD,
     LUCIDE_LICENSE,
+    NONCE_PLACEHOLDER,
     RELEASE_PROBE,
     ROOT,
     SERVER_DISTRIBUTION,
@@ -131,6 +132,29 @@ def test_a_console_without_its_index_or_with_an_unreadable_or_writable_file_is_n
 
 def test_a_page_answering_the_images_index_under_the_console_policy_passes() -> None:
     assert page_problems("/board", 200, POLICY, INDEX, _sha(INDEX.decode())) == []
+
+
+def test_a_page_answering_the_images_index_with_its_own_style_nonce_passes() -> None:
+    built = '<!doctype html><bt-root ngCspNonce="BATON_CSP_NONCE"></bt-root>'
+    served = built.replace("BATON_CSP_NONCE", "q8ZfPj3mT0bK2wXy9LsA1g").encode()
+    trial = {"Content-Security-Policy-Report-Only": "style-src 'self' 'nonce-q8ZfPj3mT0bK2wXy9LsA1g'"}
+
+    assert page_problems("/", 200, {**POLICY, **trial}, served, _sha(built)) == []
+
+
+def test_a_page_whose_style_nonce_is_not_the_trials_is_named() -> None:
+    built = '<!doctype html><bt-root ngCspNonce="BATON_CSP_NONCE"></bt-root>'
+    trial = {"Content-Security-Policy-Report-Only": "style-src 'self' 'nonce-q8ZfPj3mT0bK2wXy9LsA1g'"}
+
+    assert page_problems("/", 200, {**POLICY, **trial}, built.encode(), _sha(built)) == [
+        "GET / does not carry the style nonce of its Content-Security-Policy-Report-Only header"
+    ]
+
+
+def test_the_nonce_placeholder_is_the_one_the_server_replaces() -> None:
+    from baton_server.integration.console.site import NONCE_PLACEHOLDER as SERVER_PLACEHOLDER
+
+    assert NONCE_PLACEHOLDER == SERVER_PLACEHOLDER
 
 
 def test_a_page_refused_answering_another_body_or_without_the_policy_is_named() -> None:

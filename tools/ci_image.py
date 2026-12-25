@@ -77,6 +77,10 @@ _CURRENT = re.compile(r"(?m)^(?P<revision>[^\s,]+) \(head\)")
 _HISTORY = re.compile(r"(?m)^(?P<down>\S+) -> (?P<revision>[^\s,]+)(?P<head> \(head\))?")
 # The root and a console route, which the server answers with index.html (the console routes in the browser).
 CONSOLE_PAGES = ("/", "/board")
+# What the console's index.html names as its style nonce; the server puts a fresh nonce in its place in each answer
+# (baton_server.integration.console.site.NONCE_PLACEHOLDER).
+NONCE_PLACEHOLDER = "BATON_CSP_NONCE"
+_STYLE_NONCE = re.compile(r"style-src [^;]*'nonce-(?P<nonce>[A-Za-z0-9_-]+=*)'")
 IMAGE_USER = "10001:10001"
 SERVER_PORT = 8080
 STARTUP_SECONDS = 180.0
@@ -341,13 +345,21 @@ def dbm_problems(files: Sequence[str], importable: Sequence[str], libraries: Seq
 
 
 def page_problems(path: str, status: int, headers: Mapping[str, str], body: bytes, index_sha256: str) -> list[str]:
-    """What is wrong with the answer to a console page: it must be the image's index.html under the console's policy."""
+    """What is wrong with the answer to a console page: it must be the image's index.html under the console's policy,
+    with the style nonce of its ``Content-Security-Policy-Report-Only`` header in place of ``NONCE_PLACEHOLDER``."""
     if status != 200:
         return [f"GET {path} answered {status}, not the console's {CONSOLE_INDEX}"]
     problems: list[str] = []
-    if hashlib.sha256(body).hexdigest() != index_sha256:
+    lowered = {name.lower(): value for name, value in headers.items()}
+    nonce = _STYLE_NONCE.search(lowered.get("content-security-policy-report-only", ""))
+    if nonce is not None:
+        if nonce.group("nonce").encode() not in body:
+            trial = "Content-Security-Policy-Report-Only"
+            problems.append(f"GET {path} does not carry the style nonce of its {trial} header")
+        body = body.replace(nonce.group("nonce").encode(), NONCE_PLACEHOLDER.encode())
+    if not problems and hashlib.sha256(body).hexdigest() != index_sha256:
         problems.append(f"GET {path} did not answer {IMAGE_CONSOLE}/{CONSOLE_INDEX}")
-    policy = {name.lower(): value for name, value in headers.items()}.get("content-security-policy", "")
+    policy = lowered.get("content-security-policy", "")
     if "script-src 'self'" not in policy or "frame-ancestors 'none'" not in policy:
         problems.append(f"GET {path} has no console Content-Security-Policy: {policy!r}")
     return problems
