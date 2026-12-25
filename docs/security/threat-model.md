@@ -262,12 +262,12 @@ refer to [controls.md](controls.md).
 | --- | --- | --- | --- | --- |
 | S | `POST /v1/sessions/{id}/events` with a session id that is not the token's | A session token acts only on its own session; a device token only on sessions of its device; otherwise 404 (C-BE-12) | Backend | added |
 | S | A replay batch names another device's `device_install` | The device comes from the token; a body value that disagrees is refused and journaled (C-BE-14) | Backend | added |
-| T | Back-dating edits through `client.time` | Client time is information only; never grants back in time (R8.12). One exception since a79641e6: a replayed event's `client.time` places its active time (R36.1), never after the replay's arrival and never older than the 7-day replay bound; it is not yet bounded by the session's own life ([re-check](#active-time-from-calls-resumes-and-replays-re-checked-2026-12-25), finding 1) | Backend | designed |
+| T | Back-dating edits through `client.time` | Client time is information only; never grants back in time (R8.12). One exception since a79641e6: a replayed event's `client.time` places its active time (R36.1), never after the replay's arrival, never older than the 7-day replay bound, and only within its session's life: from its start (for a session the replay created, from the start its device buffered, at most 7 days before it) to its end, or to the replay's arrival while it is live (`Session.lived_at`, 7b4a8c4c). A replay cannot widen an existing session's life: only the replay's own start sets an outage start. Residual: a device can still create a session born offline with a buffered start up to 7 days back and count active time into it, at most 5 minutes per replayed event; [session time guards re-check](#session-time-guards-re-checked-2026-12-25), finding 1 | Backend | added: `tests/unit/integration/test_hook_service.py` (`test_a_replay_that_names_an_ended_session_counts_only_the_times_it_lived`), `tests/integration/test_session_intervals_served.py` (`test_a_replay_naming_an_ended_session_writes_no_interval_outside_its_life_on_postgresql`); open in part for born-offline sessions |
 | T | A device moves the start of a session born offline through the buffered start's `client.time`, to widen the outage window a replay reports | `client_time` accepts only an RFC 3339 time with its offset and converts it to UTC; `Session.start` clamps the outage start between 7 days before the start and the start itself (D643, `REPLAY_WINDOW`), so the window never grants back in time (R8.12) | Backend | added: `integration/hooks/service.py` (`client_time`), `execution/domain/sessions.py`. A time whose UTC value leaves years 1 to 9999 (`9999-12-31T23:59:59-23:59`, `0001-01-01T00:00:00+00:01`) is no time, as one without an offset is, so the replay counts the outage from the session's start on baton (`tests/unit/integration/test_hook_service.py`) |
 | R | A lost device replays its buffer | 403 and `access.refused` (EC-15, AB-09) | Backend | designed |
 | D | A stolen, revoked device token replays `POST /v1/replay` in a loop: each refusal at sign-in comes before the rate limits and journals `access.refused`, growing the organization's chain and taking its head lock every time | At most 5 journaled refusals per device and operation, then one every 2 minutes (`JOURNALED_REFUSALS_PER_DEVICE` in the authentication filter); the answer stays the same 401 | Security engineer | added |
 | D | The rotated-out copy of a device token, presented again and again, revokes nothing more but tells its member each time ("a copied token was used") before any rate limit: an inbox flood | `revoke_family` journals, ends the device's sessions and publishes `DeviceCompromised` only when it revoked a token, so the member is told once (C-BE-11, AB-13) | Security engineer | added |
-| D | A replay of 10,000 events every minute | 500 events per call; at most 10,000 events per device per day; replay rate limited (C-BE-20) | Backend | added: 500 events per call and the mutations budget; the daily limit is not built ([re-check](#active-time-from-calls-resumes-and-replays-re-checked-2026-12-25), finding 4) |
+| D | A replay of 10,000 events every minute | 500 events per call; at most 10,000 events per device per day; replay rate limited (C-BE-20) | Backend | added: 500 events per call, the mutations budget, and 10,000 starts and new events per device per UTC day of database time, counted in `replay_counts` (revision 0088, 33bfbe7d) with one upsert in the replay's unit, so every replica counts the same row; past it 429 `rate-limited` with `Retry-After` until midnight UTC, and the call records nothing (b34152e5). `tests/integration/test_replay_daily_limit_served.py`, `tests/integration/test_replay_counts.py`; [session time guards re-check](#session-time-guards-re-checked-2026-12-25) |
 | T | A client that lies about `client.seq` in a replay widens or narrows the `conflict.after_outage` window (the outage starts at the receipt time of its latest event below the first buffered sequence) | The client gains nothing it could not get by not replaying at all: the window only decides which replayed edits are reported as made during the outage, never grants a claim back in time (R8.12), and every replayed edit inside a foreign claim still notifies the holder's member (D331) | Backend | accepted residual risk (low) |
 | S, T, I | A git event's session hint names a live session of the member on this device in another repository (`BATON_SESSION`, or the host session's cached baton session, which an agent carries when it commits in a second checkout): the event is `named` to that session and runs in the session's repository, not the commit's. In a coordinated repository the commit is recorded under the other repository and the pre-commit claim check runs against the other repository's claims, so an exclusive claim in enforce is not checked; in a repository baton does not coordinate, the commit and its path names are journaled in the work project (TM-38) | A hint counts only for a session whose source is the commit's remote's source; any other hint is no usable hint, and a remote baton does not coordinate records nothing whatever the hint (C-AI-13, AB-99). The contract's `named` row needs the same condition | Software architect, AI | in part (re-reviewed 2026-12-24, [session hint re-review](#session-hint-re-review-reviewed-2026-12-24), then [prefix-bound git events re-review](#prefix-bound-git-events-re-review-reviewed-2026-12-24)): the hint check is built (d628ef28), a repository bound only by path prefix finds its source from its remote (fb1c0ac4), held tokens count only for a `named` hint (9ff02786), and each path is checked under its own project's policy (727ae776); the earlier probes hold. Open: the hooks' deny decision takes the answer policy's enforcement instead of the enforcing project of the conflicting path, so the order of a commit's paths decides deny or warn (Medium), and a path claim's project comes from its first pattern, so one claim can lock another project's paths (Medium) |
 | S, R | A reporter writes `session_resolution` or `session_candidates` into a commit it records through `recordResult` or `baton_result_record`, to call its commit `named` or to frame other sessions as candidates | Both refuse either key with 422 `validation` at `/details/<field>` (C-AI-11, AB-97) | AI | added: `ResultDetailsBody` (`extra="forbid"`) has neither field; web and MCP tests |
@@ -1880,10 +1880,83 @@ served application on PostgreSQL 17.
 
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | Medium | A replayed event counts active time at its `client.time` outside its session's life: before the session's start, after its end, and in a session that ended, up to 7 days back and with no trust level on the interval, so a member's device can add backdated time to their own time report | Count a replayed event only when its buffered time lies from its session's start to its end, or to the replay's arrival for a live session; one outside counts nothing and stays recorded as replayed. Test first: a served replay into an ended session of prompts buffered before its start and after its end reads no interval, and one inside its life counts. Residual after the fix: a member can fill the silent gaps of their own session within the replay bound, as an honest outage does; whether intervals carry `replayed` is the Software architect's decision | Backend engineer; Software architect (trust level) |
-| 2 | Low | A replayed event buffered while its activity was paused counts to that activity, its item and its step once the activity resumed before the replay | D1099: a replayed event counts to an activity only at or after the activity's last running-since time. Test first: the probe above on PostgreSQL 17 | Database engineer, Backend engineer |
-| 3 | Low | `/mcp` tool calls that resolve a session, read tools included, write the session's row and its active interval on every call, with no rate bucket and no per-session throttle | Throttle the MCP touch as the REST heartbeat is throttled (one per session every 15 seconds), or skip the interval write when a call extends its end by less than that. Test first: 40 read calls of one chat make at most the throttle's count of writes | Backend engineer |
-| 4 | Low | The limit of 10,000 replayed events per device per day that the contract (429) and C-BE-14 state is not built; only 500 events per call and the mutations budget bound a replay | Count a device's replayed events per day and answer 429 with `Retry-After` past 10,000, recording nothing. Test first: a served replay of 10,000 events, then one more, reads 429 | Backend engineer |
+| 1 | Medium | A replayed event counts active time at its `client.time` outside its session's life: before the session's start, after its end, and in a session that ended, up to 7 days back and with no trust level on the interval, so a member's device can add backdated time to their own time report | Count a replayed event only when its buffered time lies from its session's start to its end, or to the replay's arrival for a live session; one outside counts nothing and stays recorded as replayed. Test first: a served replay into an ended session of prompts buffered before its start and after its end reads no interval, and one inside its life counts. Residual after the fix: a member can fill the silent gaps of their own session within the replay bound, as an honest outage does; whether intervals carry `replayed` is the Software architect's decision. Fixed in 7b4a8c4c (re-checked below); the born-offline residual is finding 1 there | Backend engineer; Software architect (trust level) |
+| 2 | Low | A replayed event buffered while its activity was paused counts to that activity, its item and its step once the activity resumed before the replay | D1099: a replayed event counts to an activity only at or after the activity's last running-since time. Test first: the probe above on PostgreSQL 17. Fixed in 31ae2d07 (re-checked below) | Database engineer, Backend engineer |
+| 3 | Low | `/mcp` tool calls that resolve a session, read tools included, write the session's row and its active interval on every call, with no rate bucket and no per-session throttle | Throttle the MCP touch as the REST heartbeat is throttled (one per session every 15 seconds), or skip the interval write when a call extends its end by less than that. Test first: 40 read calls of one chat make at most the throttle's count of writes. Fixed in 8f280a3a (re-checked below) | Backend engineer |
+| 4 | Low | The limit of 10,000 replayed events per device per day that the contract (429) and C-BE-14 state is not built; only 500 events per call and the mutations budget bound a replay | Count a device's replayed events per day and answer 429 with `Retry-After` past 10,000, recording nothing. Test first: a served replay of 10,000 events, then one more, reads 429. Fixed in 33bfbe7d and b34152e5 (re-checked below) | Backend engineer |
+
+### Session time guards re-checked (2026-12-25)
+
+The re-check of the fixes for the preceding section's four findings, with the two changes of the same range that
+count more calls: a replayed event counts only within its session's life (7b4a8c4c), an event counts to an activity
+only from its last start or resume (31ae2d07), `baton_session`'s start counts as a call of its session (f159a0e3), an
+MCP call renews its session at most once every 15 seconds per replica (8f280a3a), and a device replays at most 10,000
+events a UTC day (33bfbe7d, revision 0088 `replay_counts`; b34152e5). Entry points: `POST /v1/replay`, every `/mcp`
+tool call that resolves a session (`ToolKit.session`), and `baton_session`'s start and resume. Each fix was read
+against its code on HEAD, and its tests were proved with `tools/prove_in_copy.py --from-head`, so the other lanes'
+uncommitted edits in the tree took no part.
+
+**The four findings are fixed. One Low residual stays open: the daily limit bounds a device's forged active time
+only loosely, and a replay can still open a session born offline up to 7 days back.**
+
+- Finding 1, a replay outside its session's life: fixed. `Session.lived_at` counts a buffered time only from the
+  session's start (for a session the replay created, its outage start, which `Session.start` clamps between 7 days
+  before the start and the start) to its end, or to the replay's arrival while it is live; `_replay_event` checks it
+  after capping the time at the arrival. `outage_from` is set only when a session is created, so a replay that names
+  an existing session cannot widen its life. Proof: the unit test
+  `test_a_replay_that_names_an_ended_session_counts_only_the_times_it_lived` caught the three mutants tried (the lower
+  bound dropped, the end replaced by now, the check removed), and the served test
+  `test_a_replay_naming_an_ended_session_writes_no_interval_outside_its_life_on_postgresql` caught the check removed.
+- Finding 2, a replayed event from a pause: fixed. `Activity.runs_at` counts an event only when the activity is
+  running and has been since no later than the event (`running_since`, its last start or resume, revision 0087); a
+  row stored before 0087 runs from its row's `sys_from_at`, which comes no earlier than its last resume, so the
+  fallback errs toward the project, never toward the activity. Proof: the served test
+  `test_a_prompt_buffered_while_its_activity_was_paused_counts_to_the_project_on_postgresql` caught the old rule
+  (`started_at`) restored.
+- Finding 3, MCP writes on every call: fixed. `ToolKit.session` renews its session only when `BeatThrottle.due`
+  says it has not beaten on this replica in 15 seconds. Skipping the renewal skips no check: `ResolveSession` still
+  refuses a named session that is not live or not the caller's, and a session token of an ended session answers 409
+  `session-ended` at authentication. The throttle holds only the sessions that beat in the last 15 seconds, so its
+  memory follows the live call rate. Proof: the served test
+  `test_forty_status_calls_inside_fifteen_seconds_write_the_session_and_its_interval_once_on_postgresql` caught the
+  throttle removed. A session whose calls reach R replicas beats up to R times in 15 seconds, as the REST heartbeat
+  does: accepted.
+- Finding 4, the daily replay limit: fixed. The replay reads the device's count of the UTC day of database time before
+  its events and refuses a device at 10,000; after its events it adds the starts and new events it recorded in one
+  `INSERT … ON CONFLICT DO UPDATE … RETURNING` and refuses a call whose total passes 10,000; the refusal is 429
+  `rate-limited` with `Retry-After` until midnight UTC, and the unit rolls back whole, the count included. Proof: the
+  unit test `test_a_device_at_its_days_replay_limit_is_refused_before_its_replay_writes_anything` caught the check
+  before the events loosened, and the served test
+  `test_the_10001st_replayed_event_of_a_device_in_a_day_is_refused_on_postgresql` caught the check after them
+  loosened. Each check has one test that fails without it: the unit tests miss the check after the events, and the
+  served test misses the check before them, since the check after them refuses the same call.
+- `baton_session`'s start (f159a0e3): it counts at the session's heartbeat time, the server's, in the start's own
+  unit, after `SessionService.start` authorized the caller. No client time enters. No finding.
+- The limit across replicas: the count is one row per organization, UTC day and device in PostgreSQL, under forced
+  row-level security, and the upsert of a second replay waits for the first's row and adds to its committed count
+  (`test_replay_counts.py`: two replays at once, 300 and 200, count 500). A replica's own memory takes no part, so
+  more replicas give a device no more.
+- The limit across sessions: it is keyed by device, never by session. Naming another session, resuming a live host
+  session, or opening new sessions born offline in the same call or the next counts against the same row; a
+  duplicate (the same session and client sequence) is not counted and adds no time either, since `_replay_event`
+  returns before `count_activity`; an event with no sequence is counted.
+- The limit as a bound on forged active time: each replayed event adds at most 5 minutes (`ACTIVE_TAIL`; `place_event`
+  extends an interval to the event plus 5 minutes, or moves a following one back by at most that), so one device's
+  replays add at most 10,000 × 5 minutes, 833 hours 20 minutes, of agent minutes a UTC day. A replay that names no
+  server session and brings a start with `client.time` 7 days back creates a session whose life starts then: 2,017
+  events (the start and 2,016 prompts 5 minutes apart) fill those 7 days, so a device opens about 4.9 such sessions a
+  day. A person's wall minutes are a union over her sessions, so they never pass the 7-day replay window; her agent
+  minutes are a sum over sessions and grow by up to 833 hours a day per device. Devices per member have no cap, each
+  needs a device approval with a fresh sign-in and tells the member. The fixed UTC window lets one device replay up to
+  20,000 events across a midnight. Every replayed entry is journaled with trust `replayed`, but `active_intervals`
+  carries no trust level, so the time report cannot set replayed time apart. Finding 1 below.
+- `dev sec scan` on the working tree at the end of the re-check: gitleaks none found (25 in git-ignored files skipped),
+  osv-scanner no known vulnerabilities, Semgrep `p/default` no findings, Trivy no HIGH or CRITICAL findings, zizmor no
+  findings. Clean.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Low | A device can open a session born offline through a replay, with a buffered start up to 7 days back, and fill its life with replayed events; the daily limit bounds this at 10,000 × 5 minutes, 833 hours of agent minutes a device a day, more with each device the member approves, and the time report cannot tell replayed time from live time | A decision first: record the trust level on `active_intervals` (or a replayed flag) so the time report can show or leave out replayed time, or bound a device's replayed time by its outage: no replayed time where the same device had live contact. Test first: a served replay that creates a session born 7 days back reads its intervals as replayed, or reads none where the device beat live | Software architect (decision), Backend engineer |
 
 ### Cross-tenant access
 
