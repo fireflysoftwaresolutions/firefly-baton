@@ -1,4 +1,4 @@
-import {absoluteTime, capitalize, claimList, count, firstName, listOf, possessive, resourceWords, type Claim, type InboxItem, type Lesson} from 'baton-ui';
+import {absoluteTime, capitalize, claimPattern, count, firstName, listOf, possessive, resourceWords, type Claim, type InboxItem, type Lesson} from 'baton-ui';
 import {asksReader} from '../../core/inbox-count';
 
 /** A lock that ends, as its row and its sheet name it: "Your lock on Fee elasticity notes ends at 18:00". */
@@ -70,7 +70,7 @@ export function inboxAnswer(waiting: readonly InboxRowView[], now: Date, zone: s
 export function handoffTitle(sender: string | null, items: readonly string[], claims: readonly Claim[]): string {
   const from = `Handoff from ${sender ?? 'someone'}`;
   if (items.length) return `${from}: ${items.length <= 2 ? items.join(' and ') : `${items[0]} and ${items.length - 1} more items`}`;
-  return claims.length ? `${from}: ${claimList(claims)}` : from;
+  return claims.length ? `${from}: ${listOf(claims.map(claimPattern))}` : from;
 }
 
 /** Someone waits for a claim of the reader's, as Needs you names it: "Ben waits for 3 Fees by country". */

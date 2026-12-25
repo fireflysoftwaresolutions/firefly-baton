@@ -79,16 +79,16 @@ describe('where accepted claims go', () => {
     expect(preselected?.kind).toBe('split');
     const plain = {...facts, claims: mixed, firstWaiters: [], items: [], runs: 0};
     expect(acceptOutcome(preselected, plain)).toBe(
-      'When you accept, your Claude chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your Claude chat holds Rollout/Plan in rollout.docx with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
     );
     expect(acceptToast(preselected, mixed, 'Payments', '18:42')).toBe(
-      'Accepted. Your Claude chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
+      'Accepted. Your Claude chat holds Rollout/Plan in rollout.docx; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
     );
     expect(acceptOutcome({kind: 'session', session: claudeAi}, plain, {code: '10:52', other: '10:42'})).toBe(
-      'When you accept, your Claude chat holds src/api/users.py and rollout.docx › Rollout/Plan with new tokens. Its claim on src/api/users.py ends 10 minutes after its last call to baton, at 10:52 unless you use it again; rollout.docx › Rollout/Plan lasts 60 minutes after that call and renews while you use it.',
+      'When you accept, your Claude chat holds src/api/users.py and Rollout/Plan in rollout.docx with new tokens. Its claim on src/api/users.py ends 10 minutes after its last call to baton, at 10:52 unless you use it again; Rollout/Plan in rollout.docx lasts 60 minutes after that call and renews while you use it.',
     );
     expect(acceptOutcome({kind: 'next'}, plain)).toContain(
-      'Your next coding session in Payments adopts src/api/users.py, and your next session there, a chat included, adopts rollout.docx › Rollout/Plan, with new tokens.',
+      'Your next coding session in Payments adopts src/api/users.py, and your next session there, a chat included, adopts Rollout/Plan in rollout.docx, with new tokens.',
     );
   });
 
@@ -99,20 +99,20 @@ describe('where accepted claims go', () => {
     expect(ids(alone.choices)).toEqual(['ses_ben_cowork']);
     expect(alone.preselected?.kind === 'session' && alone.preselected.session.id).toBe('ses_ben_cowork');
     expect(acceptOutcome(alone.preselected, study, {code: null, other: '11:42'})).toBe(
-      'When you accept, your Claude chat holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de until 11:42, and longer while it keeps working on them. No one waits for them.',
+      'When you accept, your Claude chat holds Market sizing/Europe in EU fee study.docx and Question: eu-fees-de until 11:42, and longer while it keeps working on them. No one waits for them.',
     );
     // With no end time known, the connector lease says how long: never tokens or calls to baton.
     expect(acceptOutcome(alone.preselected, study)).toBe(
-      'When you accept, your Claude chat holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de for 60 minutes, and longer while it keeps working on them. No one waits for them.',
+      'When you accept, your Claude chat holds Market sizing/Europe in EU fee study.docx and Question: eu-fees-de for 60 minutes, and longer while it keeps working on them. No one waits for them.',
     );
-    expect(acceptToast(alone.preselected, docs, 'Fee pricing study', null)).toBe('Accepted. Your Claude chat holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de now.');
+    expect(acceptToast(alone.preselected, docs, 'Fee pricing study', null)).toBe('Accepted. Your Claude chat holds Market sizing/Europe in EU fee study.docx and Question: eu-fees-de now.');
     const withCoding = claimTargets([cowork, coding], null, docs);
     expect(withCoding.preselected?.kind === 'session' && withCoding.preselected.session.id).toBe('ses_lea_cc');
     const none = claimTargets([signIn], null, docs);
     expect(ids(none.choices)).toEqual(['next']);
     expect(acceptOutcome(none.preselected, study)).toContain('Your next session in Fee pricing study, a chat included, adopts them with new tokens.');
     expect(acceptToast(none.preselected, docs, 'Fee pricing study', '18:42')).toBe(
-      'Accepted. EU fee study.docx › Market sizing/Europe and Question: eu-fees-de are parked for your next session in Fee pricing study, until 18:42.',
+      'Accepted. Market sizing/Europe in EU fee study.docx and Question: eu-fees-de are parked for your next session in Fee pricing study, until 18:42.',
     );
   });
 
@@ -170,5 +170,16 @@ describe('where accepted claims go', () => {
   it('names each waiter by what they asked for', () => {
     expect(waitersBehind([waiter])).toBe('Ben Okafor keeps waiting for src/api/users.py, now behind you.');
     expect(waitersBehind([])).toBeNull();
+  });
+
+  it('names a waiter’s section, then its document, in every sentence about the wait', () => {
+    const forSection = {...section, id: 'clm_w_section', state: 'waiting', queue_position: 1, holder: holder(ben)} as Claim;
+    const waits = {...facts, claims: [europe], firstWaiters: [forSection], items: [], runs: 0};
+    expect(waitersBehind([forSection])).toBe('Ben Okafor keeps waiting for Rollout/Plan in rollout.docx, now behind you.');
+    expect(declineLines('Ana Ruiz', false, [europe], [forSection], [], 0)).toEqual([
+      'Ana’s session is not live, so Market sizing/Europe in EU fee study.docx is released, and Ben Okafor, 1st waiting, gets Rollout/Plan in rollout.docx.',
+    ]);
+    expect(acceptOutcome({kind: 'next'}, waits)).toContain('they expire and Ben Okafor gets Rollout/Plan in rollout.docx.');
+    expect(acceptOutcome({kind: 'session', session: claudeAi}, {...waits, claims: [users]})).toContain(', and then Ben Okafor gets Rollout/Plan in rollout.docx.');
   });
 });

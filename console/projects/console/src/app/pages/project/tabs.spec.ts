@@ -192,7 +192,7 @@ describe('Project settings', () => {
     (dialog.querySelector('button[type="submit"]') as HTMLButtonElement).click();
     await again();
     expect(visibleText(dialog.querySelector('bt-banner') as HTMLElement)).toContain('Not yet: 1 thing is live here');
-    expect([...dialog.querySelectorAll('.consequences li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Lea Park’s claim on 2 Market size']);
+    expect([...dialog.querySelectorAll('.consequences li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Lea Park’s claim on 2 Market size in EU fee report.docx']);
   });
 
   it('shows a contributor the form read-only, with who changes it', async () => {

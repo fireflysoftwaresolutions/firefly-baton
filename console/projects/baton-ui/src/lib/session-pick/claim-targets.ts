@@ -1,5 +1,5 @@
 import type {Claim, Session} from '../api';
-import {claimPattern} from '../claim-bar/claim-model';
+import {claimInSentence} from '../claim-bar/claim-model';
 import {count, firstName, listOf, possessive} from '../text/words';
 import {canReceive, chatName, claimsSource, isCodingSession, sessionBound, sessionName, worksIn} from './claim-destinations';
 
@@ -56,16 +56,16 @@ export function claimTargets(sessions: readonly Session[], sendingSession: strin
   return {choices: [next, ...sessionChoices], preselected: next};
 }
 
-/** "src/api/** and docs/refunds.md". */
+/** Claims in a sentence: "src/api/** and docs/refunds.md", "Rollout/Plan in rollout.docx and Question: eu-fees-de". */
 export function claimList(claims: readonly Claim[]): string {
-  return listOf(claims.map((claim) => claimPattern(claim)));
+  return listOf(claims.map((claim) => claimInSentence(claim)));
 }
 
 /** "Ben Okafor keeps waiting for src/api/users.py, now behind you." from each waiter's own request. */
 export function waitersBehind(waiters: readonly Claim[], behind = 'you'): string | null {
   if (!waiters.length) return null;
   return waiters
-    .map((waiter) => `${waiter.holder.member?.display_name ?? 'Someone'} keeps waiting for ${claimPattern(waiter)}, ${behind === 'you' ? 'now behind you' : `behind ${behind}`}.`)
+    .map((waiter) => `${waiter.holder.member?.display_name ?? 'Someone'} keeps waiting for ${claimInSentence(waiter)}, ${behind === 'you' ? 'now behind you' : `behind ${behind}`}.`)
     .join(' ');
 }
 
@@ -120,7 +120,7 @@ export function otherNoun(claims: readonly Claim[]): string {
 function parkLine(facts: AcceptFacts, code: readonly Claim[], other: readonly Claim[]): string {
   const all = [...code, ...other];
   const first = facts.firstWaiters[0];
-  const after = first ? `they expire and ${first.holder.member?.display_name ?? 'the first waiter'} gets ${claimPattern(first)}` : 'they expire';
+  const after = first ? `they expire and ${first.holder.member?.display_name ?? 'the first waiter'} gets ${claimInSentence(first)}` : 'they expire';
   const adopts = !other.length
     ? `Your next coding session in ${facts.project} adopts them with new tokens.`
     : !code.length
@@ -135,7 +135,7 @@ function parkLine(facts: AcceptFacts, code: readonly Claim[], other: readonly Cl
 function chatLine(session: Session, facts: AcceptFacts, code: readonly Claim[], other: readonly Claim[], ends: ChatEnds): string {
   const chat = chatName(session);
   const first = facts.firstWaiters[0];
-  const then = first ? `, and then ${first.holder.member?.display_name ?? 'the first waiter'} gets ${claimPattern(first)}` : '';
+  const then = first ? `, and then ${first.holder.member?.display_name ?? 'the first waiter'} gets ${claimInSentence(first)}` : '';
   const codeEnds = ends.code ? `, at ${ends.code} unless you use it again` : '';
   const minutes = facts.connectorLeaseMinutes;
   if (!other.length) {
@@ -214,7 +214,7 @@ export function declineLines(sender: string, senderLive: boolean, claims: readon
       const waiter = firstWaiters[0];
       lines.push(
         waiter
-          ? `${possessive(first)} session is not live, so ${claimList(claims)} ${claims.length === 1 ? 'is' : 'are'} released, and ${waiter.holder.member?.display_name ?? 'the first waiter'}, 1st waiting, gets ${claimPattern(waiter)}.`
+          ? `${possessive(first)} session is not live, so ${claimList(claims)} ${claims.length === 1 ? 'is' : 'are'} released, and ${waiter.holder.member?.display_name ?? 'the first waiter'}, 1st waiting, gets ${claimInSentence(waiter)}.`
           : `${possessive(first)} session is not live, so ${claimList(claims)} ${claims.length === 1 ? 'is' : 'are'} released.`,
       );
     }

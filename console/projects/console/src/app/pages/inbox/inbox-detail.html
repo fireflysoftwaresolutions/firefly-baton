@@ -194,7 +194,7 @@
       >
         <ul class="consequences">
           @if (loaded.claim) {
-            <li>You keep @if (claimIsKey(loaded.claim)) {<code>{{ claimPattern(loaded.claim) }}</code>} @else {{{ claimPattern(loaded.claim) }}}. {{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
+            <li>You keep @if (claimIsKey(loaded.claim)) {<code>{{ claimInSentence(loaded.claim) }}</code>} @else {{{ claimInSentence(loaded.claim) }}}. {{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
           } @else {
             <li>{{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
           }
@@ -215,7 +215,7 @@
       @if (loaded.claim) {
         <bt-reason-dialog
           #handOverDialog
-          [heading]="'Hand ' + claimPattern(loaded.claim) + ' to ' + (loaded.request.from.member?.display_name ?? 'them') + '?'"
+          [heading]="'Hand ' + claimInSentence(loaded.claim) + ' to ' + (loaded.request.from.member?.display_name ?? 'them') + '?'"
           [reasonLabel]="'Current state for ' + firstName(loaded.request.from.member?.display_name ?? 'them') + ' (optional)'"
           [reasonMin]="0"
           [reasonMax]="20000"

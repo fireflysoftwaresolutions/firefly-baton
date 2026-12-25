@@ -1,4 +1,4 @@
-import type {Agent, Device, Handoff, Token} from 'baton-ui';
+import type {Agent, Claim, Device, Handoff, Token} from 'baton-ui';
 import {ana, ben, claim, holder, lea, session} from 'baton-ui/testing';
 import {agentGroups, agentsContext, agentsOn, connectorToken, everyoneContext, kindWords, nowWords, platformWords, revokeSessionsLine, tokenFact} from './devices-model';
 
@@ -154,6 +154,20 @@ describe('devices model', () => {
     const waiter = claim({id: 'w', state: 'waiting', queue_position: 1, holder: holder(ben), resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
     expect(revokeSessionsLine([{session: session({}), claims: [claim({})], queues: new Map([['clm_1', [waiter]]]), handoffs: new Map()}, {session: session({id: 's2'}), claims: [], queues: new Map(), handoffs: new Map()}], null)).toBe(
       'Its 2 live sessions end. src/api/** is released, and Ben Okafor, 1st waiting, gets src/api/users.py.',
+    );
+  });
+
+  it('names a section, then its document, and a partition, then its dataset, in what revoking does', () => {
+    const handoff = {sender: {member: ana}, receiver: {kind: 'member', member: lea}} as unknown as Handoff;
+    const fees: Claim['resource'] = {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}, branches: '**'};
+    const orders: Claim['resource'] = {kind: 'dataset', dataset: {namespace: 'sales', name: 'orders', partition: [{key: 'region', value: 'eu'}]}, branches: '**'};
+    const carried = claim({id: 'a', carried_by: 'hof_1', resource: fees});
+    expect(revokeSessionsLine([{session: session({}), claims: [carried], queues: new Map(), handoffs: new Map([['hof_1', handoff]])}], 'mem_lea')).toBe(
+      'Its 1 live session ends. 3 Fees by country in EU fee report.docx stays in Ana’s handoff to you.',
+    );
+    const waiter = claim({id: 'w', state: 'waiting', queue_position: 1, holder: holder(ben), resource: fees});
+    expect(revokeSessionsLine([{session: session({}), claims: [claim({resource: orders})], queues: new Map([['clm_1', [waiter]]]), handoffs: new Map()}], null)).toBe(
+      'Its 1 live session ends. region=eu in sales.orders is released, and Ben Okafor, 1st waiting, gets 3 Fees by country in EU fee report.docx.',
     );
   });
 });

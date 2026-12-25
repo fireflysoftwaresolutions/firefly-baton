@@ -111,6 +111,6 @@ describe('InboxDetail, where a handoff’s claims go', () => {
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({session: 'ses_cara_web'});
-    expect(fixture.componentInstance.answered()).toBe('Accepted. Your Claude chat holds EU fee study.docx › Market sizing/Europe now.');
+    expect(fixture.componentInstance.answered()).toBe('Accepted. Your Claude chat holds Market sizing/Europe in EU fee study.docx now.');
   });
 });

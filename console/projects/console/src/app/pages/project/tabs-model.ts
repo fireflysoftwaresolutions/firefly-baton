@@ -1,4 +1,4 @@
-import {count, documentName, listOf, possessive, type Board, type Claim, type MemberRef, type Milestone, type ProjectGrant, type Source, type Team} from 'baton-ui';
+import {claimInSentence, count, documentName, listOf, possessive, type Board, type Claim, type MemberRef, type Milestone, type ProjectGrant, type Source, type Team} from 'baton-ui';
 
 const MONTH: Intl.DateTimeFormatOptions = {month: 'short', day: 'numeric', timeZone: 'UTC'};
 
@@ -211,7 +211,7 @@ export function archiveBlockers(
   for (const id of blocking.claims ?? []) {
     const claim = claims.find((one) => one.id === id);
     const holder = claim?.holder.member?.display_name ?? 'Someone';
-    const name = claim ? resourceName(claim) : id;
+    const name = claim ? claimInSentence(claim) : id;
     byHolder.set(holder, [...(byHolder.get(holder) ?? []), name]);
   }
   const lines = [...byHolder].map(([holder, names]) => `${possessive(holder)} ${names.length === 1 ? 'claim' : 'claims'} on ${listOf(names)}`);
@@ -224,12 +224,4 @@ export function archiveBlockers(
     lines.push(`The run of ${run?.title ?? id}${run?.step ? `, at ${run.step}` : ''}`);
   }
   return lines;
-}
-
-function resourceName(claim: Claim): string {
-  const resource = claim.resource;
-  if (resource.kind === 'doc_part') return resource.part?.path?.at(-1) ?? resource.part?.label ?? documentName(resource);
-  if (resource.kind === 'dataset' && resource.dataset) return `${resource.dataset.namespace}.${resource.dataset.name}`;
-  if (resource.kind === 'path') return (resource.patterns ?? []).join(', ');
-  return resource.named ?? resource.item ?? documentName(resource);
 }

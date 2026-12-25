@@ -18,7 +18,7 @@ import {
   agentOnDevice,
   chipFor,
   claimIsKey,
-  claimPattern,
+  claimInSentence,
   count,
   firstName,
   teamName,
@@ -147,7 +147,7 @@ export class InboxDetail {
   /** While the handoff waits, its claims ride in it: "in a handoff to you until 02:00", not their session leases. */
   protected readonly carriedBy = (handoff: Handoff) => ((handoff.state === 'proposed' || handoff.state === 'acknowledged') ? {to: receiverName(handoff, this.readerId()), until: handoff.expires_at.at} : null);
   protected readonly contextSections = CONTEXT;
-  protected readonly claimPattern = claimPattern;
+  protected readonly claimInSentence = claimInSentence;
   protected readonly claimIsKey = claimIsKey;
   protected readonly time = (at: string) => absoluteTime(new Date(at), this.clock.now(), this.zone);
   protected readonly chip = (kind: string, state: string | null | undefined) => chipFor(kind, state);
@@ -228,7 +228,7 @@ export class InboxDetail {
     if (loaded?.kind !== 'request' || !loaded.claim) return [];
     const asker = loaded.request.from.member?.display_name ?? 'The asker';
     const first = firstName(asker);
-    const pattern = claimPattern(loaded.claim);
+    const pattern = claimInSentence(loaded.claim);
     const holder = loaded.claim.holder;
     const where = holder.agent || holder.device ? agentOnDevice(holder.agent, holder.device) : null;
     const lines = [`${asker} gets ${pattern} when ${first} accepts.${where ? ` Your session, ${where}, keeps it until then.` : ''}`];
@@ -278,7 +278,7 @@ export class InboxDetail {
       case 'request': {
         const asker = loaded.request.from.member?.display_name ?? 'Someone';
         if (loaded.plan) return `Approve ${loaded.plan.version ? `version ${loaded.plan.version} of ` : ''}${loaded.plan.id}?`;
-        if (loaded.claim) return `${loaded.mine ? `${asker} asks for` : 'You asked for'} ${claimPattern(loaded.claim)}`;
+        if (loaded.claim) return `${loaded.mine ? `${asker} asks for` : 'You asked for'} ${claimInSentence(loaded.claim)}`;
         if (loaded.mine) return loaded.request.kind === 'review' ? 'Review for you' : 'Question for you';
         return `Your request to ${loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone'}`;
       }
@@ -840,7 +840,7 @@ export class InboxDetail {
       );
       this.handOverDialog()?.close();
       const asker = loaded.request.from.member.display_name;
-      await this.done(`Handed over. ${asker} gets ${claimPattern(claim)} when ${firstName(asker)} accepts.`);
+      await this.done(`Handed over. ${asker} gets ${claimInSentence(claim)} when ${firstName(asker)} accepts.`);
     } catch (error) {
       const failure = toApiError(error);
       if (failure.problem && problemSlug(failure.problem) === 'carried-elsewhere') {

@@ -102,7 +102,7 @@ describe('SessionPick', () => {
   it('splits a mixed handoff when only a chat is live, preselecting the split', async () => {
     const {element, options, radio} = await render([claudeAi], [users, section]);
     expect(options()).toEqual([
-      'Split them: code waits for your next coding session, the section goes to this chat src/api/users.py parks for your next coding session in Payments, until 18:42. rollout.docx › Rollout/Plan goes to your Claude chat now.',
+      'Split them: code waits for your next coding session, the section goes to this chat src/api/users.py parks for your next coding session in Payments, until 18:42. Rollout/Plan in rollout.docx goes to your Claude chat now.',
       'Claude in claude.ai, active now All of them. A chat does not work in your checkout: its claim on src/api/users.py ends 10 minutes after its last call to baton.',
     ]);
     expect(radio(/Split them/).checked).toBe(true);

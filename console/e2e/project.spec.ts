@@ -112,7 +112,7 @@ test.describe('Project pages', () => {
     await dialog.getByRole('button', {name: 'Archive the project'}).click();
     await expect(dialog.getByRole('alert')).toContainText(/Not yet: \d+ things are live here/);
     // Lea's launch checklist, held from a terminal outside any agent, is hers like the others (D726).
-    await expect(dialog).toContainText('Lea Park’s claims on 2 Market size, 3 Fees by country and Launch checklist.docx');
+    await expect(dialog).toContainText('Lea Park’s claims on 2 Market size in EU fee report.docx, 3 Fees by country in EU fee report.docx and Launch checklist.docx');
     await expect(dialog).toContainText('The lock on EU fee benchmarks');
     await expect(dialog.getByRole('link', {name: 'Open Live'})).toBeVisible();
   });

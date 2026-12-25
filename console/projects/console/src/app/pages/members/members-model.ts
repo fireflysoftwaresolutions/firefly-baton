@@ -1,4 +1,4 @@
-import {agentListName, agentName, chatName, isDirect, isDirectSession, claimPattern, count, defaultDestinations, firstName, isCodingSession, listOf, possessive, sessionBound, type Agent, type AgentRef, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
+import {agentListName, agentName, chatName, isDirect, isDirectSession, claimInSentence, count, defaultDestinations, firstName, isCodingSession, listOf, possessive, sessionBound, type Agent, type AgentRef, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
 
 const ROLES: Record<Member['org_role'], string> = {admin: 'Admin', auditor: 'Auditor', member: 'Member'};
 
@@ -135,7 +135,7 @@ export function removeLines(facts: RemoveFacts): string[] {
   const firstLine = lines.length;
   for (const {session, claims} of destinations) {
     const one = claims.length === 1;
-    const what = one ? `${possessive(name)} claim on ${claimPattern(claims[0])}` : destinations.length === 1 ? `${possessive(name)} ${count(claims.length, 'claim')}` : `${possessive(name)} claims on ${listOf(claims.map(claimPattern))}`;
+    const what = one ? `${possessive(name)} claim on ${claimInSentence(claims[0])}` : destinations.length === 1 ? `${possessive(name)} ${count(claims.length, 'claim')}` : `${possessive(name)} claims on ${listOf(claims.map(claimInSentence))}`;
     if (session && isCodingSession(session)) {
       lines.push(`${what} ${one ? 'moves' : 'move'} to ${possessive(successor)} ${agentName(session.agent)} session on ${session.device.name} with ${one ? 'a new token' : 'new tokens'}.`);
     } else if (session) {
@@ -146,7 +146,7 @@ export function removeLines(facts: RemoveFacts): string[] {
       else if (!code.length) lines.push(`${what} ${one ? 'is' : 'are'} parked for ${possessive(successor)} next session in ${facts.project}, a chat included${until}.`);
       else {
         lines.push(
-          `${listOf(code.map(claimPattern))} ${code.length === 1 ? 'is' : 'are'} parked for ${possessive(successor)} next coding session in ${facts.project}, and ${listOf(other.map(claimPattern))} for the next session there, a chat included${until}.`,
+          `${listOf(code.map(claimInSentence))} ${code.length === 1 ? 'is' : 'are'} parked for ${possessive(successor)} next coding session in ${facts.project}, and ${listOf(other.map(claimInSentence))} for the next session there, a chat included${until}.`,
         );
       }
     }

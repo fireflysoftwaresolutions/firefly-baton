@@ -172,7 +172,7 @@ describe('the live board in a chat', () => {
     expect(text()).toContain('1 thing waits for you: a handoff from Lea Park');
     expect((root.querySelector('bt-session-pick input:checked') as HTMLInputElement | null)?.closest('label')?.textContent).toContain('Claude Cowork');
     await userEvent.click(button(root, 'Accept handoff'));
-    await until(() => expect(text()).toContain('Accepted. Your Claude chat holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.'));
+    await until(() => expect(text()).toContain('Accepted. Your Claude chat holds 3 Fees by country in EU fee report.docx and Question: eu-fees-de now.'));
     expect(host.callsOf('baton_handoff_respond')[0].arguments).toEqual({session: 'ses_ben_cowork', handoff: 'hof_lea_to_ben', action: 'accept', claims_session: 'ses_ben_cowork'});
     expect(root.querySelector('.cards')).toBeNull();
     expect(document.activeElement?.id).toBe('who-title');
@@ -206,7 +206,7 @@ describe('the live board in a chat', () => {
     await userEvent.click(button(root, 'Decline…'));
     await until(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
     expect(text()).toContain('Why are you declining? Lea sees this.');
-    expect(text()).toContain('Lea’s session is live, so EU fee report.docx › 3 Fees by country and Question: eu-fees-de go back to it with new tokens.');
+    expect(text()).toContain('Lea’s session is live, so 3 Fees by country in EU fee report.docx and Question: eu-fees-de go back to it with new tokens.');
     await userEvent.keyboard('too short');
     await userEvent.click(button(root, 'Decline handoff'));
     await until(() => expect(text()).toContain('Write at least 10 characters, so Lea knows why.'));

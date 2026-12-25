@@ -19,6 +19,7 @@ import {
   READER_TIME_ZONE,
   absoluteTime,
   agentName,
+  claimInSentence,
   claimPattern,
   clockWithSeconds,
   count,
@@ -671,9 +672,9 @@ export class LivePage {
     if (!blocker) return null;
     const words: ReaderConflict = {
       whose: `Your ${agentName(asked.holder.agent)} session on ${asked.holder.device?.name ?? 'a device'}`,
-      asked: claimPattern(asked),
+      asked: claimInSentence(asked),
       holder: blocker.holder.member?.display_name ?? 'someone',
-      heldAs: claimPattern(blocker),
+      heldAs: claimInSentence(blocker),
       until: blocker.lease_end ? absoluteTime(new Date(blocker.lease_end.at), this.clock.now(), this.zone) : null,
       project: asked.project ?? null,
     };

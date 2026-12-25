@@ -55,11 +55,11 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     const pick = detail.getByRole('group', {name: 'Give the claims to'});
     await expect(pick.getByRole('radio', {name: /Claude Cowork/})).toBeChecked();
     await expect(pick.getByRole('radio', {name: /ChatGPT/})).not.toBeChecked();
-    await expect(detail.locator('.outcome')).toContainText('EU fee study.docx › Market sizing/Europe and Question: eu-fees-de');
+    await expect(detail.locator('.outcome')).toContainText('Market sizing/Europe in EU fee study.docx and Question: eu-fees-de');
     // The one action the handoff asks for stays in view at the sheet's foot, at every width, before any scroll.
     await expect(detail.getByRole('button', {name: 'Accept handoff'})).toBeInViewport({ratio: 1});
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
-    await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('EU fee study.docx › Market sizing/Europe');
+    await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('Market sizing/Europe in EU fee study.docx');
   });
 
   test('keeps the side column and an open sheet whole while a long inbox scrolls to its end', async ({page, world, isMobile}) => {

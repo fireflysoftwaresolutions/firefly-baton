@@ -36,7 +36,7 @@ async function settle(fixture: {whenStable(): Promise<unknown>}): Promise<void> 
   }
 }
 
-async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce'; handoff?: Handoff | null; reader?: 'admin' | 'member'; project?: Project; holderState?: 'active' | 'stale'; holderSession?: Session; asOf?: string} = {}) {
+async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce'; handoff?: Handoff | null; reader?: 'admin' | 'member'; project?: Project; holderState?: 'active' | 'stale'; holderSession?: Session; asOf?: string; queue?: Claim[]} = {}) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   if (options.asOf) await TestBed.inject(Router).navigateByUrl(`/?as_of=${options.asOf}`);
   const signedIn = TestBed.inject(ConsoleSession).load();
@@ -48,7 +48,7 @@ async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce
   await settle(fixture);
   answer(`/v1/claims/${record.id}`, record);
   await settle(fixture);
-  answer(`/v1/claims/${record.id}/queue`, record.queue_length ? [benWaits] : []);
+  answer(`/v1/claims/${record.id}/queue`, record.queue_length ? (options.queue ?? [benWaits]) : []);
   answer('/v1/sessions/ses_1', options.holderSession ?? session({state: options.holderState ?? 'active'}));
   answer('/v1/projects/prj_payments/policy', policy(options.enforcement ?? 'advise'));
   if (options.handoff) answer('/v1/handoffs/hof_refunds', options.handoff);
@@ -99,6 +99,24 @@ describe('ClaimDetail', () => {
       'Ana is told in the inbox and at the session’s next call, with your reason.',
     ]);
     expect(visibleText(dialog.querySelector('.dlg .warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
+  });
+
+  it('names a section, then its document, in its sentences, while its queue row keeps the document first', async () => {
+    const resource: Claim['resource'] = {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}, branches: '**'};
+    const section = claim({id: 'clm_fees', enforcement: 'advisory', resource, queue_length: 1});
+    const waits = claim({id: 'clm_w_fees', state: 'waiting', queue_position: 1, queue_length: 0, lease_end: null, holder: holder(ben), resource});
+    const {fixture, element, button} = await render(section, {queue: [waits]});
+    expect(visibleText(element.querySelector('.queue li .muted'))).toBe('· Exclusive on EU fee report.docx › 3 Fees by country');
+    button('Ask Ana to hand it over')!.click();
+    await settle(fixture);
+    expect((element.querySelector('#ask-text') as HTMLTextAreaElement).value).toBe('Could you hand 3 Fees by country in EU fee report.docx to me when you reach a stopping point?');
+    button('Cancel')!.click();
+    await settle(fixture);
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    expect(visibleText(dialog.querySelector('h1'))).toBe('Break Ana Ruiz’s claim on 3 Fees by country in EU fee report.docx?');
+    expect([...dialog.querySelectorAll('.consequences li')].map((line) => visibleText(line))).toContain('Ben Okafor, 1st of 1 waiting, gets 3 Fees by country in EU fee report.docx right away.');
   });
 
   it('lists a repository path’s fencing token among its facts, and joins Until to its hold with no space before the comma', async () => {

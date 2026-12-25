@@ -352,6 +352,64 @@ describe('InboxDetail', () => {
     expect(posts.find((post) => post.url === '/v1/handoffs')?.body).toEqual({receiver: {kind: 'member', member: 'mbr_cara'}, project: 'prj_payments', claims: [{claim: 'clm_export', fencing_token: 80}], context: {}});
   });
 
+  it('names the section asked for, then its document, in the request’s heading, its dialogs and its toast', async () => {
+    const cara = {id: 'mbr_cara', display_name: 'Cara Diaz'};
+    const fees = claim({
+      id: 'clm_fees',
+      fencing_token: 81,
+      enforcement: 'advisory',
+      resource: {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}, branches: '**'},
+      holder: holder(lea, {session: {id: 'ses_lea_cc', host_kind: 'claude-code', started_at: '2026-12-21T08:00:00Z', state: 'active'}}),
+    });
+    const asks = {
+      id: 'req_fees',
+      kind: 'handoff',
+      project: 'prj_payments',
+      subject: 'claim:clm_fees',
+      from: {member: cara, agent: null, device: null, session: null, trust: 'console', at: '2026-12-21T09:12:00Z'},
+      to: {member: lea, team: null, agent: null},
+      text: {text: 'I am writing the country table next.', author: cara},
+      due_at: '2026-12-22T09:12:00Z',
+      state: 'open',
+      created_at: '2026-12-21T09:12:00Z',
+      version: 1,
+    } as unknown as Request;
+    const {fixture} = await render(handoff([users]), []);
+    fixture.componentInstance.selection.set({kind: 'item', item: {id: 'inb_fees', kind: 'request', ref: 'req_fees', project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Cara Diaz asks for 3 Fees by country', created_at: '2026-12-21T09:12:00Z', actions: ['open', 'accept', 'decline']}});
+    const serveFees = async () => {
+      for (let round = 0; round < 8; round++) {
+        for (const request of http().match(() => true) as TestRequest[]) {
+          const url = request.request.url;
+          if (url === '/v1/requests/req_fees') request.flush(asks);
+          else if (url === '/v1/claims/clm_fees') request.flush(fees);
+          else if (url === '/v1/handoffs') request.flush({...handoff([fees]), id: 'hof_fees', state: 'proposed'});
+          else if (url === '/v1/projects/prj_payments/policy') request.flush({effective: {handoff_window_hours: 16}});
+          else request.flush({items: [], next_cursor: null});
+        }
+        await fixture.whenStable();
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
+    await serveFees();
+    const element = fixture.nativeElement as HTMLElement;
+    const action = (name: string) => [...element.querySelectorAll<HTMLButtonElement>('.detail .actions button')].find((button) => visibleText(button) === name)!;
+    expect(fixture.componentInstance.detail().title()).toBe('Cara Diaz asks for 3 Fees by country in EU fee report.docx');
+    await userEvent.click(action('Decline…'));
+    await fixture.whenStable();
+    const declining = element.querySelector('bt-reason-dialog dialog[open]') as HTMLDialogElement;
+    expect(visibleText(declining.querySelector('.consequences li'))).toBe('You keep 3 Fees by country in EU fee report.docx. Cara sees your reason in the inbox.');
+    await userEvent.click([...declining.querySelectorAll('button')].find((button) => visibleText(button) === 'Keep it open')!);
+    await fixture.whenStable();
+    await userEvent.click(action('Hand it over…'));
+    await fixture.whenStable();
+    const handing = element.querySelector('bt-reason-dialog dialog[open]') as HTMLDialogElement;
+    expect(visibleText(handing.querySelector('h1'))).toBe('Hand 3 Fees by country in EU fee report.docx to Cara Diaz?');
+    expect(visibleText(handing.querySelector('.consequences li'))).toMatch(/^Cara Diaz gets 3 Fees by country in EU fee report\.docx when Cara accepts\./);
+    await userEvent.click(handing.querySelector<HTMLButtonElement>('button[type=submit]')!);
+    await serveFees();
+    expect(fixture.componentInstance.answered()).toBe('Handed over. Cara Diaz gets 3 Fees by country in EU fee report.docx when Cara accepts.');
+  });
+
   it('opens a plan’s approval, which baton sends as an approval naming its request, as that request with the command that approves the plan', async () => {
     const asks = {
       id: 'req_plan_v5',
@@ -392,14 +450,14 @@ describe('InboxDetail', () => {
     const checked = pick.querySelector<HTMLInputElement>('input:checked')!;
     expect(visibleText(checked.closest('label'))).toContain('Split them: code waits for your next coding session, the section goes to this chat');
     expect(visibleText(element.querySelector('.outcome'))).toBe(
-      'When you accept, your Claude chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your Claude chat holds Rollout/Plan in rollout.docx with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
     );
     await expectNoAxeViolations(element);
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({});
     expect(TestBed.inject(Toasts).message()?.text).toBe(
-      'Accepted. Your Claude chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
+      'Accepted. Your Claude chat holds Rollout/Plan in rollout.docx; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
     );
   });
 
@@ -423,7 +481,7 @@ describe('InboxDetail', () => {
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({session: 'ses_lea_web'});
-    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Your Claude chat holds src/api/users.py and rollout.docx › Rollout/Plan now.');
+    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Your Claude chat holds src/api/users.py and Rollout/Plan in rollout.docx now.');
   });
 });
 

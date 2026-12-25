@@ -1,10 +1,10 @@
-import {claimPattern, count, firstName, ordinal, possessive, teamName, type Claim, type Handoff} from 'baton-ui';
+import {claimInSentence, count, firstName, ordinal, possessive, teamName, type Claim, type Handoff} from 'baton-ui';
 
 /** "Ben Okafor, 1st waiting, gets src/api/users.py." from the first waiter's own request (C11). */
 export function waiterGetsWhenEnded(queue: readonly Claim[]): string | null {
   const first = queue[0];
   if (!first) return null;
-  return `${first.holder.member?.display_name ?? 'The first waiter'}, ${ordinal(first.queue_position ?? 1)} waiting, gets ${claimPattern(first)}.`;
+  return `${first.holder.member?.display_name ?? 'The first waiter'}, ${ordinal(first.queue_position ?? 1)} waiting, gets ${claimInSentence(first)}.`;
 }
 
 /** Who receives a handoff, as the reader reads it: "you", "Lea Park", "the Payments team". */
@@ -24,7 +24,7 @@ export function carriedLine(claims: readonly Claim[], handoff: Handoff, readerId
   const sender = handoff.sender.member?.display_name ?? 'the sender';
   const first = firstName(sender);
   const many = claims.length !== 1;
-  const subject = claims.length === 1 ? `Its claim on ${claimPattern(claims[0])}` : `Its ${count(claims.length, 'claim')}`;
+  const subject = claims.length === 1 ? `Its claim on ${claimInSentence(claims[0])}` : `Its ${count(claims.length, 'claim')}`;
   const after = waiter ? `${many ? 'they are' : 'it is'} released and ${waiter.replace(/\.$/, '')}.` : `${many ? 'they are' : 'it is'} released.`;
   return `${subject} ${many ? 'stay' : 'stays'} in ${possessive(first)} handoff to ${receiverName(handoff, readerId)}: ${many ? 'they no longer depend' : 'it no longer depends'} on ${possessive(first)} session. If nobody accepts by ${expires}, ${after}`;
 }
@@ -33,5 +33,5 @@ export function carriedLine(claims: readonly Claim[], handoff: Handoff, readerId
 export function holdsNow(queue: readonly Claim[]): string | null {
   const first = queue[0];
   if (!first) return null;
-  return `${first.holder.member?.display_name ?? 'The first waiter'} holds ${claimPattern(first)} now.`;
+  return `${first.holder.member?.display_name ?? 'The first waiter'} holds ${claimInSentence(first)} now.`;
 }

@@ -37,7 +37,7 @@ export {Raci, type RaciRole} from './lib/raci/raci';
 export {ClaimPill} from './lib/claim-pill/claim-pill';
 export {documentName, modeIcon, modeWord, pillMode, resourceWords, type PillMode, type ResourceWords} from './lib/claim-pill/claim-words';
 export {ClaimBar} from './lib/claim-bar/claim-bar';
-export {claimIsKey, claimPattern, claimStyle, type ClaimStyle} from './lib/claim-bar/claim-model';
+export {claimInSentence, claimIsKey, claimPattern, claimStyle, type ClaimStyle} from './lib/claim-bar/claim-model';
 export {Command} from './lib/command/command';
 export {CopyValue} from './lib/copy-value/copy-value';
 export {ReasonDialog, type ReasonDialogResult} from './lib/dialog/reason-dialog';

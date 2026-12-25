@@ -1,18 +1,18 @@
-import {claimPattern, firstName, ordinal, possessive, type Claim} from 'baton-ui';
+import {claimInSentence, firstName, ordinal, possessive, type Claim} from 'baton-ui';
 
 /** "Ben Okafor, 1st waiting, gets src/api/users.py." for the first waiter, from the waiter's own request (C11). */
 export function waiterGets(queue: readonly Claim[]): string | null {
   const first = queue[0];
   if (!first) return null;
   const name = first.holder.member?.display_name ?? 'The first waiter';
-  return `${name}, ${ordinal(first.queue_position ?? 1)} of ${queue.length} waiting, gets ${claimPattern(first)} right away.`;
+  return `${name}, ${ordinal(first.queue_position ?? 1)} of ${queue.length} waiting, gets ${claimInSentence(first)} right away.`;
 }
 
 /** "Ben Okafor holds src/api/users.py now." for toasts after a release or a break, or null with nobody waiting. */
 export function waiterHoldsNow(queue: readonly Claim[]): string | null {
   const first = queue[0];
   if (!first) return null;
-  return `${first.holder.member?.display_name ?? 'The first waiter'} holds ${claimPattern(first)} now.`;
+  return `${first.holder.member?.display_name ?? 'The first waiter'} holds ${claimInSentence(first)} now.`;
 }
 
 /** "Ana", or "Ana Ruiz’s" as the holder's possessive. */

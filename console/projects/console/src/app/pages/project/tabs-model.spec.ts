@@ -116,8 +116,8 @@ describe('settings', () => {
       new Map([['run_bench', {title: 'EU fee benchmarks', step: 'step 6 of 8'}]]),
     );
     expect(lines).toEqual([
-      'Lea Park’s claims on 2 Market size and 3 Fees by country',
-      'Ben Okafor’s claim on sales.orders',
+      'Lea Park’s claims on 2 Market size in EU fee report.docx and 3 Fees by country in EU fee report.docx',
+      'Ben Okafor’s claim on Dataset: sales.orders',
       'The lock on EU fee benchmarks, held by Ana Ruiz',
       'The run of EU fee benchmarks, at step 6 of 8',
     ]);

@@ -1,6 +1,6 @@
-import type {Handoff} from 'baton-ui';
+import type {Claim, Handoff} from 'baton-ui';
 import {ana, ben, claim, holder, lea} from 'baton-ui/testing';
-import {carriedLine, receiverName, waiterGetsWhenEnded} from './end-words';
+import {carriedLine, holdsNow, receiverName, waiterGetsWhenEnded} from './end-words';
 
 const handoff = {
   id: 'hof_1',
@@ -38,6 +38,17 @@ describe('end session words', () => {
     );
     expect(carriedLine([claim()], handoff, 'mem_ben', '02:00', null)).toBe(
       'Its claim on src/api/** stays in Ana’s handoff to Lea Park: it no longer depends on Ana’s session. If nobody accepts by 02:00, it is released.',
+    );
+  });
+
+  it('names a section, then its document, in every line about the session’s end', () => {
+    const resource: Claim['resource'] = {kind: 'doc_part', document: 'EU fee report.docx', part: {scheme: 'heading', path: ['3 Fees by country']}, branches: '**'};
+    const section = claim({id: 'clm_fees', enforcement: 'advisory', resource});
+    const waits = claim({id: 'clm_w_fees', state: 'waiting', queue_position: 1, holder: holder(ben), resource});
+    expect(waiterGetsWhenEnded([waits])).toBe('Ben Okafor, 1st waiting, gets 3 Fees by country in EU fee report.docx.');
+    expect(holdsNow([waits])).toBe('Ben Okafor holds 3 Fees by country in EU fee report.docx now.');
+    expect(carriedLine([section], handoff, 'mem_ben', '02:00', null)).toBe(
+      'Its claim on 3 Fees by country in EU fee report.docx stays in Ana’s handoff to Lea Park: it no longer depends on Ana’s session. If nobody accepts by 02:00, it is released.',
     );
   });
 });

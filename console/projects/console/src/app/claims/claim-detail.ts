@@ -16,6 +16,7 @@ import {
   absoluteTime,
   agentOnDevice,
   isDirect,
+  claimInSentence,
   claimPattern,
   claimStyle,
   firstName,
@@ -96,7 +97,7 @@ export class ClaimDetail {
   readonly claim = computed(() => this.loaded()?.claim ?? null);
   readonly pattern = computed(() => {
     const claim = this.claim();
-    return claim ? claimPattern(claim) : '';
+    return claim ? claimInSentence(claim) : '';
   });
   readonly style = computed(() => {
     const claim = this.claim();
@@ -209,10 +210,10 @@ export class ClaimDetail {
       }
       lines.push(`${first}’s files are not changed; only the claim ends.`);
     }
-    lines.push(waiterGets(loaded.queue) ?? `No one waits for it: ${claimPattern(claim)} is free once the claim ends.`);
+    lines.push(waiterGets(loaded.queue) ?? `No one waits for it: ${claimInSentence(claim)} is free once the claim ends.`);
     const carried = this.carriedIn();
     if (carried) {
-      const rest = carried.handoff.claims.filter((other) => other.id !== claim.id).map((other) => claimPattern(other));
+      const rest = carried.handoff.claims.filter((other) => other.id !== claim.id).map((other) => claimInSentence(other));
       lines.push(`It leaves ${first}’s handoff to ${carried.receiver}, which then carries ${rest.length ? `only ${listOf(rest)}` : 'no claims'}.`);
     }
     lines.push(`${first} is told in the inbox and at the session’s next call, with your reason.`);
@@ -322,9 +323,9 @@ export class ClaimDetail {
       );
       this.breakDialog()?.close();
       const holderNow = waiterHoldsNow(loaded.queue);
-      this.toasts.show(holderNow ? `Claim broken. ${holderNow}` : `Claim broken. ${claimPattern(loaded.claim)} is free.`);
+      this.toasts.show(holderNow ? `Claim broken. ${holderNow}` : `Claim broken. ${claimInSentence(loaded.claim)} is free.`);
       this.announcer.announce(
-        holderNow ? `Claim on ${claimPattern(loaded.claim)} broken. ${holderNow.replace(/ now\.$/, '.')}` : `Claim on ${claimPattern(loaded.claim)} broken.`,
+        holderNow ? `Claim on ${claimInSentence(loaded.claim)} broken. ${holderNow.replace(/ now\.$/, '.')}` : `Claim on ${claimInSentence(loaded.claim)} broken.`,
       );
       this.changed.emit({claimId: loaded.claim.id, holderNow});
       await this.load(loaded.claim.id);
@@ -395,7 +396,7 @@ export class ClaimDetail {
         }),
       );
       const holderNow = waiterHoldsNow(loaded.queue);
-      this.toasts.show(`Released ${claimPattern(loaded.claim)}.${holderNow ? ` ${holderNow}` : ''}`);
+      this.toasts.show(`Released ${claimInSentence(loaded.claim)}.${holderNow ? ` ${holderNow}` : ''}`);
       this.changed.emit({claimId: loaded.claim.id, holderNow});
       await this.load(loaded.claim.id);
     } catch (error) {
@@ -437,7 +438,7 @@ export class ClaimDetail {
         }),
       );
       this.asking.set(false);
-      this.toasts.show(`Asked ${loaded.claim.holder.member.display_name} to hand over ${claimPattern(loaded.claim)}.`);
+      this.toasts.show(`Asked ${loaded.claim.holder.member.display_name} to hand over ${claimInSentence(loaded.claim)}.`);
     } catch (error) {
       const failure = toApiError(error);
       this.askError.set(

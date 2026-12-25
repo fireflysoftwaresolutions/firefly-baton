@@ -89,13 +89,13 @@ describe('members model', () => {
     const code = claim({id: 'code', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
     const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 1, devices: 1, tokens: 1, claims: [code, section], openItems: 0, successorSessions: [chat], parkedUntil: '18:42', project: 'Payments'};
     expect(removeLines(facts).slice(1, 3)).toEqual([
-      'Ana’s claim on rollout.docx › Rollout/Plan moves to Lea Park’s Claude chat with a new token.',
+      'Ana’s claim on Rollout/Plan in rollout.docx moves to Lea Park’s Claude chat with a new token.',
       'Ana’s claim on src/api/users.py is parked for Lea Park’s next coding session in Payments, until 18:42.',
     ]);
     expect(removeLines({...facts, successorSessions: []})[1]).toBe(
-      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and rollout.docx › Rollout/Plan for the next session there, a chat included, until 18:42.',
+      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and Rollout/Plan in rollout.docx for the next session there, a chat included, until 18:42.',
     );
-    expect(removeLines({...facts, claims: [section], successorSessions: []})[1]).toBe('Ana’s claim on rollout.docx › Rollout/Plan is parked for Lea Park’s next session in Payments, a chat included, until 18:42.');
+    expect(removeLines({...facts, claims: [section], successorSessions: []})[1]).toBe('Ana’s claim on Rollout/Plan in rollout.docx is parked for Lea Park’s next session in Payments, a chat included, until 18:42.');
   });
 
   it('counts what a merge attributes, from the preview', () => {
