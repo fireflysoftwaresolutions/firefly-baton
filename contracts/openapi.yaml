@@ -9558,7 +9558,9 @@ paths:
         token names none (D677); the person''s device CLI and admin tokens keep D315''s reach. Another member''s session,
         an ended one and one the rule refuses answer 404 not-found, like an unknown session, so an auto_claim check
         that names her laptop session from a delegated token neither covers its claims nor moves its lease; another
-        session from a session token answers 403.'
+        session from a session token answers 403. A check that answers as a cloud session (trust cloud_reported: Claude
+        Code on the web, a Codex cloud task) warns where it would deny and never denies, as its edit intents do; the
+        answer keeps the project''s enforcement, which the git hooks apply (contracts/hooks.md, Cloud sessions).'
       requestBody:
         required: true
         content:
