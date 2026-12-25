@@ -166,6 +166,11 @@ class IdentityApi:
         """devkit-import's identities as members and devices, in the importer's open unit (``ImportIdentities``)."""
         return await self._imports.resolve(principal, identities, identity_map)
 
+    async def import_members(self, org_id: uuid.UUID, references: Collection[str]) -> dict[str, uuid.UUID]:
+        """The active person each identity map reference names (an ``mbr_`` TypeID or a handle), by the rule
+        ``resolve_import_identities`` maps an entry with; a reference that names none is left out."""
+        return await self._imports.members_named(org_id, references)
+
     async def organization(self, org_id: uuid.UUID) -> Organization:
         organization = await self._organization_repository.get(org_id)
         if organization is None:

@@ -264,8 +264,9 @@ class ImportService:
         refuse_unverified: bool = False,
     ) -> ImportRow:
         """Admins import anyone's history, after a recent sign-in (the identity map in the body is the approval,
-        C-MG-02); a member without admin imports their own data, every identity mapped to themself. No entry names a
-        deactivated or erased member (422 at its pointer). The chain
+        C-MG-02); a member without admin imports their own data, every identity mapped to themself. An entry may name
+        its member by handle: the import keeps the id of the person it names (``_by_id``), and every rule here and in
+        each batch applies to that id. No entry names a deactivated or erased member (422 at its pointer). The chain
         breaks the importer found are the report's from the start (ADR 0047), and hold every batch to them;
         ``refuse_unverified`` makes every batch refuse an audit record baton cannot verify (D339)."""
         member_id = self._require_scope(principal)
@@ -273,11 +274,12 @@ class ImportService:
         report = empty_report()
         report["chain_breaks"] = _breaks(chain_breaks)
         report["_state"]["refuse_unverified"] = refuse_unverified
-        await self._may_map(principal, identity_map, member_id)
-        await self._names_no_former(principal.org_id, identity_map)
+        held = await self._by_id(principal.org_id, identity_map)
+        await self._may_map(principal, held, member_id)
+        await self._names_no_former(principal.org_id, held)
         try:
             row = await self._store.open(
-                NewImport(principal.org_id, uuid7(), source_ref, source_commit, dry_run, dict(identity_map), member_id)
+                NewImport(principal.org_id, uuid7(), source_ref, source_commit, dry_run, held, member_id)
             )
         except Conflict as taken:
             if taken.slug is not ProblemType.IMPORT_OPEN:
@@ -286,6 +288,24 @@ class ImportService:
         await self._store.save_report(principal.org_id, row.id, report)
         await self._journal.started(_imported(principal), row.id, dry_run=dry_run, map_sha256=map_sha256(identity_map))
         return dataclasses.replace(row, report=report)
+
+    async def _by_id(
+        self, org_id: uuid.UUID, identity_map: Mapping[str, Mapping[str, str]]
+    ) -> dict[str, dict[str, str]]:
+        """The map as the import keeps it: an entry that names its member by handle names instead the id of the active
+        person the handle names now, so each later check and every batch meet that member even once deactivated or
+        erased, when the handle names them no more (it names active people only, and an erasure renames her). A
+        handle that names no active person answers 404 ``member``, as the entry's first batch would."""
+        handles = {str(target["member"]) for target in identity_map.values() if _member_of(target) is None}
+        named = await self._targets.members_named(org_id, handles) if handles else {}
+        if handles - named.keys():
+            raise NotFound("member")
+        return {
+            identity: dict(target)
+            if _member_of(target) is not None
+            else {**target, "member": encode("mbr", named[str(target["member"])])}
+            for identity, target in identity_map.items()
+        }
 
     async def _may_map(
         self, principal: Principal, identity_map: Mapping[str, Mapping[str, str]], member_id: uuid.UUID

@@ -163,6 +163,9 @@ class ContextImports(ImportTargets):
         found = await self._identity.get().members(org_id, member_ids)
         return {member_id: Person(member.display_name, member.former) for member_id, member in found.items()}
 
+    async def members_named(self, org_id: uuid.UUID, references: Collection[str]) -> Mapping[str, uuid.UUID]:
+        return await self._identity.get().import_members(org_id, references)
+
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return await self._portfolio.get().project_ids_by_key(principal, keys)
 

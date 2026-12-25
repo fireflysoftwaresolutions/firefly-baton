@@ -255,6 +255,16 @@ class RecordingTargets:
     async def people_named(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Person]:
         return {member_id: self.people[member_id] for member_id in member_ids if member_id in self.people}
 
+    async def members_named(self, org_id: uuid.UUID, references: Collection[str]) -> Mapping[str, uuid.UUID]:
+        """By handle, the people of ``people`` still active whose display name, lowercased with hyphens for spaces,
+        is the reference."""
+        handles = {
+            "-".join(person.display_name.lower().split()): member_id
+            for member_id, person in self.people.items()
+            if not person.former
+        }
+        return {reference: handles[reference] for reference in references if reference in handles}
+
     async def resolve_projects(self, principal: Principal, keys: Sequence[str]) -> Mapping[str, uuid.UUID]:
         return {key: self.projects[key] for key in keys if key in self.projects}
 

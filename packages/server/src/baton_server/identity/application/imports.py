@@ -16,7 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
@@ -111,6 +111,21 @@ class ImportIdentities:
         if events:
             await self._journal.record(principal.org_id, ChainRef.organization(principal.org_id), events, attribution)
         return resolved
+
+    async def members_named(self, org_id: uuid.UUID, references: Collection[str]) -> dict[str, uuid.UUID]:
+        """The active person each identity map reference names (an ``mbr_`` TypeID or a handle), by the rule
+        ``resolve`` maps an entry with, in one read of the organization's members; a reference that names no active
+        person is left out."""
+        if not references:
+            return {}
+        everyone = await self._everyone(org_id)
+        named: dict[str, uuid.UUID] = {}
+        for reference in references:
+            try:
+                named[reference] = self._member_named(everyone, reference).id
+            except NotFound:
+                continue
+        return named
 
     async def _everyone(self, org_id: uuid.UUID) -> list[Member]:
         found: list[Member] = []
