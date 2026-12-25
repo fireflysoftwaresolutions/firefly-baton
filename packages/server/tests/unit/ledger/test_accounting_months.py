@@ -471,3 +471,90 @@ async def test_an_activity_event_older_than_the_seven_day_replay_bound_counts_no
         )
 
     assert [interval.start for interval in payments.intervals.rows.values()] == [at(9, 10)]
+
+
+# -- retention ---------------------------------------------------------------------------------------------------
+
+PAST_RETENTION = "past retention"
+
+
+async def beside_xavi(harness: Harness) -> None:
+    """Ana, Ben and Cara work an hour each from 09:00 on November 2, 2026, and Xavi 47 minutes at 14:00; Ana, Ben and
+    Cara work an hour each from 09:00 on December 2."""
+    for member in (ANA, BEN, CARA):
+        await worked(harness, member, at(2, 9, month=11), 60)
+        await worked(harness, member, at(2, 9), 60)
+    await worked(harness, XAVI, at(2, 14, month=11), 47)
+
+
+async def month_read(harness: Harness, read: str, month: str) -> object:
+    """Lea's read of Payments for ``month``: a time report's month and agent minutes, an estimates report's month and
+    when it is final, or an export's day rows."""
+    project = encode("prj", harness.project)
+    if read == "time":
+        view = await harness.accounting.time(AccountingTime(principal(LEA), "project", project, month=month))
+        return view.month, view.total.agent_minutes
+    if read == "estimates":
+        report = await harness.accounting.estimates(AccountingEstimates(principal(LEA), harness.project, month=month))
+        return report.month, report.final_from
+    exported = await harness.accounting.export(AccountingExport(principal(LEA), "project", project, month=month))
+    return [(row["key"], row["agent_minutes"]) for row in exported.rows if row["group"] == "day"]
+
+
+def refusals(refused: pytest.ExceptionInfo[ValidationFailed]) -> list[tuple[str, str]]:
+    return [(error["pointer"], error["message"]) for error in refused.value.extensions["errors"]]
+
+
+@pytest.mark.parametrize("read", ["time", "estimates", "export"])
+async def test_a_month_retention_is_removing_answers_422_and_the_month_after_its_cutoff_answers(
+    payments: Harness, read: str
+) -> None:
+    """Retention removes a month's activity one ended session at a time once the organization's cutoff, now less its
+    13 months, passes the month's start: on December 25, 2027, Lea's November 2026 would show 227 agent minutes over 4
+    people one day and 180 over 3 the next, once Xavi's session goes. Each read of it answers 422 at /month, "past
+    retention"; December 2026, which starts after the cutoff (November 25, 2026, 10:00), still answers."""
+    await beside_xavi(payments)
+    payments.clock.current = at(25, 10, year=2027)
+
+    with pytest.raises(ValidationFailed) as refused:
+        await month_read(payments, read, "2026-11")
+    december = await month_read(payments, read, "2026-12")
+
+    assert refusals(refused) == [("/month", PAST_RETENTION)]
+    assert (
+        december
+        == {
+            "time": ("2026-12", 180.0),
+            "estimates": ("2026-12", at(8, 0, month=1, year=2027)),
+            "export": [("2026-12-02", 180.0)],
+        }[read]
+    )
+
+
+async def test_under_a_legal_hold_a_month_past_the_retention_cutoff_answers(payments: Harness) -> None:
+    """A legal hold stops removal, so no session of November 2026 goes while it holds and two reads cannot differ: on
+    December 25, 2027, Lea reads its 227 agent minutes over 4 people."""
+    await beside_xavi(payments)
+    payments.clock.current = at(25, 10, year=2027)
+    payments.members.legal_hold = True
+
+    assert await month_read(payments, "time", "2026-11") == ("2026-11", 227.0)
+
+
+async def test_a_month_is_past_retention_once_the_cutoff_is_less_than_an_intervals_tail_before_it(
+    payments: Harness,
+) -> None:
+    """An interval runs 5 minutes past its last event: one whose last event is at 23:58 on November 30, 2026 holds 3
+    minutes of December, and retention removes it whole once the cutoff passes 23:58. Thirteen months before 23:55 on
+    December 31, 2027 is 23:55 on November 30, 2026 (the day clamped to November's 30), and December 2026 still
+    answers; a minute later the cutoff is 4 minutes before December, and it answers 422 at /month."""
+    await beside_xavi(payments)
+    payments.clock.current = dt.datetime(2027, 12, 31, 23, 55, tzinfo=dt.UTC)
+    answered = await month_read(payments, "time", "2026-12")
+    payments.clock.current += dt.timedelta(minutes=1)
+
+    with pytest.raises(ValidationFailed) as refused:
+        await month_read(payments, "time", "2026-12")
+
+    assert answered == ("2026-12", 180.0)
+    assert refusals(refused) == [("/month", PAST_RETENTION)]

@@ -9999,7 +9999,14 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '422': {$ref: '#/components/responses/Unprocessable'}
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 'validation at /month for none, another form, a month that has not started, or a month past
+            retention: one that starts before the organization''s retention cutoff (now less retention_months), or
+            less than 5 minutes after it (an active interval''s tail), since retention removes its activity one ended
+            session at a time and two reads a day apart would differ by one person''s time; no cutoff while a legal
+            hold stops removal.
+            Also at /from, /to and /tz when sent, and at /group_by for week.'
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-as-of: {supported: false, why: 'Computed from closed active intervals; month selects them'}
@@ -10059,7 +10066,14 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '422': {$ref: '#/components/responses/Unprocessable'}
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 'validation at /month for none, another form, a month that has not started, or a month past
+            retention: one that starts before the organization''s retention cutoff (now less retention_months), or
+            less than 5 minutes after it (an active interval''s tail), since retention removes its activity one ended
+            session at a time and two reads a day apart would differ by one person''s time; no cutoff while a legal
+            hold stops removal.
+            Also at /from, /to and /tz when sent, and at /kind_of_work outside 1 to 60 characters.'
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-as-of: {supported: false, why: 'Computed from ended runs; month selects them'}
@@ -10110,7 +10124,14 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
-        '422': {$ref: '#/components/responses/Unprocessable'}
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 'validation at /month for none, another form, a month that has not started, or a month past
+            retention: one that starts before the organization''s retention cutoff (now less retention_months), or
+            less than 5 minutes after it (an active interval''s tail), since retention removes its activity one ended
+            session at a time and two reads a day apart would differ by one person''s time; no cutoff while a legal
+            hold stops removal.
+            Also at /from, /to and /tz when sent, and at /scope other than member, team or project.'
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-as-of: {supported: false, why: 'Computed from closed active intervals; month selects them'}

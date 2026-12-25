@@ -330,6 +330,12 @@ class IntervalStore(Protocol):
         """Intervals that overlap ``[start, end)`` and match the query."""
         ...
 
+    async def retention_cutoff(self, at: dt.datetime, months: int) -> dt.datetime:
+        """``at`` less ``months`` calendar months, computed as the retention of ended sessions and active intervals
+        computes its cutoff from its ``now()``: in the database session's calendar, the day clamped to the target
+        month's length. With ``at`` the unit's ``now()``, it is the cutoff a retention run in this unit would use."""
+        ...
+
 
 # -- gateways to other contexts ----------------------------------------------------------------------------------
 
@@ -499,4 +505,9 @@ class Directory(Protocol):
     async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None: ...
     async def time_zone(self, org_id: uuid.UUID) -> str | None:
         """The organization's IANA time zone, which the accounting months follow (D986); None for UTC."""
+        ...
+
+    async def retention_months(self, org_id: uuid.UUID) -> int | None:
+        """The organization's retention in months, past which its ended sessions and their active intervals are
+        removed; None while a legal hold stops removal."""
         ...

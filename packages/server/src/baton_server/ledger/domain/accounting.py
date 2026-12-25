@@ -15,7 +15,8 @@ month through its last ended day, in cells of one day, item, project and kind of
 grouping, carries a number only when every cell it covers is empty, the reader's own, or covers at least 3 people, so
 no shown number, alone or less another, holds a withheld cell's time. An estimates report numbers a month only once
 it is final: ended, and the longest replay the server accepts for activity (7 days) past, so its figures never change
-between two reads.
+between two reads. A month the organization's retention is removing answers no figures at all, since it loses its
+time one ended session at a time.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ MINIMUM_PEOPLE: Final = 3
 SUPPRESSED: Final = "fewer than 3 people"
 NOT_FINAL: Final = "the month is not final"
 DAY_NOT_FINAL: Final = "the day is not final"
+PAST_RETENTION: Final = "past retention"
 REPLAY_BOUND: Final = dt.timedelta(days=7)
 """The oldest activity the server accepts, the outage buffer's limit (R8.12, D643): a month is final this long after it
 ends (OQ-172)."""
@@ -361,6 +363,21 @@ def calendar_month(value: str | None, tz: ZoneInfo, now: dt.datetime) -> Calenda
         ) from None
     if month.start > now:
         raise ValidationFailed("The month has not started.", errors=[("/month", "not started")])
+    return month
+
+
+def retained(month: CalendarMonth, cutoff: dt.datetime | None) -> CalendarMonth:
+    """The month, unless the organization's retention is removing its activity: 422 at ``/month``, "past retention",
+    for a month that starts before ``cutoff`` or less than ``ACTIVE_TAIL`` after it.
+
+    Retention removes an ended session's intervals whole once the session ended before the cutoff (now less the
+    organization's ``retention_months``), and an interval runs up to ``ACTIVE_TAIL`` past its last event, so such a
+    month loses its time one session at a time, and two reads of it a day apart would differ by one person's time.
+    A month that starts later keeps all of its own time. ``cutoff`` is None while a legal hold stops removal."""
+    if cutoff is not None and month.start < cutoff + ACTIVE_TAIL:
+        raise ValidationFailed(
+            "The organization's retention is removing the month's activity.", errors=[("/month", PAST_RETENTION)]
+        )
     return month
 
 

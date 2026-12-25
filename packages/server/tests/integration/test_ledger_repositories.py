@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from pyfly.context import ApplicationContext
+from sqlalchemy import text
 
 from baton_server.journal.adapters.persistence import TextRepository
 from baton_server.journal.domain.entries import StoredText
@@ -66,6 +67,7 @@ from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (SqlResults, SqlChecks, SqlApprovals, SqlTraceGraph, SqlIntervals, SqlFindings)
@@ -955,3 +957,26 @@ async def test_active_intervals_are_found_around_a_time_and_by_their_overlap(
     assert await overlapping(0, 60, member_ids=frozenset()) == []
     reread = await run(organization, lambda: intervals.around(organization.id, session_id, T0))
     assert (reread[0].end, reread[0].last_event_at) == (extended.end, extended.last_event_at)
+
+
+async def test_the_retention_cutoff_counts_the_months_back_in_the_database_sessions_calendar(
+    ledger: Any, organization: Any
+) -> None:
+    """The accounting reads refuse a month by the cutoff the retention of ended sessions computes, ``now()`` less the
+    organization's months in the session's calendar: in Los Angeles, 05:00 on March 31, 2027 (12:00 UTC) less a month
+    is 05:00 on February 28, the day clamped, which is 13:00 UTC once the offset changes, an hour after the same months
+    counted in UTC; in UTC, 23:56 on December 31, 2027 less 13 months is 23:56 on November 30, 2026."""
+
+    async def cutoff(zone: str, at: dt.datetime, months: int) -> dt.datetime:
+        async def work() -> dt.datetime:
+            async with unit_session() as session:
+                await session.execute(text("SELECT set_config('TimeZone', :zone, true)"), {"zone": zone})
+            return await intervals.retention_cutoff(at, months)
+
+        return await run(organization, work)
+
+    los_angeles = await cutoff("America/Los_Angeles", dt.datetime(2027, 3, 31, 12, tzinfo=dt.UTC), 1)
+    utc = await cutoff("UTC", dt.datetime(2027, 12, 31, 23, 56, tzinfo=dt.UTC), 13)
+
+    assert los_angeles == dt.datetime(2027, 2, 28, 13, tzinfo=dt.UTC)
+    assert utc == dt.datetime(2026, 11, 30, 23, 56, tzinfo=dt.UTC)

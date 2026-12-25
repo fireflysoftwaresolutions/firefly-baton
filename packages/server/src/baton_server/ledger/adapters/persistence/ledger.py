@@ -1344,6 +1344,12 @@ def _interval_values(interval: ActiveInterval) -> dict[str, Any]:
     }
 
 
+_RETENTION_CUTOFF = text("SELECT CAST(:at AS timestamptz) - make_interval(months => CAST(:months AS integer))")
+"""The cutoff of the retention of ended sessions and active intervals (``baton_sessions_apply_retention``, the
+maintenance's ``active_intervals`` cleanup) at ``at``: the same expression in the same session calendar, so a read and
+the retention agree on which months lose time. It reads no table."""
+
+
 @repository
 class SqlIntervals(Repository[ActiveIntervalModel, tuple[uuid.UUID, uuid.UUID]], IntervalStore):
     """Active stretches of sessions (R36.1); a session's never overlap (``active_intervals_no_overlap``)."""
@@ -1417,6 +1423,12 @@ class SqlIntervals(Repository[ActiveIntervalModel, tuple[uuid.UUID, uuid.UUID]],
             select(model).where(*criteria).order_by(func.lower(model.period), model.id)
         )
         return [_interval(row) for row in rows]
+
+    async def retention_cutoff(self, at: dt.datetime, months: int) -> dt.datetime:
+        cutoff: dt.datetime = (
+            await self._require_session().execute(_RETENTION_CUTOFF, {"at": at, "months": months})
+        ).scalar_one()
+        return cutoff
 
 
 IMPORTED_TARGETS_MAX = 501

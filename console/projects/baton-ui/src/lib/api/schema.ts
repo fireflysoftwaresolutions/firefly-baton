@@ -21215,6 +21215,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description validation at /month for none, another form, a month that has not started, or a month past retention: one that starts before the organization's retention cutoff (now less retention_months), or less than 5 minutes after it (an active interval's tail), since retention removes its activity one ended session at a time and two reads a day apart would differ by one person's time; no cutoff while a legal hold stops removal. Also at /from, /to and /tz when sent, and at /group_by for week. */
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
@@ -21248,6 +21249,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description validation at /month for none, another form, a month that has not started, or a month past retention: one that starts before the organization's retention cutoff (now less retention_months), or less than 5 minutes after it (an active interval's tail), since retention removes its activity one ended session at a time and two reads a day apart would differ by one person's time; no cutoff while a legal hold stops removal. Also at /from, /to and /tz when sent, and at /kind_of_work outside 1 to 60 characters. */
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
@@ -21281,6 +21283,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description validation at /month for none, another form, a month that has not started, or a month past retention: one that starts before the organization's retention cutoff (now less retention_months), or less than 5 minutes after it (an active interval's tail), since retention removes its activity one ended session at a time and two reads a day apart would differ by one person's time; no cutoff while a legal hold stops removal. Also at /from, /to and /tz when sent, and at /scope other than member, team or project. */
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];

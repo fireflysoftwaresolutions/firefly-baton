@@ -659,9 +659,11 @@ async def beside_xavi_served(
     issue: Callable[..., Any],
     start_session: Callable[..., Any],
     names: tuple[str, ...] = (),
+    day: dt.datetime = dt.datetime(2026, 11, 2, tzinfo=dt.UTC),
 ) -> tuple[dict[str, uuid.UUID], str]:
-    """Ana, Ben and Cara work an hour each on the payouts task from 09:00 on November 2 and Xavi 47 minutes on it at
-    14:00; each of ``names`` works an hour on it at 11:00. Answers each person's member id, and Lea's token."""
+    """Ana, Ben and Cara work an hour each on the payouts task from 09:00 on ``day`` (November 2, 2026, unless given)
+    and Xavi 47 minutes on it at 14:00; each of ``names`` works an hour on it at 11:00. Answers each person's member
+    id, and Lea's token."""
     token = await issue(organization)
     async with http(token) as rest:
         created = await rest.post(
@@ -684,13 +686,12 @@ async def beside_xavi_served(
         sessions[name] = await start_session(
             await issue(organization, member=member), organization, project_id=organization.project_id
         )
-    second = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
     for name, hour, minutes in (("Ana", 9, 60), ("Ben", 9, 60), ("Cara", 9, 60), ("Xavi", 14, 47)):
         await at_work(
-            baton, organization, sessions[name], people[name], payouts, second + dt.timedelta(hours=hour), minutes
+            baton, organization, sessions[name], people[name], payouts, day + dt.timedelta(hours=hour), minutes
         )
     for name in names:
-        await at_work(baton, organization, sessions[name], people[name], payouts, second + dt.timedelta(hours=11), 60)
+        await at_work(baton, organization, sessions[name], people[name], payouts, day + dt.timedelta(hours=11), 60)
     lea = await add_member(baton, organization, "Lea")
     return {name: member for name, (member, _) in people.items()} | {"Lea": lea.member_id}, await issue(
         organization, member=lea
@@ -866,3 +867,55 @@ async def test_a_step_row_beside_xavis_lone_afternoon_never_gives_his_minutes_on
     ]
     shown = [group["wall_minutes"] for group in report if group.get("wall_minutes") is not None]
     assert all(round(abs(a - b), 2) != 47.0 for a in numbered for b in shown)
+
+
+def months_back(moment: dt.datetime, months: int) -> dt.date:
+    """The first day of the month ``months`` before ``moment``'s, in UTC."""
+    year, month = divmod(moment.year * 12 + moment.month - 1 - months, 12)
+    return dt.date(year, month + 1, 1)
+
+
+async def test_a_month_retention_is_removing_answers_422_and_a_held_one_answers_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """Retention removes a month's intervals one ended session at a time once the organization's cutoff, the
+    database's now() less retention_months, passes the month's start, so Lea's read of such a month would show 227
+    agent minutes over 4 people one day and 180 over 3 the next, once Xavi's session goes. With 3 months kept, the
+    month 4 months back answers 422 at /month, "past retention", while last month still answers; under a legal hold,
+    which stops removal, the old month answers its 227 minutes."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+    old, last = months_back(now, 4), months_back(now, 1)
+    second = dt.datetime.combine(old.replace(day=2), dt.time(0), tzinfo=dt.UTC)
+    _, lea = await beside_xavi_served(baton, application, organization, issue, start_session, day=second)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute("UPDATE organizations SET retention_months = 3 WHERE id = $1", organization.id)
+    project = encode("prj", organization.project_id)
+
+    async def read(month: dt.date) -> Any:
+        async with http(lea) as rest:
+            return await rest.get(
+                f"{application.url}/v1/accounting/time",
+                params={"scope": "project", "id": project, "month": f"{month:%Y-%m}"},
+            )
+
+    refused, answered = await read(old), await read(last)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute("UPDATE organizations SET legal_hold = true WHERE id = $1", organization.id)
+    held = await read(old)
+
+    assert refused.status_code == 422, refused.text
+    assert [(error["pointer"], error["message"]) for error in refused.json()["errors"]] == [
+        ("/month", "past retention")
+    ]
+    assert (answered.status_code, answered.json()["month"]) == (200, f"{last:%Y-%m}")
+    assert held.status_code == 200, held.text
+    assert (held.json()["month"], held.json()["agent_minutes"], held.json()["contributors"]) == (
+        f"{old:%Y-%m}",
+        227.0,
+        4,
+    )

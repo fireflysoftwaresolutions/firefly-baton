@@ -318,3 +318,7 @@ class IdentityDirectory(Directory):
 
     async def time_zone(self, org_id: uuid.UUID) -> str | None:
         return (await self._identity.organization(org_id)).time_zone
+
+    async def retention_months(self, org_id: uuid.UUID) -> int | None:
+        organization = await self._identity.organization(org_id)
+        return None if organization.legal_hold else organization.retention_months

@@ -25,6 +25,10 @@ every finished step.
 
 1. **One partition: the calendar month.** The three reads take `month=YYYY-MM`, required, in the organization's time
    zone. `from`, `to` and `tz` answer 422 validation, and `group_by=week` too, since weeks do not nest in months.
+   A month past retention answers 422 validation at `/month`: one that starts before the organization's retention
+   cutoff (now less `retention_months`), or less than an active interval's 5-minute tail after it, since retention
+   removes its activity one ended session at a time and two reads a day apart would differ by one person's time; no
+   cutoff while a legal hold stops removal.
 2. **Estimates: final months, canonical rows, fixed blocks.** A month's rows are the steps and runs whose first close
    falls in it, their items, and one row per kind of work, built once per project and month; filters select rows of
    that set and never rebuild one. A kind of work's row is its last complete block of 20 samples, blocks fixed from

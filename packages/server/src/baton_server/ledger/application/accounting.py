@@ -5,7 +5,8 @@ Every figure goes through ``ledger.domain.accounting.figure``: a reader sees a f
 only their own share of one over fewer (D21). Time outside the projects the reader may see is not counted, except
 the reader's own time when they ask for themself. Each read takes one calendar month of the organization's time zone
 (D986): the time report and the export count it through its last ended day (C-SN-08), and the estimates report
-numbers it only once it is final, from each project's canonical rows of the month (C-SN-07).
+numbers it only once it is final, from each project's canonical rows of the month (C-SN-07). A month that starts
+before the organization's retention cutoff answers 422: retention is removing its time one ended session at a time.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from baton_server.ledger.domain.accounting import (
     place_event,
     remainder,
     replayable,
+    retained,
     settled,
     time_report,
     whole_cells,
@@ -182,8 +184,14 @@ class AccountingService:
         return clip(await self._intervals.overlapping(principal.org_id, query, start, end), start, end, now)
 
     async def _month(self, principal: Principal, value: str | None) -> tuple[CalendarMonth, dt.datetime]:
+        """The month a read takes, unless it has not started or the organization's retention is removing it: the
+        cutoff is the database's, as the retention computes it, so no month a read answers has lost any of its own
+        time."""
         now = await self._clock.now()
-        return calendar_month(value, zone(await self._directory.time_zone(principal.org_id)), now), now
+        month = calendar_month(value, zone(await self._directory.time_zone(principal.org_id)), now)
+        months = await self._directory.retention_months(principal.org_id)
+        cutoff = await self._intervals.retention_cutoff(now, months) if months is not None else None
+        return retained(month, cutoff), now
 
     async def _labels(self, principal: Principal, spans: Sequence[Span]) -> dict[GroupBy, Callable[[Span], str]]:
         """What names a span's item, project and kind of work in a read's groups and cells; "none" for none."""

@@ -4,6 +4,7 @@ ordinal order and the latest fact check of each citation."""
 
 from __future__ import annotations
 
+import calendar
 import copy
 import dataclasses
 import datetime as dt
@@ -425,6 +426,13 @@ class MemoryIntervals:
 
         return [copy.deepcopy(i) for i in self.rows.values() if keep(i)]
 
+    async def retention_cutoff(self, at: dt.datetime, months: int) -> dt.datetime:
+        """``at`` less ``months`` calendar months, the day clamped to the target month's length, as PostgreSQL computes
+        it in a UTC session."""
+        at = at.astimezone(dt.UTC)
+        year, month = divmod(at.year * 12 + at.month - 1 - months, 12)
+        return at.replace(year=year, month=month + 1, day=min(at.day, calendar.monthrange(year, month + 1)[1]))
+
 
 @dataclasses.dataclass
 class FakeExecution:
@@ -506,6 +514,8 @@ class FakeExecution:
 class FakeLedgerDirectory:
     members: int = 3
     zone: str | None = None
+    retention: int = 13
+    legal_hold: bool = False
     teams: dict[uuid.UUID, list[uuid.UUID]] = dataclasses.field(default_factory=dict[uuid.UUID, list[uuid.UUID]])
 
     async def active_members(self, org_id: uuid.UUID) -> int:
@@ -519,6 +529,9 @@ class FakeLedgerDirectory:
 
     async def time_zone(self, org_id: uuid.UUID) -> str | None:
         return self.zone
+
+    async def retention_months(self, org_id: uuid.UUID) -> int | None:
+        return None if self.legal_hold else self.retention
 
 
 @dataclasses.dataclass
