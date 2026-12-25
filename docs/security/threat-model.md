@@ -19,7 +19,10 @@ release and never from a package index (EP-22, EP-33, TB9, E19, E22, TM-17, TM-3
 [distribution review](#distribution-from-the-github-release-reviewed-2026-12-24)), and in the
 [final security round](#final-security-round-reviewed-2026-12-24) of 2026-12-24 (EP-34, EP-35, EP-36, A12, A13, E1,
 E4, E16, TM-34, TM-37: the restore's re-applied erasures and revocations and their lists, the operator's admin
-command, the console's style trial and its report endpoint, the repository settings of C-CI-11).
+command, the console's style trial and its report endpoint, the repository settings of C-CI-11), and in the
+[re-check of 2026-12-25](#sign-in-sessions-tokens-accounting-and-ci-of-2026-12-25-re-checked) (E5, E6, E17, E20: sign-in
+through linked identities only, the chooser without required organizations, every session start counted, the token
+commands and an agent's delegation grant).
 
 ## Contents
 
@@ -240,7 +243,7 @@ refer to [controls.md](controls.md).
 | T | Replay of a mutating call | `Idempotency-Key` per principal with the body hash (R15.4) | Backend | designed |
 | I | A token secret is stored in clear in `idempotency_keys.response_body` | Token-issuing operations store no secret; a replay re-issues (C-DB-05) | Database, Backend | added |
 | I | Cross-project reads by a member through ids, search, trace walks, or exports | One "visible projects" helper reused by every list, search, SSE fan-out and trace walk; 404 for invisible ids (ADR 0011) | Backend, Senior | designed |
-| E | An agent token reaches admin operations (policy, surface switches, revocation of others, delegations, service tokens, data requests, runner environments) | `admin` is never granted to device, session, connector or runner tokens; those operations need the console session with an OIDC sign-in under 15 minutes old, or a one-hour admin token from a fresh device approval (C-BE-08) | Backend | added |
+| E | An agent token reaches admin operations (policy, surface switches, revocation of others, delegations of others, service tokens, data requests, runner environments) | `admin` is never granted to device, session, connector or runner tokens; those operations need the console session with an OIDC sign-in under 15 minutes old, or a one-hour admin token from a fresh device approval (C-BE-08) | Backend | added. A member's own delegations and tokens are not admin operations and today take any credential of the member, an agent's included: E17, open |
 | E | A contributor changes policy or breaks a claim | `x-baton-authorization` per operation, organization role ∩ project role ∩ token scopes (AC-78, AC-31) | Backend | designed |
 | D | One token floods mutations and holds the global live-event lock | Token-bucket rate limits per principal and per IP (C-BE-20) | Backend | added |
 | I | Tokens in query strings end up in access logs | Tokens accepted only in the `Authorization` header (C-BE-22) | Backend | added |
@@ -262,7 +265,7 @@ refer to [controls.md](controls.md).
 | --- | --- | --- | --- | --- |
 | S | `POST /v1/sessions/{id}/events` with a session id that is not the token's | A session token acts only on its own session; a device token only on sessions of its device; otherwise 404 (C-BE-12) | Backend | added |
 | S | A replay batch names another device's `device_install` | The device comes from the token; a body value that disagrees is refused and journaled (C-BE-14) | Backend | added |
-| T | Back-dating edits through `client.time` | Client time is information only; never grants back in time (R8.12). One exception since a79641e6: a replayed event's `client.time` places its active time (R36.1), never after the replay's arrival, never older than the 7-day replay bound, and only within its session's life: from its start (for a session the replay created, from the start its device buffered, at most 7 days before it) to its end, or to the replay's arrival while it is live (`Session.lived_at`, 7b4a8c4c). A replay cannot widen an existing session's life: only the replay's own start sets an outage start. Residual: a device can still create a session born offline with a buffered start up to 7 days back and count active time into it, at most 5 minutes per replayed event; [session time guards re-check](#session-time-guards-re-checked-2026-12-25), finding 1 | Backend | added: `tests/unit/integration/test_hook_service.py` (`test_a_replay_that_names_an_ended_session_counts_only_the_times_it_lived`), `tests/integration/test_session_intervals_served.py` (`test_a_replay_naming_an_ended_session_writes_no_interval_outside_its_life_on_postgresql`); open in part for born-offline sessions |
+| T | Back-dating edits through `client.time` | Client time is information only; never grants back in time (R8.12). One exception since a79641e6: a replayed event's `client.time` places its active time (R36.1), never after the replay's arrival, never older than the 7-day replay bound, and only within its session's life: from its start (for a session the replay created, from the start its device buffered, at most 7 days before it) to its end, or to the replay's arrival while it is live (`Session.lived_at`, 7b4a8c4c). A replay cannot widen an existing session's life: only the replay's own start sets an outage start. Residual: a device can still create a session born offline with a buffered start up to 7 days back and count active time into it, at most 5 minutes per replayed event or buffered start (the start counts at its `client.time` under the same rules since cfeb0dbb, and every start a replay brings counts in the device's 10,000 a day); [session time guards re-check](#session-time-guards-re-checked-2026-12-25), finding 1 | Backend | added: `tests/unit/integration/test_hook_service.py` (`test_a_replay_that_names_an_ended_session_counts_only_the_times_it_lived`), `tests/integration/test_session_intervals_served.py` (`test_a_replay_naming_an_ended_session_writes_no_interval_outside_its_life_on_postgresql`); open in part for born-offline sessions |
 | T | A device moves the start of a session born offline through the buffered start's `client.time`, to widen the outage window a replay reports | `client_time` accepts only an RFC 3339 time with its offset and converts it to UTC; `Session.start` clamps the outage start between 7 days before the start and the start itself (D643, `REPLAY_WINDOW`), so the window never grants back in time (R8.12) | Backend | added: `integration/hooks/service.py` (`client_time`), `execution/domain/sessions.py`. A time whose UTC value leaves years 1 to 9999 (`9999-12-31T23:59:59-23:59`, `0001-01-01T00:00:00+00:01`) is no time, as one without an offset is, so the replay counts the outage from the session's start on baton (`tests/unit/integration/test_hook_service.py`) |
 | R | A lost device replays its buffer | 403 and `access.refused` (EC-15, AB-09) | Backend | designed |
 | D | A stolen, revoked device token replays `POST /v1/replay` in a loop: each refusal at sign-in comes before the rate limits and journals `access.refused`, growing the organization's chain and taking its head lock every time | At most 5 journaled refusals per device and operation, then one every 2 minutes (`JOURNALED_REFUSALS_PER_DEVICE` in the authentication filter); the answer stays the same 401 | Security engineer | added |
@@ -425,6 +428,7 @@ R40 leaves only Claude Code self-hosted environments with a runner identity; Cod
 | E | A delegated token outlives the member's access to a project | Rights computed per request: member rights ∩ delegation scopes and projects ∩ token scopes; delegation ends at deactivation (EC-37) | Backend | designed |
 | E | A delegated token acts in the person's laptop session by naming it: a claim request with that `session_id`, or a check with `auto_claim` (D315), returns the laptop's covering claim as `covered` and extends the laptop session's lease, a new claim there never conflicts with the laptop's claims, and renewing it extends the laptop's lease, so the token keeps the person's claims alive that D664 no longer lets it renew | `_named_session` takes a session other than the token's only from a token bound to none and only a live one of its member, and refuses a delegated token (a principal with both a member and a service account) a session its own service account did not open (`sessions.service_account_id`, D677), with 404 like an unknown session; the session the token's own account opened still binds | Backend, Security engineer | added: `coordination/application/claims.py` (`_named_session`), `execution/adapters/persistence/execution.py` (`holder_of`); `tests/unit/coordination/test_claim_service.py` (the request, the covered lease), `tests/web/test_claims_checks.py` (the `auto_claim` check) |
 | E | A delegated token, or a token bound to another of the member's sessions, withdraws a waiting claim of the person's laptop session | `withdraw` reaches a waiting claim as release and renew reach a granted one (`_owns`, `_reaches_its_members_sessions`): a token bound to another of the member's sessions or a delegated token of the member gets 404 and the claim keeps its queue place; the console still withdraws it | Backend | added: `coordination/application/claims.py` (`withdraw`); `tests/unit/coordination/test_claim_service.py` |
+| E | A credential an agent holds grants a delegation of its member: a prompt-injected agent's session token, or the device CLI without a person confirmation, calls `createDelegation` for a service account whose token an attacker holds, which then acts as the member for up to 30 days, past the session's end and a revocation of the device; `revokeDelegation` and `revokeToken` of the member's other tokens the same way | `createDelegation`, `revokeDelegation` and `revokeToken` of a token other than the caller's own refuse a caller whose channel is an agent (`channel_of`) with `person-required`, so the device CLI goes through a person confirmation (ADR 0047) and a session, connector, delegated or service token is refused; the CLI refuses the three commands inside an agent session before anything is sent | Backend, Security engineer | open: the server checks only the member (probe on HEAD f4369220); the CLI's refusal reads the agent hosts' environment markers and is a guardrail. [Re-check of 2026-12-25](#sign-in-sessions-tokens-accounting-and-ci-of-2026-12-25-re-checked), finding 1 |
 | I | A 365-day service token leaks from a CI variable | `api_tokens` surface off by default; scopes chosen at issue; never `admin`; last use and IP shown; secret scanners recognize the `btn_` format with its check digits (C-BE-07) | Backend | designed and added |
 | S | The OpenAI Agents SDK guardrail or Claude Agent SDK callbacks are skipped by the embedding program | Accepted: SDK helpers are guardrails like hooks; git hooks and fencing still enforce | DevEx | accepted |
 
@@ -518,8 +522,8 @@ step applies together. Paths are under `packages/server/src/baton_server/identit
 | E | Turning the provider off and on again restarts every member's window from `turned_on_at`, so a suspended member (someone who left) works again for one window (ADR 0051) | Turning off already lifts the window (D303); both writes need a fresh sign-in and a reason and are journaled; turning off is refused while required | Security engineer | accepted residual risk (low) |
 | I | A refused sign-in's journal entry carries an email, a provider's text, a claim, the attempt's `state` or the code into a hashed, exported journal (ADR 0051, D326) | Fixed reason words only (`RefusalReason`, a missing subject is `subject`, D376); no email, `login_hint`, client address, user agent, provider code, claim, `state` or code; the attempt id is derived one way from `state`; `member` only from the attempt's bound member or from an ID token that passed every check of `check_sign_in`; the validator's refusals are read by exception class, never by message; the deployment provider's exchange and ID token checks journal the same words for an attempt bound to an organization (`deployment_refusal`, by the failed check's pointer only) | Security engineer | built: `application/org_sign_in.py` (`record_refusal`), `adapters/oidc/discovery.py`, `application/console_login.py`; PostgreSQL tests assert the whole payload; unit tests per reason |
 | D | An outsider starts `/auth/login?organization=<slug>` and spends each attempt on a bad callback to fill the organization's chain with refusals (ADR 0051, D326) | Only a callback whose `state` names a live attempt bound to an organization is journaled, each attempt once; at most 60 entries per organization per hour, the rest counted per reason and provider in one hourly `sign_in.refusals_counted`, so a flood hides the order of real refusals but not that they happened | Security engineer | built: the bound of 60 (counted from the journal in the refusal's unit) the count past 60 by reason and provider (`adapters/persistence/refusal_counts.py`, revision 0051, D381) and the hourly job that journals `sign_in.refusals_counted` once per hour (`application/sign_in_jobs.py`); PostgreSQL test. Residual accepted (low) |
-| E | A break-glass sign-in without a second factor, a break-glass session that reaches everything, or a chooser's choice that skips the requirement: a crafted `chooseSignInOrganization` of an organization that requires its provider, a callback that counts that organization and offers it, or a member who is no break-glass admin naming it with `provider=deployment` (R61.8, D1108) | While the organization requires its provider and the provider is on, the deployment provider signs in only its named break-glass admins (active admins) with `amr` or `acr` from `baton.oidc.second-factor` in the deployment provider's ID token, never an organization provider's (D308), and only where the callback holds that ID token: the organization named, the deployment's only one, or the person's only membership; that session lasts 1 hour, is journaled (`member.break_glass_signed_in`) and told to every admin; anyone else naming the organization gets `provider-required`, journaled there as `sign_in.refused`. The chooser and the callback's count leave out every organization that requires its provider, a break-glass admin's included, so a person with one ordinary and one required membership goes straight to the ordinary one, and none left among two or more memberships answers `provider-required` naming no organization. A choice keeps no second factor, so a crafted choice of such an organization is refused `provider-required`. The security filter answers 403 to a break-glass session outside the organization's reads, the sign-in settings and the members, and to a link-only session outside the caller and its link (`CONSOLE_REACH`); no new member joins through the deployment provider while it is required | Security engineer | built: the second factor, the refusals at the callback and at the choice, and the reach (`application/console_login.py`, `shared/web/security.py`; unit and web tests per reach). Being built (Senior engineer): the chooser and the count still list and count the required organization, whose choice is then refused, so nothing opens; a break-glass admin's crafted choice answers `second-factor-required` instead of `provider-required` |
-| D | Break-glass and identity links unreachable once the chooser leaves required organizations out: a break-glass admin with two or more memberships cannot get in while the organization's provider is down, and a member with two or more memberships who follows an identity link (`consoleLogin?link=`, which names no organization) lands in another organization or is refused `provider-required`, so cannot move to the provider (D1108, R61.8, R61.9) | A break-glass admin names the organization (`consoleLogin?provider=deployment&organization=<slug>`); the console's sign-in page keeps `?org=` on the deployment provider's button and the break-glass how-to gives that address; one membership needs no name. The identity link page passes the link's organization (`consoleLogin?link=<id>&organization=<slug>`, D1115), so the callback holds the ID token there and the link-only rule decides; a wrong slug only refuses, since that rule checks the link's own organization and member | Security engineer, Frontend engineer | added: the console's button, the link page's organization and the how-to's address are being built with the chooser filter |
+| E | A break-glass sign-in without a second factor, a break-glass session that reaches everything, or a chooser's choice that skips the requirement: a crafted `chooseSignInOrganization` of an organization that requires its provider, a callback that counts that organization and offers it, or a member who is no break-glass admin naming it with `provider=deployment` (R61.8, D1108) | While the organization requires its provider and the provider is on, the deployment provider signs in only its named break-glass admins (active admins) with `amr` or `acr` from `baton.oidc.second-factor` in the deployment provider's ID token, never an organization provider's (D308), and only where the callback holds that ID token: the organization named, the deployment's only one, or the person's only membership; that session lasts 1 hour, is journaled (`member.break_glass_signed_in`) and told to every admin; anyone else naming the organization gets `provider-required`, journaled there as `sign_in.refused`. The chooser and the callback's count leave out every organization that requires its provider, a break-glass admin's included, so a person with one ordinary and one required membership goes straight to the ordinary one, and none left among two or more memberships answers `provider-required` naming no organization. A choice keeps no second factor, so a crafted choice of such an organization is refused `provider-required`. The security filter answers 403 to a break-glass session outside the organization's reads, the sign-in settings and the members, and to a link-only session outside the caller and its link (`CONSOLE_REACH`); no new member joins through the deployment provider while it is required | Security engineer | built: the second factor, the refusals at the callback and at the choice, and the reach (`application/console_login.py`, `shared/web/security.py`; unit and web tests per reach); the chooser and the count leave required organizations out and a crafted choice answers `provider-required` (a70b0b62, 18a9acee: `tests/unit/identity/test_sign_in_listable.py`, `test_sign_in_gate.py`, AB-105's served test; [re-checked](#sign-in-sessions-tokens-accounting-and-ci-of-2026-12-25-re-checked)) |
+| D | Break-glass and identity links unreachable once the chooser leaves required organizations out: a break-glass admin with two or more memberships cannot get in while the organization's provider is down, and a member with two or more memberships who follows an identity link (`consoleLogin?link=`, which names no organization) lands in another organization or is refused `provider-required`, so cannot move to the provider (D1108, R61.8, R61.9) | A break-glass admin names the organization (`consoleLogin?provider=deployment&organization=<slug>`); the console's sign-in page keeps `?org=` on the deployment provider's button and the break-glass how-to gives that address; one membership needs no name. The identity link page passes the link's organization (`consoleLogin?link=<id>&organization=<slug>`, D1115), so the callback holds the ID token there and the link-only rule decides; a wrong slug only refuses, since that rule checks the link's own organization and member | Security engineer, Frontend engineer | built: the console's deployment button keeps the organization (`console/.../sign-in/sign-in.ts`), the link page sends `&organization=` from a slug-shaped `?org=` only (90412206e, `pages/link/link.ts`), and the break-glass how-to gives the address with the organization |
 | E | A replay of a session token racing its work session's end, or a rotation racing a logout, leaves a live token (C-BE-11) | A session token's replay takes its work session's row `FOR SHARE` before its tokens, and the session's end takes it `FOR NO KEY UPDATE` first, so either comes first and the end revokes what the replay issued; a successor's conditional write that finds the token revoked answers 401 `token-revoked` for rotations and replays alike; a member's removal revokes their delegations before their tokens, in the order a replay locks them | Security engineer | built: `application/tokens.py`, `application/people.py`; PostgreSQL tests in both orders. Residual (low): a replay racing a device revocation or a member's removal, which end sessions after the tokens, can deadlock; PostgreSQL aborts one and the unit retries (40P01) |
 | I | An erased member's sign-in identities stay recomputable or block the erasure | The erasure unlinks every identity as erased (issuer, subject and pairwise subject gone, subject hash replaced by 32 random bytes, D382) before `baton_erase_member_history`, journals `member.identity_unlinked` per identity, and deletes the break-glass naming and the provider tests the member started | Security engineer | built: `application/erasure.py`, `adapters/persistence/sign_in.py`; unit and PostgreSQL tests; `baton_erase_member_history` gives every history version of the member's identities a random subject hash too (revision 0051, Database engineer) |
 | T, E | An `http` issuer saved in production lets a network attacker speak for a provider (ADR 0051, D327) | `http` only for a host in `baton.identity.emulation.insecure-issuers`, which the prod profile refuses; checked at every fetch (`BoundedFetcher.check`), and at create, update and on staged settings (422 at `/issuer`) | Security engineer | built: the fetch, the profile and the write checks (`application/sign_in_settings.py`, `checked_issuer`); PostgreSQL tests |
@@ -1958,6 +1962,133 @@ only loosely, and a replay can still open a session born offline up to 7 days ba
 | --- | --- | --- | --- | --- |
 | 1 | Low | A device can open a session born offline through a replay, with a buffered start up to 7 days back, and fill its life with replayed events; the daily limit bounds this at 10,000 × 5 minutes, 833 hours of agent minutes a device a day, more with each device the member approves, and the time report cannot tell replayed time from live time | A decision first: record the trust level on `active_intervals` (or a replayed flag) so the time report can show or leave out replayed time, or bound a device's replayed time by its outage: no replayed time where the same device had live contact. Test first: a served replay that creates a session born 7 days back reads its intervals as replayed, or reads none where the device beat live | Software architect (decision), Backend engineer |
 
+### Sign-in, sessions, tokens, accounting and CI of 2026-12-25 re-checked
+
+The re-check of the day's changes that touch identity, session time, tokens, accounting, logs, and CI. Sign-in: only a
+linked deployment provider identity finds its member (d55e813b), a chooser sign-in counts in the suspension window
+(c838bffb), the chooser and the callback's count leave out organizations that require their provider and a crafted
+choice of one is refused `provider-required` (a70b0b62, 18a9acee), a choice needs its identity to link the member
+(ed84f2be), and `getMe` names the console's and a session token's own work session (03c88299, 41787015). Sessions:
+every start counts active time, a replay's buffered start at its `client.time` (cfeb0dbb), a start that names only
+its project works in the project's first bound source (8ed7214c), and the SDK's hook helpers keep the start token
+when no session token comes back (57174f6e). Tokens: `baton token`, `baton service-account` and `baton delegation`
+(a233db6a, c2bb83e6, 59effcc0). Accounting: a project's export carries its estimate rows (0b46dc71) and
+`accountingTime` groups by agent kind (6713f664). Logs, traces and CI: member and correlation ids on log lines
+(867492bc), the image's `always_on` sampler (f1676772), the image check's claim through the started image
+(e121279b), and the query plan job (8bee254e, 59d7864e).
+
+Entry points: `GET /auth/callback`, `listSignInOrganizations`, `chooseSignInOrganization`, `getMe`, `startSession`
+(REST and `baton_session`), `POST /v1/replay`, `postSessionEvent` and `endSession` from the SDK helpers, `listTokens`,
+`revokeToken`, the service account and delegation operations behind the new CLI commands, `accountingExport`,
+`accountingTime` with `group_by=agent_kind`, the log context and server span of every request, and the `image` and
+`query-plans` jobs of `ci.yml`. Each change was read against its code on HEAD (f4369220), and its tests were proved
+with `tools/prove_in_copy.py --from-head`, so the other lanes' uncommitted edits, revision 0089 among them, took no
+part.
+
+**Every change holds, and one older gap behind the new token commands is open: the server lets a credential an
+agent holds grant and revoke the member's delegations (Medium). One Low finding: the image's sampler is an
+environment setting a deployment can undo silently. One test was missing and is added: `baton delegation revoke`
+inside an agent session.**
+
+- Sign-in through linked identities only (d55e813b): holds. `_existing`, `admits` and the choice read
+  `member_identities` alone, through `find`, whose query keeps only linked rows (`unlinked_at IS NULL`), and no
+  sign-in path reads `members.oidc_*` any more (`git grep` on HEAD: the member's model and mapping, and the erasure
+  that clears them). A person an admin unlinked who comes back through an
+  invitation or the auto-join group with the same verified email is refused `link-required` (D342), so she never
+  becomes a second member; with another email she joins as a new person, which is what that group admits. Proof: the
+  served `test_sign_in_unlinked_deployment_identity.py` and the unit worlds caught `find` without its linked filter.
+- A chooser sign-in in the suspension window (c838bffb): holds. `open_chosen` names the linked identity on the
+  console session and records the sign-in on it, as the callback does. Proof: the served
+  `test_sign_in_chooser_window.py` caught the recorded sign-in removed.
+- Required organizations in the chooser and a crafted choice (a70b0b62, 18a9acee, AB-105): holds. An organization
+  is listable when no provider of it is on, else when `requires_provider`, read in that organization's read-only
+  unit, says no; the rule is the deployment gate's own (`_requirement`: policy required and provider on), and the
+  membership function's `provider_id` is the provider that is on, so the two never disagree. The listing is not the
+  control: `open_chosen` still runs the gate, which refuses a choice (no ID token) `provider-required` before the
+  break-glass check, so a listed or crafted choice of a required organization opens nothing. None listable among
+  several memberships answers `provider-required` naming no organization. Proof: the unit
+  `test_sign_in_listable.py` caught every membership treated as listable, and the unit gate test and the served
+  `test_a_crafted_choice_of_an_organization_that_requires_its_provider_is_refused` caught the choice checked for a
+  second factor first.
+- A choice needs its identity to link the member (ed84f2be): holds. Proof: `test_sign_in_gate.py` caught
+  `linked.member_id != member.id` removed.
+- `getMe`'s session (03c88299, 41787015): holds. The session id comes only from the authenticated principal: a
+  console session's `baton_session_id` or a token's own `session_id`, both server-side; no header or body sets it,
+  and the read runs in the caller's organization unit, so a caller sees only its own session. Device, service
+  account and delegated tokens without a session answer `null`. Proof: `test_me_console_session.py` caught the
+  session read only for a console caller (the code before 41787015).
+- Every start counts (cfeb0dbb): holds. A live start counts once at the session's renewal time, the server's, after
+  `SessionService.start` authorized the caller; no client time enters. It opens no new way to add time: a person who
+  opens many sessions at once already added 5 minutes to each with one hook event, and starts take the mutations
+  budget (50 a second per token and worker, C-BE-20). A replay's buffered start counts through the same
+  `_count_buffered` as its events: capped at the arrival, only within the session's life, and only for a start the
+  replay brought. Every start a call brings is counted in the device's 10,000 a day, so the bound of the preceding
+  section stands: each replayed event or start adds at most 5 minutes, 833 hours 20 minutes of agent minutes a device
+  a UTC day; a session born 7 days back now fills with 2,016 replayed items (the start and 2,015 prompts) instead of
+  2,017. Proof: the served `test_hook_intervals_served.py` and `test_session_intervals_served.py` caught the start's
+  count removed, the replayed start's count removed and the life check removed.
+- A project-only start in its first source (8ed7214c): holds, and closes a gap. A REST start that named only its
+  project got a session with no source, whose edits no claim checked. The first source comes from the project's live
+  bindings after `_named` authorized the project for the caller, then passes the same `_place` checks as a source
+  the caller names. Proof: the served `test_delegated_session.py` caught the start left without a place.
+- The SDK's start token (57174f6e): holds. The helpers send the token the program already holds to the same origin,
+  for the one session the start opened; the server lets a delegated token act only in the deviceless session its own
+  service account started. Proof: the served `test_delegated_session.py` caught the events sent without a token.
+- Token commands (a233db6a, c2bb83e6, 59effcc0): hold. `listTokens`, `listServiceAccounts` and `listDelegations`
+  carry no secret in the contract (`Token`: id, kind, scopes, device, session, times and reason), and the CLI prints
+  what they answer. An issued secret goes once to standard output, alone, and what it is for to standard error; the
+  CLI writes no log. `baton token revoke` takes only a `tok_` id, never a secret. The CLI refuses revoking, granting
+  and every service account action inside an agent session before anything is sent, and sends admin actions only
+  with the admin token of `baton login --admin`. The CLI's refusal is a guardrail (it reads the agent hosts'
+  environment markers); the boundary is the server's. For the admin actions it holds: `admin` is never a device,
+  session or connector token's scope (C-BE-08). For a member's own delegations and tokens it does not:
+  `createDelegation`, `revokeDelegation` and `revokeToken` check only that the caller is the member or an admin,
+  never the channel (`channel_of`). Probe on HEAD with the identity unit world: a session token, and a device token
+  marked `confirmation_required` (an unconfirmed device CLI write, ADR 0047), each granted Ana's delegation to the
+  service account `forge` with `read` for 30 days and revoked it, with no `person-required` and no person
+  confirmation. A prompt-injected agent can so give a service account whose token an attacker holds (a leaked CI
+  variable) a 30-day reach as the member, within the agent token's scopes, which outlives the session and a
+  revocation of the device; the grant is journaled, and the `api_tokens` surface must be on. Finding 1 below. Proof:
+  `tools/prove_in_copy.py` on the three CLI test files caught 5 of 6 changes (the agent session refusal of
+  `token revoke`, `service-account` and `delegation grant`, the `tok_` check, the admin token); the refusal of
+  `delegation revoke` inside an agent session had no test. Added:
+  `test_inside_an_agent_session_no_delegation_is_revoked`, which caught it.
+- The export's estimate rows (0b46dc71): holds by construction. The rows are those `estimates` answers the reader,
+  called with the reader's own principal in the same transaction, so a row is numbered, withheld, or past retention
+  exactly as the estimates read decides; a member's or a team's export holds none. Proof: the served
+  `test_accounting_export_estimates_served.py` (a lead's rows withheld, the reader's own numbered) passes.
+- Agent kind totals (6713f664): holds. A kind's group carries a number only when, in every cell it touches, the
+  cell may be shown and so may each kind's part of it, so the total or a day less the shown kinds never gives a part
+  of fewer than 3 people. Kinds are the agents' host kinds, fixed at registration and bounded by the contract's
+  pattern (`mcp:` and at most 120 of `[A-Za-z0-9._:-]`). A withheld kind's key is still listed, as withheld items
+  and kinds of work are: a lead learns that a kind was used, neither who used it nor for how long. Proof: the property and
+  privacy tests caught the split rule reduced to the cell's own.
+- Log context (867492bc): holds against rule 4. Lines carry `mbr_` and `sva_` ids only; a caller's correlation id
+  is bound only when it is 1 to 64 letters, digits, dots, underscores and hyphens, so an email or a sentence never
+  reaches a line or a span; the bound values are reset when the request's outer filter ends. Proof:
+  `test_log_context.py` and `test_request_telemetry.py` caught the pattern widened.
+- The `always_on` sampler (f1676772): holds in the image, which sets `OTEL_TRACES_SAMPLER=always_on`, and the image
+  check fails without it. Probe with the SDK the server pins: unset, the sampler is `ParentBased` with
+  `remoteParentNotSampled` off, and with `parentbased_traceidratio`, which operators often set, the same, so a caller
+  that sends its sampled flag off leaves no server span again; nothing at start says so. The journal, not the traces,
+  is the audit record, and every access log line keeps its trace id. Finding 2 below.
+- The image check's claim (e121279b): holds. The organization, its device token and its database exist only in the
+  check's own PostgreSQL container; the server is published on `127.0.0.1` only; a refusal is reported by its problem
+  type and title, never its other members. Proof: `test_ci_image.py` caught the refusal printed whole and the sampler
+  check removed.
+- The query plan job (8bee254e, 59d7864e): holds. It runs on `pull_request` (a fork gets a read-only token and no
+  secrets), the workflow grants nothing (`permissions: {}`) and the job only `contents: read`, the checkout keeps no
+  token, both actions are pinned to full SHAs, no `${{ }}` expression reaches a `run:` step, and the job never
+  accepts a changed plan. Proof: `test_ci_query_plans.py` caught `contents: write`,
+  `persist-credentials: true` and `setup-uv` on a tag. `dev ci audit`: actionlint 0, zizmor 0; critical, high and
+  medium 0.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | A credential an agent holds (a session token, or a device token without a person confirmation) grants and revokes the member's delegations and revokes the member's other tokens: `createDelegation`, `revokeDelegation` and `revokeToken` check the member, never the channel, while the CLI tells the person only a person does them. An injected agent gives a service account a 30-day reach as the member | `DelegationService.create` and `revoke`, and `TokenService.revoke` of a token other than the caller's own, refuse `channel_of(principal) is Channel.AGENT` with 403 `person-required`: a device token goes through a person confirmation, a session, connector, delegated or service token is refused, the console session and the admin token act as before, and a logout still revokes the caller's own token. The contract adds `person-required` and `person-confirmation-required` to the three operations. Test first: a served `createDelegation` with a session token answers 403 `person-required` and stores nothing | Backend engineer, Software architect (contract); tracked as a bug |
+| 2 | Low | The trace sampler that ignores a caller's sampled flag is only the image's environment: a deployment that sets its own `OTEL_TRACES_SAMPLER` (such as `parentbased_traceidratio`), or a server run outside the image, follows the caller's `traceparent` again, and nothing warns | `baton-server` sets the always-on sampler on its tracer provider unless the operator names one that does not follow the parent, or logs a warning at start that names the setting. Test first: a served request with `traceparent` ending in `-00` records its server span with the variable unset | Backend engineer; tracked as a bug |
+| 3 | Info | `baton delegation revoke`'s refusal inside an agent session had no test | Added `packages/cli/tests/test_delegation_commands.py::test_inside_an_agent_session_no_delegation_is_revoked`; `tools/prove_in_copy.py` caught the refusal removed | Security engineer (done) |
+
 ### Cross-tenant access
 
 v1 runs one organization per deployment (D24), so cross-tenant risk is low today; the schema is multi-tenant ready
@@ -2461,3 +2592,17 @@ tree with every crew member's changes:
 | GitHub repository settings (`gh api`) | public; rulesets 30420432, 30420433, 30420436 active; `release` and `homebrew` with the owner as reviewer, `v*` tags only, `prevent_self_review` false; immutable releases on; 0 secrets; `default_workflow_permissions` `write`; `sha_pinning_required` false (before finding 6; read back after: `read`, true) | C-CI-11 applied (TM-34), self-review accepted (D800); finding 6 |
 | Tests of the reviewed work | unit `test_revocation_reapply.py`, `test_admin_after_restore.py`, `test_erasure_reapply.py`, `test_csp_reports.py`: 72 passed; PostgreSQL 17 `test_revocations_reapply_after_restore.py` and `test_last_admin_after_restore.py`: 8 passed | clean |
 | `dev sec scan`, run alone at the end of the round | gitleaks, osv-scanner, Trivy and zizmor clean; Semgrep 1 warning, `detect-non-literal-regexp` at `console/e2e/inbox.spec.ts` line 63 (an uncommitted test: `new RegExp(`${href}$`)` from a row's link) | Not exploitable (the link is the app's own), but `?` and `.` in it are pattern syntax, so the assertion can pass on a wrong URL: a fix, never a suppression, sent to the test's lane through the tech lead (compare the URL's path and query with the link instead) |
+
+Run again on 2026-12-25 for the
+[re-check of the day's sign-in, session, token, accounting and CI changes](#sign-in-sessions-tokens-accounting-and-ci-of-2026-12-25-re-checked),
+on the working tree with every crew member's changes:
+
+| Scan | Result | Decision |
+| --- | --- | --- |
+| `dev sec scan`, secrets (gitleaks) | none found (25 in git-ignored files skipped) | clean |
+| `dev sec scan`, dependencies (osv-scanner) | no known vulnerabilities | clean; no dependency added |
+| `dev sec scan`, code (Semgrep `p/default`) | no findings | clean |
+| `dev sec scan`, filesystem and IaC (Trivy) | no HIGH or CRITICAL findings | clean |
+| `dev sec scan`, GitHub Actions (zizmor) | no findings | clean, the `query-plans` job included |
+| `dev ci audit` | actionlint 0, zizmor 0; critical 0, high 0, medium 0, low 13, info 4 (sharding, coverage) | Nothing of security weight |
+| `tools/prove_in_copy.py --from-head` | sign-in and `getMe` 6 of 6 caught (38 tests); sessions, replay and the SDK 5 of 5 (90 tests); accounting and log context 3 of 3 (18 tests); the image check and the query plan job 5 of 5 (37 tests); the CLI token commands 5 of 6 (33 tests), the sixth caught by the added test | Every change of the day has a test that fails without it |
