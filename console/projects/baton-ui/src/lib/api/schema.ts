@@ -2276,7 +2276,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply a state machine event: start takes the lock linked to the branch (R24.1) */
+        /**
+         * Apply a state machine event: start takes the lock linked to the branch (R24.1)
+         * @description done also needs what the item's template requires (R41.4, R49.5, D947): each required check passed by someone independent on the item's live results, then each required approval by role, counted as a run step's approvals are. Anything missing answers 409 exit-criteria-unmet, whose missing names each need in that order and whose detail names the first ("DOC-ihu5cyodam75 cannot be done yet: it needs 1 passed peer_review check on document_version by someone independent; no reason replaces a required check or approval."); a reason never replaces one, and the item stays as it was.
+         */
         post: operations["transitionItem"];
         delete?: never;
         options?: never;
@@ -9034,7 +9037,7 @@ export interface components {
             criterion?: {
                 [key: string]: unknown;
             };
-            /** @description exit-criteria-unmet: every result kind, check kind and approval still missing; forbidden from approveStep, or from answerRequest and baton_step_approve on a step approval request: the approvals the step still needs, none of which the caller's approval would count toward */
+            /** @description exit-criteria-unmet: every result kind, check kind and approval still missing; from transitionItem's done, each check and approval the item's template still requires, checks first, in the template's order, as "1 passed peer_review check on document_version by someone independent" or "1 approval by contributor"; forbidden from approveStep, or from answerRequest and baton_step_approve on a step approval request: the approvals the step still needs, none of which the caller's approval would count toward */
             missing?: string[];
             /** @description capability-missing: the capability the assignee lacks */
             capability?: string;
