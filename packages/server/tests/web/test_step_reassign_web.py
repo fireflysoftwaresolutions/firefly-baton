@@ -6,7 +6,7 @@ The work is a market study (a question about fees on instant payouts), on the bu
 
 import dataclasses
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection
 from typing import Any
 
 import pytest
@@ -17,7 +17,7 @@ from baton_server.identity.application.confirmations import PersonConfirmationSe
 from baton_server.identity.domain.confirmations import ConfirmationState
 from baton_server.identity.domain.devices import Device
 from baton_server.shared.kernel.confirmations import PersonConfirmationGate
-from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.principal import OrgRole, Principal
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
     HOOK_BEANS,
@@ -116,14 +116,19 @@ def test_a_reassignment_names_exactly_one_holder(client: PyFlyTestClient) -> Non
     assert step(read, "frame")["assignee"] == stopped["assignee"]
 
 
-class SliceMembers:
-    """The members' names as the slice's identity knows them, for a confirmation's summary."""
+class SliceNames:
+    """A confirmation summary's names as the slice's identity knows them: its members' names; every other id stays."""
 
     def __init__(self, world: Slice) -> None:
         self._world = world
 
-    async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
-        return {found: self._world.identity.names[found] for found in member_ids if found in self._world.identity.names}
+    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, str]:
+        members = {decode(value, "mbr"): value for value in ids if value.startswith("mbr_")}
+        return {
+            value: self._world.identity.names[found]
+            for found, value in members.items()
+            if found in self._world.identity.names
+        }
 
 
 class SliceDevices:
@@ -140,7 +145,7 @@ async def confirming(world: Slice) -> AsyncIterator[tuple[PyFlyTestClient, Memor
     confirmations = MemoryConfirmations(world)  # pyright: ignore[reportArgumentType] - it reads only the clock
     gate = PersonConfirmationService(
         confirmations,
-        SliceMembers(world),  # pyright: ignore[reportArgumentType] - the summary reads only the names
+        SliceNames(world),
         SliceDevices(world),  # pyright: ignore[reportArgumentType]
         world.journal,
         world.clock,

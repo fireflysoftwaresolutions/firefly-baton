@@ -12,7 +12,7 @@ import datetime as dt
 import hashlib
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from typing import Any
 
 import pytest
@@ -52,11 +52,18 @@ async def context(baton: Any) -> AsyncIterator[ApplicationContext]:
         yield started
 
 
+class NoNames:
+    """The slice reads no names: every id stays the id (test_confirmation_summary_names covers the names)."""
+
+    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, str]:
+        return {}
+
+
 def service() -> PersonConfirmationService:
     clock = PostgresDatabaseClock()
     texts = TextRepository()
     journal = Journal(JournalRepository(), clock, reader=ChainRepository(), texts=texts, text_writer=texts)
-    return PersonConfirmationService(SqlPersonConfirmations(), SqlMembers(), SqlDevices(), journal, clock)
+    return PersonConfirmationService(SqlPersonConfirmations(), NoNames(), SqlDevices(), journal, clock)
 
 
 def device_token(org: Any, *, device_id: uuid.UUID | None = None) -> Principal:

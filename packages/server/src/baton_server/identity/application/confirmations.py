@@ -4,7 +4,8 @@ operations under ``/v1/auth/confirmations``.
 - **Refused write.** A device token's write that answered ``person-required`` records, in a unit of its own after
   the write's rollback, a pending confirmation of that exact request (member, device, operation, method, path, the
   sorted query string's digest and the RFC 8785 body digest), valid five minutes from the database's now, with
-  baton's summary in ``texts``; at most five pending per member, counted under the member row's lock (429 past that).
+  baton's summary in ``texts``, its ids read as the names the member may read (``SummaryNames``); at most five
+  pending per member, counted under the member row's lock (429 past that).
   A request outside the confirmable operations, or one the summary cannot name in full, keeps ``person-required``.
 - **Retry.** ``X-Baton-Confirmation`` is used in the write's own unit: the row is taken ``FOR UPDATE``, checked
   approved, unused, unexpired and bound to exactly this request, and marked used. Anything else changes nothing,
@@ -20,7 +21,6 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import parse_qsl
 
@@ -32,8 +32,8 @@ from baton_protocol.problems import ProblemType
 from baton_server.identity.application.people import record
 from baton_server.identity.application.ports import (
     DeviceRepository,
-    MemberRepository,
     PersonConfirmationRepository,
+    SummaryNames,
 )
 from baton_server.identity.domain.confirmations import (
     LIFETIME,
@@ -95,13 +95,13 @@ class PersonConfirmationService(PersonConfirmationGate):
     def __init__(
         self,
         confirmations: PersonConfirmationRepository,
-        members: MemberRepository,
+        names: SummaryNames,
         devices: DeviceRepository,
         journal: Journal,
         clock: DatabaseClock,
     ) -> None:
         self._confirmations = confirmations
-        self._members = members
+        self._names = names
         self._devices = devices
         self._journal = journal
         self._clock = clock
@@ -146,7 +146,7 @@ class PersonConfirmationService(PersonConfirmationGate):
             return refused
         query = _query_of(request.query)
         ids = typeids_in(request.path, query, request.body)
-        summary = summarize(binding.operation, request.path, query, request.body, await self._names(principal, ids))
+        summary = summarize(binding.operation, request.path, query, request.body, await self._names.of(principal, ids))
         if summary is None:
             return refused
         if await self._confirmations.count_pending(principal.org_id, binding.member_id) >= PENDING_LIMIT:
@@ -193,16 +193,6 @@ class PersonConfirmationService(PersonConfirmationGate):
         ends = min((item.expires_at for item in pending), default=now + dt.timedelta(seconds=1))
         wait = max(1, int((ends - now).total_seconds()) + 1)
         return RateLimited(wait, detail="Five confirmations already wait for you in the console; decide those first.")
-
-    async def _names(self, principal: Principal, ids: set[str]) -> Mapping[str, str]:
-        members: dict[uuid.UUID, str] = {}
-        for value in ids:
-            if value.startswith("mbr_"):
-                members[decode(value, "mbr")] = value
-        if not members:
-            return {}
-        names = await self._members.display_names(principal.org_id, list(members))
-        return {members[member_id]: name for member_id, name in names.items() if member_id in members}
 
     # -- the three operations --------------------------------------------------------------------------------------
 

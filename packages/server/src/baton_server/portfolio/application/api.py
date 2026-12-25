@@ -237,6 +237,14 @@ class PortfolioApi:
         found = await self._milestones.many(org_id, milestone_ids)
         return {milestone.id: milestone_ref(milestone) for milestone in found.values()}
 
+    async def milestone_names(self, principal: Principal, milestone_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The names of the milestones of projects the caller may see (``getMilestone``); the others are absent."""
+        if self._milestones is None or not milestone_ids:
+            return {}
+        found = await self._milestones.many(principal.org_id, milestone_ids)
+        visible = await self.visible_projects(principal)
+        return {milestone.id: milestone.name for milestone in found.values() if milestone.project_id in visible}
+
     async def open_milestones(self, principal: Principal, project_id: uuid.UUID) -> list[Body]:
         """The project's open milestones as ``Milestone`` bodies, by due date then name, their counts over the
         projects the reader may see (the project overview, R58.9)."""

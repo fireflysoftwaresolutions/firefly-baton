@@ -1,7 +1,7 @@
 """Identity's ports bound to the contexts that answer them.
 
-The portfolio and the inbox depend on identity themselves, so their APIs are looked up when first used
-(``Provider``), never while the container builds identity.
+The portfolio, the inbox, execution and the ledger depend on identity themselves, so their APIs are looked up when
+first used (``Provider``), never while the container builds identity.
 """
 
 from __future__ import annotations
@@ -11,18 +11,21 @@ from collections.abc import Collection, Mapping, Sequence
 
 from pyfly.container import Provider, component
 
+from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.ports import (
     AccessRestored,
     MemberNotices,
     OpenNotices,
     ProjectDirectory,
+    RecordNames,
     RestoredGrants,
     TeamHandover,
     TeamProject,
 )
 from baton_server.inbox.application.api import InboxApi, InboxKind
+from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.principal import ProjectRole
+from baton_server.shared.kernel.principal import Principal, ProjectRole
 
 
 @component
@@ -38,6 +41,63 @@ class PortfolioProjectDirectory(ProjectDirectory):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]:
         return await self._portfolio.get().projects_of_members(org_id, member_ids)
+
+
+@component
+class ContextRecordNames(RecordNames):
+    """The names of the portfolio's, execution's and the ledger's records a person confirmation's summary names,
+    each by the rule the record's own reads follow: projects the caller may see; milestones and initiatives of
+    such projects; runs, steps, sessions and lanes the caller may see (``describe``, ``lane_labels``); results and
+    checks of such projects."""
+
+    kinds = frozenset({"prj", "mst", "ini", "run", "stp", "ses", "lan", "res", "chk"})
+
+    def __init__(
+        self, portfolio: Provider[PortfolioApi], execution: Provider[ExecutionApi], ledger: Provider[LedgerApi]
+    ) -> None:
+        self._portfolio = portfolio
+        self._execution = execution
+        self._ledger = ledger
+
+    async def names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        portfolio, org_id = self._portfolio.get(), principal.org_id
+        match kind:
+            case "prj":
+                visible = await portfolio.visible_projects(principal)
+                found = await portfolio.projects(org_id, [project for project in ids if project in visible])
+                return {project.id: project.name for project in found.values()}
+            case "mst":
+                return await portfolio.milestone_names(principal, ids)
+            case "ini":
+                readable = await portfolio.initiatives(principal)
+                found = await portfolio.initiative_summaries(org_id, [i for i in ids if i in readable])
+                return {initiative.id: initiative.name for initiative in found.values()}
+            case "run" | "stp" | "ses":
+                views = await self._execution.get().describe(principal, _DESCRIBED[kind], ids)
+                prefix = "step " if kind == "stp" else ""
+                return {record: f"{prefix}{view.label}" for record, view in views.items()}
+            case "lan":
+                return await self._execution.get().lane_labels(principal, ids)
+            case "res" | "chk":
+                return await self._ledger_names(principal, kind, ids)
+            case _:
+                return {}
+
+    async def _ledger_names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        ledger = self._ledger.get()
+        if kind == "chk":
+            found = await ledger.check_words(principal.org_id, ids)
+        else:
+            found = {
+                result: words
+                for result in ids
+                if (words := await ledger.result_words(principal.org_id, result)) is not None
+            }
+        visible = await self._portfolio.get().visible_projects(principal)
+        return {record: text for record, (text, project) in found.items() if project is not None and project in visible}
+
+
+_DESCRIBED = {"run": "run", "stp": "step", "ses": "session"}
 
 
 @component

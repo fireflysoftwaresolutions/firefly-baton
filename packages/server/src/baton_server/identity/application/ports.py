@@ -33,7 +33,7 @@ from baton_server.identity.domain.teams import Invitation, Team, TeamMembership,
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import ProjectRole
+from baton_server.shared.kernel.principal import Principal, ProjectRole
 
 __all__ = [
     "AgentRepository",
@@ -613,6 +613,24 @@ class ProjectDirectory(Protocol):
     async def projects_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]: ...
+
+
+class SummaryNames(Protocol):
+    """The names a person confirmation's summary reads its ids by (ADR 0047): for every id of a kind in
+    ``NAMED_KINDS``, its record's name, only where ``principal`` may read that record by the rule its own reads
+    follow; an id it may not read, or that names nothing in the organization, is left out and stays the id."""
+
+    async def of(self, principal: Principal, ids: Collection[str]) -> Mapping[str, str]: ...
+
+
+class RecordNames(Protocol):
+    """What a person confirmation's summary asks the other contexts (bound in ``bindings``): the names of their
+    records of one kind (a TypeID prefix: ``prj``, ``mst``, ``ini``, ``run``, ``stp``, ``ses``, ``lan``, ``res``,
+    ``chk``) that ``principal`` may read, by id; the others are left out."""
+
+    kinds: frozenset[str]
+
+    async def names(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
 
 
 class TeamHandover(Protocol):

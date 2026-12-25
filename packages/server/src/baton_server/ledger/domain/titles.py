@@ -99,3 +99,9 @@ def result_words(label: ResultLabel) -> str:
     if label.title:
         return f"{kind} {label.title}"
     return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}"
+
+
+def check_words(kind: str, outcome: str, result: ResultLabel) -> str:
+    """A check as baton's own texts name it: its kind and outcome on the result it checks (``tests passed on commit
+    3cff637466e3``); never its command."""
+    return f"{kind.replace('_', ' ')} {outcome} on {result_words(result)}"

@@ -8,14 +8,14 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 from pyfly.testing import PyFlyTestClient
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from baton_server.identity.adapters.web.auth import AuthController
 from baton_server.identity.adapters.web.directory import MemberController
 from baton_server.identity.application.api import IdentityApi
@@ -36,6 +36,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.confirmations import PersonConfirmationGate
 from baton_server.shared.kernel.idempotency import IdempotencyGate
+from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.as_of import StateReads
 from baton_server.shared.web.security import marked
 from packages.server.tests.unit.identity.fakes import Devices
@@ -110,6 +111,19 @@ class Web:
     confirmations: MemoryConfirmations
 
 
+class MemberNames:
+    """A confirmation summary's names as the world's members know them: member ids read as names, every other id
+    stays."""
+
+    def __init__(self, members: Any) -> None:
+        self._members = members
+
+    async def of(self, principal: Principal, ids: Collection[str]) -> dict[str, str]:
+        wanted = {decode(value, "mbr"): value for value in ids if value.startswith("mbr_")}
+        found = await self._members.display_names(principal.org_id, list(wanted)) if wanted else {}
+        return {wanted[member_id]: name for member_id, name in found.items() if member_id in wanted}
+
+
 @pytest.fixture
 async def web() -> AsyncIterator[Web]:
     with memory_transactions():
@@ -122,7 +136,9 @@ async def web() -> AsyncIterator[Web]:
         org_id=console.org_id, id=LAPTOP, kind=DeviceKind.LOCAL, name="bea-laptop", created_at=START, member_id=BEA
     )
     confirmations = MemoryConfirmations(world)
-    service = PersonConfirmationService(confirmations, world.members, Devices(world.state), world.journal, world.clock)
+    service = PersonConfirmationService(
+        confirmations, MemberNames(world.members), Devices(world.state), world.journal, world.clock
+    )
     callers = {
         "bea-console": console,
         "bea-device": device,

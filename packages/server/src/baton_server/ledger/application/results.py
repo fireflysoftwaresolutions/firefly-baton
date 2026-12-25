@@ -709,6 +709,20 @@ class ResultService:
         labels = await self._input_reader.labels(org_id, [found])
         return labels[found.id], found.project_id
 
+    async def named_checks(
+        self, org_id: uuid.UUID, check_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[Check, ResultLabel, uuid.UUID | None]]:
+        """Each check with the result it checks as people name it and that result's project, in three reads; ids
+        that name no check are absent."""
+        checks = await self._checks.many(org_id, check_ids) if check_ids else {}
+        results = await self._results.many(org_id, {check.result_id for check in checks.values()}) if checks else {}
+        labels = await self._input_reader.labels(org_id, list(results.values())) if results else {}
+        return {
+            check.id: (check, labels[check.result_id], results[check.result_id].project_id)
+            for check in checks.values()
+            if check.result_id in labels
+        }
+
     async def approval_labels(self, org_id: uuid.UUID, approvals: Sequence[Approval]) -> dict[uuid.UUID, ResultLabel]:
         """The inputs these approvals kept (``approver_wrote``), as people name them, in one read."""
         ids = {result for a in approvals if a.approver_wrote is not None for result, _ in a.approver_wrote.inputs}

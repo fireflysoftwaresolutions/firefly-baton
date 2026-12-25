@@ -805,6 +805,20 @@ class ExecutionApi:
     async def lane_refs(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
         return await self._views.lane_refs(org_id, lane_ids)
 
+    async def lane_labels(self, principal: Principal, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The labels of the lanes whose session the caller may see (``sees``); the others are absent."""
+        lanes = await self._lanes.many(principal.org_id, lane_ids) if lane_ids else {}
+        if not lanes:
+            return {}
+        sessions = await self._session_rows.many(principal.org_id, {lane.session_id for lane in lanes.values()})
+        visible = await self.sessions.visible_projects(principal)
+        return {
+            lane.id: lane.label
+            for lane in lanes.values()
+            if (session := sessions.get(lane.session_id)) is not None
+            and sees(principal, session.project_id, session.member_id, visible)
+        }
+
     # -- the ledger's reads --------------------------------------------------------------------------------------
 
     async def refuse_direct_at_mcp(self, principal: Principal, session_id: uuid.UUID) -> None:

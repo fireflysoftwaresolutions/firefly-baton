@@ -7,7 +7,8 @@ approves or declines it in the console; the retried request uses an approved one
 
 The summary the person reads is baton's own words: a fixed phrase per operation, the target its path and query name,
 and every field the body sets. Values the requester chose as free text are never shown, only how long they are;
-member ids read as the member's name; a body key that is not a contract field name, or a query key that is not
+the ids of the kinds in ``NAMED_KINDS`` read as their records' names where the confirming member may read them, and
+any other id as the id; a body key that is not a contract field name, or a query key that is not
 one of the operation's declared query parameters, makes the request not confirmable, so no text the requester
 chose reaches the summary. A request whose every change does not fit in the
 summary is not confirmable.
@@ -82,6 +83,32 @@ PHRASES: Final[Mapping[str, str]] = {
 QUERY_PARAMETERS: Final[Mapping[str, frozenset[str]]] = {
     "putBoardLimits": frozenset({"project", "plan_board", "team"}),
 }
+
+# The kinds of id (TypeID prefixes) the confirmable operations take that the caller reads as names for the summary,
+# each only where the confirming member may read the record: identity's members, away periods, agents, service
+# accounts, delegations, tokens, devices and teams; the portfolio's projects, milestones and initiatives; execution's
+# runs, steps, sessions and lanes; the ledger's results and checks. The inbox's requests and inbox items keep their ids.
+NAMED_KINDS: Final = frozenset(
+    {
+        "mbr",
+        "awy",
+        "agt",
+        "sva",
+        "dlg",
+        "tok",
+        "dev",
+        "team",
+        "prj",
+        "mst",
+        "ini",
+        "run",
+        "stp",
+        "ses",
+        "lan",
+        "res",
+        "chk",
+    }
+)
 
 # Every pattern is used with fullmatch: a "$" anchor would also match before a final line break ("Harmless\n").
 _TYPEID: Final = re.compile(r"[a-z]{2,8}_[0-7][0-9a-hjkmnp-tv-z]{25}")
@@ -223,6 +250,22 @@ def _target(value: str, names: Mapping[str, str]) -> str:
     return sanitize_inline(names[value]) if value in names else value
 
 
+def token_words(kind: str, device: str | None) -> str:
+    """A token as the summary names it: its kind and its device, ``(session, ana-mbp)``; its kind alone when it has
+    no device, ``(connector)``."""
+    return f"({kind}, {device})" if device else f"({kind})"
+
+
+def delegation_words(service_account: str) -> str:
+    """A delegation as the summary names it: the service account it lets act, ``to Reporting``."""
+    return f"to {service_account}"
+
+
+def away_words(starts_on: dt.date, ends_on: dt.date) -> str:
+    """An away period as the summary names it: its days, ``from 2027-01-04 to 2027-01-08``."""
+    return f"from {starts_on.isoformat()} to {ends_on.isoformat()}"
+
+
 def summarize(
     operation: str, path: str, query: Mapping[str, str], body: Any, names: Mapping[str, str] | None = None
 ) -> str | None:
@@ -235,9 +278,11 @@ def summarize(
         return None
     known = names or {}
     declared = QUERY_PARAMETERS.get(operation, frozenset())
-    targets = [
+    # The path's targets are set apart by commas, so two names never run together ("in run Field survey, step 1").
+    path_targets = [
         _target(part, known) for part in re.split(r"[/:]", path) if _TYPEID.fullmatch(part) or _HUMAN_ID.fullmatch(part)
     ]
+    targets = [", ".join(path_targets)] if path_targets else []
     for key, value in sorted(query.items()):
         if key not in declared:
             return None
