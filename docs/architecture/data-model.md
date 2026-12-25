@@ -3714,10 +3714,11 @@ of other principals expire within 24 hours, well inside the erasure window of AD
 
 ## Connections, timeouts and pooling
 
-- SQLAlchemy async engine with asyncpg per replica: `pool_size = 20`, `max_overflow = 10`, `pool_timeout = 2 s`,
-  `pool_recycle = 1800 s`, `pool_pre_ping = true`; `connect_timeout = 2 s`; two more dedicated connections per
-  replica for `LISTEN`, the live stream's and the lesson cache's ([LISTEN and NOTIFY](#listen-and-notify)), outside the
-  pool and never through a transaction pooler.
+- A replica runs 4 Uvicorn workers (`PYFLY_SERVER_WORKERS=4`, the image's default; ADR 0057), each with its own
+  SQLAlchemy async engine with asyncpg: `pool_size = 10`, `max_overflow = 5`, `pool_timeout = 2 s`,
+  `pool_recycle = 1800 s`, `pool_pre_ping = true`; `connect_timeout = 2 s`; and two more dedicated connections per
+  worker for `LISTEN`, the live stream's and the lesson cache's ([LISTEN and NOTIFY](#listen-and-notify)), outside the
+  pool and never through a transaction pooler. A replica holds at most 4 x (10 + 5 + 2) = 68 connections.
 - Optional PgBouncer in **transaction** mode in front of PostgreSQL: allowed because the design uses only
   transaction-local settings (`set_config(…, true)`), transaction-level advisory locks and no session state; asyncpg
   with `statement_cache_size = 0`, or PgBouncer 1.21 or later with `max_prepared_statements`.
@@ -3732,8 +3733,9 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   snapshot's: the organization's lock allows one walk per organization at a time (another answers 409 at once and
   gives its second
   connection back), the walk ends within its 20-second budget, and the rate limit refuses a repeat within a minute,
-  so only verifications of many organizations at the same moment on one replica could use up its 30 connections.
-- PostgreSQL settings for v1: `max_connections = 200`, `shared_buffers` 25 % of memory, `wal_level = replica`,
+  so only verifications of many organizations at the same moment on one worker could use up its 15 connections.
+- PostgreSQL settings for v1: `max_connections = 200` (two replicas take at most 136, the rest is for migrations,
+  backups and administration), `shared_buffers` 25 % of memory, `wal_level = replica`,
   `archive_mode = on`, `archive_timeout = 60s`, `track_io_timing = on`, `log_min_duration_statement = 500ms`,
   `log_lock_waits = on`.
 

@@ -97,9 +97,12 @@ COPY --chown=root:root LICENSE NOTICE /app/
 #   docker run --rm --env PYFLY_DATA_RELATIONAL_URL --entrypoint alembic <image> upgrade head
 COPY --chown=root:root packages/server/alembic.ini /app/alembic.ini
 COPY --chown=root:root packages/server/migrations /app/migrations
+# A replica runs 4 Uvicorn workers on 4 vCPUs (ADR 0057); PYFLY_SERVER_WORKERS changes it, and with it the
+# connections the replica takes from PostgreSQL's max_connections (deploy/postgres/postgresql.baton.conf).
 ENV PATH=/app/.venv/bin:$PATH \
     BATON_CONTRACTS_DIR=/app/contracts \
     PYFLY_BATON_CONSOLE_DIR=/app/console \
+    PYFLY_SERVER_WORKERS=4 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 WORKDIR /app

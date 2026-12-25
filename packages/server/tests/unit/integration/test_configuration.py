@@ -1,5 +1,6 @@
 """Server properties bound from pyfly's Config: origins, cookies per profile, OIDC, trusted proxies."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,9 @@ from baton_server.configuration import BatonProperties
 OIDC = {"issuer": "https://id.example.org/realms/firefly", "client-id": "baton-console", "client-secret": "s3cret"}
 SECRETS = {"keys": "k1=" + "A" * 43, "active-key": "k1"}
 RESOURCES = Path(__file__).resolve().parents[3] / "src" / "baton_server" / "resources"
+REPOSITORY = Path(__file__).resolve().parents[5]
+LISTENERS = 2
+"""Connections each worker holds outside its pool: the live stream's and the lesson cache's LISTEN."""
 
 
 def bind(**baton: object) -> BatonProperties:
@@ -100,3 +104,21 @@ def test_the_management_port_serves_no_admin_dashboard_in_any_packaged_profile(p
     switches it off, so the port answers only health, info and metrics (docs/operations.md)."""
     config = Config.from_file(RESOURCES / "pyfly.yaml", active_profiles=[profile])
     assert str(config.get("pyfly.admin.enabled", "false")).lower() not in ("true", "1", "yes")
+
+
+@pytest.mark.parametrize("profile", ["dev", "test", "prod"])
+def test_two_replicas_of_the_images_workers_fit_postgresqls_connections_with_the_v1_pool(profile: str) -> None:
+    """ADR 0057: a v1 replica runs the image's 4 workers, each with a pool of 10 and an overflow of 5 beside its
+    LISTEN connections, and the two replicas of a deployment fit inside its PostgreSQL's max_connections."""
+    config = Config.from_file(RESOURCES / "pyfly.yaml", active_profiles=[profile])
+    pool = int(config.get("pyfly.data.relational.pool.size"))
+    overflow = int(config.get("pyfly.data.relational.pool.max-overflow"))
+    image = (REPOSITORY / "deploy" / "docker" / "Dockerfile").read_text(encoding="utf-8")
+    named = re.search(r"\bPYFLY_SERVER_WORKERS=(\d+)", image)
+    workers = int(named.group(1)) if named else 0
+    postgres = (REPOSITORY / "deploy" / "postgres" / "postgresql.baton.conf").read_text(encoding="utf-8")
+    limit = re.search(r"^max_connections = (\d+)", postgres, re.MULTILINE)
+    assert limit is not None
+
+    assert (pool, overflow, workers) == (10, 5, 4)
+    assert 2 * workers * (pool + overflow + LISTENERS) <= int(limit.group(1))

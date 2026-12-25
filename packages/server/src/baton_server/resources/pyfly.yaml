@@ -49,9 +49,11 @@ pyfly:
       # Alembic owns the schema (uv run alembic upgrade head); the server never issues DDL.
       ddl-auto: "none"
       hide-parameters: true
+      # Per worker (ADR 0057): a replica runs 4 workers, so 4 x (10 + 5) pooled connections, plus each worker's two
+      # LISTEN connections; deploy/postgres/postgresql.baton.conf counts two replicas inside max_connections.
       pool:
-        size: 20
-        max-overflow: 10
+        size: 10
+        max-overflow: 5
         timeout: 5
         pre-ping: true
       connect-args:
