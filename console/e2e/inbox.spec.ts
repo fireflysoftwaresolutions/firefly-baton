@@ -115,7 +115,7 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
     await world('full', 'lea');
     await signIn(page, '/inbox');
     const rows = page.locator('.inbox-lists a.row-link');
-    await expect(rows).toHaveCount(15);
+    await expect(rows).toHaveCount(17);
     // A row near the end of the list, scrolled to: the page is far from its top.
     await rows.nth(12).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
@@ -167,6 +167,15 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
     expect(height).toBeGreaterThan(page.viewportSize()!.height);
     const column = await page.evaluate(() => getComputedStyle(document.querySelector('.app > nav.side')!).backgroundColor);
     expect(below).toBe(column);
+  });
+
+  test('tells the reader of her new device and her new team role for information, asking nothing of her', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    const information = page.getByRole('region', {name: 'For your information'});
+    await expect(information.getByRole('link', {name: 'A new local device was registered (macos, from 127.0.0.0/24); revoke it if it is not yours.'})).toBeVisible();
+    await expect(information.getByRole('link', {name: 'You are now a lead of the team Payments.'})).toBeVisible();
+    await expect(page.getByRole('region', {name: 'Waiting for you'}).getByRole('link', {name: /^A new local device|^You are now a lead/})).toHaveCount(0);
   });
 
   test('names who sent each row whole with its time, and on a phone wraps the meta line rather than cut its deadline', async ({page, world, isMobile}) => {

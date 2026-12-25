@@ -22,6 +22,10 @@ export function inboxItems(reader: Person): InboxItem[] {
       {id: 'inb_lessons', kind: 'notice', ref: 'lessons:prj_payments', project: payments, summary: 'Confirm 2,403 agent lessons for Payments', created_at: at(-30), actions: ['open']},
       {id: 'inb_eu_lessons', kind: 'notice', ref: 'lessons:prj_eu_fee_launch', project: launch, summary: 'Confirm 4 agent lessons for EU fee launch', created_at: at(-95), actions: ['open']},
       {id: 'inb_break', kind: 'break', ref: 'claim:clm_lea_fees', project: payments, summary: 'Omar Haddad broke your claim on src/ledger/fees.py: “You were away and Cara needed it for the hotfix.”', created_at: '2026-12-20T15:40:00Z', actions: ['open', 'done']},
+      // What the server tells every member for information: a device registered from her address, and her lead role
+      // in the Payments team. Both ask nothing of her.
+      {id: 'inb_device', kind: 'notice', ref: 'dev_lea_mbp', project: null, summary: 'A new local device was registered (macos, from 127.0.0.0/24); revoke it if it is not yours.', created_at: '2026-12-20T09:05:00Z', actions: ['open', 'done']},
+      {id: 'inb_team_lead', kind: 'notice', ref: 'team_payments', project: null, summary: 'You are now a lead of the team Payments.', created_at: '2026-12-20T09:00:00Z', actions: ['open', 'done']},
       {id: 'inb_done_old', kind: 'mention', ref: 'T-ihu5cyodam75#cmt_old', project: payments, summary: 'Ana Ruiz mentioned you in Refunds API.', created_at: '2026-12-19T10:00:00Z', done_at: '2026-12-19T11:00:00Z', actions: ['open']},
     ];
   }
