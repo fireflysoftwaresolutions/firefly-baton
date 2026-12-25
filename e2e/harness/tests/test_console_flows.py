@@ -66,12 +66,19 @@ def test_the_tokens_file_holds_the_session_tokens_the_flows_act_with_and_only_th
     world = DemoWorld(
         "http://127.0.0.1:1",
         SeedReport(),
-        sessions={"ses-ana-refunds": "ses_1", "ses-ana-drafts": "ses_2"},
-        session_tokens={"ses-ana-refunds": "btn_ses_refunds", "ses-ana-drafts": "btn_ses_drafts"},
+        sessions={"ses-ana-refunds": "ses_1", "ses-ana-drafts": "ses_2", "ses-lea-study": "ses_3"},
+        session_tokens={
+            "ses-ana-refunds": "btn_ses_refunds",
+            "ses-ana-drafts": "btn_ses_drafts",
+            "ses-lea-study": "btn_con_study",
+        },
     )
 
     path = console_flows.write_tokens(world, tmp_path)
 
     assert path == tmp_path / "tokens.json"
-    assert json.loads(path.read_text(encoding="utf-8")) == {"ana-refunds": "btn_ses_refunds"}
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "ana-refunds": "btn_ses_refunds",
+        "lea-study": "btn_con_study",
+    }
     assert stat.S_IMODE(path.stat().st_mode) == 0o600

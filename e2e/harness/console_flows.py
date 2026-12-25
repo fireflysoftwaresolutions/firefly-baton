@@ -32,7 +32,7 @@ from pathlib import Path
 from e2e.harness.keycloak import Person, keycloak
 from e2e.harness.paths import REPO_ROOT
 from e2e.harness.postgres import postgres_17
-from e2e.harness.seed import REFUNDS_SESSION, DemoWorld, demo_server, heartbeat, seed_demo_world
+from e2e.harness.seed import REFUNDS_SESSION, STUDY_SESSION, DemoWorld, demo_server, heartbeat, seed_demo_world
 
 CONSOLE = REPO_ROOT / "console"
 BUILT_CONSOLE = CONSOLE / "dist" / "console" / "browser"
@@ -58,11 +58,15 @@ def write_people(world: DemoWorld, folder: Path) -> Path:
 def write_tokens(world: DemoWorld, folder: Path) -> Path:
     """The tokens the flows act with as an agent, not a person, readable and writable by the user only, beside the
     people file: Ana's refunds session proposes her Refunds API handoff to Lea again after a flow answers it, as that
-    session first did, so the next flow finds it as seeded."""
+    session first did, so the next flow finds it as seeded, and Lea's study session does the same with her handoff of
+    the study to Ben."""
     path = folder / "tokens.json"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-        json.dump({"ana-refunds": world.session_tokens[REFUNDS_SESSION]}, file)
+        json.dump(
+            {"ana-refunds": world.session_tokens[REFUNDS_SESSION], "lea-study": world.session_tokens[STUDY_SESSION]},
+            file,
+        )
     return path
 
 

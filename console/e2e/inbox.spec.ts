@@ -3,16 +3,13 @@ import {expect, expectAccessible, realServer, signIn, signInTo, test} from './su
 test.describe('Inbox', () => {
 /** Why a flow runs on the fixture world only: the real server's demo world does not hold what it reads yet. */
 const unseeded = (what: string) => `The real server's demo world has no ${what} yet.`;
-const REFUNDS_HANDOFF = unseeded('handoff of Refunds API from Ana Ruiz, with its run and its claims on src/api/** and docs/refunds.md');
-const STUDY_HANDOFF = unseeded('handoff of the study from Lea to Ben, nor Ben’s Claude Cowork');
 const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
 const COMMIT_APPROVAL = 'The real server’s approval item names its request, not commit 7e8f9a0, so the sheet reads no result: a known bug.';
 const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py');
 
   test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world}) => {
-    test.skip(realServer, STUDY_HANDOFF);
-    await world('full', 'ben');
-    await signIn(page, '/inbox/inb_study');
+    await world('full', 'ben', ['inb_study']);
+    await signInTo(page, '/inbox/inb_study');
     const detail = page.locator('dialog.sheet');
     // One heading, the sheet's title, with the Seen chip beside it: never Handoff and Handoff from Lea Park.
     await expect(detail.getByRole('heading', {level: 2})).toHaveText(['Handoff from Lea Park']);

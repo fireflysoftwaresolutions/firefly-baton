@@ -127,6 +127,7 @@ AGENTS: tuple[AgentSeed, ...] = (
     AgentSeed("ana-code", "ana", "Claude Code", ("code", "writing", "review"), 3, "ana-mbp", "claude-code"),
     AgentSeed("ben-codex", "ben", "Codex", ("code", "data", "review"), 3, "ben-xps", "codex"),
     AgentSeed("ben-chatgpt", "ben", "ChatGPT", ("data", "writing"), 3, None, "mcp:chatgpt"),
+    AgentSeed("ben-cowork", "ben", "Claude Cowork", ("research", "review", "data"), 3),
     AgentSeed("lea-code", "lea", "Claude Code", ("code", "review"), 3, "lea-mbp", "claude-code"),
     AgentSeed("raj-code", "raj", "Claude Code", ("code", "review"), 3, "raj-tp", "claude-code"),
 )
@@ -393,6 +394,10 @@ SESSIONS: tuple[SessionSeed, ...] = (
     SessionSeed("ses-ana-drafts", "ana-code", "acme/eu-fee-launch", "share", ("folder", "drafts/")),
     SessionSeed("ses-ben-volumes", "ben-codex", "acme/eu-fee-launch", "orders", ("dataset", "sales.orders")),
     SessionSeed("ses-ben-sheet", "ben-chatgpt", "acme/fee-pricing", "sheet", ("document", "Fee model.xlsx")),
+    # The study: Lea's Claude Cowork drafted the market sizing, which she hands to Ben, whose Claude Cowork works in
+    # the same document, so the handoff gives its claims to that chat.
+    SessionSeed("ses-lea-study", "lea-cowork", "acme/fee-pricing", "study", ("document", "EU fee study.docx")),
+    SessionSeed("ses-ben-cowork", "ben-cowork", "acme/fee-pricing", "study", ("document", "EU fee study.docx")),
     SessionSeed("ses-lea-cc", "lea-code", "acme/payments", "payments", ("branch", "feat/export-paging")),
     # Payments: Ana's Claude Code splits the refund handler, and Ben's Codex waits for a file under her claim.
     SessionSeed("ses-ana-refunds", "ana-code", "acme/payments", "payments", ("branch", "feat/refunds")),
@@ -411,6 +416,11 @@ class ClaimSeed:
     reason: str | None
     # A claim that queues behind the one that holds its resource, for as long as the server lets it wait.
     wait: bool = False
+
+
+# The study's document, by its address in the study's SharePoint library and its provider id: a connector reports
+# the pairing, so a claim by the id belongs to that library and the console names the document by it.
+STUDY_DOCUMENT = (f"{PRICING_SITE}/study/EU%20fee%20study.docx", "sharepoint:pricing/study/EU%20fee%20study.docx")
 
 
 def _section(heading: str) -> dict[str, Any]:
@@ -437,6 +447,19 @@ CLAIMS: tuple[ClaimSeed, ...] = (
         "exclusive",
         "Update the EU volumes in the fee model.",
     ),
+    ClaimSeed(
+        "europe",
+        "ses-lea-study",
+        {
+            # By the provider's id, which the study's library knows (STUDY_DOCUMENT), as a connector claims it.
+            "kind": "doc_part",
+            "document": STUDY_DOCUMENT[1],
+            "part": {"scheme": "heading", "path": ["Market sizing", "Europe"], "label": "Market sizing/Europe"},
+        },
+        "exclusive",
+        "market sizing for Europe",
+    ),
+    ClaimSeed("eu-question", "ses-lea-study", {"kind": "named", "named": "question:eu-fees-de"}, "exclusive", None),
     ClaimSeed(
         "drafts",
         "ses-ana-drafts",
@@ -541,7 +564,8 @@ DONE_EVIDENCE: dict[str, DoneEvidence] = {
 
 @dataclass(frozen=True)
 class HandoffSeed:
-    """A handoff a session proposes to Lea: the claims it carries, with the session's items and runs."""
+    """A handoff a session proposes to a person, Lea unless it names another: the claims it carries, with the
+    session's items and runs."""
 
     session: str
     claims: tuple[str, ...]
@@ -549,6 +573,7 @@ class HandoffSeed:
     next_steps: str
     items: tuple[str, ...] = ()
     runs: tuple[str, ...] = ()
+    receiver: str = "lea"
 
 
 # world.ts ``handoffs`` that Lea receives: Ana's drafts of the launch, and Refunds API in Payments.
@@ -568,12 +593,22 @@ HANDOFFS: tuple[HandoffSeed, ...] = (
         items=("Refunds API",),
         runs=("Refunds split",),
     ),
+    # world.ts ``hof_study``: Lea hands the market sizing and its question to Ben before her day ends.
+    HandoffSeed(
+        "ses-lea-study",
+        ("europe", "eu-question"),
+        "The Europe section has DE and NL drafted; FR waits for the new source.",
+        "Answer question:eu-fees-de from sales.orders, then finish Market sizing/Europe.",
+        receiver="ben",
+    ),
 )
 
 # world.ts Payments work: Refunds API, which Ana's Claude Code works on in its run Refunds split.
 REFUNDS_ITEM = "Refunds API"
 REFUNDS_RUN = "Refunds split"
 REFUNDS_SESSION = "ses-ana-refunds"
+# Lea's Claude Cowork in the study, which proposes her handoff of the study to Ben.
+STUDY_SESSION = "ses-lea-study"
 
 
 @dataclass(frozen=True)
@@ -814,6 +849,7 @@ def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line
     _board(world, step)
     _take_request(world, step)
     _refunds_work(world, step)
+    _document_aliases(world, step)
     _claims(world, step)
     _handoff(world, step)
     _requests(world, step)
@@ -1676,6 +1712,28 @@ def _take_request(world: DemoWorld, step: Step) -> None:
         step("created", f"take request on {seed.title}")
 
 
+def _document_aliases(world: DemoWorld, step: Step) -> None:
+    """Lea's Claude Cowork reports the study document's provider id for its address in the study's library."""
+    uri, provider_id = STUDY_DOCUMENT
+    source = world.sources["study"]
+    api = world.api("lea")
+    if any(
+        one.get("provider_id") == provider_id for one in every(api, "listDocumentAliases", path={"sourceId": source})
+    ):
+        step("exists", "alias of EU fee study.docx")
+        return
+    answer = api.call(
+        "reportDocumentAlias",
+        path={"sourceId": source},
+        body={"uri": uri, "provider_id": provider_id},
+        idempotency_key=idempotency("alias", provider_id),
+    )
+    if answer.status not in {200, 201}:
+        step("refused", "reportDocumentAlias EU fee study.docx", refusal(answer))
+        return
+    step("created", "alias of EU fee study.docx")
+
+
 def _claims(world: DemoWorld, step: Step) -> None:
     for seed in CLAIMS:
         session_key = seed.session
@@ -1755,14 +1813,19 @@ def _carried_by_a_handoff(claim: Mapping[str, Any], agent: str | None, resource:
 def _same_resource(claim: Mapping[str, Any], resource: Mapping[str, Any]) -> bool:
     held = claim.get("resource") or {}
     same_part = (held.get("part") or {}).get("label") == (resource.get("part") or {}).get("label")
-    same_place = held.get("patterns") == resource.get("patterns") and held.get("document") == resource.get("document")
-    return held.get("kind") == resource["kind"] and same_part and same_place
+    # A claim without patterns (a document, a question) reads back with an empty list.
+    same_place = (held.get("patterns") or None) == resource.get("patterns") and held.get("document") == resource.get(
+        "document"
+    )
+    return (
+        held.get("kind") == resource["kind"] and held.get("named") == resource.get("named") and same_part and same_place
+    )
 
 
 def _handoff(world: DemoWorld, step: Step) -> None:
-    """Ana's sessions hand their work to Lea: each handoff carries its claims, items and runs."""
+    """Sessions hand their work to a person: each handoff carries its claims, items and runs."""
     for seed in HANDOFFS:
-        what = f"handoff of {', '.join(seed.claims)} to Lea Park"
+        what = f"handoff of {', '.join(seed.claims)} to {PEOPLE[seed.receiver].name}"
         session = world.sessions.get(seed.session)
         if session is None or any(claim not in world.claims for claim in seed.claims):
             step("refused", what, "its session or claims are missing")
@@ -1781,7 +1844,7 @@ def _handoff(world: DemoWorld, step: Step) -> None:
             _start_session(world, session_seed)
             token = world.session_tokens[seed.session]
         body = {
-            "receiver": {"kind": "member", "member": world.members["lea"]},
+            "receiver": {"kind": "member", "member": world.members[seed.receiver]},
             "project": project,
             "claims": [
                 {"claim": world.claims[claim], "fencing_token": world.claim_tokens[claim]} for claim in seed.claims

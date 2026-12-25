@@ -237,7 +237,7 @@ function decision(from: Person, fixtureProject: string, question: string, option
 
 /** A project's id by its fixture id, as `api` sees it. */
 async function idAs(api: PersonApi, fixtureProject: string): Promise<string> {
-  const key = {prj_payments: 'acme/payments', prj_eu_fee_launch: 'acme/eu-fee-launch'}[fixtureProject];
+  const key = {prj_payments: 'acme/payments', prj_eu_fee_launch: 'acme/eu-fee-launch', prj_fee_study: 'acme/fee-pricing'}[fixtureProject];
   const answer = await api.get('/v1/projects?limit=200');
   const rows = Object.values((await answer.json()) as Row).find(Array.isArray) as Row[];
   const project = rows.find((row) => row['key'] === key);
@@ -272,65 +272,80 @@ async function rowsOf(answer: APIResponse, what: string): Promise<Row[]> {
   return Object.values((await answer.json()) as Row).find(Array.isArray) as Row[];
 }
 
+/** What a claim holds, whatever its kind: a path claim's patterns, a document's part, a question's name. */
+function holds(claim: Row): string {
+  const resource = claim['resource'] as Row;
+  return JSON.stringify([resource['kind'], resource['patterns'] ?? [], resource['named'] ?? null, (resource['part'] as Row | undefined)?.['label'] ?? null, resource['document'] ?? resource['uri'] ?? null]);
+}
+
+/** The display name of a handoff's party (sender or receiver), as the handoff names its member. */
+function party(handoff: Row, side: 'sender' | 'receiver'): string {
+  return String(((handoff[side] as Row)['member'] as Row)['display_name']);
+}
+
 /**
- * Ana Ruiz's handoff of Refunds API to Lea, which the demo world seeds once: a flow answers that one, and its undo
- * proposes it again as Ana's session did, so the next flow finds it as seeded. An accepted handoff first goes back:
- * Lea hands the claims, the item and the run to Ana, who accepts them into her Claude Code session.
+ * A handoff a session of the demo world proposes once, by the people at either end, its project, the session token
+ * that proposed it (in the run's tokens file) and the name an error gives. A flow answers that one, and its undo
+ * proposes it again as the session did, so the next flow finds it as seeded. An accepted handoff first goes back:
+ * the receiver hands the claims, items and runs to the sender, who accepts them into the session that proposed it.
  */
-async function refundsHandoff(browser: Browser): Promise<Lookup> {
-  const [lea, ana] = [await apiAs(browser, 'lea'), await apiAs(browser, 'ana')];
-  const payments = await idAs(lea, 'prj_payments');
-  const pending = async (api: PersonApi, direction: string) =>
-    rowsOf(await api.get(`/v1/handoffs?project=${payments}&direction=${direction}&pending=true&limit=200`), 'GET /v1/handoffs');
-  const [seeded] = await pending(lea, 'received');
-  if (!seeded) throw new Error('the real server holds no handoff of Refunds API waiting for Lea');
-  const id = String(seeded['id']);
-  const context = seeded['context'] as Row;
-  const body = {
-    project: payments,
-    items: seeded['items'],
-    runs: seeded['runs'],
-    context: {current_state: text(context['current_state']), next_steps: text(context['next_steps'])},
-  };
-  // An answered handoff's claims live on under new ids (declined: back to Ana's session; accepted: Lea's), so each
-  // is found again by what it holds: the live, granted claim on the same paths.
-  const paths = ((seeded['claims'] as Row[]) ?? []).map((claim) => JSON.stringify((claim['resource'] as Row)['patterns']));
-  const live = async (api: PersonApi) => {
-    const held = (await rowsOf(await api.get(`/v1/claims?project=${payments}&live=true&limit=200`), 'GET /v1/claims')).filter((claim) => claim['state'] === 'granted');
-    return paths.map((path) => {
-      const claim = held.find((one) => JSON.stringify((one['resource'] as Row)['patterns']) === path);
-      if (!claim) throw new Error(`no live claim on ${path} to hand Refunds API on`);
-      return {claim: claim['id'], fencing_token: claim['fencing_token']};
-    });
-  };
-  return {
-    list: '/v1/inbox',
-    name: 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox',
-    match: (item) => item['kind'] === 'handoff' && String(item['ref']).endsWith(id),
-    undo: async () => {
-      const after = (await (await lea.get(`/v1/handoffs/${id}`)).json()) as Row;
-      // Not answered (the flow failed before it acted): it still waits for Lea as seeded.
-      if (after['state'] === 'proposed' || after['state'] === 'acknowledged') return;
-      const anaSession = ((seeded['sender'] as Row)['session'] as Row)['id'];
-      if (after['state'] === 'accepted') {
-        const back = await lea.post('/v1/handoffs', {...body, claims: await live(lea), receiver: {kind: 'member', member: await memberId(lea, 'Ana Ruiz')}});
-        expect(back.status(), `Lea hands Refunds API back: ${await back.text()}`).toBe(201);
-        const returned = String(((await back.json()) as Row)['id']);
-        const accepted = await ana.post(`/v1/handoffs/${returned}:accept`, {session: anaSession});
-        expect(accepted.ok(), `Ana takes Refunds API back: ${await accepted.text()}`).toBe(true);
-      }
-      // Proposed by Ana's Claude Code session, as the seed did: a handoff from her console would name another sender.
-      const session = await apiAsSession('ana-refunds');
-      const proposed = await session.post('/v1/handoffs', {...body, claims: await live(session), session: anaSession, receiver: {kind: 'member', member: await memberId(ana, 'Lea Park')}});
-      expect(proposed.status(), `Ana hands Refunds API to Lea again: ${await proposed.text()}`).toBe(201);
-      expect(await pending(lea, 'received'), 'the handoff of Refunds API waits for Lea again').toHaveLength(1);
-    },
+function seededHandoff(receiver: Person, sender: Person, fixtureProject: string, token: string, name: string) {
+  return async (browser: Browser): Promise<Lookup> => {
+    const [to, from] = [await apiAs(browser, receiver), await apiAs(browser, sender)];
+    const project = await idAs(to, fixtureProject);
+    const pending = async (api: PersonApi, direction: string) =>
+      rowsOf(await api.get(`/v1/handoffs?project=${project}&direction=${direction}&pending=true&limit=200`), 'GET /v1/handoffs');
+    const [seeded] = await pending(to, 'received');
+    if (!seeded) throw new Error(`the real server holds no ${name}`);
+    const id = String(seeded['id']);
+    const context = seeded['context'] as Row;
+    const body = {
+      project,
+      items: seeded['items'],
+      runs: seeded['runs'],
+      context: {current_state: text(context['current_state']), next_steps: text(context['next_steps'])},
+    };
+    // An answered handoff's claims live on under new ids (declined: back to the sender's session; accepted: the
+    // receiver's), so each is found again by what it holds: the live, granted claim on the same resource.
+    const carried = ((seeded['claims'] as Row[]) ?? []).map(holds);
+    const live = async (api: PersonApi) => {
+      const held = (await rowsOf(await api.get(`/v1/claims?project=${project}&live=true&limit=200`), 'GET /v1/claims')).filter((claim) => claim['state'] === 'granted');
+      return carried.map((resource) => {
+        const claim = held.find((one) => holds(one) === resource);
+        if (!claim) throw new Error(`no live claim on ${resource} to hand on`);
+        return {claim: claim['id'], fencing_token: claim['fencing_token']};
+      });
+    };
+    return {
+      list: '/v1/inbox',
+      name,
+      match: (item) => item['kind'] === 'handoff' && String(item['ref']).endsWith(id),
+      undo: async () => {
+        const after = (await (await to.get(`/v1/handoffs/${id}`)).json()) as Row;
+        // Not answered (the flow failed before it acted): it still waits as seeded.
+        if (after['state'] === 'proposed' || after['state'] === 'acknowledged') return;
+        const senderSession = ((seeded['sender'] as Row)['session'] as Row)['id'];
+        if (after['state'] === 'accepted') {
+          const back = await to.post('/v1/handoffs', {...body, claims: await live(to), receiver: {kind: 'member', member: await memberId(to, party(seeded, 'sender'))}});
+          expect(back.status(), `${receiver} hands it back: ${await back.text()}`).toBe(201);
+          const returned = String(((await back.json()) as Row)['id']);
+          const accepted = await from.post(`/v1/handoffs/${returned}:accept`, {session: senderSession});
+          expect(accepted.ok(), `${sender} takes it back: ${await accepted.text()}`).toBe(true);
+        }
+        // Proposed by the sender's session, as the seed did: a handoff from the sender's console names another sender.
+        const session = await apiAsSession(token);
+        const proposed = await session.post('/v1/handoffs', {...body, claims: await live(session), session: senderSession, receiver: {kind: 'member', member: await memberId(from, party(seeded, 'receiver'))}});
+        expect(proposed.status(), `${sender} proposes it again: ${await proposed.text()}`).toBe(201);
+        expect(await pending(to, 'received'), `the ${name} waits again`).toHaveLength(1);
+      },
+    };
   };
 }
 
 /** The records a test that changes them creates for itself on the real server, by the fixture world's id. */
 const OWN: Record<string, (browser: Browser) => Promise<Lookup>> = {
-  inb_handoff: refundsHandoff,
+  inb_handoff: seededHandoff('lea', 'ana', 'prj_payments', 'ana-refunds', 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox'),
+  inb_study: seededHandoff('ben', 'lea', 'prj_fee_study', 'lea-study', 'Lea Park’s handoff of the study in Ben’s inbox'),
   inb_decision: decision('ben', 'prj_payments', 'Round JPY refunds up or down?', ['Round half up', 'Round half to even'], 'B', tomorrowAt(16), 'Ben Okafor’s decision on JPY refunds'),
   inb_eu_decision: decision('ana', 'prj_eu_fee_launch', 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', ['Include NL with a note on the source', 'Leave NL out until the 2026 source is in'], 'A', null, 'Ana Ruiz’s decision on NL'),
 };

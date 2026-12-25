@@ -205,6 +205,8 @@ def test_claims_hold_two_sections_of_the_report_a_sheet_and_a_folder(seeded: See
         "refunds-doc": ("granted", "path", None),
         "users-wait": ("waiting", "path", None),
         "export": ("granted", "path", None),
+        "europe": ("granted", "doc_part", "Market sizing/Europe"),
+        "eu-question": ("granted", "named", None),
     }
 
 
@@ -253,6 +255,30 @@ def test_cara_asks_lea_to_hand_over_her_claim_on_the_ledger_export(seeded: Seede
     assert [(one["kind"], one["from"]["member"]["id"], one["state"]) for one in asks] == [
         ("handoff", world.members["cara"], "open")
     ]
+
+
+def test_lea_hands_the_study_to_ben_whose_claude_cowork_works_in_its_document(seeded: Seeded) -> None:
+    world = seeded.world
+    ben = world.api("ben")
+    study = world.projects["acme/fee-pricing"]
+    pending = [
+        one for one in every(ben, "listHandoffs", project=study, direction="received") if one["state"] == "proposed"
+    ]
+    assert [one["sender"]["member"]["id"] for one in pending] == [world.members["lea"]], world.report.refused
+    carried = sorted(
+        (claim["resource"]["kind"], claim["resource"].get("named") or claim["resource"]["part"]["label"])
+        for claim in pending[0]["claims"]
+    )
+    assert carried == [("doc_part", "Market sizing/Europe"), ("named", "question:eu-fees-de")]
+    section = next(claim for claim in pending[0]["claims"] if claim["resource"]["kind"] == "doc_part")
+    assert section["resource"]["document"].endswith("/EU%20fee%20study.docx")
+    cowork = [
+        one
+        for one in every(ben, "listSessions", member=world.members["ben"], project=study, live="true")
+        if (one.get("agent") or {}).get("label") == "Claude Cowork"
+    ]
+    # The console gives a handoff's documents to the chat that works in their source.
+    assert [one["place"]["source"]["id"] for one in cowork] == [section["source"]["id"]]
 
 
 def test_ben_asks_lea_to_approve_his_commit_7e8f9a0_with_its_two_passed_checks(seeded: Seeded) -> None:
