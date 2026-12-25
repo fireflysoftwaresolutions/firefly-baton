@@ -7,6 +7,7 @@ from pyfly.core import Config
 from starlette.requests import Request
 
 from baton_server.configuration import BatonProperties
+from baton_server.integration.console.reports import PER_ADDRESS, PER_REPLICA
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.web.principal import security_context_for
@@ -16,7 +17,9 @@ from baton_server.shared.web.security import (
     DEVICE_CODES,
     DISCOVERY,
     MUTATIONS,
+    SIGN_IN_STARTS,
     BucketMap,
+    Limit,
     RateLimitFilter,
 )
 
@@ -123,3 +126,44 @@ async def test_the_bucket_map_forgets_the_least_recently_used_key_past_its_capac
     await buckets.take("b", DEVICE_CODES)
     await buckets.take("c", DEVICE_CODES)
     assert await buckets.take("a", DEVICE_CODES) is None
+
+
+@pytest.mark.parametrize(
+    ("limit", "replica"),
+    [
+        (SIGN_IN_STARTS, 20),
+        (DEVICE_CODES, 8),
+        (CODE_ENTRY, 4),
+        (DISCOVERY, 60),
+        (PER_ADDRESS, 28),
+        (PER_REPLICA, 600),
+    ],
+)
+async def test_the_four_workers_of_a_replica_together_give_a_key_at_most_its_budget(
+    monkeypatch: pytest.MonkeyPatch, limit: Limit, replica: int
+) -> None:
+    """C-BE-20: each Uvicorn worker keeps its own buckets, so with the replica's worker count of 4 each takes its share
+    of the budget (the budget over 4, at least 1): one client address reaching every worker gets 20 sign-in starts in
+    all, not 80, and 8 device codes of 10, 4 code entries of 5, 28 of the 30 CSP reports a minute."""
+    monkeypatch.setenv("_PYFLY_WORKERS", "4")
+    workers = [BucketMap() for _ in range(4)]
+
+    allowed = 0
+    for worker in workers:
+        while await worker.take("203.0.113.9", limit) is None:
+            allowed += 1
+
+    assert allowed == replica
+
+
+async def test_a_signed_in_callers_throughput_budget_is_each_workers_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C-BE-20: mutations and claims and checks are budgets of callers whose tokens can be revoked, kept whole per
+    worker, so a device whose keep-alive connection reaches one worker still gets its 20 checks a second there."""
+    monkeypatch.setenv("_PYFLY_WORKERS", "4")
+    worker = BucketMap()
+
+    allowed = 0
+    while await worker.take("claims:session", CLAIMS_AND_CHECKS) is None and allowed < 100:
+        allowed += 1
+
+    assert allowed >= CLAIMS_AND_CHECKS.tokens

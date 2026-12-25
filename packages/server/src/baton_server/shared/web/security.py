@@ -22,11 +22,12 @@ import hashlib
 import hmac
 import ipaddress
 import math
+import os
 import re
 import secrets
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Final, cast
 from urllib.parse import parse_qsl, quote, urlencode
 
 from pyfly.container import Provider, component
@@ -583,20 +584,44 @@ class BatonAuthenticationFilter(OncePerRequestFilter):
         raise Unauthorized
 
 
+WORKERS: Final = "_PYFLY_WORKERS"
+"""Where ``pyfly run`` and ``baton-server serve`` tell each worker how many workers the replica runs."""
+
+
+def replica_workers() -> int:
+    """How many workers this replica runs (``WORKERS``); 1 when it is unset or not a whole number above 0."""
+    try:
+        return max(1, int(os.environ.get(WORKERS, "1")))
+    except ValueError:
+        return 1
+
+
 @dataclass(frozen=True, slots=True)
 class Limit:
-    """``tokens`` requests per ``seconds``, per key."""
+    """``tokens`` requests per ``seconds``, per key, on one replica. Each of the replica's workers keeps its own
+    buckets, so each takes its share of the budget (:meth:`share`) and the replica never gives a key more than
+    ``tokens``; a budget ``per_worker`` is each worker's whole instead."""
 
     tokens: int
     seconds: float
+    per_worker: bool = False
 
     @property
     def rate(self) -> float:
         return self.tokens / self.seconds
 
+    def share(self, workers: int) -> Limit:
+        """One worker's part of the budget when the replica runs ``workers``: the budget over the worker count, at
+        least 1, refilled at that part's pace."""
+        if self.per_worker or workers <= 1:
+            return self
+        return dataclasses.replace(self, tokens=max(1, self.tokens // workers))
 
-MUTATIONS = Limit(50, 1)
-CLAIMS_AND_CHECKS = Limit(20, 1)
+
+MUTATIONS = Limit(50, 1, per_worker=True)
+"""Throughput of a signed-in caller, whose token can be revoked: each worker's whole, so a device whose keep-alive
+connection reaches one worker keeps it."""
+CLAIMS_AND_CHECKS = Limit(20, 1, per_worker=True)
 DEVICE_CODES = Limit(10, 600)
 SIGN_IN_STARTS = Limit(20, 600)
 """Sign-in starts per client address, the console's and the broker's together: each may write a 10-minute login
@@ -611,14 +636,17 @@ JOURNALED_REFUSALS_PER_DEVICE = Limit(5, 600)
 
 
 class BucketMap:
-    """One pyfly ``RateLimiter`` per key, at most ``capacity`` keys (the least recently used go first)."""
+    """One pyfly ``RateLimiter`` per key, at most ``capacity`` keys (the least recently used go first), each holding
+    this worker's share of its limit among the replica's ``workers`` (the running replica's count by default)."""
 
-    def __init__(self, capacity: int = 50_000) -> None:
+    def __init__(self, capacity: int = 50_000, workers: int | None = None) -> None:
         self._capacity = capacity
+        self._workers = workers if workers is not None else replica_workers()
         self._buckets: OrderedDict[str, RateLimiter] = OrderedDict()
 
     async def take(self, key: str, limit: Limit) -> int | None:
         """Take one token; ``None`` when allowed, else the seconds until one is available."""
+        limit = limit.share(self._workers)
         bucket = self._buckets.get(key)
         if bucket is None:
             bucket = RateLimiter(max_tokens=limit.tokens, refill_rate=limit.rate)
