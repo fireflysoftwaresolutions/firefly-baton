@@ -463,6 +463,9 @@ commit result is:
 
 - **Unattributed:** no session, `session_resolution: none`, `author` null, whoever pushes it and whatever session the
   hint names. A pushed commit is someone's work that no session recorded, never the pushing session's.
+- **Brought by its pusher, nobody's work:** the result keeps the pusher as the member who recorded it and names no
+  author, and reports never count it as the pusher's work: the standup lists it in an entry with no member, and
+  neither the pusher's own standup nor a project report's team counts it.
 - **What the push knows:** `sha` and `branch` (`repo.branch`); `parents` empty, `paths_changed` 0 and no committed
   paths, since the event's paths are the whole push's, not one commit's.
 - **Its project:** the project that binds the source whole, else the project of the event's first path, in the order

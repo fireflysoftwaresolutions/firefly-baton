@@ -452,6 +452,21 @@ class Result(AggregateRoot[uuid.UUID]):
         """No producing session: a commit made outside any session counts against coverage (R34.5)."""
         return self.session_id is None
 
+    @property
+    def brought_by_push(self) -> bool:
+        """A commit only a push brought to baton (hooks.md "Pushed commits"): no session, no author, and none of the
+        parents or paths a hook sends with a commit it saw made. Its member pushed it, which makes it nobody's work in
+        person reports; a commit a hook recorded outside any session keeps counting as its member's."""
+        details = self.details
+        return (
+            self.kind is ResultKind.COMMIT
+            and self.session_id is None
+            and details.session_resolution == "none"
+            and details.author is None
+            and not details.parents
+            and not details.paths_changed
+        )
+
     def allowed_events(self) -> list[str]:
         return list(_ALLOWED[self.state])
 

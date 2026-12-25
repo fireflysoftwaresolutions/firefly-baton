@@ -8,6 +8,7 @@ The server runs with its scheduler off, so the queue holds what the batches left
 
 from __future__ import annotations
 
+import datetime as dt
 import secrets
 from collections.abc import AsyncIterator
 from typing import Any
@@ -16,11 +17,12 @@ import pytest
 import pytest_asyncio
 from pyfly.core import PyFlyApplication
 
+from baton_protocol.ids import encode
 from baton_server.app import BatonApplication, configuration_path, create_application
 from baton_server.ledger.application.jobs import PushedCommitRecorder
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp import conftest as served
-from packages.server.tests.mcp.conftest import Running, environment
+from packages.server.tests.mcp.conftest import Running, add_member, environment
 from packages.server.tests.mcp.support import http, serving
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -120,3 +122,46 @@ async def test_a_retried_push_queues_nothing_twice_and_the_recorder_records_each
     await post(application, token, git_event(organization, "push.intent", "git-push-again", push=push))
     assert (await queued(baton, organization), await recorder.record()) == ([], 0)
     assert await commit_results(baton, organization) == recorded
+
+
+async def test_a_pushed_commit_is_nobodys_work_in_the_standup_and_the_project_report(
+    baton: Any, application: Running, organization: Organization, issue: Any
+) -> None:
+    """Ben pushes a commit no hook recorded: its result keeps Ben as the member who brought it to baton, but the
+    standup lists it in an entry with no member, never in Ben's card or in Ben's own standup, and the project report
+    does not count Ben in its team for it. The commits Ben's hook saw him make outside any session, with no author
+    baton knows, stay Ben's work: an empty commit on top of it, and a first commit that changes a path."""
+    ben = await add_member(baton, organization, "Ben")
+    token = await issue(organization, member=ben)
+    since = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    unseen = secrets.token_hex(20)
+    push = {"remote_ref": "refs/heads/main", "commits": [unseen]}
+    await post(application, token, git_event(organization, "push.intent", "git-push-ben", push=push))
+    assert await application.bean(PushedCommitRecorder).record() == 1
+    empty, first = secrets.token_hex(20), secrets.token_hex(20)
+    for sha, parents, paths in ((empty, [unseen], []), (first, [], None)):
+        made = git_event(organization, "commit.done", f"git-done-{sha}", commit={"sha": sha, "parents": parents})
+        await post(application, token, made if paths is None else {**made, "paths": paths})
+    async with baton.transaction("baton_app", organization.id) as connection:
+        ids = {row["commit_sha"]: row["id"] for row in await connection.fetch("SELECT commit_sha, id FROM results")}
+    result, hooked = encode("res", ids[unseen]), [encode("res", ids[sha]) for sha in (empty, first)]
+    project = encode("prj", organization.project_id)
+    async with http(token) as rest:
+        recorded = await rest.get(f"{application.url}/v1/results/{result}")
+        standup = await rest.get(f"{application.url}/v1/reports/standup", params={"since": since, "project": project})
+        own = await rest.get(
+            f"{application.url}/v1/reports/standup",
+            params={"since": since, "project": project, "member": encode("mbr", ben.member_id)},
+        )
+        report = await rest.get(f"{application.url}/v1/reports/project", params={"project": project, "days": 1})
+    for answer in (recorded, standup, own, report):
+        assert answer.status_code == 200, answer.text
+    entries = standup.json()["entries"]
+    listing = [entry["member"] for entry in entries if result in entry["results"]]
+    in_own = [entry["member"] for entry in own.json()["entries"] if result in entry["results"]]
+    ben_made = [(entry["member"] or {}).get("id") for ref in hooked for entry in entries if ref in entry["results"]]
+    team = [person["id"] for person in report.json()["team"]]
+    assert recorded.json()["attribution"]["member"]["id"] == encode("mbr", ben.member_id)
+    assert (listing, in_own) == ([None], [])
+    assert ben_made == [encode("mbr", ben.member_id)] * 2
+    assert encode("mbr", ben.member_id) not in team
