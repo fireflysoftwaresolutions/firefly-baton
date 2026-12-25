@@ -95,6 +95,7 @@ class SessionCache:
             branch=optional("branch"),
             head=optional("head"),
             case_insensitive=fields.get("case_insensitive") is True,
+            prefix=optional("prefix"),
         )
 
     def ignore_answers(self, keys: list[str], now: float) -> tuple[set[str], list[str]]:
@@ -199,6 +200,7 @@ def remember_repository(data: Data, repository: Repository | None, now: float) -
         "branch": repository.branch,
         "head": repository.head,
         "case_insensitive": repository.case_insensitive,
+        "prefix": repository.prefix,
     }
 
 

@@ -180,9 +180,11 @@ def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
             host_version=short(host.get("version"), 40),
             agent_label="",
             remote=short(repo.get("remote"), 2048),
+            path=repo_path(repo),
             branch=branch_of(event),
             source=source,
             hooks_state="active",
+            cloud=host.get("cloud") is True,
         )
     repo = event.get("repo") or {}
     return SessionStartRequest(
@@ -190,12 +192,29 @@ def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
         host_session_id=short(event.get("host_session_id"), 200),
         agent_label=str(event.get("agent_label") or ""),
         remote=short(repo.get("remote"), 2048),
+        path=repo_path(repo),
         branch=short(repo.get("branch"), 255),
         source=short(event.get("source"), 20),
         hooks_state="active" if event.get("hooks") == "active" else "none",
         place=place_of(event.get("place")),
         project_id=decode(project, "prj") if isinstance(project := event.get("project"), str) else None,
     )
+
+
+def repo_path(repo: Mapping[str, Any]) -> str | None:
+    """``repo.path``: the session's directory from the repository's root, which picks the project among the
+    source's path-prefix bindings (R2.3); a wire path, refused at ``/repo/path`` otherwise. Neither stored nor
+    journaled: it only resolves the project."""
+    path = repo.get("path")
+    if not isinstance(path, str):
+        return None
+    try:
+        validate_wire_path(path)
+    except InvalidPathError as error:
+        raise ValidationFailed(
+            error.detail, errors=[("/repo/path", error.reason)], slug=ProblemType.INVALID_PATH
+        ) from error
+    return path
 
 
 def place_of(place: object) -> WorkPlace | None:

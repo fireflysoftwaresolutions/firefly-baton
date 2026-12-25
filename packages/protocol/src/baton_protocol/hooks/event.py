@@ -80,14 +80,20 @@ class Host:
 
 @dataclass(frozen=True, slots=True)
 class Repo:
-    """The repository of the session, resolved by the CLI: normalized remote, branch and head commit."""
+    """The repository of the session, resolved by the CLI: normalized remote, branch and head commit; on a
+    ``session.start``, the session's directory from the repository's root (``path``, a wire path, absent at the
+    root), which picks the project among the source's path-prefix bindings."""
 
     remote: str | None
     branch: str | None
     head: str | None
+    path: str | None = None
 
     def to_json(self) -> JsonObject:
-        return {"remote": self.remote, "branch": self.branch, "head": self.head}
+        found: JsonObject = {"remote": self.remote, "branch": self.branch, "head": self.head}
+        if self.path is not None:
+            found["path"] = self.path
+        return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,11 +335,12 @@ def _host(value: object) -> Host:
 
 def _repo(value: object) -> Repo:
     wire = _object(value, "repo")
-    _only(wire, frozenset({"remote", "branch", "head"}), "repo.")
+    _only(wire, frozenset({"remote", "branch", "head", "path"}), "repo.")
     return Repo(
         remote=_optional_string(wire.get("remote"), "repo.remote"),
         branch=_optional_string(wire.get("branch"), "repo.branch"),
         head=_optional_string(wire.get("head"), "repo.head"),
+        path=_optional_string(wire.get("path"), "repo.path"),
     )
 
 

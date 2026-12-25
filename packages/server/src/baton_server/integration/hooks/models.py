@@ -41,12 +41,14 @@ class HostBody(Strict):
     source: str | None = None
     permission_mode: str | None = None
     model: str | None = None
+    cloud: bool | None = None
 
 
 class HookRepoBody(Strict):
     remote: str | None = None
     branch: str | None = None
     head: Annotated[str | None, Field(pattern=SHA)] = None
+    path: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
 
 
 class ToolBody(Strict):
@@ -113,6 +115,7 @@ class StartRepoBody(Strict):
     remote: str | None = None
     branch: str | None = None
     head: Annotated[str | None, Field(pattern=SHA)] = None
+    path: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
 
 
 class StartClientBody(Strict):

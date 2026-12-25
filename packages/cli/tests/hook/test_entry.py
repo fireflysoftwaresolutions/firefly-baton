@@ -162,11 +162,23 @@ def test_session_start_registers_briefs_keeps_the_token_and_starts_the_heartbeat
     assert sent.headers["authorization"] == "Bearer btn_dev_secret"
     assert sent.body["event"] == "session.start"
     assert sent.body["repo"]["remote"] == "github.com/acme/demo"
+    assert "path" not in sent.body["repo"]  # at the repository's root
     assert sent.body["client"]["seq"] == 1
     assert sent.headers["idempotency-key"] == sent.body["client"]["idempotency_key"]
     assert read_secret(session_item(server.origin, SESSION), signed_in) == "btn_ses_secret"
     cache = SessionCache.open(Path(signed_in["BATON_DATA_DIR"]), "claude-code", "00000000-0000-4000-8000-000000000001")
     assert _heartbeat(spawns.commands[0])["--cache"] == str(cache.path)
+
+
+def test_a_session_start_in_a_folder_of_the_repository_sends_that_folder_from_the_root(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    folder = repository / "services" / "api"
+    folder.mkdir(parents=True)
+
+    _start(server, folder, signed_in)
+
+    assert server.requests[0].body["repo"]["path"] == "services/api"
 
 
 def test_the_session_start_hands_the_heartbeat_the_host_it_found_past_its_launchers(

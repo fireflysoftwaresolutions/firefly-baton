@@ -1,6 +1,7 @@
 """The repository facts the CLI adds to events, from ``git`` itself (contracts/hooks.md ``repo``, ADR 0022).
 
 - the root (``git rev-parse --show-toplevel``), the branch and the head commit;
+- the directory from the root (``git rev-parse --show-prefix``), which a session's start sends as ``repo.path``;
 - the remote, normalized per R2.2 by ``baton_protocol.paths.normalize_remote``, so the server sees one source;
 - whether path case is ignored (Windows, or ``core.ignorecase`` on macOS volumes);
 - the paths git ignores, which are never claimed or sent (R8.8);
@@ -11,10 +12,11 @@ from __future__ import annotations
 
 import os
 import sys
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from baton_protocol.paths import InvalidResourceError, normalize_remote
+from baton_protocol.paths import InvalidPathError, InvalidResourceError, normalize_remote, validate_wire_path
 
 if TYPE_CHECKING:
     import subprocess
@@ -29,6 +31,8 @@ class Repository:
     branch: str | None
     head: str | None
     case_insensitive: bool
+    prefix: str | None = None
+    """The directory the repository was resolved from, relative to its root, as a wire path; None at the root."""
 
 
 def _git(cwd: str, *arguments: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes] | None:
@@ -50,22 +54,24 @@ def resolve_repository(cwd: str) -> Repository | None:
     """The repository that contains ``cwd``, or None outside one (or without git)."""
     if not os.path.isdir(cwd):
         return None
-    found = _git(cwd, "rev-parse", "--show-toplevel", "HEAD", "--abbrev-ref", "HEAD")
+    found = _git(cwd, "rev-parse", "--show-toplevel", "--show-prefix", "HEAD", "--abbrev-ref", "HEAD")
     if found is None:
         return None
     lines = found.stdout.decode("utf-8", "replace").splitlines()
     if found.returncode != 0:
-        # No commit yet: HEAD names no object. Ask for the root and the branch alone.
-        top = _git(cwd, "rev-parse", "--show-toplevel")
+        # No commit yet: HEAD names no object. Ask for the root, the directory and the branch alone.
+        top = _git(cwd, "rev-parse", "--show-toplevel", "--show-prefix")
         if top is None or top.returncode != 0:
             return None
         branch_name = _git(cwd, "symbolic-ref", "--short", "-q", "HEAD")
         branch = branch_name.stdout.decode().strip() if branch_name and branch_name.returncode == 0 else None
-        root, head = top.stdout.decode("utf-8", "replace").strip(), None
+        lines = top.stdout.decode("utf-8", "replace").splitlines()
+        root, head = lines[0].strip(), None
     else:
         root = lines[0]
-        head = lines[1] if len(lines) > 1 else None
-        branch = lines[2] if len(lines) > 2 and lines[2] != "HEAD" else None
+        head = lines[2] if len(lines) > 2 else None
+        branch = lines[3] if len(lines) > 3 and lines[3] != "HEAD" else None
+    prefix = _wire_prefix(lines[1] if len(lines) > 1 else "")
     config = _git(root, "config", "--get-regexp", r"^(remote\.origin\.url|core\.ignorecase)$")
     settings: dict[str, str] = {}
     if config is not None and config.returncode == 0:
@@ -79,7 +85,22 @@ def resolve_repository(cwd: str) -> Repository | None:
         except InvalidResourceError:
             remote = None
     case_insensitive = sys.platform == "win32" or settings.get("core.ignorecase", "").lower() == "true"
-    return Repository(root=root, remote=remote, branch=branch, head=head, case_insensitive=case_insensitive)
+    return Repository(
+        root=root, remote=remote, branch=branch, head=head, case_insensitive=case_insensitive, prefix=prefix
+    )
+
+
+def _wire_prefix(shown: str) -> str | None:
+    """``git rev-parse --show-prefix`` as a wire path: its trailing ``/`` dropped, NFC; None at the root, and for a
+    directory whose name is no wire path, which then picks no project rather than a wrong one."""
+    prefix = unicodedata.normalize("NFC", shown.strip().removesuffix("/"))
+    if not prefix:
+        return None
+    try:
+        validate_wire_path(prefix)
+    except InvalidPathError:
+        return None
+    return prefix
 
 
 def ignored_paths(root: str, keys: list[str]) -> set[str]:

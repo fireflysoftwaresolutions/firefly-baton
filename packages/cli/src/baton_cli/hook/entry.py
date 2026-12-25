@@ -198,8 +198,11 @@ class HookRun:
         return found
 
     def _with_repository_facts(self, cache: SessionCache, event: HookEvent, repository: Repository | None) -> HookEvent:
-        """Drop git-ignored paths (R8.8), asking git only about paths it has not answered for in 10 seconds; add git
-        blob hashes to an ``edit.done`` (R39.4)."""
+        """Name a ``session.start``'s directory from the repository's root (``repo.path``), so the server picks the
+        project of the path-prefix binding that covers it; drop git-ignored paths (R8.8), asking git only about paths
+        it has not answered for in 10 seconds; add git blob hashes to an ``edit.done`` (R39.4)."""
+        if repository is not None and event.event == "session.start" and event.repo is not None:
+            return replace(event, repo=replace(event.repo, path=repository.prefix))
         if repository is None or event.event not in ("edit.intent", "edit.done") or not event.paths:
             return event
         ignored, unknown = cache.ignore_answers([entry.path for entry in event.paths], self.now())
