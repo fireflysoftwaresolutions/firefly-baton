@@ -74,9 +74,12 @@ test.describe('Organization sign-in @sso', () => {
 
   test('a member follows their link: the old sign-in first, then Acme Entra ID (AC-376, R61.9)', async ({page, world}) => {
     await world('full', 'ana');
-    await page.goto(`/link/${ANA_LINK}`);
+    // The address an admin copies names the link's organization, and the old-way sign-in keeps it.
+    await page.goto(`/link/${ANA_LINK}?org=acme`);
     await expect(page.getByRole('heading', {level: 1})).toHaveText('Move your sign-in');
+    const login = page.waitForRequest((request) => new URL(request.url()).pathname === '/auth/login');
     await page.getByRole('button', {name: 'Sign in with Acme ID'}).click();
+    expect(new URL((await login).url()).searchParams.get('organization')).toBe('acme');
     await page.waitForURL((url) => url.pathname === `/link/${ANA_LINK}`);
     await expect(page.getByRole('heading', {level: 1})).toHaveText('Sign in with Acme Entra ID');
     await expectAccessible(page);

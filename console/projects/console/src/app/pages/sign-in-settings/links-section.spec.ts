@@ -81,7 +81,7 @@ describe('LinksSection', () => {
     expect(rows[1]).toContain('Moved today at 09:00');
     await userEvent.click(button(element, 'Copy link for Ana Ruiz')!);
     await fixture.whenStable();
-    expect(writes).toEqual([`https://baton.acme.example/link/${ANA}`]);
+    expect(writes).toEqual([`https://baton.acme.example/link/${ANA}?org=acme`]);
     expect(TestBed.inject(LiveAnnouncer).message()).toBe('Copied Ana Ruiz’s link. Send it to them.');
     expect(button(element, 'Copy link for Tom Nguyen')).toBeUndefined();
     await expectNoAxeViolations(element);

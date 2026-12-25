@@ -17,6 +17,7 @@ import {
   type Member,
 } from 'baton-ui';
 import {BatonApi, everyPage, type ApiError, toApiError} from '../../core/api';
+import {ConsoleSession} from '../../core/session';
 import {SignInChanges} from './sign-in-changes';
 import {linkChip} from './sign-in-settings-model';
 
@@ -86,6 +87,7 @@ export class LinksSection {
   /** The deployment's provider, the old way people sign in: "Acme ID". */
   readonly deployment = input.required<string>();
   private readonly api = inject(BatonApi);
+  private readonly session = inject(ConsoleSession);
   private readonly changes = inject(SignInChanges);
   private readonly announcer = inject(LiveAnnouncer);
   private readonly clock = inject(Clock);
@@ -133,13 +135,26 @@ export class LinksSection {
     return new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', timeZone: this.zone}).format(new Date(at));
   }
 
+  /**
+   * Copies the link's address with ?org= naming this organization, so its member's old-way sign-in lands here even when
+   * they belong to other organizations too and the chooser leaves this one out.
+   */
   protected async copy(link: IdentityLink): Promise<void> {
+    const address = this.addressOf(link);
     try {
-      await navigator.clipboard.writeText(link.url);
+      await navigator.clipboard.writeText(address);
       this.announcer.announce(`Copied ${possessive(link.member.display_name)} link. Send it to them.`);
     } catch {
-      this.announcer.announce(`Copying did not work here. The link is ${link.url}`);
+      this.announcer.announce(`Copying did not work here. The link is ${address}`);
     }
+  }
+
+  private addressOf(link: IdentityLink): string {
+    const slug = this.session.me()?.organization.slug;
+    if (!slug) return link.url;
+    const address = new URL(link.url);
+    address.searchParams.set('org', slug);
+    return address.toString();
   }
 
   private created(answer: unknown): string {

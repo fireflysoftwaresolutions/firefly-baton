@@ -52,6 +52,20 @@ describe('LinkPage', () => {
     await expectNoAxeViolations(element);
   });
 
+  it('keeps the link’s organization of ?org= on the sign-in, so the callback signs in there even when the chooser leaves it out', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const fixture = TestBed.createComponent(LinkPage);
+    fixture.componentRef.setInput('id', ID);
+    fixture.componentRef.setInput('org', 'acme');
+    for (let round = 0; round < 6; round++) {
+      for (const request of http().match(() => true)) signedOut(request);
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    await userEvent.click((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button.primary')!);
+    expect(leftTo.at(-1)).toBe(`/auth/login?link=${ID}&organization=acme&return_to=%2Flink%2F${ID}`);
+  });
+
   it('then signs in through the provider to link that account, naming who and what moves', async () => {
     const posts: string[] = [];
     const reply = (request: TestRequest) => {

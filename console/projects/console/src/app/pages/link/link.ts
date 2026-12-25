@@ -6,6 +6,8 @@ import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core
 import {ConsoleSession, LEAVE_CONSOLE} from '../../core/session';
 
 const LINK_ID = /^lnk_[0-9a-hjkmnp-tv-z]{26}$/;
+/** An organization slug, as the sign-in page accepts it from ?org=; anything else is ignored. */
+const SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 type Stage =
   | {readonly kind: 'loading'}
@@ -104,6 +106,8 @@ type Stage =
 export class LinkPage {
   /** Route parameter: the link's lnk_ id, a record id rather than a secret (D310). */
   readonly id = input<string | undefined>(undefined);
+  /** Query parameter ?org=: the slug of the link's organization, which the address an admin copies names. */
+  readonly org = input<string | undefined>(undefined);
   private readonly api = inject(BatonApi);
   private readonly session = inject(ConsoleSession);
   private readonly leave = inject(LEAVE_CONSOLE);
@@ -162,10 +166,17 @@ export class LinkPage {
     }
   }
 
+  /**
+   * Signs in the old way, naming the link's organization when the address does (?org=): the callback then holds the
+   * ID token there and gives the link-only session, even when the chooser leaves an organization that requires its
+   * provider out (ADR 0049 decisions 4 and 9). A wrong slug only refuses the sign-in.
+   */
   protected signInFirst(): void {
     const id = this.id();
     if (!id) return;
-    this.leave(`/auth/login?link=${encodeURIComponent(id)}&return_to=${encodeURIComponent(`/link/${id}`)}`);
+    const org = this.org();
+    const organization = org && SLUG.test(org) ? `&organization=${encodeURIComponent(org)}` : '';
+    this.leave(`/auth/login?link=${encodeURIComponent(id)}${organization}&return_to=${encodeURIComponent(`/link/${id}`)}`);
   }
 
   protected async start(link: MyIdentityLink): Promise<void> {
