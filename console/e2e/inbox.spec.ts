@@ -4,7 +4,6 @@ test.describe('Inbox', () => {
 /** Why a flow runs on the fixture world only: the real server's demo world does not hold what it reads yet. */
 const unseeded = (what: string) => `The real server's demo world has no ${what} yet.`;
 const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
-const COMMIT_APPROVAL = 'The real server’s approval item names its request, not commit 7e8f9a0, so the sheet reads no result: a known bug.';
 const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py');
 
   // AC-351: the console opens on the Inbox with the reader's zone, her first project's place block and the organization's foot
@@ -281,7 +280,7 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
     // The sheet names the carried run, which the real server titles by its progress (a known console bug), and after
     // the answer it opens the next item that waits, Ben's commit to approve.
-    test.skip(realServer, `The real server names the carried run by its progress, not Refunds split: a known console bug. ${COMMIT_APPROVAL}`);
+    test.skip(realServer, `The real server names the carried run by its progress, not Refunds split: a known console bug.`);
     await world('full', 'lea', ['inb_handoff']);
     await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -308,7 +307,6 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('puts the sheet’s chips under its title on a phone, so the title keeps the width it needs', async ({page, world}) => {
-    test.skip(realServer, COMMIT_APPROVAL);
     // A phone's width, in either project: at 1440 px the chips sit beside the title.
     await page.setViewportSize({width: 390, height: 844});
     await world('full', 'lea');
@@ -341,7 +339,6 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('closes an item’s sheet with its chips without an error in the console', async ({page, world, consoleErrors}) => {
-    test.skip(realServer, COMMIT_APPROVAL);
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_approval');
     const sheet = page.locator('dialog.sheet');
@@ -353,7 +350,6 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('keeps the sheet title’s state chips apart, so a result’s state and its source read as two', async ({page, world}) => {
-    test.skip(realServer, COMMIT_APPROVAL);
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_approval');
     const chips = page.locator('dialog.sheet .sheet-head bt-state-chip');
