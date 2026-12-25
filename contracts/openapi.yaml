@@ -21445,6 +21445,20 @@ components:
         team:
           type: array
           items: {$ref: '#/components/schemas/MemberRef'}
+        journal_coverage:
+          type: object
+          properties:
+            commits: {type: integer, minimum: 0}
+            with_session: {type: integer, minimum: 0}
+            share: {type: [number, 'null'], minimum: 0, maximum: 1}
+          required: [commits, with_session, share]
+          additionalProperties: false
+          description: 'The journal coverage metric (R13.7, R34.5, ADR 0057): of the commit results recorded in the
+            report''s window (its days before now, or before as_of) in the projects of its scope that the reader may
+            see, commits counts the live ones and with_session those attributed to a session (unattributed false);
+            share is with_session over commits, rounded to two decimals, null when commits is 0. A commit a
+            prefix-split repository records in two projects counts once in each. format=markdown adds the line
+            "Journal coverage: 18 of 20 commits had a session (90%)." when commits is not 0'
       required: [scope, days, health, health_reason, progress]
       additionalProperties: false
     ProjectResolution:

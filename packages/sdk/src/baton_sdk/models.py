@@ -3731,6 +3731,14 @@ class ProjectReportProgress(TypedDict):
     next: int
 
 
+class ProjectReportJournalCoverage(TypedDict):
+    """The journal coverage metric (R13.7, R34.5, ADR 0057): of the commit results recorded in the report's window (..."""
+
+    commits: int
+    with_session: int
+    share: float | None
+
+
 class ProjectReport(TypedDict):
     scope: ProjectReportScope
     days: int
@@ -3743,6 +3751,7 @@ class ProjectReport(TypedDict):
     blockers: NotRequired[list[str]]
     risks: NotRequired[list[Risk]]
     team: NotRequired[list[MemberRef]]
+    journal_coverage: NotRequired[ProjectReportJournalCoverage]
 
 
 class ProjectResolution(TypedDict):

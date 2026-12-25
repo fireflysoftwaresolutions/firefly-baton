@@ -9221,6 +9221,12 @@ export interface components {
             blockers?: string[];
             risks?: components["schemas"]["Risk"][];
             team?: components["schemas"]["MemberRef"][];
+            /** @description The journal coverage metric (R13.7, R34.5, ADR 0057): of the commit results recorded in the report's window (its days before now, or before as_of) in the projects of its scope that the reader may see, commits counts the live ones and with_session those attributed to a session (unattributed false); share is with_session over commits, rounded to two decimals, null when commits is 0. A commit a prefix-split repository records in two projects counts once in each. format=markdown adds the line "Journal coverage: 18 of 20 commits had a session (90%)." when commits is not 0 */
+            journal_coverage?: {
+                commits: number;
+                with_session: number;
+                share: number | null;
+            };
         };
         ProjectResolution: {
             project: components["schemas"]["Project"] | null;

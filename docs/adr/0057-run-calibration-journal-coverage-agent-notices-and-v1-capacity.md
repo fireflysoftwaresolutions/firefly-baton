@@ -1,0 +1,81 @@
+# ADR 0057: A new run shows its calibration, the project report reads journal coverage, agents see changes of their work, and the capacity of a v1 deployment
+
+- **Status:** Proposed
+- **Date:** 2026-12-24
+- **Deciders:** Software architect (The Architect); approval: the tech lead (Morpheus). The Senior engineer (Neo)
+  builds the calibration and the coverage; the Backend engineer (Tank) the agent notices and the per-check CPU; the
+  SRE (Niobe) the release check
+- **Applies:** D977 (R28.9, AC-109); D976 (R13.7, R34.5, AC-124, the Metrics' journal coverage); D978 (R54.3, R37.6,
+  AC-293); D975 (NFR-1, NFR-6), replacing D961's measurement
+- **Amends:** nothing
+
+## Context
+
+1. **Calibration.** R28.9 has a new run show the median ratio of actual to estimated time of the last 20 finished
+   runs of its project and kind of work, and the estimate it suggests. The server computes it at the start, but
+   `startRun` answers a `Run`, which has no place for it; only `getCalibration` reads it.
+2. **Journal coverage.** R13.7 and R34.5 count commits without a session in a journal coverage metric, the share of
+   commits in bound repositories that have a session, with a target of 90% in a team's first month. Nothing reads
+   it: only `listResults?unattributed=true` exists.
+3. **Agents told of their work.** R54.3 has an agent named consulted or informed get its notice in its next briefing,
+   never in its person's inbox. The briefing has no place for it, and baton queues notices per session, while an
+   informed agent may have no live session when the work changes.
+4. **Capacity.** The release check of NFR-1 measures one replica with one worker (D961). That worker saturates at
+   about 45 one-path checks a second, about 22 ms of CPU each, so NFR-6's 100 a second exhausts its pool and checks
+   fail. The reference deployment asks only for one or more replicas.
+
+## Decision
+
+1. **`Run.calibration`, in the start's answer only.** `startRun` and `startPlaybookRun` answer the run with
+   `calibration`: the median ratio of the last complete block of 20 finished runs of its project and kind of work,
+   blocks fixed by each run's first close, and the estimate it suggests (OQ-171). The blocks are the accounting
+   estimates' (C-SN-07), never a sliding last 20, so two run starts cannot be subtracted to show one run's time; the
+   suggestion is at most 19 runs older than a sliding one would be. Reads of a run leave it out. `baton run start` and `baton playbook start` print it on one line (contracts/hooks.md); the MCP
+   tools start no runs, and `baton_run` reads a run, so it shows none.
+2. **`ProjectReport.journal_coverage`.** `reportProject` counts the live commit results recorded in its window (its
+   `days`, before now or before `as_of`) in its scope's projects the reader may see, and those attributed to a
+   session; `share` is their ratio, null with no commit. The window is the report's, so the rollout target reads as
+   `days=30`; the scope is the report's, a project or an initiative. No organization total and no Prometheus metric.
+3. **`Briefing.agent_notices`, derived from the journal.** At a session's start, baton reads the journal entries of
+   work the session's agent is consulted or informed on, from the start of that agent's previous session up to this
+   start: the newest 5, with `counts.agent_notices` for the rest, and none for an agent's first session. Nothing is
+   queued, so nothing is delivered twice and nothing reaches the person's inbox for the agent.
+4. **A v1 deployment is two replicas of four workers.** The reference deployment runs 2 replicas, each with 4 Uvicorn
+   workers (`PYFLY_SERVER_WORKERS=4`, the image's production default) on 4 vCPUs, with a pool of 10 and an overflow of
+   5 per worker: 2 × 4 × (10 + 5 + 1 listener) = 128 connections, inside `max_connections = 200` with jobs and
+   administration. NFR-6's 100 checks a second must hold on one replica, so it holds while the other restarts in an
+   upgrade; its burst of 500 a second for a minute holds on both, 250 a second each. The release check stays on the
+   free 4-vCPU runner (D987) and measures one replica of 4 workers there, sharing the host with PostgreSQL and the
+   load generator, which makes it a pessimistic measure: 100 a second sustained with NFR-1's latencies and no failure
+   gates the release (measured: one-path p99 78 ms, a 100,000-path push in 4.1 s). The 250 a second burst share runs
+   on the same runner for one minute and is reported, not gated, until a larger runner is bought, which is the
+   developer's cost decision. The target for the burst is at most 12 ms of CPU per one-path check (4 workers at 12 ms
+   serve about 330 a second; 250 is 75% of it).
+
+## Options considered
+
+| Decision | Option | Verdict |
+| --- | --- | --- |
+| Calibration | **A. Optional `Run.calibration` in the start's answer (chosen)**: additive, one schema | Chosen; the field means "at the start" and reads leave it out rather than answer null |
+| Calibration | B. A `RunStarted` wrapper: exact, but changes `startRun`'s answer for every client | Rejected |
+| Calibration | C. Store it and show it on every read: needs columns for the count and the suppression | Rejected: no reader asks for it after the start |
+| Coverage | **A. A field of the project report (chosen)**: read by the people who roll baton out, with the report's window and scope | Chosen |
+| Coverage | B. A Prometheus gauge: needs a query per project on a schedule and a label per project | Rejected: a product measure, not an operating one |
+| Coverage | C. `baton doctor`: one machine's view | Rejected |
+| Agent notices | **A. Derived from the journal at the start (chosen)**: no table, no migration, deterministic | Chosen; the window is between the agent's sessions |
+| Agent notices | B. A queue of agent notices: exact delivery, but a table, a writer and a cleanup job | Rejected for v1 |
+| Agent notices | C. The person's notices: breaks R54.3, which keeps them out of the person's inbox | Rejected |
+| Capacity | **A. 2 replicas × 4 workers, one replica holds the sustained load (chosen)** | Chosen |
+| Capacity | B. Keep one worker per replica (D961): 45 a second, far below NFR-6 | Rejected |
+| Capacity | C. One replica of 8 workers: the same CPU, but no replica to fail over to | Rejected |
+
+## Consequences
+
+- The Backend engineer's work on the per-check CPU has a budget: at most 12 ms of CPU per one-path check on the
+  release check's host, so the burst share can be gated once a runner can measure it.
+- `deploy/postgres/postgresql.baton.conf`'s connection arithmetic counts workers: replicas × workers × (pool +
+  overflow + 1).
+- Journal coverage counts commit results, so a commit nobody's hook reported (no `commit.done`, no `pre-push` of it)
+  is in no count; the metric measures what baton saw.
+- An agent's two sessions that start close together show the same notices; a change that happens during an agent's
+  session is shown at its next start.
