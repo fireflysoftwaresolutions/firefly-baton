@@ -91,11 +91,11 @@ class AppRole:
 
 
 async def device_tokens(database: BatonDatabase, people: Sequence[tuple[uuid.UUID, uuid.UUID]]) -> list[str]:
-    """Real device tokens of ``(member, device)`` pairs of the data set, written through the server's repository."""
+    """Real device tokens of ``(member, device)`` pairs of the data set, written through the server's repository, with
+    the scopes a device login gives (every scope but admin): a push that names commits records them in the ledger."""
     from baton_server.identity.adapters.persistence.identity import SqlTokens
-    from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
+    from baton_server.identity.domain.tokens import AGENT_SCOPES, TokenKind, generate_token, new_token
     from baton_server.shared.kernel.ids import uuid7
-    from baton_server.shared.kernel.principal import Scope
     from baton_server.shared.kernel.transactions import TransactionSettings
     from packages.server.tests.integration.units import in_unit, slice_of
 
@@ -108,7 +108,7 @@ async def device_tokens(database: BatonDatabase, people: Sequence[tuple[uuid.UUI
                 org_id=ORG,
                 token_id=uuid7(),
                 secret=secret,
-                scopes=frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK}),
+                scopes=AGENT_SCOPES,
                 now=dt.datetime.now(dt.UTC),
                 subject_member_id=member_id,
                 device_id=device_id,
