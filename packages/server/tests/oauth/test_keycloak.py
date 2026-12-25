@@ -490,7 +490,8 @@ async def test_revoking_a_connector_device_ends_its_offline_refresh_token_at_key
             "SELECT id FROM devices WHERE org_id = $1 AND mcp_client_id = $2", organization.id, client_id
         )
     assert isinstance(device_id, uuid.UUID)
-    owner = Principal(
+    owner = Principal(  # the member in her console session: only the person revokes a device
+        console_session_id=uuid.uuid4(),
         org_id=organization.id,
         kind=PrincipalKind.MEMBER,
         scopes=frozenset({Scope.READ}),
@@ -542,7 +543,8 @@ async def test_revoking_a_codex_connector_ends_its_refresh_token_though_its_clie
             "SELECT id FROM devices WHERE org_id = $1 AND mcp_client_id = 'baton-codex'", organization.id
         )
     assert isinstance(device_id, uuid.UUID)
-    owner = Principal(
+    owner = Principal(  # the member in her console session: only the person revokes a device
+        console_session_id=uuid.uuid4(),
         org_id=organization.id,
         kind=PrincipalKind.MEMBER,
         scopes=frozenset({Scope.READ}),
@@ -638,7 +640,8 @@ async def test_a_revocation_that_finds_no_realm_user_is_journaled_as_not_revoked
             "SELECT id FROM devices WHERE org_id = $1 AND mcp_client_id = $2", organization.id, client_id
         )
     assert isinstance(device_id, uuid.UUID)
-    owner = Principal(
+    owner = Principal(  # the member in her console session: only the person revokes a device
+        console_session_id=uuid.uuid4(),
         org_id=organization.id,
         kind=PrincipalKind.MEMBER,
         scopes=frozenset({Scope.READ}),
