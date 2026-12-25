@@ -549,6 +549,10 @@ capacity, never time, and never ranks people.
 - **A form** sits on the reading width (640 px) in fieldsets with a title-sized legend; choices with consequences are
   option cards (`.choice .opt`: a label and its explanation in caption type). Unsaved changes show in a save bar
   pinned to the bottom of the page, with Discard and the primary action named by its result.
+- **When a save bar leaves** on Save or Discard, it takes its focused button with it, so focus goes back to the form:
+  to the first control the person changed while the bar showed, in the page's order. A radio the change left
+  unchecked hands focus to its group's checked choice, so after Discard a keyboard user lands on what is saved.
+  Focus that is somewhere else, in a dialog or a field, stays where it is.
 - **Gates** (sign-in, choosing an organization, approving a device) are one centered column of 440 px with the lockup.
   Display type (28 px) is for sign-in and the organization chooser only; the device page uses the page size.
 
@@ -590,6 +594,16 @@ capacity, never time, and never ranks people.
 - **Keyboard**: every control is native; `/` and Cmd or Ctrl and K open the palette; the `g` keys go to the modules
   and `p` opens the place menu ([Navigation](#navigation)); arrows move in lists and on the board; Escape closes the
   top overlay; focus returns to what opened it.
+- **Busy buttons**: a button that waits for baton's answer stays where it is, keeps focus and says what it is doing.
+  Its label turns into the working label, the label's verb in -ing with an ellipsis ("Archive the project" becomes
+  "Archiving…" and "Give it to Ana" becomes "Giving it to Ana…"). It is `aria-disabled="true"` and
+  `aria-busy="true"`, never `disabled`, which would drop focus to the page; a click, Enter or Space sends nothing,
+  and it keeps the disabled look under hover and press, with the progress cursor. No spinner: the words say it, and
+  the button's own icon stays still. The other ways out of the same choice (Decline next to "Approving…" or Cancel
+  next to "Declining…") are disabled until baton answers, since focus is not on them; nothing else on the page
+  waits. A screen reader hears the working label as the button's name ("Archiving…, button, unavailable") and the
+  outcome as the page's own toast or error line; the button announces nothing itself. On a refusal the label comes
+  back and the error sits next to the button.
 - **Skeleton loading**: the real parts at their real size in a skeleton tone (`aria-busy`, `inert`, one polite status
   "Loading the board…"), so nothing moves when data arrives.
 - **Motion**: 150 ms for hover, press, chips and tooltips, 200 ms for popovers, toasts and sheets, 250 ms for a claim
