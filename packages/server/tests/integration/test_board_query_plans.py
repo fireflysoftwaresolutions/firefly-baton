@@ -1,6 +1,6 @@
 """The board's and the plan's hot queries (ADR 0045, data-model.md "Plans, assignment, the board, projects and teams")
-as the board adapter sends them, on a seeded data set, as baton_app with the tenant policy on: each uses its board
-index, scans no large table, and answers in milliseconds.
+as the adapters send them, on a seeded data set, as baton_app with the tenant policy on: each uses its board index,
+scans no large table, and answers in milliseconds.
 
 The data set is one organization of 200 people with an agent each, 60 projects, 300 plans and 60,000 work items
 (a third in plans, a quarter in milestones of the projects' 200 each, most with a responsible person, some with a
@@ -14,19 +14,32 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Select
 from sqlalchemy.dialects.postgresql import asyncpg as asyncpg_dialect
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from baton_server.execution.adapters.persistence import execution
 from baton_server.portfolio.adapters.persistence import milestones
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.work.adapters.persistence import board
 from baton_server.work.adapters.persistence.board import Board, BoardScope
-from baton_server.work.application.ports import AssignmentRole, HeldBy, Seen, UnitKind, UnitPlace, UnitQuery
+from baton_server.work.adapters.persistence.work import SqlWorkItems
+from baton_server.work.application.ports import (
+    AssignmentRole,
+    HeldBy,
+    ItemQuery,
+    ItemSort,
+    Seen,
+    UnitKind,
+    UnitPlace,
+    UnitQuery,
+)
 from packages.server.tests.integration.conftest import BatonDatabase, create_organization
 
 type Statement = Select[*tuple[Any, ...]]
@@ -111,7 +124,7 @@ class Hot:
     """A hot query and the index its plan must use."""
 
     name: str
-    statement: Callable[[dict[str, Any]], Statement]
+    statement: Callable[[dict[str, Any]], Statement | Awaitable[Statement]]
     uses: frozenset[str]
     limit_ms: float = 50.0
 
@@ -146,6 +159,54 @@ def cell(kind: BoardScope, key: str, state: str, *, deep: bool = False) -> Calla
     return build
 
 
+class NoRows:
+    """The answer to a recorded statement: an empty result."""
+
+    def unique(self) -> NoRows:
+        return self
+
+    def scalars(self) -> NoRows:
+        return self
+
+    def all(self) -> list[Any]:
+        return []
+
+
+class Recorder:
+    """A repository's session with no database behind it: it keeps each statement the repository sends and answers
+    it with no rows, so a check reads a statement pyfly builds inside the call (``Repository.scroll``) as sent."""
+
+    def __init__(self) -> None:
+        self.sent: list[Statement] = []
+
+    def get_bind(self) -> Any:  # pyfly reads the dialect of its statements from the session's bind
+        return SimpleNamespace(dialect=asyncpg_dialect.dialect())
+
+    async def execute(self, statement: Statement, *args: Any, **kwargs: Any) -> NoRows:
+        self.sent.append(statement)
+        return NoRows()
+
+
+SEEN_INITIATIVE = uuid.UUID("00000000-0000-4000-8000-00000000001a")
+"""An initiative the reader sees, which holds none of the seeded items: the item list's visibility then has its
+initiative branch, as it does for every reader in an initiative."""
+
+
+async def plan_work(values: dict[str, Any]) -> Statement:
+    """The first page of a plan's work as Who does what reads it: the item list of the plan's items in rank order,
+    500 a page (``PlanWorkService.plan_items``)."""
+    recorder = Recorder()
+    query = ItemQuery(
+        visible_projects=frozenset(values["visible"]),
+        visible_initiatives=frozenset({SEEN_INITIATIVE}),
+        plan_id=values["plan"],
+        sort=ItemSort.RANK,
+    )
+    await SqlWorkItems(session=cast(AsyncSession, recorder)).list(values["org"], query, PageRequest.of(500, None))
+    (statement,) = recorder.sent
+    return statement
+
+
 HOT = [
     Hot("project board cell", cell(BoardScope.PROJECT, "project", "ready"), frozenset({"work_items_board_project_ix"})),
     Hot(
@@ -159,6 +220,7 @@ HOT = [
         frozenset({"work_items_board_project_ix"}),
     ),
     Hot("plan board cell", cell(BoardScope.PLAN, "plan", "ready"), frozenset({"work_items_board_plan_ix"})),
+    Hot("a plan's work (Who does what)", plan_work, frozenset({"work_items_board_plan_ix"})),
     Hot("team board cell", cell(BoardScope.TEAM, "team", "ready"), frozenset({"work_items_board_team_ix"})),
     Hot("my board cell", cell(BoardScope.MINE, "member", "in_progress"), frozenset({"work_items_board_member_ix"})),
     Hot(
@@ -339,7 +401,8 @@ async def test_a_board_hot_query_uses_its_index_and_scans_no_large_table(
     seeded: Any, hot: Hot, record_property: Callable[[str, object], None]
 ) -> None:
     database, values, large = seeded
-    sql, arguments = compiled(hot.statement(values))
+    built = hot.statement(values)
+    sql, arguments = compiled(built if isinstance(built, Select) else await built)
     async with database.connect() as connection, connection.transaction():
         await connection.execute("SET LOCAL ROLE baton_app")
         await connection.execute("SET LOCAL jit = off")
