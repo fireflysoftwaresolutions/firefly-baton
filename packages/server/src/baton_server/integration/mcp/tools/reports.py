@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from pyfly.container import component
 
@@ -230,11 +231,19 @@ def standup_entry_lines(
     return lines
 
 
+def _local(value: str, time_zone: object) -> dt.datetime:
+    """The standup's ``since``, an RFC 3339 time, as the wall time of the time zone the report is read in."""
+    moment = rfc3339_moment(value)
+    if moment is None:
+        raise ValueError(f"the standup's since is no RFC 3339 time: {value!r}")
+    return moment.astimezone(ZoneInfo(str(time_zone or "UTC")))  # the zone the server read the report in
+
+
 def standup_text(report: Mapping[str, Any], project_keys: Mapping[str, str], budget: int, missing: int = 0) -> str:
     """The standup as text; ``missing`` entries the answer leaves out at its end, which the second line counts."""
     entries = cast("list[Mapping[str, Any]]", report.get("entries") or [])
     titles = cast("Mapping[str, Any]", report.get("titles") or {})
-    since = dt.datetime.fromisoformat(str(report.get("since")))
+    since = _local(str(report.get("since")), report.get("time_zone"))
     lines = Lines(budget).add(
         f"Standup since {WEEKDAYS[since.weekday()]} {since:%Y-%m-%d %H:%M} ({name(report.get('time_zone'))}): "
         f"{_plural(len(entries) + missing, 'entry', 'entries')}."
