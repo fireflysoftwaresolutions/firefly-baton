@@ -22,6 +22,7 @@ from baton_server.execution.domain.work import (
     ActivityState,
     CheckpointCause,
     Decision,
+    Evidence,
     ProgressRun,
     RunMode,
     RunState,
@@ -362,6 +363,33 @@ def test_reopening_a_step_flags_its_closed_dependents() -> None:
     assert set(events[0].payload["flagged_for_recheck"]) == {api.id, docs.id}
     assert api.needs_recheck
     assert docs.needs_recheck
+
+
+def test_a_reopened_step_keeps_its_first_close_through_every_later_close() -> None:
+    """C-SN-07: the design closed on day 1 is reopened on day 3 and closed on day 4, then reopened and closed again on
+    day 5; it closed last on day 5 and first on day 1, the close the accounting counts it in."""
+    run = run_with_steps()
+    design = run.steps[0]
+    run.transition_step(design.id, "start", now=START)
+    run.transition_step(design.id, "close", now=at(days=1), glyph="✓", text=evidence())
+    for reopened, closed in ((at(days=3), at(days=4)), (at(days=5), at(days=5, hours=2))):
+        run.transition_step(design.id, "reopen", now=reopened, reason=TextField("reason", "a source was missing", ANA))
+        assert (design.closed_at, design.first_closed_at) == (None, at(days=1))
+        run.transition_step(design.id, "close", now=closed, glyph="✓", text=evidence())
+
+    assert (design.closed_at, design.first_closed_at) == (at(days=5, hours=2), at(days=1))
+
+
+def test_a_step_closed_before_its_first_close_was_kept_keeps_that_close_when_reopened() -> None:
+    """A step stored with only ``closed_at`` (closed before the first close was kept) is reopened: that close becomes
+    its first close, and a later close does not replace it."""
+    run = run_with_steps()
+    design = run.steps[0]
+    design.state, design.evidence, design.closed_at = StepState.DONE, Evidence("✓", evidence(), ()), at(days=1)
+    run.transition_step(design.id, "reopen", now=at(days=3), reason=TextField("reason", "a source was missing", ANA))
+    run.transition_step(design.id, "close", now=at(days=4), glyph="✓", text=evidence())
+
+    assert (design.closed_at, design.first_closed_at) == (at(days=4), at(days=1))
 
 
 def test_skip_and_reopen_need_a_reason() -> None:

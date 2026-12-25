@@ -1662,6 +1662,7 @@ CREATE TABLE run_steps (
   session_id      uuid,                                                      -- the session running it, for resumption
   started_at      timestamptz,
   closed_at       timestamptz,
+  first_closed_at timestamptz,                    -- its first close, kept through reopens: the month the estimates count it in (0084)
   active_minutes  numeric(10, 1),
   version         integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
@@ -3830,7 +3831,9 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   locks `claims` and `claims_history` in `ACCESS EXCLUSIVE` mode with the same `NOWAIT` retries (every 50 ms, for at
   most 30 seconds), then adds `claims.last_renewed_at` (nullable, in history too, so only the catalog changes).
   Revision 0083 takes the same locks with the same retries, then adds `claims.doc_display_uri` (nullable, in history
-  too, so only the catalog changes).
+  too, so only the catalog changes). Revision 0084 locks `run_steps` and `run_steps_history` in `ACCESS EXCLUSIVE`
+  mode with the same `NOWAIT` retries, then adds `run_steps.first_closed_at` (nullable, in history too, so only the
+  catalog changes) and builds no index.
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks

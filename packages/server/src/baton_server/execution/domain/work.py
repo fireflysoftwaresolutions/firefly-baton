@@ -324,6 +324,10 @@ class Step(Entity[uuid.UUID]):
     approved: bool = False
     started_at: dt.datetime | None = None
     closed_at: dt.datetime | None = None
+    first_closed_at: dt.datetime | None = None
+    """When it first closed: a reopen, a resume or a transition back to it clears ``closed_at`` and keeps this, so the
+    accounting counts the step in the month it first closed (C-SN-07). None until then, and for a step closed only
+    before it was kept, whose ``closed_at`` is that close."""
     active_minutes: float | None = None
     version: int = 1
     definition_key: str | None = None
@@ -362,6 +366,18 @@ class Step(Entity[uuid.UUID]):
         self.assignee_agent_id = responsible.agent_id if responsible is not None else None
         self.assignee_lane_id = responsible.lane_id if responsible is not None else None
         self.assignee_team_id = responsible.team_id if responsible is not None else None
+
+    def close(self, now: dt.datetime) -> None:
+        """Closed at ``now``; the first close is kept from the first one on."""
+        self.closed_at = now
+        if self.first_closed_at is None:
+            self.first_closed_at = now
+
+    def open_again(self) -> None:
+        """Open again: no close now, and the first close kept, taken from the close it had when none was kept yet."""
+        if self.first_closed_at is None:
+            self.first_closed_at = self.closed_at
+        self.closed_at = None
 
     def elapsed(self, now: dt.datetime) -> float:
         """Active minutes so far: the closed spells, plus the open one while running or blocked."""
@@ -838,13 +854,13 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         if target.closed:
             if step.state in (StepState.RUNNING, StepState.BLOCKED):
                 step.active_minutes = step.elapsed(now)
-            step.closed_at = now
+            step.close(now)
         if event == "skip":
             step.skip_reason = reason
         flagged: list[uuid.UUID] = []
         if event == "reopen":
             step.evidence = None
-            step.closed_at = None
+            step.open_again()
             step.approved = False
             step.started_at = now
             flagged = self._flag_dependents(step.number)
@@ -955,7 +971,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             target.state = StepState.PENDING
             target.evidence = None
             target.outcome = None
-            target.closed_at = None
+            target.open_again()
             target.started_at = None
             target.skip_reason = None
             target.approved = False
@@ -1030,7 +1046,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         if step.state is not StepState.RUNNING or step.session_id != session_id:
             return []
         step.active_minutes = step.elapsed(now)
-        step.closed_at = now
+        step.close(now)
         step.state = StepState.UNVERIFIED
         step.version += 1
         return [self._step_event(step, "step.unverified", {"session": session_id, "checkpoint": checkpoint_id})]
@@ -1047,7 +1063,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             raise TransitionNotAllowed("step", step.state.value, "resume", allowed)
         step.state = StepState.RUNNING
         step.started_at = now
-        step.closed_at = None
+        step.open_again()
         step.evidence = None
         step.session_id = session_id
         step.version += 1
