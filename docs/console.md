@@ -38,11 +38,12 @@ Work's job; Work shows no live sessions, a card names its agent and links to Liv
 | Work | A work item, and a run on it | `/items/:id`, `/items/:id?run=:run` |
 | Work | A plan: Who does what, The plan, Changes | `/plans/:id`, `/plans/:id/text`, `/plans/:id/changes` |
 | Live | People, In use | `/projects/:org/:project/live`, `…/live/in-use`; `/live` and `/live/in-use` for all projects |
-| History | Results and a result's trace | `/projects/:org/:project/history`; `/history` for all projects |
+| History | Results and a result's trace, Standup | `/projects/:org/:project/history`, `…/history/standup`; `/history` and `/history/standup` for all projects |
 | Project settings | General, Members, Sources, Claim rules, Agent lessons | `/projects/:org/:project/settings`, `…/settings/members`, `…/settings/sources`, `…/settings/claim-rules`, `…/settings/lessons` |
 | Organization | People, Teams, a team | `/org/people`, `/org/teams`, `/org/teams/:team` |
 | Organization | Agents and devices, Data requests | `/org/devices`, `/org/data-requests` |
-| Organization | Work types, a type, playbooks, a playbook | `/org/work-types`, `/org/work-types/:key`, `/org/work-types/playbooks`, `/org/work-types/playbooks/:namespace/:name` |
+| Organization | Work types, a type, playbooks, a playbook, the Registry | `/org/work-types`, `/org/work-types/:key`, `/org/work-types/playbooks`, `/org/work-types/playbooks/:namespace/:name`, `/org/work-types/registry` |
+| Organization | Add a type; publish a template; publish a playbook | `/org/work-types/new`, `/org/work-types/:key/publish`, `/org/work-types/playbooks/new`, `/org/work-types/playbooks/:namespace/:name/publish` |
 | Organization | Sign-in | `/org/sign-in` |
 
 A project key has two parts or more, such as `acme/eu-fee-launch`, so a project's pages read
@@ -76,9 +77,9 @@ These pages open without the sidebar, because each asks one question and nothing
 
 ## Not in the v1 console
 
-Editing an item's fields, writing or approving a plan, publishing work types and playbooks, accounting screens, and
-retention and legal hold. Use the [`baton` command](cli.md) or your agent; [Operations](operations.md) covers
-retention.
+Editing an item's fields, writing or approving a plan, accounting screens beyond an item's spent time and History's
+standup, and retention and legal hold. Use the [`baton` command](cli.md) or your agent; [Operations](operations.md)
+covers retention.
 
 ## See also
 

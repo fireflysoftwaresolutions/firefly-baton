@@ -13,7 +13,7 @@ place menu.
 | People | `/org/people` | Who is in the organization, in which team, with which role | Admins | Copy the commands that invite people from a terminal (`baton login --admin`, then `baton invite add <email>`), **Merge…** a placeholder member an import made, **Remove a member…** |
 | Teams | `/org/teams`, `/org/teams/:team` | Which teams there are, who leads each, its people with their agents, capacity, and load, and its projects | Admins create teams; a team's leads manage it | Open a team |
 | Agents and devices | `/org/devices` | Every machine and chat app that acts for someone in the organization | Admins | **Revoke…** a device or a connector |
-| Work types | `/org/work-types`, `/org/work-types/playbooks` | The kinds of work the organization has, their templates, and their playbooks | Read only in the v1 console | Open a type or a playbook and read each version |
+| Work types | `/org/work-types`, `/org/work-types/playbooks`, `/org/work-types/registry` | The kinds of work the organization has, their templates, their playbooks, and every registry document by its reference | Admins add types and publish templates; a project's maintainers publish its playbooks; each with a fresh sign-in | Open a type or a playbook and read each version; **Add a type…**; **Publish a new version…**; withdraw a version a newer one fixes |
 | Data requests | `/org/data-requests` | Who asked for a copy or an erasure of their data, and where each request stands | Admins | **Approve the erasure** or **Refuse the erasure** with a reason |
 | Sign-in | `/org/sign-in` | How the organization's people sign in, through the organization's own identity provider | Admins, with a fresh sign-in, from the console only | **Add a provider**, **Test sign-in**, and turn it on; **Verified domains**; **Teams from groups**; links under **Moving people to** the provider; **Sign-in rules** (require the provider, break-glass admins, the suspension window) |
 
@@ -54,6 +54,12 @@ or a code change; a run of a playbook gives each step to someone by capability a
 evidence and approvals. Both live in the organization's schema registry as immutable versions, and every write
 names the exact version it follows. See [Work](work.md#work-items) and the
 [registry documents](../../../contracts/README.md).
+
+The editor that adds a type or publishes a version checks the JSON document against its kind's schema as you type, says
+what changes from the version it starts from and whom the change affects, and publishes only with a reason of 10 to 500
+characters, kept with the version. A published version never changes: new items or runs take the new one, and a wrong
+one is withdrawn, with a reason, once a newer version fixes it. Publishing needs a sign-in less than 15 minutes old; the
+console asks for it in a small window and keeps the document and the reason meanwhile.
 
 ## See also
 

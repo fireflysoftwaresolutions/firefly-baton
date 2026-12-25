@@ -13,6 +13,7 @@ analysis read, or which person, agent, device, and session made a commit.
 | Results | `/projects/:org/:project/history` | What the project produced, newest first, with who recorded each result and when | Open a result; **Look up** a result by name, version, or commit |
 | A result's trace | the same page, from a result | What the result came from, and what came of it | Walk **up** (what it used), **down** (what used it), or **both**; open a node's **Details** |
 | All projects | `/history` | Every project's results, with a project column | Auditors and admins start here |
+| Standup | `/projects/:org/:project/history/standup`; `/history/standup` for all projects | What each person closed, started, and blocked on one day, the results they recorded, and their handoffs and session notes | Pick a day with the arrows or the day button (it opens on the weekday before today); **Filter** by person or team; **Copy as Markdown** for a handoff note |
 
 ## Results, findings, citations, and checks
 
@@ -47,10 +48,12 @@ shown.
 
 ## Accounting: who did what, and for how long
 
-The v1 console shows no accounting screens. The [`baton report`](../../cli.md#baton-report) and
-[`baton standup`](../../cli.md#baton-standup) commands give a project's report over 1 to 90 days and what happened
-since a time, per member or project. Time per person is shown only to that person, and a total over fewer than 3
-people reads **fewer than 3 people**; no page ranks people by output.
+The console shows what happened, not how long each person took: **Standup** lists each person's day, and a work
+item's **Spent** counts your own time, and others' time only on days when you and at least 2 others worked on the
+item, from a week after each day; it reads **Not shown yet** while none of the time may be counted for you. The
+[`baton report`](../../cli.md#baton-report) and [`baton standup`](../../cli.md#baton-standup) commands give a
+project's report over 1 to 90 days and what happened since a time, per member, project, or team. Time per person is
+shown only to that person, and no page ranks people by output.
 
 ## See also
 
