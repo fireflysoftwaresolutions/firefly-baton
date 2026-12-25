@@ -128,7 +128,7 @@ export class PlanText {
     const detail = this.detail();
     return !!detail && detail.plan.version !== this.current().version;
   });
-  protected readonly approval = computed(() => approvalLine(this.current()));
+  protected readonly approval = computed(() => approvalLine(this.current(), this.detail()?.revisions ?? []));
   protected readonly outline = computed(() => {
     const body = this.detail()?.plan.body;
     return body ? planOutline(body.text) : [];

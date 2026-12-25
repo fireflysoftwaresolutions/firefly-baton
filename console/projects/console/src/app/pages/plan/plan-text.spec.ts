@@ -16,8 +16,9 @@ const spec: Plan = {
   state: 'draft',
   version: 5,
   sha256: '9a7def9e1c2b3a4d',
-  approved_version: 4,
-  approved_by: lea,
+  // As the server sends a draft whose approval version 5 reset: no approved version, and the reset in its revision.
+  approved_version: null,
+  approved_by: null,
   body: {text: '# Refunds redesign\n\n## Requirements\n\n- R4.3 Refunds keep the original currency.\n', author: lea},
   created_at: '2026-12-01T09:00:00Z',
   updated_at: '2026-12-21T08:00:00Z',
@@ -66,7 +67,7 @@ async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: s
 describe('PlanText', () => {
   it('says in words where its approval stands, then the text with its outline and requirement links', async () => {
     const element = await render();
-    expect(visibleText(element.querySelector('.approval'))).toBe('Approved at version 4 by Lea Park. Version 5 changed the body, so it is a draft again.');
+    expect(visibleText(element.querySelector('.approval'))).toBe('A draft again: version 5 changed the text approved at version 4, so it needs a new approval.');
     const outline = element.querySelector('.outline') as HTMLElement;
     expect([...outline.querySelectorAll('a')].map((link) => visibleText(link))).toEqual(['Refunds redesign', 'Requirements', 'R4.3']);
     const trace = element.querySelector('.plan-body a.trace') as HTMLAnchorElement;

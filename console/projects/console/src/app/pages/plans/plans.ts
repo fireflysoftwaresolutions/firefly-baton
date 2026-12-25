@@ -7,7 +7,7 @@ import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
 import {WorkTabs} from '../work/work-tabs';
 import {nobodyCount} from '../plan/plan-model';
-import {coverageWords, planChipState, plansContext, type Coverage} from './plans-model';
+import {approvalReset, coverageWords, planChipState, plansContext, type Coverage} from './plans-model';
 
 const RETRY_MS = 10_000;
 
@@ -91,6 +91,8 @@ export class PlansPage {
   protected readonly list = signal<readonly Plan[] | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   private readonly counted = signal<ReadonlyMap<string, Coverage>>(new Map());
+  /** The drafts whose approval a revision reset, from their revisions (approvalReset). */
+  private readonly reset = signal<ReadonlySet<string>>(new Set());
   private readonly titles = computed(() => new Map((this.list() ?? []).map((plan) => [plan.id, plan.title])));
   private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -107,7 +109,7 @@ export class PlansPage {
     const list = this.list();
     if (this.failure() && !list) return 'The plans could not load';
     if (!list) return 'Loading the plans…';
-    return plansContext(list, this.name(), this.counted());
+    return plansContext(list, this.name(), this.counted(), this.reset());
   });
   protected readonly newPlan = computed(() => `baton plan new "${this.name()} plan" --project ${this.key()}`);
   protected readonly chipState = planChipState;
@@ -158,12 +160,30 @@ export class PlansPage {
       this.list.set(page.items);
       this.failure.set(null);
       void this.count(page.items, generation);
+      void this.resets(page.items, generation);
     } catch (error) {
       if (generation !== this.generation) return;
       const failure = toApiError(error);
       this.failure.set(failure);
       if (failure.status !== 403 && failure.status !== 404) this.retryTimer = setTimeout(() => this.retry(), RETRY_MS);
     }
+  }
+
+  /**
+   * The drafts that are drafts again after an approval, from each draft's revisions read beside the list: the server
+   * clears a plan's approved version when a revision resets it (AC-101). A draft that does not answer stays unnamed.
+   */
+  private async resets(plans: readonly Plan[], generation: number): Promise<void> {
+    const drafts = plans.filter((plan) => plan.state === 'draft' && plan.kind !== 'doc');
+    const found = await Promise.all(
+      drafts.map((plan) =>
+        firstValueFrom(this.api.get('/v1/plans/{planId}/revisions', {path: {planId: plan.id}, query: {limit: 200}}))
+          .then((page) => (approvalReset(plan, page.items) ? plan.id : null))
+          .catch(() => null),
+      ),
+    );
+    if (generation !== this.generation) return;
+    this.reset.set(new Set(found.filter((id): id is string => !!id)));
   }
 
   /** Who does what for each plan that holds work, read beside the list; a plan that does not answer stays uncounted. */

@@ -131,8 +131,9 @@ export function buildPlansWorld(): PlansWorld {
       state: 'draft',
       version: 5,
       sha256: '9a7def9e1c2b3a4d5e6f',
-      approved_version: 4,
-      approved_by: ref('lea'),
+      // As the server sends it: version 5 reset Lea's approval of version 4, which its revision names.
+      approved_version: null,
+      approved_by: null,
       path_hint: 'plans/2026-12-refunds-redesign.md',
       body: text('ana', refundsBody(5)),
       updated_at: at(-82),

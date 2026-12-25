@@ -24,7 +24,7 @@ test.describe('Plans and their text', () => {
     await expect(page.locator('.page-head .context')).toHaveText('4 plans in Payments; Refunds redesign is a draft again');
     await page.getByRole('link', {name: 'Refunds redesign'}).click();
     await expect(page.getByRole('heading', {level: 1, name: 'Refunds redesign'})).toBeVisible();
-    await expect(page.locator('.approval')).toHaveText('Approved at version 4 by Lea Park. Version 5 changed the body, so it is a draft again.');
+    await expect(page.locator('.approval')).toHaveText('A draft again: version 5 changed the text approved at version 4, so it needs a new approval.');
     const outline = page.getByRole('navigation', {name: 'Outline'});
     if (isMobile) {
       // On a phone the outline starts closed, so the plan's text comes first.

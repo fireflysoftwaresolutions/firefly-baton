@@ -28,7 +28,7 @@ const notes = plan('P-notes', 'Launch notes', {kind: 'doc', state: null, owner: 
 const unit = (id: string, responsible: boolean) => ({unit: `item:${id}`, kind: 'item', id, title: id, state: 'ready', responsible: responsible ? {kind: 'person', member: ana, team: null, agent: null} : null});
 const work = (units: ReturnType<typeof unit>[]) => ({units, runs: [], totals: {load: []}}) as unknown as PlanWork;
 
-async function render(plans: Plan[]) {
+async function render(plans: Plan[], resets: Record<string, number> = {}) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const projects = TestBed.inject(Projects);
   const loading = projects.load();
@@ -44,6 +44,10 @@ async function render(plans: Plan[]) {
       if (url === '/v1/plans') request.flush({items: plans, next_cursor: null});
       else if (url === '/v1/plans/P-launch/work') request.flush(work([unit('A', true), unit('B', false), unit('C', true), unit('D', false)]));
       else if (url === '/v1/plans/P-research/work') request.flush(work([unit('E', true)]));
+      else if (/^\/v1\/plans\/P-[a-z]+\/revisions$/.test(url)) {
+        const id = url.split('/')[3];
+        request.flush({items: resets[id] ? [{version: 4, sha256: '4a7d', body_changed: true, approval_reset_from: resets[id], reason: {text: 'Add Benelux', author: ana}, attribution: {member: ana, agent: null, device: null, session: null, trust: 'console', at: '2026-12-20T15:00:00Z'}, created_at: '2026-12-20T15:00:00Z'}] : [], next_cursor: null});
+      }
       else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
     }
     await fixture.whenStable();
@@ -64,6 +68,13 @@ describe('PlansPage', () => {
     ]);
     expect(rows[0].querySelector('.warn-text')).not.toBeNull();
     await expectNoAxeViolations(element);
+  });
+
+  // AC-101: the server clears a draft's approved version when a revision resets its approval, so the list reads it from
+  // the draft's revisions, as the plan tab does.
+  it('names a draft whose approval a revision reset as a draft again', async () => {
+    const element = await render([research, notes], {'P-research': 2});
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 plans in EU fee launch; Market and desk research, EU is a draft again');
   });
 
   it('shows each plan’s last change whole, the month included, at 1440 px', async () => {
