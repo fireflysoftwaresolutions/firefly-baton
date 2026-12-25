@@ -32,6 +32,7 @@ from baton_server.execution.adapters.persistence.execution import SqlRuns, SqlSe
 from baton_server.journal.adapters.persistence.journal import earliest_statement, positioned_keys_statement
 from baton_server.journal.application.ports import EntryQuery
 from baton_server.shared.persistence.positions import AsOfReader, Resolved
+from packages.server.tests.integration.test_privacy_query_plans import sent
 
 pytestmark = [
     pytest.mark.nfr6,
@@ -59,31 +60,7 @@ class Hot:
     settings: dict[str, str] = field(default_factory=dict)
 
 
-CLAIM_CHECK = """
-SELECT cp.claim_id, cp.pattern_key, c.mode, c.holder_session_id
-  FROM baton.claim_patterns cp
-  JOIN baton.claims c ON c.org_id = cp.org_id AND c.id = cp.claim_id
-  LEFT JOIN baton.sessions s ON s.org_id = c.org_id AND s.id = c.holder_session_id
-  LEFT JOIN baton.handoffs h ON h.org_id = c.org_id AND h.id = c.carried_by_handoff_id
- WHERE cp.org_id = '{org}' AND cp.source_id = '{mono_src}' AND cp.live
-   AND cp.prefix_key = ANY ({ancestors})
-   AND c.state = 'granted'
-   AND CASE WHEN c.carried_by_handoff_id IS NOT NULL THEN h.expires_at
-            WHEN c.lease_class = 'member' THEN c.lease_end
-            ELSE LEAST(s.lease_end, c.hold_until) END > now()
-"""
-
 HOT = [
-    Hot(
-        "claim check of one path (P2)",
-        CLAIM_CHECK.replace("{ancestors}", "ARRAY['', 'src', 'src/m1', 'src/m1/s1', 'src/m1/s1/f921.py']"),
-        frozenset({"claim_patterns_candidates_ix", "claims_pkey"}),
-    ),
-    Hot(
-        "claim check of 1,000 paths (P2)",
-        CLAIM_CHECK.replace("{ancestors}", "CAST('{anc_1000}' AS text[])"),
-        frozenset({"claim_patterns_candidates_ix", "claims_pkey"}),
-    ),
     Hot(
         "pattern candidates (P1)",
         """
@@ -564,7 +541,26 @@ RESET session_replication_role;
 whose second step is unverified, so the briefing's unverified steps read a run_steps of the data set's size."""
 
 
+async def candidates_sent(values: dict[str, Any], prefixes: list[str]) -> Any:
+    """P2's candidate read of the monorepo for the ancestor keys ``prefixes``, as ``ClaimRepository`` sends it."""
+    statements = await sent(
+        ClaimRepository,
+        lambda repository: repository.check_candidates(values["org_id"], values["mono_source"], prefixes),
+    )
+    return statements[0]
+
+
 BUILT = [
+    Built(
+        "claim check of one path (P2)",
+        lambda values: candidates_sent(values, ["", "src", "src/m1", "src/m1/s1", "src/m1/s1/f921.py"]),
+        frozenset({"claim_patterns_candidates_ix", "claims_pkey"}),
+    ),
+    Built(
+        "claim check of 1,000 paths (P2)",
+        lambda values: candidates_sent(values, values["ancestors_1000"]),
+        frozenset({"claim_patterns_candidates_ix", "claims_pkey"}),
+    ),
     Built(
         "team view: granted claims of 20 people",
         lambda values: held_statement(values["org_id"], values["people"]),
@@ -782,7 +778,7 @@ def nfr6(database_factory: Any) -> Any:
             "some_chain": chain,
             "trace_item": trace_item,
             "page_items": [row["id"] for row in page_items],
-            "anc_1000": "{" + ",".join(f'"{a}"' for a in ancestors) + "}",
+            "ancestors_1000": list(ancestors),
             "live_from": str(live_from),
             "org_id": uuid.UUID(ORG),
             "people": people,
