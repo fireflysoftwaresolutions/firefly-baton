@@ -23152,15 +23152,6 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
-        withheld:
-          type: [string, 'null']
-          description: 'Why this page leaves sessions out, in the reader''s words: "Other members'' sessions that
-            ended more than 24 hours ago are left out: only an admin or an auditor reads them, with an access reason."
-            Set only on a read with as_of whose page left out at least one session of another member that matched at
-            that moment and has ended more than 24 hours before the read, counted on its row of now (D51, D81, R51.6).
-            Null otherwise: on a read of the present, on a page that left nothing out, and on an admin''s or
-            auditor''s read with X-Baton-Access-Reason, which lists those sessions. The sentence is fixed: it names no
-            member, no session and no count.'
       required: [items, next_cursor]
       additionalProperties: false
     SessionLogWrite:
@@ -23189,6 +23180,15 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
+        withheld:
+          type: [string, 'null']
+          description: 'Why this page leaves sessions out, in the reader''s words: "Other members'' sessions that
+            ended more than 24 hours ago are left out: only an admin or an auditor reads them, with an access reason."
+            Set only on a read with as_of whose page left out at least one session of another member that matched at
+            that moment and has ended more than 24 hours before the read, counted on its row of now (D51, D81, R51.6).
+            Null otherwise: on a read of the present, on a page that left nothing out, and on an admin''s or
+            auditor''s read with X-Baton-Access-Reason, which lists those sessions. The sentence is fixed: it names no
+            member, no session and no count.'
       required: [items, next_cursor]
       additionalProperties: false
     SessionRef:
