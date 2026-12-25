@@ -202,6 +202,46 @@ describe('LessonsPage', () => {
     expect(visibleText(element.querySelector('.answer'))).toBe('1 lesson waits for confirmation');
   });
 
+  it('keeps keyboard focus on a lesson’s Confirm while baton confirms it, sends it once, and keeps focus there after a failure', async () => {
+    const world: World = {agents: [ben, cara], imported: 0, posts: [], confirmFails: {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Unavailable', status: 503}};
+    const {fixture, article} = await render(world);
+    const confirm = article('Ben Okafor’s agent wrote · Dec 20')!.querySelector<HTMLButtonElement>('.actions button')!;
+    confirm.focus();
+    await userEvent.keyboard('{Enter}');
+    await vi.waitFor(() => expect(confirm.textContent).toContain('Confirming…'));
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(confirm);
+    await userEvent.keyboard('{Enter}');
+    await serve(fixture, world);
+    expect(world.posts.filter((post) => post.url.endsWith(':confirm'))).toHaveLength(1);
+    expect(visibleText(article('Ben Okafor’s agent wrote · Dec 20')!.querySelector('[role=alert]'))).toBe('baton is read-only right now. Your change was not saved; try again in a moment.');
+    expect(document.activeElement).toBe(confirm);
+    expect(confirm.hasAttribute('aria-disabled')).toBe(false);
+  });
+
+  it('moves keyboard focus to the next lesson’s Confirm when the confirmed row leaves the list', async () => {
+    const world: World = {agents: [ben, cara], imported: 0, posts: []};
+    const {fixture, article} = await render(world);
+    article('Ben Okafor’s agent wrote · Dec 20')!.querySelector<HTMLButtonElement>('.actions button')!.focus();
+    await userEvent.keyboard('{Enter}');
+    await serve(fixture, world);
+    expect(article('Ben Okafor’s agent wrote · Dec 20')).toBeNull();
+    expect(document.activeElement).toBe(article('Cara Lind’s agent wrote · Dec 19')!.querySelector('.actions button'));
+  });
+
+  it('moves keyboard focus to the lesson before when the last row leaves, and to the page’s heading when none is left', async () => {
+    const world: World = {agents: [ben, cara], imported: 0, posts: []};
+    const {fixture, element, article} = await render(world);
+    article('Cara Lind’s agent wrote · Dec 19')!.querySelector<HTMLButtonElement>('.actions button')!.focus();
+    await userEvent.keyboard('{Enter}');
+    await serve(fixture, world);
+    const before = article('Ben Okafor’s agent wrote · Dec 20')!.querySelector('.actions button');
+    expect(document.activeElement).toBe(before);
+    await userEvent.keyboard('{Enter}');
+    await serve(fixture, world);
+    expect(document.activeElement).toBe(element.querySelector('h1'));
+  });
+
   it('says who confirmed a lesson first', async () => {
     const world: World = {agents: [cara], imported: 0, posts: [], confirmRefusal: {status: 412, current: {...cara, shared: true, confirmed_by: 'mbr_ben', confirmed_at: '2026-12-21T09:40:00Z', version: 2}}};
     const {fixture, article} = await render(world);

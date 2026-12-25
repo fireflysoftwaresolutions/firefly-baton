@@ -94,7 +94,7 @@
       <div class="row-head" aria-hidden="true"><span>Lesson</span><span>Its agents get it when</span><span></span></div>
       <div class="row-list lined">
         @for (row of rows(); track row.lesson.id) {
-          <article class="row-item" [attr.aria-labelledby]="'by-' + row.lesson.id" [attr.aria-describedby]="row.placeholder ? 'reach-' + row.lesson.id : null">
+          <article class="row-item" [attr.data-lesson]="row.lesson.id" [attr.aria-labelledby]="'by-' + row.lesson.id" [attr.aria-describedby]="row.placeholder ? 'reach-' + row.lesson.id : null">
             <span class="cell said">
               <span class="text clamp-2" dir="auto">{{ row.lesson.title }}@if (row.lesson.prevention?.text; as prevention) {<span class="quiet-text"> {{ prevention }}</span>}</span>
               <span class="byline">
@@ -129,7 +129,14 @@
             </span>
             <span class="cell end actions">
               @if (canConfirm()) {
-                <button type="button" class="btn" [attr.aria-describedby]="'reach-' + row.lesson.id" [disabled]="busy() === row.lesson.id" (click)="confirmOne(row.lesson)">
+                <!-- aria-disabled, not disabled, while it works: a disabled button drops keyboard focus to the page. -->
+                <button
+                  type="button"
+                  class="btn"
+                  [attr.aria-describedby]="'reach-' + row.lesson.id"
+                  [attr.aria-disabled]="busy() === row.lesson.id ? 'true' : null"
+                  (click)="confirmOne(row.lesson)"
+                >
                   {{ busy() === row.lesson.id ? 'Confirming…' : 'Confirm' }}<span class="vh"> lesson</span>
                 </button>
               }

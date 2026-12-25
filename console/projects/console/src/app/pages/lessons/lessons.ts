@@ -1,4 +1,4 @@
-import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -87,6 +87,8 @@ export class LessonsPage {
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly toasts = inject(Toasts);
   private readonly router = inject(Router);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly setDialog = viewChild<ReasonDialog>('setDialog');
 
   protected readonly lessons = signal<readonly Lesson[] | null>(null);
@@ -427,6 +429,8 @@ export class LessonsPage {
   }
 
   protected async confirmOne(lesson: Lesson): Promise<void> {
+    // The button stays focusable while busy (aria-disabled), so a second press while it works sends nothing.
+    if (this.busy() === lesson.id) return;
     this.busy.set(lesson.id);
     this.rowError.set(null);
     try {
@@ -434,13 +438,13 @@ export class LessonsPage {
         this.api.post('/v1/lessons/{lessonId}:confirm', {path: {lessonId: lesson.id}, body: {base_version: lesson.version}, idempotencyKey: newIdempotencyKey()}),
       );
       this.toasts.show(confirmedToast(lesson, this.projectName()));
-      this.drop(lesson);
+      this.leave(lesson);
     } catch (error) {
       const failure = toApiError(error);
       const already = failure.status === 412 || failure.status === 409 ? await this.confirmedMeanwhile(lesson) : null;
       if (already) {
         this.toasts.show(already);
-        this.drop(lesson);
+        this.leave(lesson);
       } else {
         this.rowError.set({
           id: lesson.id,
@@ -464,6 +468,27 @@ export class LessonsPage {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * A confirmed lesson's row leaves the list. When focus was in it, focus moves to the next row's Confirm, to the row
+   * before it when it was the last, or to the page's heading when none is left (console.md, a row that disappears
+   * while focused moves focus to the next row), so a keyboard user keeps their place.
+   */
+  private leave(lesson: Lesson): void {
+    const rows = () => [...this.host.nativeElement.querySelectorAll<HTMLElement>('article[data-lesson]')];
+    const active = this.host.nativeElement.ownerDocument.activeElement;
+    const focused = active instanceof HTMLElement ? active.closest<HTMLElement>('article[data-lesson]') : null;
+    const index = focused?.dataset['lesson'] === lesson.id ? rows().indexOf(focused) : -1;
+    this.drop(lesson);
+    if (index < 0) return;
+    afterNextRender(
+      () => {
+        const confirms = rows().map((row) => row.querySelector<HTMLElement>('.actions button'));
+        (confirms[Math.min(index, confirms.length - 1)] ?? this.host.nativeElement.querySelector<HTMLElement>('h1'))?.focus();
+      },
+      {injector: this.injector},
+    );
   }
 
   private drop(lesson: Lesson): void {
