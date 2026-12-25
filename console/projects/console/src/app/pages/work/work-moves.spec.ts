@@ -93,7 +93,7 @@ function boardOf(cards: BoardCard[]): Board {
   } as Board;
 }
 
-/** The same work grouped by plan: the cards in P-7's lane, nothing yet in P-9's. Lanes by plan only group (H5). */
+/** The same work grouped by plan: the cards in P-7's lane, nothing yet in P-9's. A plan's lane only groups its cards: it takes no drop. */
 function byPlan(cards: BoardCard[]): Board {
   const lane = (key: string, label: string, here: BoardCard[]) => ({
     key,
