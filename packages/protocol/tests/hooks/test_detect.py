@@ -26,8 +26,21 @@ CODEX_PRE_TOOL = {
     "tool_use_id": "exec-00000000-0000-4000-8000-000000000007",
     "tool_target_is_remote": False,
 }
+COPILOT_PRE_TOOL = {
+    "hook_event_name": "PreToolUse",
+    "session_id": "00000000-0000-4000-8000-000000000011",
+    "timestamp": "2026-12-25T10:00:00.000Z",
+    "cwd": "/Users/dev/src/demo",
+    "tool_name": "Edit",
+    "tool_input": {"file_path": "/Users/dev/src/demo/src/a.py"},
+    "tool_use_id": "toolu_vrtx_01Fixture000000000000011",
+}
+"""A Copilot session's edit as VS Code hands it to a Claude Code hook file (``chat.useClaudeHooks``): the
+Claude-compatible format of the Copilot hooks reference, with the tool use id a Claude model gives, so Claude Code's
+shape without Claude Code's environment."""
 CLAUDE_ENV = {"CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
 CODEX_ENV = {"CODEX_THREAD_ID": "00000000-0000-7000-8000-000000000005"}
+VSCODE_ENV = {"VSCODE_PID": "4242", "TERM_PROGRAM": "vscode"}
 BARE = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {}}
 
 
@@ -35,12 +48,31 @@ def test_a_claude_code_payload_is_detected_from_its_shape() -> None:
     assert detect_host(CLAUDE_PRE_TOOL, CLAUDE_ENV) == ("claude-code", "payload")
 
 
+def test_claude_codes_shape_with_claudecode_set_is_claude_code() -> None:
+    assert detect_host(CLAUDE_PRE_TOOL, {"CLAUDECODE": "1"}) == ("claude-code", "payload")
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [{}, VSCODE_ENV, {"CLAUDECODE": "0"}, {"CLAUDE_CODE_ENTRYPOINT": "cli"}],
+    ids=["no-variable", "vscode", "claudecode-0", "entrypoint-only"],
+)
+def test_claude_codes_shape_alone_is_never_taken_for_claude_code(environment: dict[str, str]) -> None:
+    # VS Code gives Claude Code hook files payloads of Claude Code's shape: only CLAUDECODE=1 says Claude Code ran it.
+    assert detect_host(CLAUDE_PRE_TOOL, environment) == ("unknown", "declared")
+
+
+def test_a_copilot_edit_through_a_claude_code_hook_is_an_unknown_host() -> None:
+    """AC-145: a Copilot session's payload through a Claude Code hook file is an unknown host, never Claude Code."""
+    assert detect_host(COPILOT_PRE_TOOL, VSCODE_ENV) == ("unknown", "declared")
+
+
 def test_a_codex_payload_is_detected_from_its_shape() -> None:
     assert detect_host(CODEX_PRE_TOOL, CODEX_ENV) == ("codex", "payload")
 
 
 def test_the_payload_wins_over_the_hook_that_ran() -> None:
-    """AC-145 (in part: no Copilot payload): The host is read from the payload."""
+    """The host is read from the payload, never from the hook file that ran."""
     assert detect_host(CODEX_PRE_TOOL, {}) == ("codex", "payload")
 
 
@@ -80,7 +112,7 @@ def test_mixed_shape_signals_give_unknown() -> None:
 def test_a_claude_transcript_folder_is_a_claude_signal_on_every_platform(transcript: str) -> None:
     payload = {"session_id": "s", "hook_event_name": "SessionStart", "transcript_path": transcript}
 
-    assert detect_host(payload, {}) == ("claude-code", "payload")
+    assert detect_host(payload, {"CLAUDECODE": "1"}) == ("claude-code", "payload")
 
 
 def test_a_codex_rollout_transcript_is_a_codex_signal() -> None:

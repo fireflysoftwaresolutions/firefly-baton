@@ -586,6 +586,35 @@ def test_an_unknown_host_shape_is_reported_once_with_its_keys_then_left_alone(
     assert sent[0].body["paths"] == []
 
 
+def test_a_copilot_edit_through_the_claude_code_hook_is_an_unknown_host_never_claude_code(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    """AC-145: VS Code runs baton's Claude Code hook for a Copilot session (``chat.useClaudeHooks``), and the Copilot
+    agent edits src/a.py before the hook saw the session start (the hook was installed while the session ran). The
+    payload has Claude Code's shape, but no CLAUDECODE=1 says Claude Code ran it: an unknown host, so nothing is sent
+    or buffered as Claude Code's edit."""
+    (repository / "src").mkdir()
+    (repository / "src" / "a.py").write_text("print('a')\n", encoding="utf-8")
+    vscode = {key: value for key, value in signed_in.items() if key not in {"CLAUDECODE", "CODEX_HOME"}}
+    vscode.update(VSCODE_PID="4242", TERM_PROGRAM="vscode")
+    edit = {  # the Claude-compatible format of the Copilot hooks reference, with a Claude model's tool use id
+        "hook_event_name": "PreToolUse",
+        "session_id": "00000000-0000-4000-8000-000000000011",
+        "timestamp": "2026-12-25T10:00:00.000Z",
+        "cwd": str(repository),
+        "tool_name": "Edit",
+        "tool_input": {"file_path": str(repository / "src" / "a.py")},
+        "tool_use_id": "toolu_vrtx_01Fixture000000000000011",
+    }
+
+    out = _hook("claude-code", edit, vscode)
+
+    assert out["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert out["hookSpecificOutput"]["permissionDecisionReason"] == UNKNOWN_HOST_TEXT
+    assert OutageBuffer(Path(vscode["BATON_DATA_DIR"]), "org_1").pending(now=NOW) == []
+    assert server.paths() == []
+
+
 def test_session_end_releases_fire_and_forget_and_stops_the_heartbeat(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:

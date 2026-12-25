@@ -67,7 +67,7 @@ def hook_event(name: str, root: Path, sequence: int, **changes: Any) -> HookEven
         repo=Repo("github.com/acme/repo", "main", None),
         client=Client(seq=sequence, idempotency_key=uuid.uuid4().hex),
     )
-    parsed = parse_payload(payload, {}, context, declared="claude-code")
+    parsed = parse_payload(payload, {"CLAUDECODE": "1"}, context, declared="claude-code")  # Claude Code ran the hook
     assert isinstance(parsed, HookEvent | Ignored), parsed
     return parsed
 

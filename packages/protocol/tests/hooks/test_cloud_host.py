@@ -30,7 +30,8 @@ START = {
 
 
 def started(environment: dict[str, str]) -> HookEvent:
-    parsed = parse_payload(START, environment, CONTEXT, declared="claude-code")
+    """The event of ``START`` in a hook Claude Code ran, ``CLAUDECODE=1`` with ``environment``."""
+    parsed = parse_payload(START, {"CLAUDECODE": "1", **environment}, CONTEXT, declared="claude-code")
     assert isinstance(parsed, HookEvent), parsed
     return parsed
 

@@ -5,9 +5,11 @@ file can fire under several hosts. The rules, in order:
 
 1. Payload signals of both hosts at once: ``unknown``.
 2. Payload and environment name different hosts: ``unknown``.
-3. Payload signals of one host: that host, detected by ``payload``.
-4. No payload signal, the environment names one host: that host, detected by ``environment``.
-5. Otherwise ``unknown``: a host is never guessed. An unknown host is recorded as ``declared``: only the hook's own
+3. Claude Code's payload signals without ``CLAUDECODE=1``: ``unknown``. VS Code hands Copilot's payloads to Claude Code
+   hook files in Claude Code's format, so the shape alone never says Claude Code ran the hook.
+4. Payload signals of one host: that host, detected by ``payload``.
+5. No payload signal, the environment names one host: that host, detected by ``environment``.
+6. Otherwise ``unknown``: a host is never guessed. An unknown host is recorded as ``declared``: only the hook's own
    argument names a host.
 """
 
@@ -78,6 +80,8 @@ def detect_host(payload: Mapping[str, object], environment: Mapping[str, str]) -
     if shape:
         from_payload = next(iter(shape))
         if from_environment is not None and from_environment != from_payload:
+            return UNKNOWN
+        if from_payload == "claude-code" and environment.get("CLAUDECODE") != "1":
             return UNKNOWN
         return Detection(from_payload, "payload")
     if from_environment is not None:

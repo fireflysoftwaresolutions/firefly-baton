@@ -107,7 +107,9 @@ def test_a_payload_with_its_own_shape_is_never_taken_for_the_other_host(path: Pa
         assert detected == (
             "unknown" if shaped else ("codex" if context["declared"] == "claude-code" else "claude-code")
         )
-        assert detect_host(payload, {}).kind == (context["declared"] if shaped else "unknown")
+        # Without a host variable only Codex's shape names its host: Claude Code's needs CLAUDECODE=1, because VS Code
+        # hands Copilot's payloads to Claude Code hook files in Claude Code's shape.
+        assert detect_host(payload, {}).kind == ("codex" if shaped and context["declared"] == "codex" else "unknown")
 
 
 ANSWERS = [
