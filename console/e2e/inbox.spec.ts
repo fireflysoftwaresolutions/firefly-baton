@@ -1,4 +1,4 @@
-import {expect, expectAccessible, realId, realServer, signIn, signInTo, test} from './support.ts';
+import {expect, expectAccessible, realId, realServer, settled, signIn, signInTo, test} from './support.ts';
 
 test.describe('Inbox', () => {
 /** Why a flow runs on the fixture world only: the real server's demo world does not hold what it reads yet. */
@@ -330,7 +330,11 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_approval');
     const sheet = page.locator('dialog.sheet');
-    await sheet.evaluate((one) => Promise.all(one.getAnimations({subtree: true}).map((animation) => animation.finished)));
+    // Measure once the approval has loaded and the sheet has slid in. The loading skeleton breathes without end until
+    // the approval arrives, and its removal cancels that animation, so waiting on every animation's end fails when it
+    // is slow.
+    await expect(sheet.getByRole('group', {name: 'Approve against these checks'})).toBeVisible();
+    await settled(page);
     const [title, chips] = await sheet.locator('.sheet-head h2, .sheet-head [sheet-chips]').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
     const lines = await sheet.locator('.sheet-head h2').evaluate((h2) => Math.round(h2.getBoundingClientRect().height / parseFloat(getComputedStyle(h2).lineHeight)));
     // "Approve commit 7e8f9a0?" on at most two lines, never its id alone on a third, with the chips under it.
@@ -372,8 +376,10 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     await signInTo(page, '/inbox/inb_approval');
     const chips = page.locator('dialog.sheet .sheet-head bt-state-chip');
     await expect(chips).toHaveText(['Passed', 'Observed']);
-    // The sheet slides in: measure both chips in one frame once it has stopped, or the move between two reads shows.
-    await page.locator('dialog.sheet').evaluate((sheet) => Promise.all(sheet.getAnimations({subtree: true}).map((one) => one.finished)));
+    // The sheet slides in: measure both chips in one frame once the approval has loaded and the sheet has stopped, or the
+    // move between two reads shows. The chips come from the list, so they show while the approval still loads.
+    await expect(page.locator('dialog.sheet').getByRole('group', {name: 'Approve against these checks'})).toBeVisible();
+    await settled(page);
     const [passed, observed] = await chips.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
     // The design system's gap between chips (--space-2), on one line (tops within a pixel) or when they wrap.
     if (Math.abs(observed.y - passed.y) < 1) expect(observed.x - (passed.x + passed.width)).toBeGreaterThanOrEqual(8);
