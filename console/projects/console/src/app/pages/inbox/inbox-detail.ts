@@ -950,8 +950,10 @@ export class InboxDetail {
   }
 
   /**
-   * What the reader can do about a notice: open where it points. A handoff's link is the sheet's one action (AC-391,
-   * AC-405), so it is its primary button; the inbox page has none of its own (DESIGN.md, Side sheet).
+   * What the reader can do about a notice: open where it points. The link is the sheet's primary button when the
+   * reader's next step is at its other end: a handoff's notice (AC-391, AC-405), and a notice baton keeps until its
+   * work is done (lessons to confirm, a placeholder to merge). Every other link is quiet. The inbox page has no
+   * primary of its own (DESIGN.md, Side sheet; console.md, Which notice link leads).
    */
   protected noticeLink(item: InboxItem): {link: readonly string[]; fragment?: string; query?: Record<string, string>; label: string; primary?: boolean} | null {
     const key = item.project?.key;
@@ -965,10 +967,10 @@ export class InboxDetail {
         return key ? {link: inUseLink(key), label: 'Open In use'} : null;
       case 'notice':
         // An import placeholder to merge: its row in People, where Merge… is (admins only).
-        if (item.ref.startsWith('placeholder:')) return {link: ['/org/people'], query: {placeholder: item.ref.slice('placeholder:'.length)}, label: 'Open it in People'};
+        if (item.ref.startsWith('placeholder:')) return {link: ['/org/people'], query: {placeholder: item.ref.slice('placeholder:'.length)}, label: 'Open it in People', primary: true};
         // Claims a pending handoff carried were released (a device revoked as lost, a token revoked): its sheet, here in the inbox.
         if (item.ref.startsWith('hof_')) return {link: ['/inbox', item.ref], label: 'Open the handoff', primary: true};
-        return key && item.ref.startsWith('lessons') ? {link: settingsLink(key, 'lessons'), label: 'Open Agent lessons'} : null;
+        return key && item.ref.startsWith('lessons') ? {link: settingsLink(key, 'lessons'), label: 'Open Agent lessons', primary: true} : null;
       default:
         return null;
     }

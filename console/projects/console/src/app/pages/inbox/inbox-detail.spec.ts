@@ -497,6 +497,47 @@ describe('InboxDetail, a notice about a handoff', () => {
   });
 });
 
+describe('InboxDetail, which notice link leads (console.md, Inbox)', () => {
+  async function openNotice(item: InboxItem, role: 'admin' | 'member'): Promise<HTMLElement> {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me(role));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item});
+    for (let round = 0; round < 4; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) request.flush({items: [], next_cursor: null});
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    return fixture.nativeElement as HTMLElement;
+  }
+  const actions = (element: HTMLElement) => [...element.querySelectorAll<HTMLElement>('.detail .actions .btn')].map((one) => ({text: visibleText(one), primary: one.classList.contains('primary'), quiet: one.classList.contains('quiet')}));
+
+  it('makes Open Agent lessons the sheet’s one action, primary, as baton keeps the notice until the lessons are confirmed', async () => {
+    const lessons: InboxItem = {id: 'inb_eu_lessons', kind: 'notice', ref: 'lessons:prj_eu_fee_launch', project: {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'}, summary: 'Confirm 4 agent lessons for EU fee launch', created_at: '2026-12-21T08:00:00Z', actions: ['open']};
+    const element = await openNotice(lessons, 'member');
+    expect(actions(element)).toEqual([{text: 'Open Agent lessons', primary: true, quiet: false}]);
+    await expectNoAxeViolations(element.querySelector('bt-inbox-detail')!);
+  });
+
+  it('makes Open it in People the sheet’s one action, primary, as baton keeps the notice until the placeholder is merged', async () => {
+    const ask: InboxItem = {id: 'inb_placeholder', kind: 'notice', ref: 'placeholder:mbr_placeholder_ana', project: null, summary: 'A placeholder from an import waits to be merged', created_at: '2026-12-21T08:00:00Z', actions: ['open']};
+    const element = await openNotice(ask, 'admin');
+    expect(actions(element)).toEqual([{text: 'Open it in People', primary: true, quiet: false}]);
+  });
+
+  it('keeps a mention’s link quiet and first, with Mark done after it and no amber in the sheet', async () => {
+    const mention: InboxItem = {id: 'inb_mention', kind: 'mention', ref: 'T-ihu5cyodam75#cmt_1', project: null, summary: 'Ben Okafor mentioned you on Partial refunds', created_at: '2026-12-21T08:00:00Z', actions: ['open', 'done']};
+    const element = await openNotice(mention, 'member');
+    expect(actions(element)).toEqual([
+      {text: 'Open the item', primary: false, quiet: true},
+      {text: 'Mark done', primary: false, quiet: false},
+    ]);
+  });
+});
+
 describe('InboxDetail, decisions and released claims', () => {
   const decisionItem: InboxItem = {id: 'inb_dec', kind: 'decision', ref: 'dec_01jfb0q4z6x8n2m4k6h8g0f2d4', summary: 'Which fee table goes in the report?', created_at: '2026-12-21T09:20:00Z', actions: ['open']};
   const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};

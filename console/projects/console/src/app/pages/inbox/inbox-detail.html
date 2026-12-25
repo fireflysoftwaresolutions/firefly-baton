@@ -493,7 +493,7 @@
         }
         <div class="actions">
           @let link = noticeLink(loaded.item);
-          <!-- Where the notice points, quiet; a handoff's link is the sheet's one action, primary and last. -->
+          <!-- Where the notice points, quiet; the link to the reader's next step (a handoff, lessons, a placeholder) is primary and last. -->
           @if (link && !link.primary) {
             <a class="btn quiet" [routerLink]="link.link" [fragment]="link.fragment" [queryParams]="link.query ?? null">{{ link.label }}</a>
           }
