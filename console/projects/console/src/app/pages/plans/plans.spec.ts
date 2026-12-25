@@ -3,8 +3,9 @@ import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import type {Plan, PlanWork} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
-import {consoleProviders, http, project} from '../../../testing/console-testing';
+import {FakeEventSource, consoleProviders, http, project} from '../../../testing/console-testing';
 import {PlansPage} from './plans';
 
 const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
@@ -28,7 +29,12 @@ const notes = plan('P-notes', 'Launch notes', {kind: 'doc', state: null, owner: 
 const unit = (id: string, responsible: boolean) => ({unit: `item:${id}`, kind: 'item', id, title: id, state: 'ready', responsible: responsible ? {kind: 'person', member: ana, team: null, agent: null} : null});
 const work = (units: ReturnType<typeof unit>[]) => ({units, runs: [], totals: {load: []}}) as unknown as PlanWork;
 
+/** Every URL the page asked for, in order, and the page last rendered. */
+let requested: string[] = [];
+let shown: {whenStable(): Promise<unknown>};
+
 async function render(plans: Plan[], resets: Record<string, number> = {}) {
+  requested = [];
   TestBed.configureTestingModule({providers: consoleProviders()});
   const projects = TestBed.inject(Projects);
   const loading = projects.load();
@@ -37,10 +43,18 @@ async function render(plans: Plan[], resets: Record<string, number> = {}) {
   @Component({imports: [PlansPage], template: `<bt-plans-page org="acme" project="eu-fee-launch" />`})
   class Host {}
   const fixture = TestBed.createComponent(Host);
+  shown = fixture;
+  await serve(fixture, plans, resets);
+  return fixture.nativeElement as HTMLElement;
+}
+
+/** Answers what the page asks: the plans, each plan's work, and each draft's revisions, with a reset where `resets` names one. */
+async function serve(fixture: {whenStable(): Promise<unknown>}, plans: Plan[], resets: Record<string, number> = {}) {
   for (let round = 0; round < 6; round++) {
     const open: TestRequest[] = http().match(() => true);
     for (const request of open) {
       const url = request.request.url;
+      requested.push(url);
       if (url === '/v1/plans') request.flush({items: plans, next_cursor: null});
       else if (url === '/v1/plans/P-launch/work') request.flush(work([unit('A', true), unit('B', false), unit('C', true), unit('D', false)]));
       else if (url === '/v1/plans/P-research/work') request.flush(work([unit('E', true)]));
@@ -53,7 +67,6 @@ async function render(plans: Plan[], resets: Record<string, number> = {}) {
     await fixture.whenStable();
     await new Promise((resolve) => setTimeout(resolve));
   }
-  return fixture.nativeElement as HTMLElement;
 }
 
 describe('PlansPage', () => {
@@ -75,6 +88,40 @@ describe('PlansPage', () => {
   it('names a draft whose approval a revision reset as a draft again', async () => {
     const element = await render([research, notes], {'P-research': 2});
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 plans in EU fee launch; Market and desk research, EU is a draft again');
+  });
+
+  it('reads a draft’s revisions once, and again only when a live change gives the draft a new version', async () => {
+    const reset = {'P-research': 2};
+    const element = await render([research, notes], reset);
+    const revisionReads = () => requested.filter((url) => url.endsWith('/revisions'));
+    expect(revisionReads()).toEqual(['/v1/plans/P-research/revisions']);
+    TestBed.inject(LiveStream).connect();
+    FakeEventSource.last!.open();
+    requested = [];
+    // Work moving under the plans changes their coverage, never a draft's revisions.
+    FakeEventSource.last!.send('item.transitioned', {id: 'evt_1', type: 'io.firefly.baton.item.transitioned', batonposition: 1_204_913, data: {}});
+    FakeEventSource.last!.send('distribution.applied', {id: 'evt_2', type: 'io.firefly.baton.distribution.applied', batonposition: 1_204_914, data: {}});
+    await vi.waitFor(
+      async () => {
+        await serve(shown, [research, notes], reset);
+        expect(requested).toContain('/v1/plans');
+      },
+      {timeout: 5_000, interval: 50},
+    );
+    expect(revisionReads()).toEqual([]);
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 plans in EU fee launch; Market and desk research, EU is a draft again');
+    // A revision of the draft gives it a new version: its revisions are read again, once.
+    requested = [];
+    FakeEventSource.last!.send('plan.revised', {id: 'evt_3', type: 'io.firefly.baton.plan.revised', batonposition: 1_204_920, data: {version: 5}});
+    const revised = {...research, version: 5};
+    await vi.waitFor(
+      async () => {
+        await serve(shown, [revised, notes], reset);
+        expect(requested).toContain('/v1/plans');
+      },
+      {timeout: 5_000, interval: 50},
+    );
+    expect(revisionReads()).toEqual(['/v1/plans/P-research/revisions']);
   });
 
   it('shows each plan’s last change whole, the month included, at 1440 px', async () => {

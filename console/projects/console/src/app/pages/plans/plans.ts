@@ -93,6 +93,8 @@ export class PlansPage {
   private readonly counted = signal<ReadonlyMap<string, Coverage>>(new Map());
   /** The drafts whose approval a revision reset, from their revisions (approvalReset). */
   private readonly reset = signal<ReadonlySet<string>>(new Set());
+  /** What each draft's revisions said, by plan, and the version they were read at. */
+  private readonly resetRead = new Map<string, {readonly version: number; readonly reset: boolean}>();
   private readonly titles = computed(() => new Map((this.list() ?? []).map((plan) => [plan.id, plan.title])));
   private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -171,16 +173,24 @@ export class PlansPage {
 
   /**
    * The drafts that are drafts again after an approval, from each draft's revisions read beside the list: the server
-   * clears a plan's approved version when a revision resets it (AC-101). A draft that does not answer stays unnamed.
+   * clears a plan's approved version when a revision resets it (AC-101). Only a revision resets one, and a revision
+   * gives the plan a new version, so a draft's revisions are read once per version it shows: a live change to the
+   * work under the plans reads none. A draft that does not answer stays unnamed, and is asked again at the next load.
    */
   private async resets(plans: readonly Plan[], generation: number): Promise<void> {
     const drafts = plans.filter((plan) => plan.state === 'draft' && plan.kind !== 'doc');
     const found = await Promise.all(
-      drafts.map((plan) =>
-        firstValueFrom(this.api.get('/v1/plans/{planId}/revisions', {path: {planId: plan.id}, query: {limit: 200}}))
-          .then((page) => (approvalReset(plan, page.items) ? plan.id : null))
-          .catch(() => null),
-      ),
+      drafts.map((plan) => {
+        const known = this.resetRead.get(plan.id);
+        if (known?.version === plan.version) return known.reset ? plan.id : null;
+        return firstValueFrom(this.api.get('/v1/plans/{planId}/revisions', {path: {planId: plan.id}, query: {limit: 200}}))
+          .then((page) => {
+            const reset = !!approvalReset(plan, page.items);
+            this.resetRead.set(plan.id, {version: plan.version, reset});
+            return reset ? plan.id : null;
+          })
+          .catch(() => null);
+      }),
     );
     if (generation !== this.generation) return;
     this.reset.set(new Set(found.filter((id): id is string => !!id)));
