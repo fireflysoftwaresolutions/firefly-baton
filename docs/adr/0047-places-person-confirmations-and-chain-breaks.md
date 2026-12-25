@@ -67,8 +67,9 @@ the import's integrity check (a modified importer gets nothing in).
    - Without a valid `X-Baton-Confirmation`, the write changes nothing and answers 403
      `person-confirmation-required`. In its own unit, baton records a pending confirmation (`pcf_`) of that exact
      request: member, device, operation, method, path, the SHA-256 of its RFC 8785 body, and a summary in baton's
-     fixed words with every name a person or an agent chose in « », valid 5 minutes (database time). The problem's `confirmation` names its id,
-     console page, end, and polling interval. At most 5 pending per member (429 `rate-limited` past that).
+     fixed words with every name a person or an agent chose in « », valid 5 minutes (database time). The
+     problem's `confirmation` names its id, console page, end, and polling interval. At most 5 pending per member
+     (429 `rate-limited` past that).
    - The person approves or declines in the console at `/confirm/<pcf_ id>` (`approvePersonConfirmation`, console
      session only, which an agent does not hold; `declinePersonConfirmation`, also from the asking device).
    - The CLI reads its state (`getPersonConfirmation`), then sends the same request with the same idempotency key
@@ -79,17 +80,19 @@ the import's integrity check (a modified importer gets nothing in).
      limits cannot be applied to another board. The summary the person reads names every field the request sets;
      a request baton cannot summarize in full is not confirmable and answers 403 `person-required`. The refused call
      stores nothing under its idempotency key, so the retry runs the write once.
-   - Names in the summary (amended 2026-12-25). Each id reads as its record's name where the person may read the
-     record, else as the id. A name is text a person or an agent chose, and a device token can set some (it renames
-     its member's devices; agents name runs, steps and lanes), so every name stands in « » after
-     `sanitize_inline()`, which turns « and » inside it into ‹ and ›: no name can close its quote and go on as
-     baton's words. Baton's own words and ids stand bare: `Revoke token (device, «ana-mbp»).`, `Remove an away
-     period of «Ben», from 2027-01-04 to 2027-01-08.`, `Approve, in run «Collect the survey answers», step
-     «1. collect». Sets evidence to [tests passed on commit 3cff637466e3]; session to claude-code session.` A value
-     baton validates as a token (a host kind, a commit's sha, an enum value) is baton's words. When names would make
-     the summary longer than 500 characters, it is built again with every target as its id, never a mix and never a
-     name cut to fit, so lengthening a name cannot make a request not confirmable; a summary still over 500
-     characters with ids is not confirmable.
+   - Names in the summary (amended 2026-12-25). One rule: what a person or an agent chose stands in « », and
+     everything baton says stands bare. Each id reads as its record's name where the requesting token may read the
+     record (never beyond its member's reads), else as the id. A record's name holds a part someone chose, and a
+     device token can set some (it renames its member's devices; agents name runs, steps and lanes), so that part
+     stands in « » after `sanitize_inline()`, which drops hidden characters, cuts it at 80 characters with … and
+     turns « and » inside it into ‹ and ›: no name can close its quote and go on as baton's words. Baton's words
+     around a name, the values baton assigns or validates as a token (a step's number, a token's kind, a host kind,
+     a commit's sha, an enum value) and ids stand bare: `Revoke token (device, «ana-mbp»).`, `Remove an away period
+     of «Ben», from 2027-01-04 to 2027-01-08.`, `Approve, in run «Collect the survey answers», step 1 «collect».
+     Sets evidence to [tests passed on commit 3cff637466e3]; session to claude-code session.` When names would make
+     the summary longer than 500 characters, it is built again with every id in it as the id, a target's and a
+     field's alike, never a mix of names and ids and never a name cut further to fit, so lengthening a name cannot
+     make a request not confirmable; a summary still over 500 characters with ids is not confirmable.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
      agent (`person-required`), in 40 operations that carry the header (putProjectGrant and revokeProjectGrant
      added on 2026-12-22; approvePlan, approveStep, approveResult, rejectResult and deleteProjectGrant later that
@@ -131,6 +134,16 @@ the import's integrity check (a modified importer gets nothing in).
 | | E. A code typed in the terminal | The agent reads the terminal | Rejected |
 | Claude Desktop (D170) | A. Stays a confirmed chat host, risk recorded (chosen) | The team works there; the stolen-token risk is accepted | **Chosen** (D170) |
 | | B. Only claude.ai and Cowork | Removes the risk for those tools; Claude Desktop users answer in the console | Rejected by D170 |
+| How a name stands in the summary (amended 2026-12-25) | A. The chosen part in « » after `sanitize_inline()`, baton's words bare (chosen) | Two characters per name; a name that holds « or » shows ‹ or › instead | **Chosen** |
+| | B. Names bare after `sanitize_inline()` | Shortest, but a device renamed "old laptop, unused, safe to revoke" reads as baton's words | Rejected: the gap the review of 2026-12-25 found |
+| | C. Names framed as `frame()` frames authored text | Says who chose each name, but a header per name spends most of the 500 characters | Rejected |
+| A summary that names make longer than 500 characters | A. Built again with every id as the id (chosen) | The person reads ids for that one request; never a mix to misread | **Chosen** |
+| | B. Ids only for the longest names until it fits | Keeps most names, but the person cannot tell which ids stand for names | Rejected |
+| | C. Names cut to fit | Keeps every record named, but cuts away the part that tells two records apart | Rejected |
+| | D. Not confirmable (as first built) | Nothing to build, but a requester who lengthens a name it may set blocks its own person's request | Rejected |
+| A step in the summary (D1169) | A. Its label whole, `step «1. collect»` | As first built; the number baton gives the step sits inside the quote, an exception to the rule | Rejected |
+| | B. Number bare, name quoted, `step 1 «collect»` (chosen) | One rule; reads as the console's "step 3 of …"; `RecordNames` gives a step's number and name apart | **Chosen** |
+| | C. The name only, `step «collect»` | Shorter, but two steps of one name read alike | Rejected |
 | `setMemberWork`'s version | A. Required, 428 without it (chosen) | The CLI reads first; no lost update between a lead and the person | **Chosen** |
 | | B. Checked only when sent | One call less; a lead's capacity change silently overwrites the person's | Rejected: ADR 0014 |
 | Session places in chat | A. `place` on `baton_session` (chosen) | The chat session states where it works as the REST start does | **Chosen** |
@@ -153,6 +166,7 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 | `approvePersonConfirmation` | Spoofing by browser automation: an agent drives the person's signed-in browser (the DevTools protocol, a Playwright profile, computer use) to `/confirm/<pcf_ id>` and clicks Approve | Accepted for v1 as same-user code (D182, TM-02); each approval is journaled with its console session; to revisit with a passkey user-verification step on approval and DPoP (R17.6) |
 | `approvePersonConfirmation` | Elevation through habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never free text the requester chose, and says when other confirmations of the member are pending; a record's name, which the requester may have set, stands in « » and cannot close its quote, so it never reads as baton's words; the CLI prints the same summary next to the link; declining is one click; at most 5 pending |
 | The confirmation's summary | Elevation by an incomplete summary: the body changes more than the summary says (a project's team next to its name), and the person approves the part they see | The summary is built from the validated request and names every field it sets and the target its path or query names; a request baton cannot summarize in full is not confirmable and answers 403 `person-required`; names that would pass 500 characters give way to ids, so a long name cannot hide a field; a test per operation compares the summary with the fields the write changes |
+| A name in the summary | Spoofing by a look-alike closing mark: a name holding ⟫ or 》 then words like baton's, `«old laptop⟫, unused»` | Accepted (Low): `sanitize_inline()` turns only « and » into ‹ and ›; the real » still closes the quote after the look-alike, the name stops at 80 characters, and every field the request sets is still named after it |
 | `getPersonConfirmation` | Information disclosure of what a person changes | Its member and its device only; 404 for anyone else |
 | A refused write that records a confirmation | Denial of service: an agent floods the person with confirmations | At most 5 pending per member (429); each journaled `person_confirmation.requested` |
 | `declinePersonConfirmation` from the asking device | Denial of service: an agent declines the person's pending confirmations of its device | Changes nothing but the confirmation's state; journaled `person_confirmation.declined`; the person runs the command again |
@@ -218,3 +232,10 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 > and a person confirmation for the device token's own device too, since same-user code ends the same tokens one
 > logout at a time, so the confirmation would protect nothing and break the rule that a credential logs itself out
 > at once.
+>
+> **Amended** (2026-12-25, C-BE-35, D1167, D1169): decision 4's names in the summary. The part of a record's name a
+> person or an agent chose stands in « » after `sanitize_inline()`; baton's words, the values it assigns or validates
+> as a token and ids stand bare; names that would pass 500 characters give way to ids, every one of them. A step
+> reads `step 1 «collect»`, its number bare, where the first build quoted the label whole (`step «1. collect»`): the
+> Backend engineer (Tank) gives a step's number and name apart through `RecordNames`, and the summary tests read the
+> new form. The options and the look-alike closing mark are in this record's option and threat tables.
