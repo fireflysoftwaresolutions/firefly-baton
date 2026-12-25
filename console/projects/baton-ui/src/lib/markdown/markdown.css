@@ -114,11 +114,13 @@ td {
   font: var(--type-body);
 }
 /* A cell keeps its words whole and its text on one line up to 18 rem, then wraps between words; a table wider than
-   the column scrolls inside its .wide box (console.md, Plans) instead of squeezing every word letter by letter. */
+   the column scrolls inside its .wide box (console.md, Plans) instead of squeezing every word letter by letter. The
+   reading column's tables keep their cells on one line, so a cell wraps again here. */
 .cell {
   width: max-content;
   max-width: 18rem;
   overflow-wrap: break-word;
+  white-space: normal;
 }
 th .cell {
   white-space: nowrap;
