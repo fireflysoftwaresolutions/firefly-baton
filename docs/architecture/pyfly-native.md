@@ -470,6 +470,10 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
   it. pyfly's check declares no probe group, so it would also run in liveness, and a database that stops answering
   would fail liveness on every replica at once (ADR 0037 decision 1). The wrapper puts it in readiness only and bounds
   its answer to 0.25 seconds, `UNKNOWN` past that, so readiness answers within 3 seconds while PostgreSQL does not.
+- **Every request traced**: `shared/observability/tracing.py`, `TraceEveryRequest`, a pyfly `BeanPostProcessor`
+  that gives the tracer provider pyfly builds the always-on sampler. pyfly builds it without a sampler, so the SDK
+  would take `OTEL_TRACES_SAMPLER` or follow the caller's `traceparent`, and a caller that sends its sampled flag off
+  would leave no server span; a sampler the environment names is not applied, and the start warns once.
 - **Request ids in log lines**: `shared/observability/log_context.py`, two `OncePerRequestFilter`s. pyfly's logging
   adds the active span's ids and structlog's context variables only; `RequestLogContextFilter` binds the correlation
   id (a plain token only) and sets it on the server span, and `CallerLogContextFilter` binds, after sign-in, the
@@ -567,6 +571,10 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-25: every request traced
+
+- **Added:** the `TraceEveryRequest` post-processor among [baton's extensions](#what-stays-as-batons-extension).
 
 ### 2026-12-25: request ids in log lines
 

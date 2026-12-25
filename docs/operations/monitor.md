@@ -152,9 +152,11 @@ where a log shipper or an OpenTelemetry Collector's file log receiver can pick i
 it. The image does not include the OTLP exporter, so leave `OTEL_EXPORTER_OTLP_ENDPOINT` unset: with it the server
 stops at start with `OTLP metrics requires opentelemetry-exporter-otlp-proto-http`.
 
-The image sets `OTEL_TRACES_SAMPLER=always_on`, so every request is traced whatever its caller sends. Keep it: it is a
-security default. Without it the SDK's sampler follows the caller's `traceparent`, and a caller that sends the sampled
-flag off (`-00`) keeps its requests out of the traces. To keep fewer traces, sample in an OpenTelemetry Collector.
+The server traces every request, whatever its caller sends: it gives its tracer provider the always-on sampler at
+start, in the image or run any other way, so a caller that sends the sampled flag off (`-00`) in its `traceparent`
+cannot keep its requests out of the traces. It is a security default, so the server does not apply a sampler that
+`OTEL_TRACES_SAMPLER` names: the start logs one warning that names the setting and its value. The image sets
+`always_on`, which the server applies as it is. To keep fewer traces, sample in an OpenTelemetry Collector.
 
 ## Scheduled jobs
 

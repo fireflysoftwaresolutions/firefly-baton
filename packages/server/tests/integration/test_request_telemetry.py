@@ -240,3 +240,46 @@ def test_each_request_is_one_server_span_the_one_its_log_lines_name(telemetry: T
     (line,) = telemetry.access_lines(TRACE_ID)
     servers = [span for span in telemetry.spans(TRACE_ID) if span["kind"] == "SpanKind.SERVER"]
     assert [span["context"]["span_id"] for span in servers] == [f"0x{line['span_id']}"]
+
+
+UNSAMPLED_TRACE_ID = "5b8efff798038103d269b633813fc60c"
+
+
+@pytest.mark.parametrize("sampler", [None, "parentbased_traceidratio"], ids=["unset", "parentbased_traceidratio"])
+def test_a_request_whose_caller_sends_its_sampled_flag_off_is_traced_all_the_same(
+    sampler: str | None, baton: BatonDatabase, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller cannot keep its requests out of the server's traces: with ``OTEL_TRACES_SAMPLER`` unset, or set to a
+    sampler that follows the caller's ``traceparent``, a request whose ``traceparent`` ends in ``-00`` still ends
+    with its server span exported, and a sampler the server does not apply is named once in a start warning."""
+    if sampler is None:
+        monkeypatch.delenv("OTEL_TRACES_SAMPLER", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_TRACES_SAMPLER", sampler)
+    with started(baton, tmp_path, extra=PROD_LOGGING) as served:
+        answered = httpx.get(
+            f"{served.url}/v1/me",
+            headers={"traceparent": f"00-{UNSAMPLED_TRACE_ID}-{CALLER_SPAN}-00"},
+            timeout=10,
+        )
+        served.process.send_signal(signal.SIGTERM)
+        served.process.wait(timeout=STOP_SECONDS)
+        documents = documents_of(served.log.read_text(encoding="utf-8", errors="replace"))
+
+    assert answered.status_code == 401, answered.text
+    spans = [
+        document
+        for document in documents
+        if isinstance(document.get("context"), dict)
+        and document["context"].get("trace_id") == f"0x{UNSAMPLED_TRACE_ID}"
+    ]
+    assert [(span["name"], span["kind"], span["parent_id"]) for span in spans if span["kind"] == "SpanKind.SERVER"] == [
+        ("GET /v1/me", "SpanKind.SERVER", f"0x{CALLER_SPAN}")
+    ]
+    warnings = [document for document in documents if document.get("setting") == "OTEL_TRACES_SAMPLER"]
+    if sampler is None:
+        assert warnings == []
+    else:
+        assert [(warning["level"], warning["setting"], warning["value"]) for warning in warnings] == [
+            ("warning", "OTEL_TRACES_SAMPLER", sampler)
+        ]
