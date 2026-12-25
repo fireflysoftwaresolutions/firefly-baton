@@ -131,6 +131,40 @@ describe('Acting on Work types (AC-271)', () => {
     expect(TestBed.inject(Router).url).toBe('/org/work-types/new?name=Field%20study&key=field-study&prefix=FS');
   });
 
+  it('draws Add a type’s fields as the console’s fields, with the danger border on a key or prefix it refuses', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders([{path: 'org/work-types/new', children: []}])});
+    const signedIn = TestBed.inject(ConsoleSession).load();
+    answer('/v1/me', me('admin'));
+    await signedIn;
+    const fixture = TestBed.createComponent(DefinitionsPage);
+    await serve(fixture, lists);
+    const element = fixture.nativeElement as HTMLElement;
+    (element.querySelector('.defs-actions button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    const [name, key, prefix] = ['#type-name', '#type-key', '#type-prefix'].map((id) => element.querySelector(`dialog.add-type ${id}`) as HTMLInputElement);
+    // The field style: the control height (32 px at 1440) and 12 px inside, as every other form's text field.
+    expect([name, key, prefix].map((field) => [getComputedStyle(field).minHeight, getComputedStyle(field).paddingLeft])).toEqual([
+      ['32px', '12px'],
+      ['32px', '12px'],
+      ['32px', '12px'],
+    ]);
+    const border = (field: HTMLInputElement) => getComputedStyle(field).borderTopColor;
+    // Nothing typed yet is nothing refused.
+    expect([key.getAttribute('aria-invalid'), prefix.getAttribute('aria-invalid')]).toEqual(['false', 'false']);
+    typeInto(name, 'Field study');
+    typeInto(key, 'research');
+    typeInto(prefix, 'RS');
+    await fixture.whenStable();
+    expect([key.getAttribute('aria-invalid'), prefix.getAttribute('aria-invalid')]).toEqual(['true', 'true']);
+    expect([border(key), border(prefix)]).toEqual([border(prefix), border(key)]);
+    expect(border(prefix)).not.toBe(border(name));
+    typeInto(key, 'field-study');
+    typeInto(prefix, 'FS');
+    await fixture.whenStable();
+    expect([key.getAttribute('aria-invalid'), prefix.getAttribute('aria-invalid')]).toEqual(['false', 'false']);
+    expect([border(key), border(prefix)]).toEqual([border(name), border(name)]);
+  });
+
   it('offers a member no publishing on a type’s page', async () => {
     await signIn('member');
     const fixture = TestBed.createComponent(DefinitionPage);

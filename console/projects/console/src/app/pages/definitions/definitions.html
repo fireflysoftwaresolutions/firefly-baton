@@ -113,12 +113,12 @@
       <p class="lead">Name the kind of work and pick its prefix; then write what its items need.</p>
       <div class="field">
         <label for="type-name">Name</label>
-        <input id="type-name" autocomplete="off" maxlength="80" [value]="newName()" (input)="nameTyped($any($event.target).value)" />
+        <input id="type-name" type="text" autocomplete="off" maxlength="80" [value]="newName()" (input)="nameTyped($any($event.target).value)" />
       </div>
       <div class="field">
         <label for="type-key">Key</label>
         <span class="hint" id="type-key-hint">Lowercase letters, digits and hyphens; agents and the CLI name the type with it.</span>
-        <input id="type-key" class="key" autocomplete="off" spellcheck="false" maxlength="40" [value]="newKey()" [attr.aria-describedby]="'type-key-hint' + (keyProblem() ? ' type-key-check' : '')" (input)="keyTyped($any($event.target).value)" />
+        <input id="type-key" type="text" class="key" autocomplete="off" spellcheck="false" maxlength="40" [value]="newKey()" [attr.aria-invalid]="!!newKey() && !!keyProblem()" [attr.aria-describedby]="'type-key-hint' + (keyProblem() ? ' type-key-check' : '')" (input)="keyTyped($any($event.target).value)" />
         @if (keyProblem(); as problem) {
           <span class="error" id="type-key-check"><bt-icon name="circle-x" /> {{ problem }}</span>
         }
@@ -126,7 +126,7 @@
       <div class="field">
         <label for="type-prefix">Prefix</label>
         <span class="hint" id="type-prefix-hint">1 to 3 capital letters, the start of every item id. Once items exist, the prefix never changes.</span>
-        <input id="type-prefix" class="key" autocomplete="off" spellcheck="false" maxlength="3" [value]="newPrefix()" aria-describedby="type-prefix-hint type-prefix-check" (input)="newPrefix.set($any($event.target).value)" />
+        <input id="type-prefix" type="text" class="key" autocomplete="off" spellcheck="false" maxlength="3" [value]="newPrefix()" [attr.aria-invalid]="!!newPrefix() && !prefixState().ok" aria-describedby="type-prefix-hint type-prefix-check" (input)="newPrefix.set($any($event.target).value)" />
         <span id="type-prefix-check" class="check-line" [class.error]="!prefixState().ok" [class.ok]="prefixState().ok" aria-live="polite"><bt-icon [name]="prefixState().ok ? 'circle-check' : 'circle-x'" /> {{ prefixState().text }}</span>
       </div>
       <div class="actions">
