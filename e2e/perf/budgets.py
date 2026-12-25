@@ -32,6 +32,9 @@ class Budget:
     name: str
     statistic: Statistic
     limit_ms: float
+    gates: bool = True
+    """Whether a miss blocks the release. A budget that does not gate is measured and reported only: ADR 0057's check
+    burst on one replica, which the release check's free runner cannot hold."""
 
     def measure(self, times_ms: Sequence[float]) -> float:
         """The statistic of ``times_ms``: a percentile between the two nearest ranks, or the largest time."""
@@ -51,6 +54,8 @@ THOUSAND_PATHS = Budget("Claim check, 1,000 paths (NFR-1)", "p95", 1_000)
 TEN_THOUSAND_PATHS = Budget("Claim check, 10,000 paths (NFR-1)", "max", 3_000)
 PUSH_BATCH = Budget("pre-push batch of 10,000 paths, server time (NFR-1)", "max", 3_000)
 PUSH = Budget("pre-push of 100,000 paths (EC-16)", "max", 15_000)
+BURST_ONE_PATH_P50 = Budget("Claim check, one path, in one replica's check burst (ADR 0057)", "p50", 50, gates=False)
+BURST_ONE_PATH_P99 = Budget("Claim check, one path, in one replica's check burst (ADR 0057)", "p99", 200, gates=False)
 
 
 @dataclass(frozen=True)
@@ -84,11 +89,16 @@ class Verdict:
 
     @property
     def passed(self) -> bool:
-        return self.within or self.waiver is not None
+        return self.within or self.waiver is not None or not self.budget.gates
 
     def line(self) -> str:
         """``Claim check, one path (NFR-1): p99 260 ms over 200 measurements, budget 200 ms: missed``."""
-        outcome = "held" if self.within else ("missed, waived" if self.waiver else "missed")
+        if self.within:
+            outcome = "held"
+        elif self.waiver:
+            outcome = "missed, waived"
+        else:
+            outcome = "missed" if self.budget.gates else "missed, reported"
         measured = f"{self.budget.statistic} {self.measured_ms:,.0f} ms over {self.count} measurements"
         return f"{self.budget.name}: {measured}, budget {self.budget.limit_ms:,.0f} ms: {outcome}"
 
@@ -154,9 +164,10 @@ class Results:
         self.lines.append(verdict.line())
         self.write()
 
-    def problem(self, line: str, **extra: Any) -> None:
-        """Keep what blocks the release beside the budgets: a load that did not hold, checks that failed."""
-        self.verdicts.append({"problem": line, "passed": False, **extra})
+    def problem(self, line: str, *, gates: bool = True, **extra: Any) -> None:
+        """Keep what blocks the release beside the budgets: a load that did not hold, checks that failed. A problem of
+        a measurement that does not gate is kept as reported, blocking nothing."""
+        self.verdicts.append({"problem": line, "passed": not gates, "gates": gates, **extra})
         self.lines.append(line)
         self.write()
 

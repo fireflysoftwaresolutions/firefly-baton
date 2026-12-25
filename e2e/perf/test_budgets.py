@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from e2e.perf.budgets import (
+    BURST_ONE_PATH_P99,
     ONE_PATH_P50,
     ONE_PATH_P99,
     PROFILES,
@@ -67,6 +68,18 @@ def test_a_miss_passes_only_with_a_waiver_of_its_budget_for_this_version_whose_p
     assert (unwaived.passed, unwaived.waiver) == (False, None)
     assert (waived.passed, waived.waiver) == (True, waiver)
     assert waived.line().endswith("budget 200 ms: missed, waived")
+
+
+def test_a_missed_check_burst_budget_is_reported_without_blocking_the_release(tmp_path: Path) -> None:
+    """ADR 0057: the release check's free runner cannot hold one replica's share of the check burst, so its verdicts
+    are kept and printed, and a miss does not block the release."""
+    verdict = judge(BURST_ONE_PATH_P99, P99_OF_260, version="26.12.0", waivers=[], root=tmp_path)
+
+    assert (verdict.within, verdict.passed, verdict.waiver) == (False, True, None)
+    assert verdict.line() == (
+        "Claim check, one path, in one replica's check burst (ADR 0057): p99 260 ms over 100 measurements, "
+        "budget 200 ms: missed, reported"
+    )
 
 
 def test_a_waiver_of_the_one_path_p50_does_not_pass_a_p99_miss_of_the_same_check(tmp_path: Path) -> None:

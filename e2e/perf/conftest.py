@@ -63,9 +63,14 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "perf: NFR-1 timed on a real server under the NFR-6 load, a release check (BATON_PERF=1)"
     )
+    config.addinivalue_line(
+        "markers", "burst: a measurement that saturates the server, run after every other one (ADR 0057)"
+    )
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    # The check burst leaves the server working off its backlog: no gated time is measured in its wake.
+    items.sort(key=lambda item: item.get_closest_marker("burst") is not None)
     if PERF:
         return
     skip = pytest.mark.skip(reason="a release check that measures time budgets: set BATON_PERF=1")
@@ -186,28 +191,35 @@ def load(world: World) -> Iterator[Load]:
 @pytest.fixture(scope="session")
 def hold(results: Results) -> Callable[..., list[Verdict]]:
     """Judge each ``(budget, times)``, keep every verdict and each of ``problems`` (what else the measurement saw go
-    wrong), and fail the release check, naming every budget it missed without a waiver and every problem."""
+    wrong), and fail the release check, naming every budget it missed without a waiver and every problem.
+
+    A measurement none of whose budgets gate (ADR 0057's check burst) blocks nothing: its misses and problems are kept
+    as reported, and the test ends as an expected failure that names them."""
     waivers = load_waivers()
 
     def check(
         measured: Sequence[tuple[Budget, Sequence[float]]], *, problems: Sequence[str] = (), **extra: Any
     ) -> list[Verdict]:
+        gates = any(budget.gates for budget, _ in measured)
         verdicts: list[Verdict] = []
-        blocked = [*problems]
+        found = [*problems]
         for budget, times in measured:
             if not times:
-                blocked.append(f"{budget.name}: no {budget.statistic} to judge, nothing measured answered")
+                found.append(f"{budget.name}: no {budget.statistic} to judge, nothing measured answered")
                 continue
             verdict = judge(budget, times, version=results.version, waivers=waivers, root=REPO_ROOT)
             results.keep(verdict, times, **extra)
             verdicts.append(verdict)
-        for line in blocked:
-            results.problem(line, **extra)
+        for line in found:
+            results.problem(line, gates=gates, **extra)
         missed = [blocking(verdict) for verdict in verdicts if not verdict.passed]
-        if blocked:
-            missed.append(f"{'; '.join(blocked)}. The release is blocked (R53.2)")
+        if found and gates:
+            missed.append(f"{'; '.join(found)}. The release is blocked (R53.2)")
         if missed:
             pytest.fail("\n".join(missed))
+        reported = [verdict.line() for verdict in verdicts if not verdict.within and not verdict.waiver]
+        if reported or found:
+            pytest.xfail(f"{'; '.join([*reported, *found])}. Reported, not gated (ADR 0057)")
         return verdicts
 
     return check

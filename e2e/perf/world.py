@@ -120,15 +120,19 @@ async def device_tokens(database: BatonDatabase, people: Sequence[tuple[uuid.UUI
 
 @dataclass
 class Load:
-    """One-path checks of the monorepo at ``rate`` a second from the load members' devices, in a thread of its own.
+    """One-path checks of the monorepo at ``rate`` a second from the load members' devices, in a thread of its own,
+    until it is stopped or for ``seconds``.
 
     Each check is sent on schedule whether the ones before it answered or not, up to :data:`LOAD_WAITING` at once (a
     check past that is counted as dropped): a server that cannot keep up shows as a lower rate, not a slower load."""
 
     world: World
     rate: float
-    answered: list[tuple[float, int]] = field(default_factory=list[tuple[float, int]])
-    """(monotonic time it answered, status) of each check; status 0 when the request failed."""
+    seconds: float | None = None
+    """How long to send checks for; ``None`` sends until :meth:`stop`."""
+    answered: list[tuple[float, int, float]] = field(default_factory=list[tuple[float, int, float]])
+    """(monotonic time it answered, status, milliseconds the client waited) of each check; status 0 when the request
+    failed."""
     dropped: int = 0
     _stop: threading.Event = field(default_factory=threading.Event)
     _thread: threading.Thread | None = None
@@ -139,16 +143,24 @@ class Load:
 
     def stop(self) -> None:
         self._stop.set()
+        self.join()
+
+    def join(self) -> None:
+        """Wait until the load has sent its checks and every one of them answered or failed."""
         if self._thread is not None:
-            self._thread.join(timeout=60)
+            self._thread.join(timeout=(self.seconds or 0) + 60)
 
     def rate_between(self, start: float, end: float) -> float:
         """Checks answered 200 a second between two monotonic times."""
-        ok = sum(1 for at, status in list(self.answered) if start <= at <= end and status == 200)
+        ok = sum(1 for at, status, _ in list(self.answered) if start <= at <= end and status == 200)
         return ok / max(end - start, 1e-9)
 
     def failures_between(self, start: float, end: float) -> int:
-        return sum(1 for at, status in list(self.answered) if start <= at <= end and status != 200)
+        return sum(1 for at, status, _ in list(self.answered) if start <= at <= end and status != 200)
+
+    def client_times(self) -> list[float]:
+        """What the client waited for each check that answered 200, in milliseconds."""
+        return [took for _, status, took in list(self.answered) if status == 200]
 
     async def _run(self) -> None:
         paths = [*self.world.held[:200], *(f"{FREE}/load/{index}.md" for index in range(200))]
@@ -159,9 +171,10 @@ class Load:
         waiting: set[asyncio.Task[None]] = set()
         loop = asyncio.get_running_loop()
         due = loop.time()
+        until = due + self.seconds if self.seconds is not None else None
         sent = 0
         try:
-            while not self._stop.is_set():
+            while not self._stop.is_set() and (until is None or due < until):
                 if len(waiting) < LOAD_WAITING:
                     body = {
                         "source": self.world.source,
@@ -183,11 +196,12 @@ class Load:
                 await client.aclose()
 
     async def _check(self, client: httpx.AsyncClient, body: dict[str, Any]) -> None:
+        began = time.perf_counter()
         try:
             status = (await client.post("/v1/checks", json=body)).status_code
         except httpx.HTTPError:
             status = 0
-        self.answered.append((time.monotonic(), status))
+        self.answered.append((time.monotonic(), status, (time.perf_counter() - began) * 1000))
 
 
 @dataclass(frozen=True)
