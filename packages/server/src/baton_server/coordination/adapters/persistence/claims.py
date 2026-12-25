@@ -665,15 +665,32 @@ class ClaimRepository(
     async def check_candidates(
         self, org_id: uuid.UUID, source_id: uuid.UUID, prefix_keys: Sequence[str]
     ) -> list[Claim]:
-        """P2's one query: live granted claims of the source whose pattern prefix key is one of ``prefix_keys``."""
+        """P2's one query: live granted claims of the source whose pattern prefix key is one of ``prefix_keys``.
+
+        A root-level pattern (prefix key ``''``) is a candidate of every path, so it is read only when it can cover
+        one of them: when its first glob matches the first segment of a path (the one-segment keys among
+        ``prefix_keys``), as a LIKE with ``%`` for each ``*`` (``**`` matches every segment) and the glob's own ``%``
+        and ``_`` kept literal. A source's root-level claims share a few patterns, and most cover none of a check's
+        paths."""
         if not prefix_keys:
             return []
+        prefixes = sorted(set(prefix_keys))
+        firsts = [key for key in prefixes if key and "/" not in key]
+        first_glob = func.split_part(ClaimPatternModel.pattern_key, "/", 1)
+        like = func.replace(func.replace(func.replace(first_glob, "%", r"\%"), "_", r"\_"), "*", "%")
+        segment = (
+            func.unnest(bindparam("firsts", firsts, type_=ARRAY(Text))).table_valued("segment").render_derived("first")
+        )
         matching = select(ClaimPatternModel.claim_id).where(
             ClaimPatternModel.org_id == org_id,
             ClaimPatternModel.source_id == source_id,
             ClaimPatternModel.live,
             # one array bind for up to 10,000 ancestor keys (claim_patterns_candidates_ix)
-            ClaimPatternModel.prefix_key == any_(bindparam("prefixes", sorted(set(prefix_keys)), type_=ARRAY(Text))),
+            ClaimPatternModel.prefix_key == any_(bindparam("prefixes", prefixes, type_=ARRAY(Text))),
+            or_(
+                ClaimPatternModel.prefix_key != "",
+                exists().select_from(segment).where(segment.c.segment.like(like, escape="\\")),
+            ),
         )
         statement = _loaded().where(
             ClaimModel.org_id == org_id,

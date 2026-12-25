@@ -10,6 +10,7 @@ its session's (ADR 0040).
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -17,7 +18,7 @@ from typing import Any
 import pytest
 from pyfly.context import ApplicationContext
 
-from baton_protocol.paths import parse_pattern
+from baton_protocol.paths import glob_matches, parse_pattern
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
 from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.test_coordination_reads import as_of, last_position
@@ -386,3 +387,34 @@ async def test_the_members_own_claims_are_a_limited_read_and_a_narrow_count(
     assert [sql for sql in reads if " OVER " in sql] == [], "no window over the claims a read loads"
     (count,) = [sql for sql in reads if "count(" in sql]
     assert "baton.claims.id" not in count[: count.index(" FROM ")], count
+
+
+ROOT_GLOBS = [
+    "".join(characters)
+    for size in (1, 2, 3)
+    for characters in itertools.product("a%_*", repeat=size)
+    if "*" in characters and "".join(characters) != "**"
+]
+"""Every root-level pattern's first segment up to 3 characters over a letter, the two characters LIKE treats as
+wildcards (``%``, ``_``) and ``*``: the prefilter's translation into LIKE must keep them literal."""
+FIRST_SEGMENTS = ["".join(characters) for size in (1, 2, 3) for characters in itertools.product("ab%_", repeat=size)]
+
+
+async def test_a_check_reads_only_the_root_level_claims_whose_first_segment_can_match_one_of_its_paths(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    """A root-level pattern covers a path only when its first glob matches the path's first segment, or is ``**``:
+    a check reads those root-level claims, and none of the others (a source's root-level claims are a candidate of
+    every path, so reading them all made every check map them)."""
+    ben = await session_in(baton, organization)
+    claimed = {glob: await path_claim(baton, organization, ben, f"{glob}/x") for glob in ROOT_GLOBS}
+    everywhere = await path_claim(baton, organization, ben, "**/x")
+
+    for first in FIRST_SEGMENTS:
+        ancestors = ["", first, f"{first}/x"]
+        candidates = await in_unit(
+            settings(organization),
+            lambda ancestors=ancestors: claims.check_candidates(organization.id, organization.source_id, ancestors),
+        )
+        expected = {claimed[glob] for glob in ROOT_GLOBS if glob_matches(glob, first)} | {everywhere}
+        assert {claim.id for claim in candidates} == expected, first

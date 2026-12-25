@@ -115,6 +115,21 @@ def test_covers_agrees_with_the_oracle_on_any_stored_key(key: tuple[str, ...], p
 
 
 @settings(max_examples=2000, deadline=None)
+@given(
+    st.lists(st.sampled_from(("**", "a", "b", "*", "a*")), min_size=0, max_size=6).map(tuple),
+    st.lists(st.sampled_from(("a", "b", "ab")), min_size=0, max_size=6).map(tuple),
+)
+def test_covers_agrees_with_the_oracle_where_segments_often_match(key: tuple[str, ...], path: tuple[str, ...]) -> None:
+    """Few segment values, so a group of a key matches some segment of a path often, before and after another."""
+    assert covers(key, path) is oracle_matches(key, path)
+
+
+def test_a_group_after_a_segment_wildcard_is_found_after_the_head_never_in_it() -> None:
+    assert covers(("a", "**", "a", "**"), ("a", "a")) is True
+    assert covers(("a", "**", "a", "**"), ("a", "b")) is False
+
+
+@settings(max_examples=2000, deadline=None)
 @given(st.text(alphabet="ab*", min_size=1, max_size=10), st.text(alphabet="ab*", min_size=0, max_size=10))
 def test_a_glob_matches_a_literal_segment_as_fnmatch_does(glob: str, text: str) -> None:
     assert glob_matches(glob, text) is fnmatch.fnmatchcase(text, glob)
