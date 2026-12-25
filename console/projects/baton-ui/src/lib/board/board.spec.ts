@@ -2,7 +2,7 @@ import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {page} from 'vitest/browser';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
-import {Tips} from '../tooltip/tooltip';
+import {Tips, isCut} from '../tooltip/tooltip';
 import {WorkBoard} from './board';
 import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad, defaultRefusal, moveMenu, moveMessage, stepFrom} from './board-model';
 
@@ -71,6 +71,32 @@ async function render() {
   };
   const status = () => board.querySelector('[role=status]')!.textContent;
   return {fixture, board, cardEl, columnOf, press, status, host: fixture.componentInstance};
+}
+
+/** A run of one letter in an element's font, as wide as it can be without passing a width. */
+function wordOfWidth(element: HTMLElement, width: number): string {
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position: absolute; white-space: nowrap; visibility: hidden';
+  probe.style.font = getComputedStyle(element).font;
+  document.body.append(probe);
+  let word = 'm';
+  while (true) {
+    probe.textContent = `${word}m`;
+    if (probe.getBoundingClientRect().width > width) break;
+    word += 'm';
+  }
+  probe.remove();
+  return word;
+}
+
+/** On how many lines a word of an element's text is drawn: more than one when a line breaks inside it. */
+function linesOf(element: HTMLElement, word: string): number {
+  const text = [...element.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.includes(word))!;
+  const range = document.createRange();
+  const start = text.textContent!.indexOf(word);
+  range.setStart(text, start);
+  range.setEnd(text, start + word.length);
+  return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
 }
 
 describe('board model', () => {
@@ -229,6 +255,37 @@ describe('WorkBoard', () => {
     } finally {
       await page.viewport(1440, 900);
     }
+  });
+
+  it('wraps a card title between words in the narrowest column, the room for Give to… kept beside its first line only', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    // A board narrower than its columns: each column at its floor, the narrowest a card gets at any width.
+    board.style.width = '400px';
+    const link = cardEl('T-1').querySelector('.wlink') as HTMLElement;
+    const full = (link.closest('.wtitle') as HTMLElement).clientWidth;
+    // A word that fits a whole line of the title, but not the first line beside Give to…
+    const word = wordOfWidth(link, full - 6);
+    host.cards.set(CARDS.map((one) => (one.id === 'T-1' ? {...one, title: `4 ${word}`} : one)));
+    await fixture.whenStable();
+    expect([linesOf(link, word), isCut(link)]).toEqual([1, false]);
+    expect(Math.round(link.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(link).lineHeight))).toBe(2);
+  });
+
+  it('cuts a word longer than a card’s line with an ellipsis and shows the title whole in its tip, the column unwidened', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    board.style.width = '400px';
+    const before = cardEl('T-1').getBoundingClientRect().width;
+    const link = cardEl('T-1').querySelector('.wlink') as HTMLElement;
+    const word = wordOfWidth(link, (link.closest('.wtitle') as HTMLElement).clientWidth + 40);
+    host.cards.set(CARDS.map((one) => (one.id === 'T-1' ? {...one, title: `4 ${word} for DE`} : one)));
+    await fixture.whenStable();
+    expect(cardEl('T-1').getBoundingClientRect().width).toBe(before);
+    expect([linesOf(link, word), getComputedStyle(link).textOverflow]).toEqual([1, 'ellipsis']);
+    const tips = TestBed.inject(Tips);
+    tips.watch();
+    link.dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
+    expect(tips.current()).toBe(`4 ${word} for DE`);
+    tips.hide();
   });
 
   it('has Give to… on every card, always shown, named for its card', async () => {

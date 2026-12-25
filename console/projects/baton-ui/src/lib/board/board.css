@@ -21,7 +21,8 @@
 .wcard{position:relative;display:grid;gap:var(--space-2);padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface);cursor:grab}
 .wcard:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .wcard[data-held],.wcard.is-dragging{box-shadow:var(--shadow-1);border-color:var(--field-border);cursor:grabbing}
-.wcard .wtitle{font:var(--type-strong);overflow-wrap:anywhere}
+/* A title wraps between words; its own width never widens its column (a word longer than the line is cut instead). */
+.wcard .wtitle{font:var(--type-strong);contain:inline-size}
 .wcard .meta{display:flex;align-items:center;gap:var(--space-1);font:var(--type-caption);color:var(--muted);min-width:0}
 .wcard .meta .trunc{flex:1}
 /* The footer wraps: a long due line (after its milestone) takes its own line inside the card, never past its edge. */
@@ -34,7 +35,8 @@
 
 /* ------------------------------------------------------------ work: the board page */
 .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),minmax(12rem,1fr))}
-.wcard .wlink{padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow-wrap:anywhere;cursor:pointer}
+/* A word longer than the card's line is cut with an ellipsis, whole in the tip, the accessible name and the sheet. */
+.wcard .wlink{max-inline-size:100%;padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .wcard .wlink:hover{text-decoration:underline;text-underline-offset:3px}
 /* On a phone or a touch screen, where Move to is the move and nothing drags, the title's button covers the card as a
    row's link covers its row, so a tap anywhere on it opens it (WCAG 2.5.8); Give to…, the chips and the people keep
@@ -46,7 +48,8 @@
   .wcard .grab{z-index:1}
   .wcard :is(.chips,footer) > *{position:relative;z-index:1}
 }
-.wcard .wtitle{padding-right:var(--space-8)}
+/* Give to… sits beside the title's first line only: the lines under it take the card's whole width. */
+.wcard .wlink::before{content:"";float:right;inline-size:var(--space-8);block-size:1lh}
 .wcard .note{display:flex;align-items:flex-start;gap:var(--space-1);min-width:0;font:var(--type-caption)}
 .wcard .note bt-icon{margin-top:1px}
 .wcard > footer .due{min-width:0;font:var(--type-caption);color:var(--muted)}

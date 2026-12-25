@@ -2,7 +2,7 @@ import {DOCUMENT} from '@angular/common';
 import {Component, DestroyRef, Directive, ElementRef, Injectable, inject, input} from '@angular/core';
 
 /** The texts that can be cut with an ellipsis: they show whole in the tooltip when they do not fit. */
-const CUT = '.trunc, .row-link, .context, .meta, .lbl, .name, .for, .wtitle, .nav-label';
+const CUT = '.trunc, .row-link, .context, .meta, .lbl, .name, .for, .wtitle, .wlink, .nav-label';
 const GAP = 4;
 const EDGE = 8;
 
