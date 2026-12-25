@@ -15,10 +15,11 @@ from pyfly.security.context_holder import SecurityContextHolder
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
 
-from baton_server.execution.adapters.web.heartbeat import BEAT_EVERY_SECONDS, BeatThrottle, SessionCallHeartbeat
+from baton_server.execution.adapters.web.heartbeat import SessionCallHeartbeat
 from baton_server.execution.application.commands import TouchSession
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.web.beats import BEAT_EVERY_SECONDS, BeatThrottle
 from baton_server.shared.web.principal import security_context_for
 from packages.server.tests.unit.execution.world import device_principal, session_principal
 
@@ -124,13 +125,3 @@ async def test_a_session_that_ended_leaves_the_call_to_answer_on_its_own_terms()
     gateway = Gateway(NotFound("session"))
     answer = await call(heartbeat(gateway, Clock()), session_principal(SESSION), "/v1/runs")
     assert (answer.status_code, gateway.touched) == (200, [SESSION])
-
-
-def test_the_throttle_forgets_sessions_whose_beat_is_older_than_fifteen_seconds() -> None:
-    clock = Clock()
-    throttle = BeatThrottle(clock=clock)
-    assert [throttle.due(SESSION), throttle.due(SESSION)] == [True, False]
-    clock.now += BEAT_EVERY_SECONDS
-    assert throttle.due(OTHER)
-    assert throttle.tracked() == 1  # the session's mark went as the other session beat 15 s later
-    assert throttle.due(SESSION)

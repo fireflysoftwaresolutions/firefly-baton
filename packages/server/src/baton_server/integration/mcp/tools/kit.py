@@ -37,7 +37,6 @@ from pyfly.cqrs.exceptions import QueryProcessingException
 from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.problems import ProblemType
-from baton_server.execution.adapters.web.heartbeat import BeatThrottle
 from baton_server.execution.application.api import SessionService
 from baton_server.execution.application.commands import ResolveSession, TakeNotices, TouchSession
 from baton_server.integration.mcp.answers import AS_OF_META, POSITION_META, RefusedError
@@ -46,6 +45,7 @@ from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import DomainError, NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.web.beats import BeatThrottle
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.problems import unwrap
 

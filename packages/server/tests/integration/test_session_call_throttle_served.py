@@ -13,9 +13,9 @@ from typing import Any
 import pytest
 
 from baton_protocol.ids import decode, encode
-from baton_server.execution.adapters.web.heartbeat import BEAT_EVERY_SECONDS, BeatThrottle
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.integration.mcp.tools.kit import ToolKit
+from baton_server.shared.web.beats import BEAT_EVERY_SECONDS, BeatThrottle
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp import conftest as served
 from packages.server.tests.mcp.conftest import Running, add_member
