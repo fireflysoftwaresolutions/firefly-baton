@@ -53,3 +53,30 @@ def test_every_confirmable_operation_lists_both_person_problems() -> None:
 
     assert confirmable
     assert {operation_id: slugs for operation_id, slugs in missing.items() if slugs} == {}
+
+
+def _nullable_values_refusing_null(node: object, where: str) -> list[str]:
+    """Where a schema lets a value be null by its type, but a ``const`` or an ``enum`` beside it refuses null."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        schema = cast(dict[str, Any], node)
+        kinds = schema.get("type")
+        if kinds == "null" or (isinstance(kinds, list) and "null" in kinds):
+            if "const" in schema and schema["const"] is not None:
+                found.append(f"{where}: const {schema['const']!r}")
+            if "enum" in schema and None not in schema["enum"]:
+                found.append(f"{where}: enum without null")
+        for key, value in schema.items():
+            found += _nullable_values_refusing_null(value, f"{where}/{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(cast(list[object], node)):
+            found += _nullable_values_refusing_null(value, f"{where}/{index}")
+    return found
+
+
+def test_a_value_the_contract_types_as_nullable_accepts_null() -> None:
+    # JSON Schema applies every keyword: a type that allows null beside a const or an enum without null refuses the
+    # null the type promises, so every answer that sends it fails a client's validation.
+    document = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+
+    assert _nullable_values_refusing_null(document, "") == []

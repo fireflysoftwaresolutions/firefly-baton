@@ -5142,8 +5142,11 @@ export interface components {
             wall_minutes?: number | null;
             agent_minutes?: number | null;
             contributors?: number | null;
-            /** @constant */
-            suppressed?: "fewer than 3 people";
+            /**
+             * @description Null when the total carries its number
+             * @enum {string|null}
+             */
+            suppressed?: "fewer than 3 people" | null;
             groups?: {
                 key: string;
                 wall_minutes?: number | null;
@@ -5713,8 +5716,11 @@ export interface components {
             runs_counted: number;
             median_ratio?: number | null;
             suggested_minutes?: number | null;
-            /** @constant */
-            suppressed?: "fewer than 3 people";
+            /**
+             * @description Absent or null when the figures carry their numbers
+             * @enum {string|null}
+             */
+            suppressed?: "fewer than 3 people" | null;
         };
         Chain: {
             /** @example chn_01jfb0q4z6x8n2m4k6h8g0f2d4 */

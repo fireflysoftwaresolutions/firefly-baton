@@ -14296,7 +14296,11 @@
       "string",
       "null"
      ],
-     "const": "fewer than 3 people"
+     "enum": [
+      "fewer than 3 people",
+      null
+     ],
+     "description": "Absent or null when the figures carry their numbers"
     }
    },
    "required": [

@@ -14400,7 +14400,8 @@ components:
           type: [integer, 'null']
         suppressed:
           type: [string, 'null']
-          const: fewer than 3 people
+          enum: [fewer than 3 people, null]
+          description: Null when the total carries its number
         groups:
           type: array
           items:
@@ -15482,7 +15483,8 @@ components:
           type: [integer, 'null']
         suppressed:
           type: [string, 'null']
-          const: fewer than 3 people
+          enum: [fewer than 3 people, null]
+          description: Absent or null when the figures carry their numbers
       required: [runs_counted]
       additionalProperties: false
       description: R28.9 with the 3-person minimum of D21

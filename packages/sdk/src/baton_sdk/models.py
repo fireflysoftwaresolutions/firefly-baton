@@ -160,7 +160,7 @@ AccountingTime = TypedDict(
         "wall_minutes": NotRequired["float | None"],
         "agent_minutes": NotRequired["float | None"],
         "contributors": NotRequired["int | None"],
-        "suppressed": NotRequired["Literal['fewer than 3 people']"],
+        "suppressed": NotRequired["Literal['fewer than 3 people'] | None"],
         "groups": NotRequired["list[AccountingTimeGroupsItem]"],
     },
 )
@@ -663,7 +663,7 @@ class Calibration(TypedDict):
     runs_counted: int
     median_ratio: NotRequired[float | None]
     suggested_minutes: NotRequired[int | None]
-    suppressed: NotRequired[Literal["fewer than 3 people"]]
+    suppressed: NotRequired[Literal["fewer than 3 people"] | None]
 
 
 class Chain(TypedDict):
