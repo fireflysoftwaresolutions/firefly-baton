@@ -87,7 +87,7 @@ the import's integrity check (a modified importer gets nothing in).
      stands in « » after `sanitize_inline()`, which drops hidden characters, cuts it at 80 characters with … and
      turns « and » inside it into ‹ and ›: no name can close its quote and go on as baton's words. Baton's words
      around a name, the values baton assigns or validates as a token (a step's number, a token's kind, a host kind,
-     a commit's sha, an enum value) and ids stand bare: `Revoke token (device, «ana-mbp»).`, `Remove an away period
+     a commit's sha, an enum value), and ids stand bare: `Revoke token (device, «ana-mbp»).`, `Remove an away period
      of «Ben», from 2027-01-04 to 2027-01-08.`, `Approve, in run «Collect the survey answers», step 1 «collect».
      Sets evidence to [tests passed on commit 3cff637466e3]; session to claude-code session.` When names would make
      the summary longer than 500 characters, it is built again with every id in it as the id, a target's and a
@@ -235,7 +235,7 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 >
 > **Amended** (2026-12-25, C-BE-35, D1167, D1169): decision 4's names in the summary. The part of a record's name a
 > person or an agent chose stands in « » after `sanitize_inline()`; baton's words, the values it assigns or validates
-> as a token and ids stand bare; names that would pass 500 characters give way to ids, every one of them. A step
+> as a token, and ids stand bare; names that would pass 500 characters give way to ids, every one of them. A step
 > reads `step 1 «collect»`, its number bare, where the first build quoted the label whole (`step «1. collect»`): the
 > Backend engineer (Tank) gives a step's number and name apart through `RecordNames`, and the summary tests read the
 > new form. The options and the look-alike closing mark are in this record's option and threat tables.
