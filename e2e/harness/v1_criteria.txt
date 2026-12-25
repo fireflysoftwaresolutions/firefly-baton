@@ -272,7 +272,7 @@ AC-272	named	A template is checked as it is typed and says what changes before i
 AC-273	named	Organization definitions and project playbooks both need a fresh sign-in
 AC-274	named	A version is withdrawn only by a newer one that fixes it
 AC-275	named	A playbook that drops its type's requirement is not published
-AC-276	open	[e2e] The approver approves a step from the console inbox against its evidence
+AC-276	named	[e2e] The approver approves a step from the console inbox against its evidence
 AC-277	named	A rejection sends the run back with its reason
 AC-278	named	From a chat the approver approves through the confirmed tool; nothing else answers it
 AC-279	open	The CLI binds sources, adds corpus entries and sets capabilities
@@ -283,7 +283,7 @@ AC-283	named	The producer of what a step approves is not asked to approve it
 AC-284	named	An approval of a step without a check names the results it covers
 AC-285	named	One approval withdraws the step's other requests
 AC-286	named	An overdue step approval request stays answerable
-AC-287	open	The work item and the board lead the approver to the request
+AC-287	named	The work item and the board lead the approver to the request
 AC-288	named	A step nobody may approve says so
 AC-289	named	A plan holds its work, and only its owner or a maintainer changes it
 AC-290	named	An agent creates a plan that its person owns

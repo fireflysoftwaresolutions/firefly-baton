@@ -71,7 +71,8 @@ def shown_approvals(api: Api, run_id: str, step_id: str) -> list[dict[str, Any]]
     return list(next(one for one in steps if one["id"] == step_id)["approvals"])
 
 
-@pytest.mark.criteria("AC-276")
+# AC-287: the request reaches Lea alone, so no other member's board links to it.
+@pytest.mark.criteria("AC-276", "AC-287")
 def test_lea_approves_the_step_she_asked_for_against_bens_peer_review_with_the_changed_source_read_first(
     acme: Acme, ana: Seat, ben: Seat, cara: Seat, lea: Seat
 ) -> None:

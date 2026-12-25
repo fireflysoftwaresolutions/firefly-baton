@@ -203,7 +203,7 @@ test.
 | AC-258 | [`e2e/scenarios/test_chat_first.py::test_a_researcher_who_works_only_in_claude_gets_a_handed_off_section_in_her_chat`](../../e2e/scenarios/test_chat_first.py); the accept line naming who keeps waiting: `console/projects/baton-ui/src/lib/session-pick/claim-targets.spec.ts` | written | Backend engineer (Tank), Frontend engineer (Trinity) |
 | AC-259 | [`e2e/scenarios/test_chat_first.py::test_a_chat_session_adopts_parked_claims_that_are_not_git_paths`](../../e2e/scenarios/test_chat_first.py) | written | Backend engineer (Tank) |
 | AC-270 | [`e2e/scenarios/test_chat_first.py::test_a_chat_keeps_a_section_claim_while_its_member_drafts`](../../e2e/scenarios/test_chat_first.py) | written | Database engineer (Dozer) |
-| AC-276 | [`e2e/scenarios/test_step_approval.py::test_lea_approves_the_step_she_asked_for_against_bens_peer_review_with_the_changed_source_read_first`](../../e2e/scenarios/test_step_approval.py): the request goes to Lea alone, the step's source_changed mark and her request's `approver_inputs` (wrote none) are read, she answers against Ben's peer review, and the step closes approved; the console's words for them are its unit tests' (`step-approval.spec.ts`, `run-view-model.spec.ts`, `inbox-detail.spec.ts`); the approver's inputs are built in v1 (D862: `packages/server/tests/unit/ledger/test_approver_inputs.py`, `packages/server/tests/integration/test_approver_wrote.py`), and the inbox's "You wrote none of its inputs." line waits for the Frontend engineer's console step | in part | QA engineer (Mouse) |
+| AC-276 | [`e2e/scenarios/test_step_approval.py::test_lea_approves_the_step_she_asked_for_against_bens_peer_review_with_the_changed_source_read_first`](../../e2e/scenarios/test_step_approval.py): the request goes to Lea alone, the step's source_changed mark and her request's `approver_inputs` (wrote none) are read, she answers against Ben's peer review, the approval names her and the review, the step closes approved, the run follows, and no approval request stays open; the console's words are its specs': `step-approval.spec.ts` reads "Uses 1 finding whose source changed: DE fees." before "You wrote none of its inputs." before the evidence, `inbox-detail.spec.ts` opens the step's approval in the inbox and approves through the request, and `run-view.spec.ts` reads "Waits for your approval." with the link to the request | written | QA engineer (Mouse) |
 | AC-281 | [`e2e/scenarios/test_withdrawn_playbook.py::test_a_run_on_a_withdrawn_version_keeps_it_and_new_starts_go_to_the_fixed_version`](../../e2e/scenarios/test_withdrawn_playbook.py), with the run's fixed-by line (`playbook_withdrawn_by`) | written | QA engineer (Mouse) |
 | AC-294 | [`e2e/scenarios/test_who_does_what.py::test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone`](../../e2e/scenarios/test_who_does_what.py) | written | Backend engineer (Tank) |
 | AC-298 | [`e2e/scenarios/test_who_does_what.py::test_a_distribution_by_capability_and_load_is_previewed_before_it_applies`](../../e2e/scenarios/test_who_does_what.py), among people; planned: the same among agents of set capacity | written in part | Backend engineer (Tank) |
@@ -507,7 +507,7 @@ process step, named in the gap, not by a test.
 | AC-284 | R37.10, D124 | `packages/server/tests/integration/test_step_approval_criteria.py::test_an_approval_of_a_step_without_a_check_names_the_results_it_covers`, `packages/server/tests/integration/test_step_approval_criteria.py::test_an_approval_naming_none_of_the_checks_a_step_requires_is_refused_naming_the_check` | integration | proved | |
 | AC-285 | R37.10 | `packages/server/tests/integration/test_step_approval_criteria.py::test_one_approval_closes_the_step_and_withdraws_its_other_request_whose_answer_changes_nothing` | integration | proved | |
 | AC-286 | R37.12, D123 | `packages/server/tests/integration/test_step_approval_criteria.py::test_a_request_past_its_due_time_stays_open_the_owner_hears_once_and_a_late_approval_closes_the_step`, `console/projects/console/src/app/pages/inbox/inbox.spec.ts` ("keeps a step approval past its due time open and says it is overdue, in warning ink (D123)") | integration, unit | proved | |
-| AC-287 | R16.3, R37.9 | `console/projects/baton-ui/src/lib/run-view/run-view.spec.ts` ("tells the approver the step waits for their approval, with the view’s one amber button to their inbox"), `console/projects/live-board/src/app/live-board.spec.ts` ("opens the approval in the console through the host, at baton’s own address") | unit | in part | The work item's Done needs line names no link to the request (bug filed); no test reads that the board's card offers no Approve button or that a member who may not approve sees no link |
+| AC-287 | R16.3, R37.9 | `console/projects/console/src/app/pages/item/item.spec.ts` ("ends Done needs with an open step approval: a link to the request for its approver, whose approval it waits for to anyone else"), `console/projects/live-board/src/app/live-board.spec.ts` ("opens the approval in the console through the host, at baton’s own address"; "shows a member with no approval to give neither the approval nor its link"), `e2e/scenarios/test_step_approval.py::test_lea_approves_the_step_she_asked_for_against_bens_peer_review_with_the_changed_source_read_first` (the request reaches Lea alone, so Ben's inbox, which the board reads its approvals from, holds none), `console/projects/baton-ui/src/lib/run-view/run-view.spec.ts` ("tells the approver the step waits for their approval, with the view’s one amber button to their inbox") | unit, e2e | proved | |
 | AC-288 | R37.13, D121 | `packages/server/tests/integration/test_step_approval_criteria.py::test_a_step_nobody_may_approve_opens_no_request_says_so_and_refuses_the_producers_approval` | integration | proved | |
 | AC-289 | R26.8, R26.9 | `packages/server/tests/unit/work/test_plan_criteria.py::test_a_plan_holds_its_work_with_its_approval_kept_and_only_its_owner_or_a_maintainer_moves_it`, `packages/server/tests/web/test_plan_work_runs.py::test_a_plans_manager_moves_no_run_of_a_member_project_they_only_view_in_or_out` (a run joins the plan's work) | unit, web | proved | |
 | AC-290 | R26.8, R46.7 | `packages/server/tests/unit/work/test_plan_criteria.py::test_an_agents_plan_belongs_to_its_person_and_its_agent_never_gives_it_to_someone_else` | unit | proved | |
@@ -521,7 +521,7 @@ process step, named in the gap, not by a test.
 | AC-301 | R46.7, R55.6 | `packages/server/tests/unit/work/test_distribution_criteria.py::test_an_agents_apply_needs_its_person_and_her_chat_applies_it_through_the_confirmed_tool`, `packages/server/tests/web/test_work.py::test_a_distribution_previews_then_applies_exactly_the_previewed_units` (the 403's preview over HTTP) | unit, web | proved | |
 | AC-303 | R56.4 | `packages/server/tests/unit/inbox/test_take_answer_criteria.py::test_a_decline_needs_a_reason_and_the_requester_reads_it` | unit | proved | |
 | AC-304 | R56.1, R56.2 | `packages/server/tests/unit/execution/test_take_criteria.py::test_a_step_of_a_plan_open_to_take_is_the_agents_at_once_journaled_as_its_and_the_accountable_hears` | unit | proved | |
-| AC-305 | R56.3, R56.6 | `packages/server/tests/unit/work/test_take_criteria.py::test_with_no_accountable_and_no_plan_a_maintainer_decides_and_an_away_one_is_skipped` | unit | in part | The words to Ben are the MCP tool's and the console's, which no test named here reads |
+| AC-305 | R56.3, R56.6 | `packages/server/tests/unit/work/test_take_criteria.py::test_with_no_accountable_and_no_plan_a_maintainer_decides_and_an_away_one_is_skipped` | unit | in part | The server's half is proved: the request goes to Cara, Lea is passed over as away until Jan 5, and Raj is told. Ben's words are not built as the criterion gives them (bug filed): the MCP take answer names the request id after "Cara Lind has your request" and reads "Lea Park is away until 2027-01-05.", and the console's take toast names Cara but not Lea |
 | AC-306 | R56.5 | `packages/server/tests/unit/inbox/test_take_answer_criteria.py::test_accepting_one_request_withdraws_the_other_says_who_took_it_and_a_second_accept_changes_nothing`; `packages/server/tests/unit/inbox/test_take_requests.py::test_accepting_tells_the_units_context_and_withdraws_the_other_requests` (the accepted fact that makes Ben responsible) | unit | proved | |
 | AC-307 | R56.6 | `packages/server/tests/unit/work/test_take_criteria.py::test_work_someone_is_doing_is_refused_with_409_naming_its_holder_and_nothing_opens` | unit | proved | |
 | AC-308 | R46.7, R56.6, R56.7 | `packages/server/tests/unit/execution/test_take_criteria.py::test_an_agent_asks_for_three_units_on_its_own_and_never_for_work_someone_holds` | unit | proved | |
@@ -659,10 +659,6 @@ decision id, never as passed. A case that only unit, web or MCP tests prove has 
 
 ## Gaps and open decisions
 
-- **Keycloak on the macOS and Windows runners.** ADR 0022 names a native PostgreSQL there, not Keycloak, yet every
-  scenario signs people in. The harness accepts `BATON_E2E_KEYCLOAK_URL`; the job needs a native Keycloak (Java 21) or
-  another way in.
-- **AB-07 names `session-not-found`.** The contract's `ProblemType` has `not-found`; the scenarios follow the contract.
 - **Timing bounds of AC-40.** The scenario reads the hook's decision time from its `BATON_DEBUG` line (`answered in
   N ms` from the hook's start) and holds it to 50 ms; the process start budget is held by
   `packages/cli/tests/hook/test_start_time.py`, so the scenario keeps no whole-process bound (measured 45 to 61 ms
@@ -677,19 +673,15 @@ decision id, never as passed. A case that only unit, web or MCP tests prove has 
 - **The principal cache.** A resolved token is cached for 2 seconds per replica, so a token answers as it did until
   then: the suspension scenarios wait those 2 seconds (`past_the_principal_cache`) before each read that follows a
   change.
-- **Jobs on a schedule.** The hourly `sign_in.refusals_counted`, the window's 2-day notice, the expiry of links and
-  the daily domain check run on cron schedules a scenario cannot trigger. The scenarios prove what the jobs read (the
-  counts past 60 an hour); the entries the jobs write need a way to run a job now in the test profile.
+- **Jobs on a schedule.** A scenario runs a scheduled job at once with `baton-server job run` (`run_job` in
+  `e2e/harness/server.py`): the hourly `sign_in.refusals_counted`, the daily domain check and the hourly sign-in job's
+  expiry of links are read that way. No scenario reads the suspension window's 2-day notice, which the same hourly job
+  sends: it needs a member quiet for the window less 2 days at the moment the job runs.
 - **The CLI and the chats (AC-382).** `test_cli_sign_in.py` signs a new laptop in through the organization's
   provider and approves its device code; a connector's sign-in through Keycloak's federation to baton's broker waits
   for the broker and the federated `baton` realm (ADR 0049 decision 13).
-- **The once-a-day notice across replicas (AC-395).** It is kept in a per-process rate limiter: the restart scenario
-  shows a second notice the same day. It stays red until the server keeps the day in the database.
-- **A returning person's link (AC-401).** `createIdentityLinks` skips a member already linked to the provider, so a
-  reactivated member whose old identity is still linked gets no link for the new one: the contract and AC-401
-  disagree, and the scenario stays red until that is decided.
-- **The replay in three calls (AC-406).** It needs 1,200 buffered events over three calls; the harness has no way
-  yet to fill the CLI's outage buffer that fast.
+- **The replay in three calls (AC-406).** The server's and the CLI's unit tests prove it; no scenario replays
+  1,200 buffered events, since the harness has no way yet to fill the CLI's outage buffer that fast.
 - **The real tenants (AC-384).** One sign-in with a real Entra ID tenant and one with a real Google Workspace are a
   release check with their date, outside the suite.
 

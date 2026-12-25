@@ -157,14 +157,24 @@ describe('the live board in a chat', () => {
     expect(spokenText(document.activeElement!)).toBe('Accept handoff');
   });
 
-  // AC-287 (in part: no test reads that the card offers no Approve button or that a member who may not approve
-  // sees no link): the board leads the approver to the console's inbox.
+  // AC-287: the board leads the approver to the console's inbox, and approves nothing itself (D117).
   it('opens the approval in the console through the host, at baton’s own address', async () => {
     const {host, root} = await open(euLive);
+    const approval = card(root, 'Approve step 5, desk research')!;
+    expect([...approval.querySelectorAll('button, a')].map((action) => spokenText(action).trim())).toEqual(['Review it in baton']);
     const link = button(root, 'Review it in baton') as HTMLAnchorElement;
     expect(link.getAttribute('href')).toBe(`${CONSOLE}/inbox`);
     await userEvent.click(link);
     await until(() => expect(host.links).toEqual([`${CONSOLE}/inbox`]));
+  });
+
+  // AC-287: a member whose inbox holds no approval, as baton sends the step approval request to its approver alone
+  // (e2e/scenarios/test_step_approval.py), sees no approval card and no link to it.
+  it('shows a member with no approval to give neither the approval nor its link', async () => {
+    const {host, root} = await open({...euLive, approvals: []});
+    expect(host.calls.some((call) => call.name === 'baton_inbox')).toBe(true);
+    expect(card(root, 'Approve step 5, desk research')).toBeNull();
+    expect(named(root, 'Review it in baton')).toEqual([]);
   });
 
   it('accepts a handoff into the session picked, then says where the claims went and moves focus', async () => {
