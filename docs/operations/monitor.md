@@ -134,6 +134,26 @@ serve them: read the replica's CPU and memory from your container platform.
 | `baton_job_interval_seconds{scheduled_job}` | gauge | The longest gap the job's schedule leaves between two runs | The threshold of both job alerts | — |
 | `baton_job_scheduled_since_timestamp_seconds{scheduled_job}` | gauge | When the replica's process took up the job; a job with no success yet counts its age from it, because each replica keeps these values in memory | Both job alerts, until a first success | — |
 
+## Logs and traces
+
+Each replica writes JSON log lines to its standard output at `info`, as the prod profile sets it, with one access log
+line per request (`http_request`, with `method`, `path`, `status_code` and `duration_ms`). Every line written while a
+request runs also carries:
+
+| Field | What it holds |
+| --- | --- |
+| `trace_id`, `span_id` | The request's server span: in the caller's trace when the request carries a W3C `traceparent`, in a new trace otherwise |
+| `correlation_id` | The `X-Correlation-Id` the answer carries: the caller's own, or a new UUID when it sends none. A caller's value other than 1 to 64 letters, digits, dots, underscores and hyphens, such as an email, is left out of the line and the span; the answer still echoes it |
+| `member_id`, `service_account_id` | The `mbr_…` ID of the member the caller acts for and the `sva_…` ID of a service account, once the caller's credentials are checked; never a name, an email, or a token |
+
+The server span carries the correlation ID as `baton.correlation_id`. The OpenTelemetry SDK hands each span to the
+exporter that `PYFLY_OBSERVABILITY_TRACING_EXPORTER` names: `console` writes it to the standard output as JSON,
+where a log shipper or an OpenTelemetry Collector's file log receiver can pick it up, and `none`, the default, drops
+it. The image does not include the OTLP exporter, so leave `OTEL_EXPORTER_OTLP_ENDPOINT` unset: with it the server
+stops at start with `OTLP metrics requires opentelemetry-exporter-otlp-proto-http`. A request whose `traceparent`
+has the sampled flag off (`-00`) is not traced unless `OTEL_TRACES_SAMPLER=always_on` is set; its log lines still
+carry its trace ID.
+
 ## Scheduled jobs
 
 `baton-server job ls` lists every scheduled job with its schedule and its lock. A job with a lock runs on one worker
