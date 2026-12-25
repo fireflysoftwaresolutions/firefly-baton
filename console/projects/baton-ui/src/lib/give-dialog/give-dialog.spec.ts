@@ -101,6 +101,8 @@ describe('GiveDialog', () => {
       ['DE tests', '2 more characters', true],
       ['DE tests!', '1 more character', true],
       ['DE tests due', '488 left', false],
+      // The field takes 500 characters, spaces included: what is left counts them too.
+      ['  DE tests due  ', '484 left', false],
     ] as const) {
       reason.value = typed;
       reason.dispatchEvent(new Event('input'));

@@ -178,12 +178,14 @@ export class GiveDialog {
   /** A give that replaces someone waits for its reason, as long as the API asks for it (R16.19, R54.4). */
   protected readonly reasoned = computed(() => !this.subject().holder || this.reason().trim().length >= REASON_MIN);
   protected readonly reasonMax = REASON_MAX;
-  /** Under the reason, as ReasonDialog says it: "4 more characters" while the give waits for it, then "488 left". */
+  /**
+   * Under the reason, as ReasonDialog says it: "4 more characters" while the give waits for it, counted as baton
+   * counts the reason, without the spaces around it; then "488 left" of what the field takes, spaces included.
+   */
   protected readonly counter = computed(() => {
-    const length = this.reason().trim().length;
-    const missing = this.subject().holder ? REASON_MIN - length : 0;
+    const missing = this.subject().holder ? REASON_MIN - this.reason().trim().length : 0;
     if (missing > 0) return `${missing} more ${missing === 1 ? 'character' : 'characters'}`;
-    return `${REASON_MAX - length} left`;
+    return `${REASON_MAX - this.reason().length} left`;
   });
 
   protected readonly consequences = computed(() => {
