@@ -63,7 +63,7 @@
             @if (!admin()) {
               <label class="field" for="device-name">
                 Device name
-                <input id="device-name" type="text" maxlength="100" [value]="deviceName()" aria-describedby="device-name-hint" (input)="deviceName.set($any($event.target).value)" />
+                <input id="device-name" type="text" maxlength="100" [value]="deviceName()" [readonly]="busy() === 'approve'" aria-describedby="device-name-hint" (input)="deviceName.set($any($event.target).value)" />
                 <span class="hint" id="device-name-hint">Others see it next to your sessions. You can change it.</span>
               </label>
             }

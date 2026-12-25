@@ -96,6 +96,21 @@ describe('DevicePage', () => {
     expect(visibleText(element.querySelector('h1'))).toBe('Sign-in denied');
   });
 
+  it('keeps the device’s name as sent while baton records the approval: read-only, still focusable, never disabled', async () => {
+    const held: TestRequest[] = [];
+    const reply = (request: TestRequest) => (request.request.method === 'POST' ? held.push(request) : request.flush(view()));
+    const {fixture, element} = await render('WDJB-MJHT', reply);
+    const name = element.querySelector<HTMLInputElement>('#device-name')!;
+    expect([name.readOnly, name.disabled]).toEqual([false, false]);
+    await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('.actions button')].find((button) => visibleText(button) === 'Approve lea-studio')!);
+    await settle(fixture, reply);
+    expect(held.map((request) => request.request.method)).toEqual(['POST']);
+    // While it says Approving…, an edit could not reach baton: the field takes none, and keeps its place in the tab order.
+    expect([name.readOnly, name.disabled]).toEqual([true, false]);
+    held[0].flush(null);
+    await settle(fixture, reply);
+  });
+
   it('asks for the code without one, and keeps a wrong code in the field', async () => {
     const empty = await render(undefined, () => undefined);
     expect(empty.element.querySelector('#code-entry')).not.toBeNull();
