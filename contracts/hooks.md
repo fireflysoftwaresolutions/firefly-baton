@@ -185,6 +185,13 @@ policy says. `replaySession` refuses a connector token (403): a cloud session ke
 with the same key revokes the session token issued under it and returns a new one in the same `SessionStarted`
 shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The CLI keeps only the newest token.
 
+**Where a started session works.** A `SessionStartRequest` that names a project and neither a `place` nor a
+`repo.remote` (an SDK program's or another API client's) works in the project's first bound source, the first one
+`listBindings` lists, as `baton_session` does (D1141): its place is that source with no part, so its `edit.intent`
+events are checked against the claims there and its answer is `coordinated: true`. A project with no source yet
+gives a session with no place; a start that names no project, no place and no repository that gives one answers
+`coordinated: false`. A resumed session keeps its place unless the start names one.
+
 | Operation | Method and path | Body | Answer |
 | --- | --- | --- | --- |
 | `startSession` | `POST /v1/sessions` | `HookEvent` of `session.start` (or `SessionStartRequest` from the CLI, MCP and SDK) | `SessionStarted`: session, session token (shown once), `answer` (`HookAnswer` with the briefing text) |
@@ -725,6 +732,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: a start that names only its project works in its first source
+
+- **Changed:** a `SessionStartRequest` that names a project and neither a place nor a repository remote works in the
+  project's first bound source, as `baton_session` already did, so an SDK program's edits there are checked against
+  the claims instead of allowed with no text (D1141, [Endpoints](#endpoints)).
 
 ### 2026-12-25: every session start counts active time
 

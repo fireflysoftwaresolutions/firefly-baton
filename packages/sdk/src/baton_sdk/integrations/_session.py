@@ -90,7 +90,9 @@ class BatonAgentSession:
 
     ``root`` is the folder the agent's tools work in: tool paths are sent relative to it, and paths outside it are
     never sent. ``place`` (a source and a part) or ``repo`` (git only) says where the session works, as in
-    ``SessionStartRequest``; without either, the server cannot check edits and answers ``coordinated: false``.
+    ``SessionStartRequest``. Without either, a session that names its ``project`` works in that project's first bound
+    source, where its edits are checked; one that names no project answers ``coordinated: false`` and nothing checks
+    its edits.
     """
 
     def __init__(

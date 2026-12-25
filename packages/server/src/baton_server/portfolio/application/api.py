@@ -385,6 +385,11 @@ class PortfolioApi:
         """The source of a project with exactly one binding (a resource named by its project), else None."""
         return await self._service.single_source(org_id, project_id)
 
+    async def first_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The project's first bound source, as ``listBindings`` lists them (bound first): where a session that names
+        only its project works; None for a project with no source yet."""
+        return await self._service.first_source(org_id, project_id)
+
     async def project_bodies(
         self, principal: Principal, project_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, dict[str, Any]]:

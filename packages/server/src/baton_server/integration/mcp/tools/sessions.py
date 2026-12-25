@@ -2,8 +2,8 @@
 ``baton_status_post``, ``baton_briefing``, ``baton_activity_start``, ``baton_activity_end``) and ``baton_session``,
 which opens a session (``startSession`` with the MCP request) or resumes the one ``resume`` names. The request names
 the project and the place the caller gives (a source and a part of it); a session in a project without a place or
-a repository works in the project's first bound source, and execution keeps the named project even when that source
-is bound to other projects too.
+a repository works in the project's first bound source, which ``startSession`` gives it as it does an SDK program's,
+and execution keeps the named project even when that source is bound to other projects too.
 
 Each acts in the session the ``session`` argument names (or the only live one, contracts/mcp.md "Sessions") and
 sends execution's command or query of its REST operation (``endSession``, ``postStatusBlock``, ``getBriefing``,
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import Any
 
 from pyfly.container import component
 
@@ -34,7 +34,6 @@ from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import BRIEFING_LIMIT, Lines, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.projects import project_id
-from baton_server.portfolio.application.commands import ListBindings
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.commands import Answer
 from baton_server.shared.web.representation import typeid
@@ -135,12 +134,8 @@ class SessionTools(ToolSet):
             body["project"] = typeid("prj", project)
         if place:
             body["place"] = dict(place)
-        elif project is not None and not repo:
-            # A session without a repository or a place works in a source of the named project; a project with no
-            # source yet (R41.6) gets a session with no place.
-            source = await self._source_of(call, project)
-            if source is not None:
-                body["place"] = {"source": source}
+        # A start that names a project and no place works in the project's first bound source: startSession gives it,
+        # for this tool as for an SDK program.
         started = await self._kit.send(
             call, StartSession(call.principal, body), lambda value: Answer(value), omit=(SESSION_TOKEN_FIELD,)
         )
@@ -148,14 +143,6 @@ class SessionTools(ToolSet):
         hook_text = str(answer.get("text") or "") if isinstance(answer, Mapping) else None
         opened = {key: started[key] for key in ("session", "briefing", "resumed", "lost_claims") if key in started}
         return ToolAnswer(opened, opened_text(opened, hook_text), position_meta())
-
-    async def _source_of(self, call: ToolCall, project: uuid.UUID) -> str | None:
-        """The project's first bound source, in the order portfolio lists them; None for a project without one,
-        whose sessions have no place."""
-        bindings = cast("list[Mapping[str, Any]]", await self._kit.ask(ListBindings(call.principal, project)))
-        if not bindings:
-            return None
-        return str(cast("Mapping[str, Any]", bindings[0]["source"])["id"])
 
     async def end(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)

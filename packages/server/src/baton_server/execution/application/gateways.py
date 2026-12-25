@@ -144,6 +144,9 @@ class PortfolioProjects(ProjectResolver):
         found = await self._portfolio.get().source_refs(org_id, source_ids)
         return {key: SourceRef(ref.id, ref.kind, ref.name, frozenset(ref.project_ids)) for key, ref in found.items()}
 
+    async def first_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        return await self._portfolio.get().first_source(org_id, project_id)
+
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         return (await self._portfolio.get().roles(principal)).get(project_id)
 

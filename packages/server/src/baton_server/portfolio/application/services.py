@@ -552,6 +552,11 @@ class PortfolioService:
         bound = await self._d.bindings.live_for_project(org_id, project_id)
         return bound[0].source.id if len(bound) == 1 else None
 
+    async def first_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The source of the project's first live binding, in the order ``bindings`` lists them; None without one."""
+        bound = await self._d.bindings.live_for_project(org_id, project_id)
+        return bound[0].source.id if bound else None
+
     async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
         """The project's git repositories, in the order they were bound (the first is where its merges land)."""
         bound = await self._d.bindings.live_for_project(org_id, project_id)

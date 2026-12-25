@@ -294,7 +294,7 @@ class SessionService(ConsoleSessionStarter, ConsoleSessionReader):
         project = await self._projects.resolve(principal, request.remote, request.path) if request.remote else None
         if request.project_id is not None:
             project = await self._named(principal, request.project_id, project)
-        place, project = await self._place(principal, request.place, project)
+        place, project = await self._place(principal, await self._start_place(principal, request, project), project)
         if request.host_session_id is not None:
             existing = await self._sessions.find_live(
                 principal.org_id, principal.device_id, request.host_kind, request.host_session_id
@@ -380,6 +380,17 @@ class SessionService(ConsoleSessionStarter, ConsoleSessionReader):
         keys = await self._projects.keys(principal.org_id, [project_id])
         lease_time = await self._projects.lease_time(principal.org_id, project_id)
         return SessionProject(project_id, source_id, keys.get(project_id, ""), lease_time)
+
+    async def _start_place(
+        self, principal: Principal, request: SessionStartRequest, project: SessionProject | None
+    ) -> WorkPlace | None:
+        """Where a start works: the place it names; for a start that names a project and neither a place nor a
+        repository remote (an SDK program's, another API client's or ``baton_session``'s), the project's first bound
+        source, so its edits are checked against the claims there (D1141); None for a project with no source yet."""
+        if request.place is not None or request.remote or request.project_id is None or project is None:
+            return request.place
+        source_id = await self._projects.first_source(principal.org_id, project.project_id)
+        return WorkPlace(source_id=source_id) if source_id is not None else None
 
     async def _place(
         self, principal: Principal, place: WorkPlace | None, project: SessionProject | None

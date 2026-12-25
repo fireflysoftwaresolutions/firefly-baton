@@ -844,6 +844,10 @@ class Projects:
     async def source_refs(self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, SourceRef]:
         return {source: self.sources[source] for source in source_ids if source in self.sources}
 
+    async def first_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The first of ``sources`` bound to the project, in the order they were added."""
+        return next((ref.id for ref in self.sources.values() if project_id in ref.project_ids), None)
+
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         if project_id not in await self.visible(principal):
             return None

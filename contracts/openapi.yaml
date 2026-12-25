@@ -7564,7 +7564,12 @@ paths:
         not send it) only a whole-source binding counts, as before. With no such binding, or one whose project the
         caller may not see, the repository gives no project; the session answers coordinated false unless project or
         place names one. A session at the root of a repository split by prefixes gets no project from it. The project
-        is fixed at the start: a later change of directory moves no session. A cloud session (R38.8, D30, AC-163)
+        is fixed at the start: a later change of directory moves no session. A start that names a project and neither
+        a place nor repo.remote works in the project''s first bound source, the first one listBindings lists (D1141):
+        its place is that source with no part, as baton_session gives it, so its edit intents are checked against the
+        claims there and it answers coordinated true. A project with no source yet gives a session with no place;
+        a start that names no project, no place and no repository that gives one answers coordinated false. A
+        resumed session keeps the place it has unless the start names one. A cloud session (R38.8, D30, AC-163)
         starts from a hook that authenticates with the member''s connector token (BATON_TOKEN in the cloud
         environment) or that sends host.cloud true: its trust is cloud_reported and its enforcement cap advise, so its
         edit intents warn and never deny, even in an enforce project, and its records carry trust cloud_reported. Its

@@ -460,3 +460,40 @@ async def test_a_program_with_a_delegated_token_has_its_claude_agent_sdk_edits_c
             ("exclusive", ["reports/annual/summary.md"], "released", "session_end"),
         ],
     )
+
+
+async def test_an_sdk_session_that_names_only_its_project_works_in_the_projects_source_and_its_edits_are_checked(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+    tmp_path: Any,
+) -> None:
+    """A program's Claude Agent SDK session names its project and no place: startSession gives it the project's
+    first bound source as baton_session does, so its edit inside Ben's claim there is warned about with Ben's claim
+    instead of allowed with no word."""
+    ben = await add_member(baton, organization, "Ben")
+    bens = await issue(organization, member=ben)
+    ben_session = await laptop_session(application, bens, organization)
+    held = {**path_claim(organization, "reports/quarterly/**"), "session": encode("ses", ben_session)}
+    async with httpx.AsyncClient(base_url=application.url, headers={"Authorization": f"Bearer {bens}"}) as client:
+        claimed = await client.post("/v1/claims", json=held, headers={"Idempotency-Key": uuid.uuid4().hex})
+    assert claimed.status_code == 200, claimed.text
+    (tmp_path / "reports/quarterly").mkdir(parents=True)
+    (tmp_path / "reports/quarterly/q4.md").write_text("# Draft\n", encoding="utf-8")
+
+    hooks = BatonClaudeHooks(
+        application.url, await issue(organization), root=tmp_path, project=encode("prj", organization.project_id)
+    )
+    async with hooks:
+        inside = await edit_hook(hooks, tmp_path, "reports/quarterly/q4.md")
+        session_id = hooks.session.session_id
+        assert session_id is not None
+        async with httpx.AsyncClient(base_url=application.url) as client:
+            read = await client.get(f"/v1/sessions/{session_id}", headers={"Authorization": f"Bearer {bens}"})
+
+    warning = inside.get("hookSpecificOutput", {})
+    assert warning.get("permissionDecision") == "allow", inside
+    assert "Ben" in warning.get("permissionDecisionReason", ""), inside
+    assert read.status_code == 200, read.text
+    assert (read.json()["place"] or {}).get("source", {}).get("id") == encode("src", organization.source_id)

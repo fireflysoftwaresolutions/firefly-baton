@@ -340,10 +340,10 @@ async def test_the_project_note_reads_where_its_live_sessions_work() -> None:
     ended = (await world.start("host-ended")).session
     await world.sessions.end(session_principal(ended.id), ended.id, reason=EndReason.HOST_END)
     places = await world.api.live_places(ORG_ID, PROJECT.project_id)
+    survey = {"id": encode("src", source), "kind": "documents", "name": "Market survey 2026"}
+    # The ChatGPT session named only its project, so it works in the project's first bound source, with no part.
     assert places == [
-        {
-            "source": {"id": encode("src", source), "kind": "documents", "name": "Market survey 2026"},
-            "part": {"kind": "section", "label": "Market sizing/Germany"},
-        }
+        {"source": survey, "part": None},
+        {"source": survey, "part": {"kind": "section", "label": "Market sizing/Germany"}},
     ]
     assert await world.api.live_places(ORG_ID, uuid.uuid4()) == []

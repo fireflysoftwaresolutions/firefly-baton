@@ -626,6 +626,11 @@ class ProjectResolver(Protocol):
         """Sources as a session's place names them: kind, name and the projects their live bindings name."""
         ...
 
+    async def first_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The project's first bound source, as ``listBindings`` lists them (bound first); None for a project with no
+        source yet."""
+        ...
+
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         """The caller's role on a project it may see; ``None`` when it may not see it."""
         ...
