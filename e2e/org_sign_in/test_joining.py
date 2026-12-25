@@ -77,6 +77,36 @@ def test_an_invited_person_joins_through_entra_id_and_the_invitation_is_used(
     ]
 
 
+@pytest.mark.criteria("AC-428")
+def test_a_withdrawn_invitation_lets_nobody_join_and_is_journaled_once_without_its_email(
+    acme_org: Organization, entra_acme_realm: EmulationRealm, dns: TxtServer
+) -> None:
+    """R9.11, D455: with domain joining off, Omar withdraws Nora's invitation before she joins; her first sign-in
+    joins nothing and lands on the sign-in page's invitation-required problem for Acme, whose words ("Ask an Acme
+    admin for an invitation.") the console's sign-in spec reads; one ``member.invitation_withdrawn`` entry names Omar
+    and the invitation and holds no email."""
+    entra_on(acme_org, entra_acme_realm, dns)
+    omar = acme_org.admin
+    invitation = (
+        omar.api.call("createInvitation", body={"email": "nora.kim@acme.example", "org_role": "member"})
+        .expect(201)
+        .json()
+    )
+    members_before = acme_org.member_ids()
+
+    omar.api.call("deleteInvitation", path={"invitationId": invitation["id"]}).expect(204)
+    outcome, _ = acme_org.sign_in(entra_acme_realm, "nora.kim@acme.example", route="email")
+
+    assert (outcome.signed_in, outcome.problem) == (False, "invitation-required")
+    assert "org=acme" in outcome.landing
+    assert acme_org.member_ids() == members_before
+    withdrawn = [entry for entry in entries(omar.api) if entry["type"] == "member.invitation_withdrawn"]
+    assert [(entry["subject"]["id"], entry["attribution"]["member"]["id"]) for entry in withdrawn] == [
+        (invitation["id"], omar.id)
+    ]
+    assert "nora" not in json.dumps(withdrawn[0]).lower()
+
+
 @pytest.mark.criteria("AC-395")
 def test_an_identity_with_a_members_email_joins_nobody_and_is_pointed_to_a_link(
     acme_org: Organization, entra_acme_realm: EmulationRealm, dns: TxtServer

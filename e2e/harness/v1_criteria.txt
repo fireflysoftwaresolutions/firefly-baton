@@ -422,7 +422,7 @@ AC-424	named	A trace edge across projects belongs to the project of the work it 
 AC-425	named	A revocation and a handoff proposed at the same instant never leave a claim held
 AC-426	named	A session born offline is checked from its own start in every replay call
 AC-427	named	An approval keeps the inputs the approver wrote as they were (D862)
-AC-428	open	Withdrawing an invitation is journaled without its email
+AC-428	named	Withdrawing an invitation is journaled without its email
 AC-429	named	A run joins and leaves only a plan it may belong to
 AC-430	named	Live names step 6 on the session that runs it, from the step's responsible
 AC-431	open	A session of another project never stands for this project's step
@@ -456,7 +456,7 @@ AC-458	named	A briefing read records no recall and takes no past moment
 AC-459	named	The briefing lists 3 other live sessions
 AC-460	named	A shared handoff repository imports only the importer's own machines
 AC-461	named	An imported audit record belongs to its chain's member
-AC-462	open	A replay's outage start is never more than 7 days old
+AC-462	named	A replay's outage start is never more than 7 days old
 AC-463	named	A data export that keeps failing ends failed, and the member is told
 AC-464	named	My agents never hides an agent
 AC-465	named	In use names a stale holder first, now only
@@ -471,16 +471,16 @@ AC-473	named	A sole shared holder is upgraded at once; one beside another holder
 AC-474	named	A wait ends expired after its wait time, and a waiter can withdraw
 AC-475	named	The 51st waiter is denied
 AC-476	named	A wait on a pattern is granted once, when every overlapping claim has ended
-AC-477	open	A state change and its journal entry commit together
-AC-478	open	The journal is append-only
+AC-477	named	A state change and its journal entry commit together
+AC-478	named	The journal is append-only
 AC-479	named	[e2e] An event reaches the listeners of every replica within 1 second
-AC-480	open	baton's session is the handle, never the MCP protocol session
+AC-480	named	baton's session is the handle, never the MCP protocol session
 AC-481	named	A shell command that writes a file is caught at commit
 AC-482	named	Adapters are tested on recorded payloads, and an unknown shape lets the action through
 AC-483	named	A hook ends within its network budget plus 200 ms
 AC-484	named	pre-push checks only the commits the remote does not have
 AC-485	named	pre-commit tells a session whose claim ended
-AC-486	open	The SDK is typed and covers the contract
+AC-486	named	The SDK is typed and covers the contract
 AC-487	named	The served routes are the contract's operations
 AC-488	named	Each token kind has its lifetime
 AC-489	named	A note's generated part comes from the records

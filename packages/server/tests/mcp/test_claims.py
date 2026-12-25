@@ -191,7 +191,7 @@ async def test_another_members_session_handle_answers_like_an_unknown_one(
 async def test_without_a_session_the_tool_says_to_start_one(
     application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
-    """AC-480 (in part: bare call with one session): baton's session is the handle, never the MCP protocol session."""
+    """AC-480: baton's session is the handle, never the MCP protocol session."""
     token = await issue(organization)
     async with connected(application.url, token, "2026-07-28") as client:
         result = await client.call_tool("baton_claim", path_claim(organization, "a/**"))
@@ -202,9 +202,9 @@ async def test_without_a_session_the_tool_says_to_start_one(
 async def test_the_baton_session_is_the_handle_and_never_the_protocol_session(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
-    """AC-480 (in part: bare call with one session): R11.7: a session started over MCP 2025-11-25 in one protocol
-    session claims from another protocol session by its handle, and the protocol session it started in never stands
-    for it: with two live sessions, a call there without the handle claims nothing and says how to start a session."""
+    """AC-480, R11.7: a session started over MCP 2025-11-25 in one protocol session claims from another protocol
+    session by its handle, and the protocol session it started in never stands for it: with two live sessions, a call
+    there without the handle claims nothing and says how to start a session."""
     token = await issue(organization)
     async with connected(application.url, token, LEGACY) as first:
         opened = await first.call_tool("baton_session", {"agent_label": "research"})
@@ -220,6 +220,21 @@ async def test_the_baton_session_is_the_handle_and_never_the_protocol_session(
     async with baton.transaction("baton_app", organization.id) as connection:
         claims = await connection.fetchval("SELECT count(*) FROM claims WHERE org_id = $1", organization.id)
     assert claims == 1, "the call without the handle claimed nothing"
+
+
+async def test_with_one_live_session_a_call_without_the_handle_from_another_protocol_session_claims_in_it(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    """AC-480: with S1 as Ana's only live session, a claim with no handle resolves to S1 (contracts/mcp.md, D613,
+    D983), also from a protocol session S1 was not started in."""
+    token = await issue(organization)
+    async with connected(application.url, token, LEGACY) as first:
+        opened = await first.call_tool("baton_session", {"agent_label": "research"})
+        handle = (opened.structured_content or {})["session"]["id"]
+    async with connected(application.url, token, LEGACY) as second:
+        bare = await second.call_tool("baton_claim", path_claim(organization, "src/b.py"))
+    assert not bare.is_error, text_of(bare)
+    assert (bare.structured_content or {})["claim"]["holder"]["session"]["id"] == handle
 
 
 @pytest.mark.parametrize("version", VERSIONS)

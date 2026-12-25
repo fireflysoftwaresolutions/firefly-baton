@@ -1,17 +1,20 @@
 """A state change and its journal entry commit together (R9.1), on PostgreSQL 17: when the journal's append fails
 inside the claim's transaction, neither the claim nor an entry stays; once the journal works, the same request makes
-one claim and one entry. Each batch of the ended claims' cleanup goes with its ``retention.state_removed`` entry, and
-an organization whose batch is refused ends the run failed once the others ran."""
+one claim and one entry, also when it is sent again with the idempotency key of the failed call. Each batch of the
+ended claims' cleanup goes with its ``retention.state_removed`` entry, and an organization whose batch is refused ends
+the run failed once the others ran."""
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import uuid
 from collections.abc import AsyncIterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pyfly.context import ApplicationContext
+from pyfly.cqrs import Command, CommandBus
 
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec
@@ -23,8 +26,11 @@ from baton_server.journal.adapters.persistence import ChainRepository, JournalRe
 from baton_server.journal.application.api import Journal
 from baton_server.journal.domain.entries import Entry
 from baton_server.shared.kernel.facts import FactBus
-from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.kernel.idempotency import IdempotencyRequest
+from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
+from baton_server.shared.persistence.idempotency import IdempotencyKeyRepository
+from baton_server.shared.web.commands import Answer, CommandGateway
 from packages.server.tests.integration.test_coordination_reads import named_claim, session_in
 from packages.server.tests.integration.test_replay_after_outage import OneProject, another_members_session
 from packages.server.tests.integration.units import in_unit, slice_of
@@ -39,7 +45,7 @@ class JournalDown(JournalRepository):
 
 @pytest.fixture
 async def context(baton: Any) -> AsyncIterator[ApplicationContext]:
-    beans = (ClaimRepository, SqlSessions, JournalRepository, ChainRepository, TextRepository)
+    beans = (ClaimRepository, SqlSessions, JournalRepository, ChainRepository, TextRepository, IdempotencyKeyRepository)
     async with slice_of(baton, *beans, pool_size=4) as started:
         yield started
 
@@ -66,8 +72,7 @@ async def counts(baton: Any, org: Any) -> tuple[int, int]:
 async def test_a_claim_whose_journal_append_fails_leaves_no_claim_and_no_entry_and_a_retry_makes_one_each(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
-    """AC-477 (in part: the retry with the same idempotency key): A state change and its journal entry commit
-    together."""
+    """AC-477: a state change and its journal entry commit together, in the service's own unit."""
     ana = await another_members_session(baton, organization)
     settings = TransactionSettings(organization.id, ana.member_id, "claim-journal-atomic")
     spec = ClaimSpec(kind=ResourceKind.PATH, source_id=organization.source_id, patterns=("src/a.py",))
@@ -78,6 +83,49 @@ async def test_a_claim_whose_journal_append_fails_leaves_no_claim_and_no_entry_a
 
     retried = await in_unit(settings, lambda: claim_service(organization, JournalRepository()).request(ana, spec))
     assert retried.outcome is Outcome.GRANT
+    assert await counts(baton, organization) == (1, 1)
+
+
+class ClaimBus:
+    """The command bus of a claim request: it runs the claim service, whose journal is down while ``down``."""
+
+    def __init__(self, org: Any, ana: Any, spec: ClaimSpec) -> None:
+        self.org, self.ana, self.spec, self.down = org, ana, spec, True
+
+    async def send(self, command: object) -> Any:
+        journal = JournalDown() if self.down else JournalRepository()
+        return await claim_service(self.org, journal).request(self.ana, self.spec)
+
+
+async def test_a_claim_whose_journal_append_fails_is_retried_with_the_same_idempotency_key_into_one_claim_and_entry(
+    context: ApplicationContext, baton: Any, organization: Any
+) -> None:
+    """AC-477: the claim sent through the command gateway with an idempotency key fails on its journal append and
+    leaves no claim, no entry and no stored answer under the key; the retry with the same key once the journal works
+    runs the claim, and makes one claim and one entry."""
+    ana = await another_members_session(baton, organization)
+    settings = TransactionSettings(organization.id, ana.member_id, "claim-journal-atomic-retry")
+    spec = ClaimSpec(kind=ResourceKind.PATH, source_id=organization.source_id, patterns=("src/a.py",))
+    bus = ClaimBus(organization, ana, spec)
+    gateway = CommandGateway(cast("CommandBus", bus), IdempotencyKeyRepository())
+    call = IdempotencyRequest(
+        organization.id, uuid.uuid4(), "claim-src-a", "POST", "/v1/claims", hashlib.sha256(b"src/a.py").digest()
+    )
+
+    def render(claim: Any) -> Answer:
+        return Answer({"outcome": claim.outcome.value}, 201)
+
+    async def send() -> tuple[Answer, bool]:
+        with bind_transaction_settings(settings):
+            return await gateway.run(cast("Command[Any]", object()), render, call=call)
+
+    with pytest.raises(ConnectionError, match="the journal append failed"):
+        await send()
+    assert await counts(baton, organization) == (0, 0)
+
+    bus.down = False
+    answer, replayed = await send()
+    assert (answer.status, answer.body, replayed) == (201, {"outcome": Outcome.GRANT.value}, False)
     assert await counts(baton, organization) == (1, 1)
 
 

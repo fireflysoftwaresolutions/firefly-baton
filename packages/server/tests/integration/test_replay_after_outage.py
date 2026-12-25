@@ -440,8 +440,7 @@ async def test_a_session_born_offline_whose_start_time_is_in_whole_seconds_finds
 async def test_a_start_buffered_thirteen_days_ago_counts_the_outage_from_seven_days_before_the_replay(
     context: ApplicationContext, baton: Any, organization: Any
 ) -> None:
-    """AC-462 (in part: which edits are reported and who is told, after the replay outage fix; R8.12, D643, EC-179): a
-    replay creates the session whose buffered start says 13 days ago, with an edit
+    """AC-462 (R8.12, D643, EC-179): a replay creates the session whose buffered start says 13 days ago, with an edit
     inside Cara's claim, granted 5 days ago, and one inside Ben's, granted 9 days ago; both are still held, as their
     sessions keep beating. The outage counts from 7 days before the replay: Cara's claim is met after the outage and
     she is told once, and Ben's is not reported. The grants are moved back by hand, since the database's clock runs

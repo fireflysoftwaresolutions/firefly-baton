@@ -119,6 +119,7 @@ def test_a_dry_run_reports_every_record_and_writes_nothing(imported: Imported) -
     assert imported.dry_run.report["unmapped_identities"] == [BEN]
 
 
+@pytest.mark.criteria("AC-370")
 def test_every_record_of_the_repository_is_created_once(imported: Imported) -> None:
     local = plan_import(imported.root)
     initiative_line = next(
@@ -228,6 +229,17 @@ def test_lessons_keep_their_provenance(imported: Imported) -> None:
     assert bens["scope"]["kind"] == "global"
 
 
+@pytest.mark.criteria("AC-370")
+def test_a_lesson_prevented_by_ci_with_no_reference_keeps_its_prevention_kind(imported: Imported) -> None:
+    """AC-370 (in part: the CLI names the release's install script, not the devkit extra): devkit's lesson whose
+    prevention is the kind ci with no reference and no text arrives with that kind, no reference and no text (D223,
+    D228), and the lint lesson keeps its kind with its reference."""
+    ci = read(imported.api, "getLesson", lessonId="L-iabc00hhhhhh")
+    lint = read(imported.api, "getLesson", lessonId="L-iabc00gggggg")
+    assert (ci["prevention_kind"], ci["prevention_ref"], ci["prevention"]) == ("ci", None, None)
+    assert (lint["prevention_kind"], lint["prevention_ref"]) == ("lint", "a lint rule")
+
+
 @pytest.mark.criteria("AC-197")
 def test_the_reports_say_whom_the_lessons_reach_and_split_the_waiting_ones(imported: Imported) -> None:
     # Ana wrote two lessons of globex/billing herself: one devkit archived, which reaches nobody (D444), and one open,
@@ -281,6 +293,7 @@ def test_session_lines_policies_and_the_initiative_are_served(imported: Imported
     assert initiative["name"] == "Checkout revamp: one flow"
 
 
+@pytest.mark.criteria("AC-370")
 def test_every_section_of_the_initiative_is_kept_once_as_its_readme_holds_it(imported: Imported) -> None:
     listed = next(i for i in every(imported.api, "listInitiatives") if i["slug"] == "checkout-revamp")
     initiative = read(imported.api, "getInitiative", initiativeId=listed["id"])
