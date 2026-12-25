@@ -42,6 +42,7 @@ e2e = [{ name = "testcontainers", specifier = ">=4.15.0" }]
 test = [
     { name = "hypothesis", specifier = ">=6.177.1" },
     { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "pyright", extras = ["nodejs"], specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
