@@ -241,6 +241,21 @@ class SessionService(ConsoleSessionStarter):
         the session belongs to (R33.2)."""
         return (await self._activities.current_of_sessions(session.org_id, [session.id])).get(session.id)
 
+    async def count_activity(self, session: Session, at: dt.datetime) -> None:
+        """An event of the session at ``at`` counts to its active time (R36.1): a hook event, an MCP tool call or a
+        REST call with its token at its server time, a replayed event at the time its device buffered it. It extends
+        the session's interval or starts the next, in the session's project and the work it ran at ``at``: its current
+        activity, that activity's item and its step when the activity ran then (``Activity.runs_at``), else none."""
+        activity = await self.current_activity(session)
+        work = activity if activity is not None and activity.runs_at(at) else None
+        await self._ledger.record_activity(
+            session,
+            at=at,
+            item_id=work.item_id if work is not None else None,
+            activity_id=work.id if work is not None else None,
+            step_id=work.step_id if work is not None else None,
+        )
+
     async def timers(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> SessionTimers:
         organization = await self._identity.organization(org_id)
         return SessionTimers(

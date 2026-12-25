@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import uuid
 from collections.abc import Sequence
 
@@ -14,7 +13,7 @@ from baton_server.execution.application.api import Session
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi, InboxKind
 from baton_server.integration.hooks.ports import CommitAuthors, HolderInbox, HookLedger
-from baton_server.ledger.application.api import LedgerApi, ResultDetails, WorkContext
+from baton_server.ledger.application.api import LedgerApi, ResultDetails
 from baton_server.ledger.application.commands import RecordResult
 from baton_server.shared.kernel.events import PathMention
 from baton_server.shared.kernel.principal import Principal
@@ -26,24 +25,6 @@ class LedgerRecords(HookLedger):
 
     def __init__(self, ledger: Provider[LedgerApi]) -> None:
         self._ledger = ledger
-
-    async def record_activity(
-        self,
-        session: Session,
-        *,
-        at: dt.datetime,
-        item_id: uuid.UUID | None = None,
-        activity_id: uuid.UUID | None = None,
-        step_id: uuid.UUID | None = None,
-    ) -> None:
-        await self._ledger.get().record_activity(
-            session.org_id,
-            session_id=session.id,
-            agent_id=session.agent_id,
-            member_id=session.member_id,
-            context=WorkContext(session.project_id, item_id, activity_id, step_id),
-            at=at,
-        )
 
     async def record_commit(
         self,

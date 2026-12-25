@@ -84,9 +84,6 @@ class ClientEvents:
 
 class HookRecords:
     def __init__(self) -> None:
-        self.activity: list[uuid.UUID] = []
-        self.contexts: list[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]] = []
-        """Each recorded event's item, activity and step, in the order the events were recorded."""
         self.commits: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
         self.resolutions: list[tuple[str, tuple[uuid.UUID, ...]]] = []
         """Each commit's session resolution and candidates, in the order the commits were recorded."""
@@ -95,18 +92,6 @@ class HookRecords:
         """Each commit's activity and run step, in the order the commits were recorded."""
         self.queued: list[tuple[uuid.UUID, uuid.UUID, str, str]] = []
         """Each commit a push named that no record holds: (project, source, branch, sha), each sha once."""
-
-    async def record_activity(
-        self,
-        session: Session,
-        *,
-        at: dt.datetime,
-        item_id: uuid.UUID | None = None,
-        activity_id: uuid.UUID | None = None,
-        step_id: uuid.UUID | None = None,
-    ) -> None:
-        self.activity.append(session.id)
-        self.contexts.append((item_id, activity_id, step_id))
 
     async def record_commit(
         self,
@@ -223,6 +208,7 @@ class World:
         self.identity = Identity(organization, lambda: self.clock.current)
         self.identity.names.update({member("ana"): "Ana", member("ben"): "Ben"})
         project = SessionProject(PROJECT, SOURCE, "acme/payments", dt.timedelta(minutes=10))
+        self.ledger = Ledger()
         self.sessions = SessionService(
             Sessions(self.state),
             Lanes(self.state),
@@ -234,7 +220,7 @@ class World:
             Projects(project),
             self.identity,
             ClaimsAndLocks(self.coordination, {}),
-            Ledger(),
+            self.ledger,
             journal,
             self.clock,
         )
@@ -304,7 +290,7 @@ async def test_an_edit_intent_on_a_free_path_claims_it_automatically() -> None:
     assert [g["path"] for g in wire["granted"]] == ["src/a.py"]
     assert wire["session"]["id"] == encode("ses", ana.session_id)
     assert wire["policy"]["auto_mode"] == "exclusive"
-    assert world.records.activity == [ana.session_id]
+    assert [counted[0] for counted in world.ledger.counted] == [ana.session_id]
 
 
 async def test_an_edit_inside_a_foreign_claim_warns_in_advise_and_denies_in_enforce() -> None:
@@ -635,7 +621,7 @@ async def test_a_deviceless_caller_cannot_post_a_hook_event_into_its_members_lap
         await world.hooks.handle(caller, ana.session_id, event("edit.intent", "src/a.py"))
     laptop = world.state.sessions[ana.session_id]
     assert (world.types(), laptop.last_heartbeat_at) == before
-    assert world.records.activity == []
+    assert world.ledger.counted == []
 
 
 async def test_the_devices_own_hook_event_still_acts_in_its_session() -> None:
@@ -644,7 +630,7 @@ async def test_the_devices_own_hook_event_still_acts_in_its_session() -> None:
     assert ana.session_id is not None
     wire = (await world.hooks.handle(device_principal("ana"), ana.session_id, event("edit.intent", "src/a.py"))).wire()
     validate(wire, schema_named("HookAnswer"))
-    assert world.records.activity == [ana.session_id]
+    assert [counted[0] for counted in world.ledger.counted] == [ana.session_id]
     assert "claim.granted" in world.types()
 
 
@@ -676,7 +662,7 @@ async def test_a_hook_event_counts_to_the_item_activity_and_step_its_session_run
 
     await world.hooks.handle(ana, ana.session_id, event("turn.start"))
 
-    assert world.records.contexts == [(PAYOUTS, activity.id, RESEARCH_STEP)]
+    assert [counted[2:] for counted in world.ledger.counted] == [(PAYOUTS, activity.id, RESEARCH_STEP)]
 
 
 @pytest.mark.parametrize("state", ["paused", "started after the event"])
@@ -694,7 +680,59 @@ async def test_a_hook_event_counts_to_the_project_only_when_no_activity_ran_at_i
 
     await world.hooks.handle(ana, ana.session_id, event("turn.start"))
 
-    assert world.records.contexts == [(None, None, None)]
+    assert [counted[2:] for counted in world.ledger.counted] == [(None, None, None)]
+
+
+def buffered(seq: int, at: dt.datetime | None) -> dict[str, object]:
+    """A prompt Ana's CLI buffered at ``at`` during an outage; with no ``client.time`` when it kept none."""
+    client: dict[str, object] = {"seq": seq, "idempotency_key": f"buffered:{seq}"}
+    if at is not None:
+        client["time"] = at.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return {**event("turn.start", seq=seq), "client": client}
+
+
+async def test_a_replayed_event_counts_at_the_time_its_device_buffered_it_and_never_after_the_replay() -> None:
+    """R36.1 over an outage: Ana's laptop buffered her prompts while baton was away. One buffered half an hour ago,
+    inside her activity, counts then to the activity, its item and its step; one whose time is ahead of the server's
+    clock counts at the replay's arrival, never after it; one the CLI kept no time for counts nothing, since no moment
+    is known for it."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    now = world.clock.current
+    activity = working(world, ana.session_id, now - dt.timedelta(hours=1))
+    prompts = (
+        buffered(1, now - dt.timedelta(minutes=30)),
+        buffered(2, now + dt.timedelta(minutes=3)),
+        buffered(3, None),
+    )
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *prompts))
+
+    work = (PAYOUTS, activity.id, RESEARCH_STEP)
+    assert world.ledger.counted == [
+        (ana.session_id, now - dt.timedelta(minutes=30), *work),
+        (ana.session_id, now, *work),
+    ]
+
+
+async def test_a_replayed_event_buffered_before_its_activity_started_counts_to_the_project_only() -> None:
+    """An event counts to the work running at its time, for a replayed one the time its device buffered it, not the
+    replay's arrival: Ana started her activity an hour ago, so the prompt her laptop buffered two hours ago counts to
+    her session's project alone, and the one half an hour ago counts to the activity, its item and its step."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    now = world.clock.current
+    activity = working(world, ana.session_id, now - dt.timedelta(hours=1))
+    prompts = (buffered(1, now - dt.timedelta(hours=2)), buffered(2, now - dt.timedelta(minutes=30)))
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *prompts))
+
+    assert [counted[2:] for counted in world.ledger.counted] == [
+        (None, None, None),
+        (PAYOUTS, activity.id, RESEARCH_STEP),
+    ]
 
 
 @DEVICELESS

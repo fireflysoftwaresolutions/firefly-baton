@@ -536,6 +536,13 @@ class Runs:
         ]
         return _page(found, page)
 
+    async def in_flight_ids(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
+        return sorted(
+            run.id
+            for run in self.state.runs.values()
+            if run.project_id == project_id and run.state.value in ("running", "blocked")
+        )
+
     async def with_open_steps_of(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
     ) -> list[ProgressRun]:
@@ -1112,10 +1119,13 @@ class Coordination:
 
 
 class Ledger:
-    """The ledger's approvals and commits; ``approvals`` records each approval asked, ``evidence`` holds each step's
-    results and checks, to which an approval adds its verdict."""
+    """The ledger's approvals, commits and active time; ``approvals`` records each approval asked, ``evidence`` holds
+    each step's results and checks, to which an approval adds its verdict."""
 
     def __init__(self) -> None:
+        self.counted: list[tuple[uuid.UUID, dt.datetime, uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]] = []
+        """Each session event counted to active time, in order: its session, its time, and the item, activity and
+        step it counted to."""
         self.commits: dict[uuid.UUID, list[str]] = {}
         self.approvals: list[tuple[uuid.UUID, uuid.UUID, tuple[uuid.UUID, ...]]] = []
         self.evidence: dict[uuid.UUID, StepEvidence] = {}
@@ -1172,6 +1182,17 @@ class Ledger:
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         return self.commits.get(session_id, [])[:limit]
+
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
+        self.counted.append((session.id, at, item_id, activity_id, step_id))
 
 
 class Inbox:

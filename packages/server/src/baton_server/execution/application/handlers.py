@@ -293,7 +293,9 @@ class HeartbeatSessionHandler(CommandHandler[HeartbeatSession, Body]):
 class TouchSessionHandler(CommandHandler[TouchSession, Body]):
     """A call of a session (an MCP tool call, a REST call with a session token) is its heartbeat: the beat also reads
     what the session works on, and once the call's unit commits the work item locks of that work are renewed as the
-    heartbeat renews them (P4, R24.2), so a chat's or Cowork's work keeps its locks."""
+    heartbeat renews them (P4, R24.2), so a chat's or Cowork's work keeps its locks. The call counts to the session's
+    active time at its server time (R36.1), as a hook event does: a chat or Cowork session reports its activity only
+    by its calls."""
 
     def __init__(self, sessions: SessionService, clock: DatabaseClock) -> None:
         super().__init__()
@@ -302,6 +304,7 @@ class TouchSessionHandler(CommandHandler[TouchSession, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: TouchSession) -> Body:
         session = await self._sessions.heartbeat(command.principal, command.session_id, activity=True)
+        await self._sessions.count_activity(session, session.last_heartbeat_at)
         pending = await self._sessions.pending_notices(command.principal.org_id, session.id)
         await self._sessions.renew_locks_after_commit(command.principal, await self._sessions.work_of(session))
         return heartbeat_body(session, pending, await self._clock.now())

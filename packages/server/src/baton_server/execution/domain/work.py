@@ -118,6 +118,13 @@ class Activity(AggregateRoot[uuid.UUID]):
             self.ended_at = now
         return self._event(type_, target.value if type_ == "activity.ended" else None)
 
+    def runs_at(self, at: dt.datetime) -> bool:
+        """Whether a session event at ``at`` counts to this activity (R36.1): it is running and started no later than
+        ``at``. A paused activity's time stops, as its own active time does. One that started after ``at`` did not run
+        then: it started after a replayed event's buffered time, or its unit committed while a live event's was open,
+        when its step's run may not have started either."""
+        return self.state is ActivityState.RUNNING and self.started_at <= at
+
 
 class StepState(StrEnum):
     PENDING = "pending"

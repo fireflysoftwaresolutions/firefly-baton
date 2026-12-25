@@ -44,6 +44,7 @@ from baton_server.execution.domain.procedures import (
     RequiredCheck,
     TemplateRequirements,
 )
+from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import Decision, ProgressRun
 from baton_server.identity.application.api import (
     Agent,
@@ -60,7 +61,7 @@ from baton_server.inbox.application.api import Request as InboxRequest
 from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.api import KnowledgeApi
-from baton_server.ledger.application.api import EvidenceKind, LedgerApi, StepEvidence
+from baton_server.ledger.application.api import EvidenceKind, LedgerApi, StepEvidence, WorkContext
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import PinnedPlaybook, RegistryApi
 from baton_server.shared.kernel.assignment import WorkLimits
@@ -378,6 +379,24 @@ class LedgerApprovals(LedgerGateway):
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         return await self._ledger.get().commits_of_session(org_id, session_id, limit=limit)
+
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
+        await self._ledger.get().record_activity(
+            session.org_id,
+            session_id=session.id,
+            agent_id=session.agent_id,
+            member_id=session.member_id,
+            context=WorkContext(session.project_id, item_id, activity_id, step_id),
+            at=at,
+        )
 
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
         return await self._ledger.get().step_evidence(org_id, step_id, project_id)

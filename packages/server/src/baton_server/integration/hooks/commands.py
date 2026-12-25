@@ -177,7 +177,7 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
 class ResumeSessionHandler(CommandHandler[ResumeSession, Body]):
     """A resume marks and journals the lessons its briefing shows, as a REST start that resumes a live session does
     (D628), in the unit that renews the session; a session the caller does not act in, or one that ended, answers
-    404 like an unknown id."""
+    404 like an unknown id. The resume is a call of the session and counts to its active time (R36.1)."""
 
     def __init__(
         self, sessions: SessionService, views: Representations, knowledge: KnowledgeGateway, clock: DatabaseClock
@@ -192,6 +192,7 @@ class ResumeSessionHandler(CommandHandler[ResumeSession, Body]):
     async def do_handle(self, command: ResumeSession) -> Body:
         principal = command.principal
         session = await self._sessions.heartbeat(principal, command.session_id, activity=True)
+        await self._sessions.count_activity(session, session.last_heartbeat_at)
         briefing = await self._knowledge.briefing_body(principal, session.id, recall=True)
         return {
             "session": await self._views.session(principal.org_id, session, await self._clock.now()),

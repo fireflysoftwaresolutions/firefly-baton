@@ -312,6 +312,10 @@ class RunRepository(Protocol):
         absent."""
         ...
 
+    async def in_flight_ids(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """The ids of the project's running and blocked runs, by id, in one read without the runs or their steps."""
+        ...
+
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None: ...
     async def live_of_sessions(
         self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
@@ -800,6 +804,21 @@ class LedgerGateway(Protocol):
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         """The commit SHAs the session's commit results name, oldest first (the session log line, R27.1)."""
+        ...
+
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
+        """An event of the session at ``at`` extends its active interval or starts the next one (R36.1), in the
+        session's project and this work: the activity, its item and its run step, none when it ran none; a change of
+        any of them starts the next interval. The ledger keeps the step only from its run's start, and adds no time
+        for an event older than the replay bound."""
         ...
 
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:

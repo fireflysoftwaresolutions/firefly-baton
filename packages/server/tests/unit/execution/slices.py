@@ -195,21 +195,9 @@ class ClientEvents(ClientEventLog):
 
 class HookRecords(HookLedger):
     def __init__(self) -> None:
-        self.activity: list[uuid.UUID] = []
         self.commits: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
         self.recorders: list[Principal] = []
         """Who recorded each commit, in the order the commits were recorded."""
-
-    async def record_activity(
-        self,
-        session: Session,
-        *,
-        at: dt.datetime,
-        item_id: uuid.UUID | None = None,
-        activity_id: uuid.UUID | None = None,
-        step_id: uuid.UUID | None = None,
-    ) -> None:
-        self.activity.append(session.id)
 
     async def record_commit(
         self,
@@ -303,6 +291,17 @@ class Approvals(LedgerGateway):
 
     async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
         return self.evidence.get(step_id, StepEvidence())
+
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
+        """Active time is the ledger's own; no slice reads it."""
 
     async def step_approvals(
         self, org_id: uuid.UUID, step_ids: Sequence[uuid.UUID]

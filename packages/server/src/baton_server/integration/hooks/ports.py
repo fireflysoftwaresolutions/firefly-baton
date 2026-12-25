@@ -1,10 +1,10 @@
-"""What the hook endpoints record outside execution and coordination: the session's active intervals and the
-commits the git hooks saw (the ledger), and the member a commit's author email names (identity). The adapters in
-``integration.hooks.gateways`` implement them over those contexts' published interfaces."""
+"""What the hook endpoints record outside execution and coordination: the commits the git hooks saw (the ledger), and
+the member a commit's author email names (identity); a session event's active time goes through execution
+(``SessionService.count_activity``). The adapters in ``integration.hooks.gateways`` implement them over those contexts'
+published interfaces."""
 
 from __future__ import annotations
 
-import datetime as dt
 import uuid
 from collections.abc import Sequence
 from typing import Protocol
@@ -15,20 +15,6 @@ from baton_server.shared.kernel.principal import Principal
 
 
 class HookLedger(Protocol):
-    async def record_activity(
-        self,
-        session: Session,
-        *,
-        at: dt.datetime,
-        item_id: uuid.UUID | None = None,
-        activity_id: uuid.UUID | None = None,
-        step_id: uuid.UUID | None = None,
-    ) -> None:
-        """Every session event extends the session's active interval or starts the next one (R36.1), in the session's
-        project and the work it ran at ``at``, the event's server time: the activity, its item and its run step, none
-        when it ran none; a change of any of them starts the next interval."""
-        ...
-
     async def record_commit(
         self,
         principal: Principal,
