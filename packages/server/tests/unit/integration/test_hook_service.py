@@ -526,8 +526,8 @@ async def test_a_pre_commit_check_tells_the_session_its_claim_was_broken_and_whe
     }
     wire = (await world.hooks.git_event(device_principal("ana"), commit)).wire()
     validate(wire, schema_named("HookAnswer"))
-    assert [(item["claim"], item["reason"], item["at"]) for item in wire["lost"]] == [
-        (encode("clm", held.claim.id), "broken", format_time(START))
+    assert [(item["claim"], item["reason"], item["at"], item["patterns"]) for item in wire["lost"]] == [
+        (encode("clm", held.claim.id), "broken", format_time(START), ["src/a.py"])
     ]
     assert f"your claim on src/a.py ({encode('clm', held.claim.id)}) broken at 10:00" in wire["text"]
 

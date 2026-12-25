@@ -127,6 +127,8 @@ class Lost:
     free: bool
     what: str | None = None
     """What the claim covered, as people read it: a path claim's first pattern; None when it is not named."""
+    patterns: tuple[str, ...] = ()
+    """The claim's patterns (``LostClaim.patterns``); empty for a claim on a resource or one not named."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +174,7 @@ class HookAnswer:
                     "at": format_time(lost.at),
                     "new_holder": lost.new_holder.wire() if lost.new_holder is not None else None,
                     "free": lost.free,
+                    "patterns": list(lost.patterns),
                 }
                 for lost in self.lost
             ],

@@ -199,6 +199,9 @@ class LostToken:
     what: str | None = None
     """What the ended claim covered, as people read it (``Claim.resource_text``); None for a token the caller never
     held, whose claim is not named to it."""
+    patterns: tuple[str, ...] = ()
+    """The ended claim's patterns as ``Claim.patterns`` holds them; empty for a claim on a resource, and for a token
+    the caller never held."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -987,7 +990,8 @@ class ClaimService:
     async def _place_document(self, principal: Principal, spec: ClaimSpec, claim: Claim) -> None:
         """Inside a registered library of the claim's project (ADR 0031 decisions 2 and 5), a document is compared
         under its provider id when the library knows one, else under its key in the library (its path casefolded in
-        a case-insensitive library), and every claim of the library locks the library's one scope."""
+        a case-insensitive library), and every claim of the library locks the library's one scope. A document named
+        by an address its key folds keeps that address, as the person sent it, for people to read."""
         if claim.project_id is None or claim.doc_uri is None:
             return
         if spec.document is not None:
@@ -996,9 +1000,12 @@ class ClaimService:
             home = await self._projects.document_home(principal.org_id, claim.project_id, uri=claim.doc_uri)
         if home is None:
             return
+        sent = claim.doc_uri
         claim.source_id = home.source_id
-        claim.doc_uri = home.provider_id or (claim.doc_uri if spec.document is not None else home.uri_key)
+        claim.doc_uri = home.provider_id or (sent if spec.document is not None else home.uri_key)
         claim.library_key = home.uri_key
+        if spec.document is None and home.provider_id is None and sent != home.uri_key:
+            claim.doc_display_uri = sent
 
     def _measured(self, operation: Literal["check", "claim"], paths: int, started: float) -> None:
         """NFR-14's check latency: one claim check or claim request, from every surface that sends it."""
@@ -1415,7 +1422,16 @@ class ClaimService:
                 ClaimState.BROKEN: "broken",
                 ClaimState.RELEASED: "released",
             }.get(claim.state, "expired")
-            lost.append(LostToken(claim.id, reason, successor, claim.ended_at or now, claim.resource_text()))
+            lost.append(
+                LostToken(
+                    claim.id,
+                    reason,
+                    successor,
+                    claim.ended_at or now,
+                    claim.resource_text(),
+                    tuple(pattern.text for pattern in claim.patterns),
+                )
+            )
         return tuple(lost)
 
     async def _held_now(self, org_id: uuid.UUID, claim: Claim, caller: Holder, now: dt.datetime) -> Claim | None:
