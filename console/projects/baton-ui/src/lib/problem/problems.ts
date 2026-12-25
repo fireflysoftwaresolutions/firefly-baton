@@ -41,6 +41,8 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
       return 'Your session ended. Sign in again to continue.';
     case 'forbidden':
     case 'insufficient-scope':
+      // A page of the organization (Your data, members, devices) has no project: its admins decide there.
+      if (!context.project && context.organization) return `You cannot do this in ${organization}. Ask an admin of ${organization}.`;
       return `You cannot do this in ${project}. Ask a maintainer of ${project}.`;
     case 'not-found':
       return 'This no longer exists, or you cannot see it.';

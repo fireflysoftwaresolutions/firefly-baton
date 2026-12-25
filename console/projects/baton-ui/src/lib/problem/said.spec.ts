@@ -42,6 +42,12 @@ describe('saidFor', () => {
     expect(saidFor(answered(429), fallback).text).toBe('Too many requests. Try again in a moment.');
   });
 
+  it('says an empty 403 on a page of the organization, with no project, as a refusal in the organization', () => {
+    expect(saidFor(answered(403), fallback, {organization: 'Acme'}).text).toBe('You cannot do this in Acme. Ask an admin of Acme.');
+    // A page of a project still names the project, even when it knows the organization too.
+    expect(saidFor(answered(403), fallback, {project: 'Payments', organization: 'Acme'}).text).toBe('You cannot do this in Payments. Ask a maintainer of Payments.');
+  });
+
   it('keeps the screen’s own sentence for a status with no one meaning, or no answer at all', () => {
     expect([0, 400, 409, 500, 502, 503, 504].map((status) => saidFor(answered(status), fallback).text)).toEqual(Array(7).fill(fallback));
   });
