@@ -533,6 +533,10 @@ describe('Someone published meanwhile (AC-273)', () => {
     expect(visibleText(element.querySelector('bt-banner.stale'))).toMatch(/Omar Haddad published version 2 at .+ while you were editing\. Your edits are kept below; check them against version 2, then publish them as version 3\./);
     expect(documentField(fixture).value).toBe(edited('choice'));
     expect(reviewButton(fixture).disabled).toBe(true);
+    // One version on the page: the banner's version 3 is the one the heading, the button and the context name.
+    expect(visibleText(element.querySelector('h1'))).toBe('Publish version 3 of Research');
+    expect(visibleText(reviewButton(fixture))).toBe('Review version 3…');
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('Checked against baton:meta/item-type@1; starts from version 1, version 2 is newer');
     (element.querySelector('bt-banner.stale button') as HTMLButtonElement).click();
     await serve(fixture, {'/v1/schemas/item-type/research/versions/2': {...second, document: secondDoc, meta: 'baton:meta/item-type@1'}, '/v1/schemas:validate': valid, '/v1/items': {items: [], next_cursor: null, total: 0}});
     expect(visibleText(element.querySelector('h1'))).toBe('Publish version 3 of Research');

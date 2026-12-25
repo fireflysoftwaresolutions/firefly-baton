@@ -186,8 +186,10 @@ export class DefinitionEditor {
 
   protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'Your organization');
   protected readonly isNew = computed(() => this.kind() === 'new-type' || this.kind() === 'new-playbook');
-  /** The version this publishes: the next one, or 1 for a new definition. */
-  protected readonly next = computed(() => (this.base()?.version ?? 0) + 1);
+  /** The newest version someone published while the reader edited, from a stale-version refusal (AC-273). */
+  private readonly newest = signal<number | null>(null);
+  /** The version this publishes: the one after the newest published, or 1 for a new definition. */
+  protected readonly next = computed(() => Math.max(this.base()?.version ?? 0, this.newest() ?? 0) + 1);
   /** The playbook's project as people name it, as Work types' Publish a playbook for Market study… does. */
   protected readonly projectName = computed(() => {
     const id = this.base()?.project ?? this.project();
@@ -204,7 +206,8 @@ export class DefinitionEditor {
     if (this.failure()) return 'It could not open';
     if (!base) return 'Loading…';
     const from = base.version ? `starts from version ${base.version}` : `starts from ${this.starts().find((one) => one.value === this.startFrom())?.label ?? 'another definition'}`;
-    return `Checked against ${base.meta}; ${from}`;
+    const newer = this.newest();
+    return `Checked against ${base.meta}; ${from}${newer && newer > (base.version ?? 0) ? `, version ${newer} is newer` : ''}`;
   });
   /** Where the editor goes back to: the definition's page, or the list it adds to. */
   protected readonly back = computed(() => {
@@ -345,6 +348,7 @@ export class DefinitionEditor {
       const newest = page.items[0];
       if (!newest) throw new Error('no newer version');
       const who = newest.published_by?.display_name ?? 'Someone';
+      this.newest.set(newest.version);
       const when = absoluteTime(new Date(newest.published_at), this.clock.now(), this.zone);
       this.stale.set({
         version: newest.version,
@@ -352,7 +356,9 @@ export class DefinitionEditor {
         words: `${who} published version ${newest.version} at ${when} while you were editing. Your edits are kept below; check them against version ${newest.version}, then publish them as version ${newest.version + 1}.`,
       });
     } catch {
-      this.stale.set({version: this.next(), ref: '', words: `Someone published version ${this.next()} while you were editing. Your edits are kept below; reload the page to compare them with it.`});
+      const published = this.next();
+      this.newest.set(published);
+      this.stale.set({version: published, ref: '', words: `Someone published version ${published} while you were editing. Your edits are kept below; reload the page to compare them with it.`});
     }
   }
 
