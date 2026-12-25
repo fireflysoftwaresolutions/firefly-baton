@@ -340,6 +340,31 @@ describe('WorkPage lanes', () => {
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Moved “Fee table summary” to Nobody yet. Ben Okafor is told.');
   });
 
+  it('gives a card moved to Nobody yet back with the toast’s Undo, the move’s reason recorded as an undo', async () => {
+    const {fixture, element, placeOf, giveReason, openMoveTo} = await render(boardOf([doc3, dat5]), lea);
+    const menu = await openMoveTo('DOC-3');
+    [...menu.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Nobody yet')!.click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    await giveReason('Ben moved to the pricing study');
+    await serve(fixture, boardOf([doc3, dat5]), (request) => request.flush({item: {}, card: {...doc3, responsible: null, version: 4}, take_request: null, warnings: []}));
+    expect(placeOf('DOC-3')).toBe('Ready, Nobody yet');
+    const toast = element.querySelector('bt-toasts [role=status]')!;
+    expect(visibleText(toast.querySelector('.msg'))).toBe('Moved “Fee table summary” to Nobody yet. Ben Okafor is told.');
+    expect(toast.querySelector('.btn.undo')?.textContent).toBe('Undo');
+    (toast.querySelector('.btn.undo') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...doc3, version: 5}, take_request: null, warnings: []});
+    });
+    // Nobody yet to Ben replaces nobody, so baton needs no reason; the move's own one goes with it, named as an undo.
+    expect(sent).toEqual({base_version: 4, responsible: {member: 'mbr_ben'}, assignment_reason: 'Undo of the move to Nobody yet: Ben moved to the pricing study'});
+    expect(placeOf('DOC-3')).toBe('Ready, Ben Okafor');
+    expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Gave “Fee table summary” back to Ben Okafor.');
+  });
+
   it('opens Move to from a card’s sheet on a phone, where the sheet is modal, and reaches Nobody yet’s dialog from it', async () => {
     await page.viewport(390, 844);
     try {
