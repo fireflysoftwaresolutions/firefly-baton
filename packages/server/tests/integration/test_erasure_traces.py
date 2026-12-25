@@ -1,5 +1,5 @@
 """What an erasure leaves of the erased member in the views other people read, through the running server on
-PostgreSQL 17 (ADR 0016, R9.10): baton words a person's name, and the name of her device, into inbox summaries it
+PostgreSQL 17 (ADR 0016, R9.10, AC-45): baton words a person's name, and the name of her device, into inbox summaries it
 stores, and an approved erasure rewrites each of them to her pseudonyms in every member's inbox, however the summary
 spelled them; an import's map keeps no device name of hers beside her identity."""
 
