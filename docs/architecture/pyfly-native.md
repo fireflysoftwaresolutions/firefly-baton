@@ -470,6 +470,11 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
   it. pyfly's check declares no probe group, so it would also run in liveness, and a database that stops answering
   would fail liveness on every replica at once (ADR 0037 decision 1). The wrapper puts it in readiness only and bounds
   its answer to 0.25 seconds, `UNKNOWN` past that, so readiness answers within 3 seconds while PostgreSQL does not.
+- **Request ids in log lines**: `shared/observability/log_context.py`, two `OncePerRequestFilter`s. pyfly's logging
+  adds the active span's ids and structlog's context variables only; `RequestLogContextFilter` binds the correlation
+  id (a plain token only) and sets it on the server span, and `CallerLogContextFilter` binds the caller's member or
+  service account id after sign-in. Both clear what they bound when the request ends; names, emails and tokens never
+  reach a log line (AC-148).
 
 ## The needs of multipurpose work, time travel and resilience
 
@@ -561,6 +566,10 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-25: request ids in log lines
+
+- **Added:** the two log context filters among [baton's extensions](#what-stays-as-batons-extension).
 
 ### 2026-12-25: the event bus check in readiness only
 
