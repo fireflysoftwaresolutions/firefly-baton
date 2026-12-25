@@ -7,12 +7,14 @@ in `console/projects/console` and `console/projects/baton-ui`. It replaces the 4
 follow [DESIGN.md](../../DESIGN.md); the shared parts (state chips, marks, the finding block, commands to copy, the
 time control) are those of [console.md](console.md#shared-parts).
 
-Sources: R16.13, R28, R37.9 to R37.11, R44.4, R44.5, R45, R49, R52.8; D78, D94, D114, D115, D121, D127, D249,
-D399; [ADR 0032](../adr/0032-results-findings-citations-and-checks-of-every-kind.md) (marks, independence),
+Sources: R16.13, R17.8, R28, R37.9 to R37.11, R44.4, R44.5, R45, R49, R52.8, R54.12; D78, D94, D114, D115, D121,
+D127, D249, D399, D654, D655, D1122 to D1125; [ADR 0032](../adr/0032-results-findings-citations-and-checks-of-every-kind.md)
+(marks, independence),
 [ADR 0034](../adr/0034-playbooks-and-procedures.md) (playbooks, pinned versions, the evidence gate, transitions),
 [ADR 0050](../adr/0050-codex-setup-sdk-sessions-confirmed-approvals-and-run-versions.md) decision 4 (a run's own
-version), and `getRun`, `Run`, `Step`, `ResultMark`, `approveStep` and `answerRequest` in
-[`contracts/openapi.yaml`](../../contracts/openapi.yaml).
+version), and `getRun`, `Run`, `Step`, `ResultMark`, `approveStep`, `answerRequest`, `transitionStep`, `carryRun`
+and `listSessions` in [`contracts/openapi.yaml`](../../contracts/openapi.yaml). D1122 puts the console's run controls
+in v1: [Run controls](#run-controls-d1122) designs them for AC-453 and AC-456.
 
 ## Contents
 
@@ -24,6 +26,7 @@ version), and `getRun`, `Run`, `Step`, `ResultMark`, `approveStep` and `answerRe
 - [Phone layout](#phone-layout)
 - [Parts](#parts)
 - [States](#states)
+- [Run controls (D1122)](#run-controls-d1122)
 - [The inbox's step approval (AC-276)](#the-inboxs-step-approval-ac-276)
 - [Live updates](#live-updates)
 - [Keyboard and screen reader](#keyboard-and-screen-reader)
@@ -82,9 +85,12 @@ The Run view is a page of the **Work** module: the **Run** tab of its item.
   and the identity line starts **Run**.
 - **An item with older runs** (a run ended, then a new one started) shows the latest; the line **Earlier runs:
   Dec 2, ended** under the step list links each older run at `/runs/:run`.
-- **Read-only, as D94 and R16.13 say.** The view has no step control: no start, close, skip, resume, reassign or
-  approve button (AC-264). It links to the two places the console acts on a step, the inbox (approve) and Work's
-  **Who does what** (Give to…, D249), and shows the command to copy to the person who may run it.
+- **Three run controls, for the people who may use them (D1122).** The step's assignee and the run's owner start a
+  ready step with **Start step 7** and move an open step with the **Move step 6** menu; the run's owner carries an
+  orphaned run with **Carry into a session…** ([Run controls](#run-controls-d1122)). Approving stays in the inbox and
+  giving a step to someone in Work's **Who does what** (Give to…, D249), so the view links to them; the command to
+  copy stays beside each control for people who work in a terminal. Everyone else, and every past moment, reads the
+  run without a control.
 
 The header is the item's, on the anatomy of every object page ([console.md](console.md#screen-anatomy)). D399 holds
 for its identity line: one line at 760 px and up, two balanced lines below, under about 90 characters.
@@ -166,7 +172,6 @@ Follows Market and desk research, version 1, the latest · started by Lea Park o
 │ FR fees        Finding  (⊘ Source missing)   step 5 · Ana Ruiz · Claude Code         [Trace]          │
 │ NL fees        Finding  (✓ Passed)           step 5 · Ana Ruiz · Claude Code         [Trace]          │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-The console does not change runs. To work on a step, ask your agent, or use the CLI.
 ```
 
 ## Phone layout
@@ -253,7 +258,7 @@ number (2 rem), step (minmax(12 rem, 1.4fr)), state (auto), who (minmax(12 rem, 
   | --- | --- |
   | Done | **Closed Dec 19**; an outcome other than done adds it: **Approved by Omar Haddad**, **Changes requested by Lea Park** |
   | Skipped | The reason, quoted, with its author: **“Every corpus entry was screened when it was added.” Ana Ruiz** |
-  | Pending | What it waits for to start: **Starts when 6 closes** |
+  | Pending | What it waits for to start: **Starts when 6 closes**; with every To start need met, **Ready to start** |
   | Running | **Since 10:05** |
   | Blocked | What blocks it: **Waits for Lea Park's decision** |
   | Unverified | **Session ended at 10:31** |
@@ -278,6 +283,7 @@ Its parts, in this order, each a label and its value; a part with nothing to say
 | Last saved | The last checkpoint: time, author, the resume note as authored text | **10:20 · Ben Okafor wrote: “Checked 3 findings…”** |
 | What it produced | The step's results, each with its kind, and **Trace** | **EU fee report.docx v6 · Report** |
 | The command | Only for the person who may run it | `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy] |
+| The controls | **Start step n** and **Move step n**, for the step's assignee and the run's owner ([Run controls](#run-controls-d1122)) | [Start step 7]  [Move step 6 ▾] |
 
 - **Met and missing.** `circle-check` in `--item-done-ink` with the hidden word **Met:**, `circle-x` in
   `--danger-ink` with **Missing:**; the sentence stays in body ink, because a missing need is work left, not an
@@ -295,7 +301,7 @@ The same step reads differently to the person it waits for. Only that person get
 | The step | To the person it waits for | To everyone else |
 | --- | --- | --- |
 | Running | Ben: **Yours, with Claude Cowork, since 10:05.** | **Ben Okafor is on it with Claude Cowork, since 10:05.** |
-| Pending, its entry criteria met | Ana: **Ready for you. Ask your agent to start step 7, or run:** `baton step start stp_…` [Copy] | **Ready for Ana Ruiz's Claude Code agent to start.** |
+| Pending, its entry criteria met | Ana: **Ready for you. Start it here, or ask your agent to start step 7.** and the amber **Start step 7**; the command part shows `baton step start stp_…` [Copy] | **Ready for Ana Ruiz's Claude Code agent to start.**; the run's owner also gets a secondary **Start step 7** |
 | Waits for an approval | Lea: **Waits for your approval.** and the amber **Open it in your inbox** | **Waits for Lea Park's approval, asked Jan 7 at 15:31.** |
 | Blocked on a decision | Lea: **Waits for your decision: Include Italy? Due 17:00.** and the amber **Open it in your inbox** | **Waits for Lea Park's decision 'Include Italy?', due 17:00.** |
 | Nobody could take it | The owner and maintainers: **Nobody who can do writing could take it when the run started.** and **Give to… in Who does what** | **Nobody who can do writing could take it when the run started.** |
@@ -310,8 +316,8 @@ works (D249). A run with no plan shows the command instead: `baton step reassign
 - **What it produced** lists every result of the run's steps, newest first, as a row list: name, kind, marks, the
   step, who, **Trace**. Its heading counts them: **What it produced · 3 findings so far**; a finished run reads
   **What it produced · 1 report and 3 findings**.
-- **The closing line**, in muted 12 px: **The console does not change runs. To work on a step, ask your agent, or use
-  the CLI.**
+- **No closing line.** Each step's waits-for line says what its reader can do, with the control or the command, so
+  the view never sends a reader elsewhere in general words.
 
 ## States
 
@@ -332,12 +338,12 @@ states, January 7 for the approval.
 | **Finished** | The **(Done)** chip and the status line | **Done on Jan 7 at 16:12. Every step closed with its evidence.** The fold covers steps 1 to 7; step 8 open: **Approved by Lea Park on Jan 7 at 16:12, against Ben Okafor's peer review.** What it produced: **1 report and 3 findings** |
 | **Ended before its steps closed** (D423) | The **(Ended)** chip, dotted, `circle-stop` | **Ended on Jan 5 at 11:20 by Lea Park before its steps closed: “The client paused the study until February.”** Open steps keep their state and fold under **Steps 6 to 8, left open**. Needs `Run.ended_by`, `Run.end_reason` and the state `ended` ([contract](#what-the-contract-still-needs)) |
 | **A step unverified** (R52.8) | The **(Unverified)** chip, ochre dashed `shield-question`, and the waits-for line | Per reader, as the waits-for table; then **Its claims ended with the session; only a handoff carries claims.** |
-| **Orphaned** (D671) | The **(Orphaned)** chip | Ana: **Its session ended on Dec 19. Carry it into your next session: ask your agent to carry this run, or run:** and `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1` [Copy]. Others: **Its session ended on Dec 19. Ana Ruiz, its owner, can carry it into her next session.** A run orphaned between steps has no unverified step, so no session-start briefing names it (R52.8): the copy never says her agent offers it |
+| **Orphaned** (D671, D1122) | The **(Orphaned)** chip and the info banner under the status line | The owner: the banner **Nothing runs Fee table refresh: its session, Claude Code on lea-mbp, ended on Dec 19 at 17:05. Carry it into a session of EU fee launch to go on.** with the amber **Carry into a session…** and, under it, **Or ask your agent to carry it, or run** `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1` [Copy]. Others: **Nothing runs Fee table refresh since its session ended on Dec 19. Lea Park, its owner, can carry it into a session of EU fee launch.** with no button. A run orphaned between steps has no unverified step, so no session-start briefing names it (R52.8): the copy never says her agent offers it. The carry: [Carry into a session…](#carry-into-a-session) |
 | **Its playbook version withdrawn, fixed by a later one** (D114) | An info line under the status line, `info` icon, no warning color: the run is safe | **Version 2 of Vendor due diligence was withdrawn on Dec 21 and fixed by version 3. This run stays on version 2: its steps start, close and are approved as version 2 says.** Then the reason as authored text, **“Step 4 asked for no independent check.”**, and **Compare with version 3** (the playbook's versions in Work types) |
 | **A newer version published** | The status line's facts | **Follows Market and desk research, version 1; version 2 is published, and this run stays on version 1** |
 | **No playbook** | One step | **Follows the research type's single-step procedure: its template's criteria, checks and approvals.** |
 | **No run yet** | The empty state under the tabs | Title **How a run starts**; **This item's run starts when someone starts it: ask your agent, or run the command. It follows Market and desk research, version 1.** and `baton playbook start market-research --item RS-ii8vx2k4m9pq` [Copy] |
-| **A past moment** (AC-265) | The shell's banner | **As of Dec 21, 10:05 (journal position 1,204,912). This run as it was then; nothing here can be changed.** Step 6 running; no command and no amber button until **Back to now** |
+| **A past moment** (AC-265) | The shell's banner | **As of Dec 21, 10:05 (journal position 1,204,912). This run as it was then; nothing here can be changed.** Step 6 running; no command, no amber button and no run control until **Back to now** |
 | **Did not exist then** | The empty state | **This run did not exist as of Dec 17, 17:00. It was started on Dec 18 at 14:10.** with **Show Dec 18, 14:10** |
 | **Loading** | The status line in the skeleton tone | The context's polite status **Loading the run…**; the fold row and three step rows at their real height, `aria-busy`, inert; after 10 s **Still loading. baton answers slowly right now.** |
 | **Error** | A danger banner in place of the list | **baton could not load this run. Its steps keep running; try again in a moment.** [Try again] |
@@ -347,6 +353,243 @@ states, January 7 for the approval.
 The code run beside it, Refunds API in Payments (no item): trail **Payments › Work**, title **Refunds API**, identity
 line **Run · (Running) · Ana Ruiz with Claude Code · started Dec 20**, the status line **3 of 5 steps done · Now 4.
 Tests and CI**, step 4's To close **✗ CI passed on the branch feat/refunds**. Same component, no tabs.
+
+## Run controls (D1122)
+
+D1122 puts four run actions in the console in v1, for AC-453 and AC-456: **Start step n**, the **Move step n** menu,
+**Carry into a session…** and **Start a run…**. Each is one API call of the person's console sign-in session, which
+works in no project, so it acts on the runs of any project she may see (D654); only a carry into one of her sessions
+of another project is refused (D655). The controls live in the Run view, except Start a run… on Work's header (D1123):
+Work's step sheet, My work and the inbox link to the step with **Open the run at step n**, so a step is acted on in
+one place, with its needs in view. The command to copy stays beside each control for people who work in a terminal.
+
+The examples follow the criteria: Lea Park on December 21 at 10:42; step 6, Fact check, of EU fee benchmarks is hers
+with Claude Code and pending, step 5 closed (AC-453's variant of the fixture, where Ben has it); her run **Fee table
+refresh** of EU fee launch is orphaned since Dec 19; her live sessions are **Claude Code on lea-mbp**, which works in
+Payments, and **Claude Cowork**, which works in EU fee launch.
+
+### Who sees which control
+
+A control shows only to the people the API lets use it, and only when it can work now: nothing shows disabled, and
+the waits-for line tells everyone else who can act.
+
+| Control | Shown to | When | Call |
+| --- | --- | --- | --- |
+| **Start step n** | The step's assignee and the run's owner | The step is pending and every **To start** need is met | `transitionStep` `{event: "start"}` |
+| **Move step n** | The same | The step's state allows a move (the next table) | `transitionStep` with the move's event |
+| **Carry into a session…** | The run's owner | The run is orphaned, an accepted handoff carried it to no session, or it runs in her console sign-in session | `listSessions?member=me&live=true`, then `carryRun` `{session}` |
+| **Start a run…** | A contributor or maintainer of the project | Always, on Work's header | `startRun` `{goal, project}` |
+
+Viewers and auditors see none (`viewer: refused` on all four), and a past moment shows none until **Back to now**.
+One amber button per view: an orphaned run's **Carry into a session…** takes it, since nothing runs until then, and a
+ready step's **Start step n** is secondary beside it; otherwise the waits-for line's own action (**Start step n** or
+**Open it in your inbox**) is the amber one, the lowest step number first.
+
+### Start step n
+
+**Where:** at the end of the open step's waits-for line, right under its row. A step that waits for a person is
+expanded already, so the button is in view where the eye lands. For the step's assignee it is the view's one amber
+button; when two steps are ready for her, the lower number gets amber and the other a secondary button. The run's
+owner who is not the assignee gets a secondary button, under the line **Ready for Ana Ruiz's Claude Code agent to
+start.** It acts at once, with no dialog: starting is what the reader asked for, and nobody else's work changes.
+
+```text
+│ ▾ 6  Fact check              (◌ Pending)   Lea Park · Claude Code (review)   Ready to start           │
+│      Ready for you. Start it here, or ask your agent to start step 6.               [▶ Start step 6]  │
+│      To start      ✓ 5. Extract findings with citations is closed                                      │
+│      To close      ✗ A passed fact check of every finding, by someone other than its author: 0 of 3   │
+│      Closes as     Done, then 7. Write the report                                                      │
+│                    Changes requested, back to 5. Extract findings with citations                       │
+│      Command       baton step start stp_01jfc8k2m4n6p8q0r2s4t6v8w0  [Copy]                            │
+```
+
+| Moment | What changes | Copy |
+| --- | --- | --- |
+| Sending | The button keeps its place and width, `aria-disabled="true"`, with its busy name | **Starting step 6…**; after 10 s, under it: **Still starting. baton answers slowly right now.** |
+| Done | The view reads the run again at the answer's journal position: the chip **(Running)**, the fact **Since 10:43**, the status line **Now 6. Fact check**, and **Move step 6** in the button's place; focus moves to step 6's row | Toast **Started step 6, Fact check.** The waits-for line: **Yours, since 10:43. Ask your agent to work on it, or close it here with Move step 6 when it is done.** |
+| `entry-criteria-unmet` 409 | A need stopped holding since the page read the step (step 5 reopened); the step reads again, its **To start** marks the need missing, and the button goes away | In place, `role="alert"`: **Step 6 cannot start yet: it needs 5. Extract findings with citations closed.** (the server's `detail`) |
+| `transition-not-allowed` 409 | Someone moved the step first; the step reads again | **Step 6 is running now: Ana Ruiz started it at 10:43.** (its state and who, from the step read again) |
+| `forbidden` 403 | The step went to someone else meanwhile | **Step 6 is Ben Okafor's now, so he or Ana Ruiz, the run's owner, starts it.** |
+| `run-in-another-project` 409 | Never from the console's sign-in session (D654); shown as the server words it if it comes | **This run belongs to EU fee launch (acme/eu-fee-launch): start, close, resume or carry its steps from a session in that project.** |
+| `archived-project` 409 | | **EU fee launch is archived: its runs take no changes.** |
+| `not-found` 404 | The view shows its not-found state | **This run no longer exists, or you cannot see it.** |
+| `rate-limited` 429, `unavailable` 503, `unauthorized` 401 | The button is back | The sentences of [console.md, Errors](console.md#errors-one-sentence-per-problem-type) |
+
+### Move step n
+
+**Where:** a secondary menu button with `chevron-down`, in the open step's control row after Start, for the same
+people. Its items are the moves the step's state allows, each named by its result (D1124); a move that needs words
+opens a dialog, and the others act at once. **Unverify** (the session's own end) and **review_pass** (the approver
+of a kind of work) are never in it.
+
+| The step's state | Items, in this order |
+| --- | --- |
+| Pending, optional or of a run with no playbook | **Skip step n…** |
+| Running | **Close step n…**, **Block step n…**, then **Skip step n…** when optional |
+| Blocked | **Unblock step n**, then **Skip step n…** when optional |
+| Done or skipped | **Reopen step n…** |
+| Unverified | No menu: its waits-for line has the resume command and **Give to… in Who does what** |
+
+Each dialog follows DESIGN.md's dialog: the question as its h1, the consequences as a short list, the fields the API
+needs, then **Cancel** and the action named by its result. What was typed stays when the server refuses.
+
+**Close step 6?**
+
+```text
+Close step 6, Fact check?                                                         [×]
+How it closes
+ (•) Done, then 7. Write the report starts when it is ready
+ ( ) Changes requested, back to 5. Extract findings with citations
+How it went
+ ( ) Checked, and it holds       ( ) Partly checked       ( ) It failed
+What shows it
+ [ Checked 3 findings against their sources: NL, DE and FR hold.                      ]
+ [✓] Fact check of NL fees  [✓] Fact check of DE fees  [✓] Fact check of FR fees
+• Step 6 closes as Done, and 7. Write the report is ready for Ana Ruiz's Claude Code agent.
+                                                             [Cancel]  [Close step 6]
+```
+
+- **How it closes** lists the step's `outcomes` with the step each leads to, as **Closes as** reads; the forward
+  outcome is chosen first. **How it went** is the glyph (✓, ⚠, ✗), chosen by the person, never preselected. **What
+  shows it** is the evidence text (up to 2,000 characters) and the step's results as checkboxes; one of the two is
+  needed: **Write what shows it, or choose a result.**
+- **The consequence** follows the choice: **Step 6 closes as Changes requested, and 5. Extract findings with
+  citations runs again for Ana Ruiz.**; a step whose approvals are all that is missing: **Step 8 then waits for 1
+  approval by Lea Park; baton asks her in her inbox.**
+- **Refused, `exit-criteria-unmet` 409:** a danger banner at the dialog's top, then the `missing` list: **Step 6
+  cannot close yet: it needs a passed fact check of every finding, by someone other than its author.** **Still
+  missing: a passed fact check of DE fees and of FR fees.** and the hint **Closing as Changes requested needs no
+  check.**
+- **Toasts:** **Closed step 6 as Done. 7. Write the report is ready for Ana Ruiz's Claude Code agent.** · **Closed
+  step 6 as Changes requested. Step 5 runs again.** · **Step 8 waits for 1 approval by Lea Park. baton asked her in
+  her inbox.**
+
+**Block, skip and reopen** each ask for words of 10 to 2,000 characters (`reason`); the console asks a block for
+what it waits for too, so the row's fact can say it (D1124).
+
+| Dialog | Field | Consequences | Action and toast |
+| --- | --- | --- | --- |
+| **Block step 6, Fact check?** | **What does it wait for?** | **Step 6 stays yours and shows as blocked, with what it waits for. Unblock it when that comes.** | **Block step 6** · **Blocked step 6. Its row says what it waits for.** |
+| **Skip step 4, Screen sources?** | **Why skip it?** | **Step 4 closes as skipped with your reason; later steps that need it quote it.** (AC-412) | **Skip step 4** · **Skipped step 4. 5. Extract findings with citations is next.** |
+| **Reopen step 5, Extract findings with citations?** | **Why reopen it?** | **Step 5 runs again for Ana Ruiz. Step 6, which used its results, needs a recheck.** | **Reopen step 5** · **Reopened step 5. Step 6 needs a recheck.** |
+
+**Unblock step 6** acts at once: the menu button reads **Unblocking step 6…**, then the toast **Step 6 runs again.**
+
+A refusal of any move says in the dialog, or under the menu button for Unblock: `reason-required` **Write a reason
+of at least 10 characters.**; `transition-not-allowed` **Step 6 is done now: Ana Ruiz closed it at 10:44.** (the step
+reads again and the dialog offers only **Close**); the other problems as Start says.
+
+### Carry into a session…
+
+**Where:** the orphaned run's info banner under the status line (`info` icon, no warning color: nothing is lost),
+for the run's owner, with the view's one amber button. A run that runs in her console sign-in session (one she
+started with **Start a run…**) gets the same banner with a secondary button and the line **Fee check runs in your
+console session. Carry it into a session of EU fee launch so your agent works on it.**
+
+```text
+(◌ Orphaned)  ▰▰▰▱▱▱  2 of 4 steps done                                         Now 3. Update the fee table
+┌ ⓘ Nothing runs Fee table refresh: its session, Claude Code on lea-mbp, ended on Dec 19 at 17:05.        ┐
+│   Carry it into a session of EU fee launch to go on.                         [Carry into a session…]    │
+│   Or ask your agent to carry it, or run  baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1  [Copy]        │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+**The dialog** lists the owner's live sessions (`listSessions?member=me&live=true`) in two groups of one radio group
+(D1125): her sessions in the run's project, coding sessions first and the latest active one chosen, named as
+**Give the claims to** names them; then her sessions in other projects, disabled, each saying where it works. The
+console's own sign-in session is never listed. For a run that runs in her console session, the safe button reads
+**Cancel** in place of **Keep it orphaned**.
+
+```text
+Carry Fee table refresh into a session?                                            [×]
+It belongs to EU fee launch, so a session of EU fee launch runs it.
+Your sessions in EU fee launch
+ (•) Claude Cowork, active 2 min ago
+     Your latest session in EU fee launch.
+Your sessions in other projects
+ ( ) Claude Code on lea-mbp, active now                                   (disabled)
+     Works in Payments.
+• Fee table refresh runs again, in Claude Cowork.
+• Its journal names you as who carried it.
+                                                [Keep it orphaned]  [Carry into Claude Cowork]
+```
+
+| Moment | What changes | Copy |
+| --- | --- | --- |
+| Loading the sessions | Two option rows in the skeleton tone, `aria-busy` | Polite status **Loading your sessions…** |
+| None live in the project | No choice and no Carry button; the other projects' sessions stay listed, disabled | **You have no live session in EU fee launch. Start one there with your agent, then carry the run from here, or ask that agent to carry it:** `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1` [Copy]; the dialog's button **Close** |
+| Sessions could not load | A danger banner in place of the choices | **baton could not list your sessions. Fee table refresh stays as it is; try again.** [Try again] |
+| Sending | The action keeps its place, busy | **Carrying…** |
+| Done | The dialog closes; the banner goes; the chip reads **(Running)** and the status line's facts **runs in Claude Cowork**; focus moves to the status line | Toast **Carried Fee table refresh into Claude Cowork.** |
+| `run-in-another-project` 409 | A danger banner at the dialog's top; the sessions read again, and that session moves to the other projects | **Fee table refresh belongs to EU fee launch, and Claude Code on lea-mbp works in Payments. Carry it into a session of EU fee launch.** |
+| `not-found` 404 | The session ended or is not hers; the sessions read again | **Claude Cowork ended before you carried the run. Nothing changed; choose a session again.** |
+| `transition-not-allowed` 409 | Someone carried it first; the dialog offers **Close** only | **Fee table refresh runs again: your Claude Cowork carried it at 10:43.** |
+| `forbidden` 403 | | **Only Lea Park, its owner, carries Fee table refresh.** |
+
+The 409 comes when the list is older than a session's project, or from a carry another client sends: the console
+never offers a session of another project, and says the same sentence when baton refuses one.
+
+### Start a run…
+
+**Where:** a secondary button on Work's header, before the primary **Add work item** (on a phone, in the header's
+More menu). It starts a run with no item and no playbook, such as **DE fee check**; a playbook run of an item starts
+from the item's agent or `baton playbook start`, as the empty Run tab says.
+
+```text
+Start a run in EU fee launch?                                                      [×]
+What is it for?
+ [ DE fee check                                                                      ]
+• You own it, and it starts in your console session, with no steps yet.
+• Carry it into a session of EU fee launch for your agent to add its steps and run them.
+                                                              [Cancel]  [Start the run]
+```
+
+| Moment | Copy |
+| --- | --- |
+| Goal empty | Under the field: **Write what the run is for.** (1 to 2,000 characters) |
+| Sending | **Starting the run…** |
+| Done | The run's page opens (`/runs/:run`), with its banner and **Carry into a session…**; toast **Started DE fee check in EU fee launch.** |
+| `transition-not-allowed` 409 (the console session holds a live run) | **Your console session already runs Fee check. Carry it into a session of EU fee launch first, then start this one.** with **Open Fee check** |
+| `forbidden` 403 (a viewer) | **You view EU fee launch, so you cannot start runs in it.** |
+| `archived-project` 409 | **EU fee launch is archived: it takes no new runs.** |
+
+### At 390 px
+
+- **Start step n** and **Move step n** take the full width under the waits-for line, Start first; each is 44 px high
+  (`--layout-target-touch`).
+- **The Move menu** opens as the bottom sheet every popover becomes below 760 px, its items 44 px high.
+- **The banner** stacks: the sentence, **Carry into a session…** at full width, then the command, which wraps.
+- **The dialogs** fill the screen; their fields and option rows take the full width, and **Cancel** and the action
+  stack at the bottom, the action last, nearest the thumb.
+
+```text
+▾ 6  Fact check                (◌ Pending)
+     Lea Park · Claude Code (review)
+     Ready to start
+  Ready for you. Start it here, or ask
+  your agent to start step 6.
+  [▶ Start step 6                       ]
+  To start
+  ✓ 5. Extract findings with citations is
+    closed
+```
+
+### Keyboard and screen reader
+
+- **Start step n** is a native button. While it sends it keeps focus with `aria-disabled="true"` and its busy name;
+  on success focus moves to the step's row (its `summary`), and the toast is the one announcement.
+- **Move step n** is a menu button: the menu is a `popover` with a `focusgroup="menu nomemory"` of native buttons
+  (Modern Web Guidance's menu guide); Enter, Space or Arrow Down open it on the first item, arrows, Home and End move,
+  Escape closes it and returns focus to the button. An item that opens a dialog hands focus to the dialog; when the
+  dialog closes, focus returns to **Move step n**, since the item it came from is hidden.
+- **Dialogs** open with `showModal()`, named by their h1 (`aria-labelledby`). Focus starts on the first field: the
+  reason, the goal, the outcome group, or the chosen session; Escape is Cancel. A refusal is a `role="alert"` banner
+  at the top, and focus stays where it was.
+- **The carry choices** are one radio group in two `fieldset`s whose legends name them; arrows move among the enabled
+  sessions; a disabled session keeps its **Works in Payments.** as its description (`aria-describedby`), so a screen
+  reader hears why.
+- **Names** carry the step: **Start step 6, Fact check**, **Move step 6, Fact check**, so a list of buttons read out
+  of context still says which.
 
 ## The inbox's step approval (AC-276)
 
@@ -444,7 +687,10 @@ grows only on the next visit. The polite region summarizes at most every 10 seco
 | --- | --- | --- |
 | The item's three tabs | `pages/item/`, routes `items/:id`, `items/:id/run`, `items/:id/changes` | `bt-page-tabs` with the item read once; Changes takes today's changelog sheet's content |
 | `/runs/:run` | `app.routes.ts` | The Run tab's component; with an item, the item's header and tabs; without, the run's own header and no tabs |
-| `bt-run-view` (replaces `bt-run-sheet`) | `baton-ui` | Inputs: the `Run`, the reader, the reader's open requests on its steps, `as_of`. The status line, the fold, the step rows, the open step's parts, the waits-for line per reader, What it produced |
+| `bt-run-view` (replaces `bt-run-sheet`) | `baton-ui` | Inputs: the `Run`, the reader, the reader's open requests on its steps, `as_of`. The status line, the fold, the step rows, the open step's parts, the waits-for line per reader, What it produced; no closing line |
+| The run controls (D1122) | `baton-ui` `run-view/`, beside `bt-run-view` | **Start step n**, the **Move step n** menu with its dialogs (close, block, skip, reopen), the orphaned banner with **Carry into a session…** and its dialog; each shown by the [who sees which control](#who-sees-which-control) table; the step reads again at the answer's journal position |
+| The carry dialog's sessions | `baton-ui` `session-pick/` | The reader's live sessions grouped by the run's project, named as `bt-session-pick` names them, the others disabled with **Works in Payments.** |
+| **Start a run…** | `pages/work/` header | The dialog with the goal; on success, the run's page |
 | `bt-step-approval` | `baton-ui`, used by `pages/inbox/inbox-detail.ts` | A request whose `subject` is `step:<stp_>`; today it opens as a result approval (`VF-iib3lvr13kv3`). The marks banner, the inputs line, the evidence checkboxes, Approve and Reject… |
 | Links to a step | Inbox details, a plan's step sheet, the board card's sheet, My work, Live's session row, History's trace | **Open the run** and **Open the run at step n**, to `…/run?step=n` |
 | The item's run line | `pages/item/` Details | **Done needs** and the run line ([console.md](console.md#work-item)); today the item shows neither (`VF-iib3lvgjq2xa`) |
@@ -454,7 +700,9 @@ grows only on the next visit. The polite region summarizes at most every 10 seco
 **Reads:** `GET /v1/items/{id}`, `GET /v1/runs/{runId}` (with `as_of` and `min_position`), `GET
 /v1/runs/{runId}/steps/{stepId}/checkpoints` when a reader opens **Show the whole note**, `GET
 /v1/schemas/playbook/{name}/{version}` for the version facts and a withdrawal, `GET /v1/requests/{id}` for the
-reader's approval request. **Acts:** none in the Run view; the inbox's `answerRequest` for a step approval.
+reader's approval request, `GET /v1/sessions?member=me&live=true` for the carry. **Acts:** `transitionStep` (start,
+block, unblock, close, skip, reopen), `carryRun` and, from Work's header, `startRun`, each with an
+`Idempotency-Key` per click; the inbox's `answerRequest` for a step approval.
 
 **The fixture.** The e2e fixture (`console/e2e/fixtures/worlds/plan-work.ts`) names step 7 **Draft the summary** and
 step 8 **Approve the report**, and gives Fact check to Ana; the playbook ships **Write the report** and **Review and
@@ -468,9 +716,15 @@ source changed: DE fees.**, **You wrote none of its inputs.**, and in the Run vi
 **Open it in your inbox**.
 
 **Tests**, one per behavior: the inbox detail shows the marks line before the inputs line before the evidence; the
-Run view shows **Waits for your approval.** and the link only to the approver; a past moment shows no command and no
-amber button; `?step=8` focuses step 8; the fold never hides an unverified or marked step; at 390 px nothing scrolls
-sideways.
+Run view shows **Waits for your approval.** and the link only to the approver; a past moment shows no command, no
+amber button and no run control; `?step=8` focuses step 8; the fold never hides an unverified or marked step; at 390
+px nothing scrolls sideways. For the controls: **Start step 6** shows to the assignee and the run's owner of a ready
+step and to no one else, and starting it shows **(Running)** (AC-453); a refused start shows the server's
+`entry-criteria-unmet` sentence in place; the Move menu offers only its state's moves; the carry dialog lists the
+owner's sessions of another project disabled with **Works in Payments.**, and a 409 shows **Fee table refresh belongs
+to EU fee launch, and Claude Code on lea-mbp works in Payments. Carry it into a session of EU fee launch.** with the
+run still orphaned (AC-453); a carry into her session of EU fee launch shows the run running there (AC-456); **Start
+a run…** stores **DE fee check** in EU fee launch (AC-453).
 
 ## What the contract still needs
 
@@ -509,8 +763,12 @@ build.
 
 | Decision | Taken | Why |
 | --- | --- | --- |
-| Where the Run view lives (D421) | The **Run** tab of its item's page in Work (`/items/:id/run`), and `/runs/:run` for any run; it replaces the 440 px sheet of D94 and stays read-only | A run is the item's work in progress, so it shares the item's header, as the screen anatomy's Details, Run and Changes tabs already drew; a page has an address the inbox, plans, Live and History link to at a step; the steps, their needs, marks and checkpoints no longer fit 440 px |
+| Where the Run view lives (D421) | The **Run** tab of its item's page in Work (`/items/:id/run`), and `/runs/:run` for any run; it replaces the 440 px sheet of D94; its run controls came with D1122 | A run is the item's work in progress, so it shares the item's header, as the screen anatomy's Details, Run and Changes tabs already drew; a page has an address the inbox, plans, Live and History link to at a step; the steps, their needs, marks and checkpoints no longer fit 440 px |
 | Keep the open step near the top (D422) | The closed steps before the first open one fold into one row; steps that need attention never fold; open steps expand | On an 8-step run the current step was at the bottom of the list and below the fold on a phone; the fold keeps the sequence and puts the answer where the eye lands |
+| The console's run controls (D1122, replacing D665's deferral) | **Start step n**, the **Move step n** menu and **Carry into a session…** in the Run view, and **Start a run…** on Work's header, each one call of the console sign-in session | AC-453 and AC-456 keep their console clauses; the API already does all four, so the person no longer needs her agent or a terminal for her own run |
+| Where the run controls live (D1123) | In the Run view only, besides Start a run… on Work's header; Work's step sheet, My work and the inbox link to the step | A step is acted on where its needs, marks and evidence are in view, in one place to learn and test |
+| What Move step n offers (D1124) | Only the moves the step's state allows, named by their result; never unverify or review_pass; skip only for an optional step or a run with no playbook; a block asks what it waits for | A menu of moves that would be refused teaches nothing; the reason a block gives fills the row's **What blocks it** fact |
+| The carry's sessions of other projects (D1125) | Listed in a second group, disabled, each with **Works in Payments.** | Lea sees her Claude Code session and learns why it cannot take the run, instead of wondering where it went |
 | How a run that failed reads (D423) | A failed check and a change request in words on the step; a run ended before its steps closed gets the state **Ended** with who and why | A failed check and a change request are part of a run that goes on, so they are not run states; a run ended early must not read Done |
 
 See also: [the console's screens](console.md), [the design system](../../DESIGN.md), [the MCP App board](mcp-app.md).

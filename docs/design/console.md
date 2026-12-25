@@ -258,7 +258,7 @@ Has it now dimmed, and a loading skeleton that read as headings and rows). One i
 | --- | --- | --- | --- | --- | --- | --- |
 | **You** | Personal | Every person: what waits for me, what am I responsible for, and which agents act for me | Inbox items (handoffs, handoff requests, requests to take, approvals, decisions, lessons to confirm, mentions, notices); the reader's work across projects; the reader's devices and connectors | **Hand it over…**, **Accept handoff**, **Answer** (in an inbox item's sheet); **Connect in your chats** and **Connect on a computer**, two equal choices (D262) | **Inbox**, which is also the console's home | Inbox (To you, Sent by you, Done), My work, My agents; the person menu holds Your data |
 | **Overview** | One project | Everyone who can see the project: what is this project, and where does it stand? | The project's identity and its handoff note | None of its own: its three answers lead into Work and Live | The project's front page | — |
-| **Work** | One project (Work across all projects comes in the next release, D261) | A team lead and every contributor: what has to be done, who is responsible for each part, and what is in the way? | Work items, the steps of their runs, plans, milestones | **Add work item**, **Give to…**, **Distribute…** (on a plan) | Board, grouped by person | Board, List, Plans, Milestones; an item, a run, a plan |
+| **Work** | One project (Work across all projects comes in the next release, D261) | A team lead and every contributor: what has to be done, who is responsible for each part, and what is in the way? | Work items, the steps of their runs, plans, milestones | **Add work item**, **Start a run…**, **Give to…**, **Distribute…** (on a plan) | Board, grouped by person | Board, List, Plans, Milestones; an item, a run, a plan |
 | **Live** | One project, or All projects | A team lead and every member: who and which agents work right now, what does each hold, and who waits? | Agent sessions, claims (the parts people hold, shown as the amber baton), waits | **Hand it over**, **Ask for a handoff**, **Break claim…** (on a row or a part), **End session…** (in its sheet) | People | People, In use (D263) |
 | **History** | One project, or All projects | An auditor, a lead, anyone after a result: what did the project produce, who and what made each result, and what did each person do on a given day? | Results (deliverables, documents and their sections, dataset versions, findings, commits), traces, the journal, a day's standup | **Look up** (on Results) | Results, newest first | Results, Standup (D930); a result's trace |
 | **Project settings** | One project | Maintainers change it, everyone reads it: how does this project work, who is in it, where does its work live, and what do its agents follow? | Name, team, time zone and state; members and roles; sources; claim rules; agent lessons | **Save changes** (only while a page has a change), **Connect a source**, **Confirm for the team** | General | General, Members, Sources, Claim rules, Agent lessons |
@@ -386,7 +386,7 @@ The links, their icons (`tokens.icons.ui`, from `brand/icons/`) and who sees the
 | Organization | Sign-in | `/org/sign-in` | `key-round` | admins |
 | Foot | Acme · Organization, or Back to the last project | `/org/people`, the project | `building-2`, `arrow-left` | everyone |
 | Person menu | Your data | `/my-data` | `file-lock` | everyone |
-| — | A run, the read-only Run tab of its item (D421) | `/items/:id/run` (a step: `?step=8`), also `/runs/:run` | `route` | as its item |
+| — | A run, the Run tab of its item, with its run controls (D421, D1122) | `/items/:id/run` (a step: `?step=8`), also `/runs/:run` | `route` | as its item |
 | — | Sign in, Choose an organization (D160), Approve a device | `/sign-in`, `/choose-organization`, `/device?code=:userCode` | — | signed out, or signed in from the CLI's link |
 
 ### Screen anatomy
@@ -1976,7 +1976,8 @@ change these**.
 ### Work: the board and the list
 
 **Where:** Work's home, `/projects/:org/:project/work` (Board) and `…/work/list` (List); its other views are Plans and
-Milestones, all four as tabs under one header with **Add work item** as its primary. Every card and every step has
+Milestones, all four as tabs under one header with **Add work item** as its primary and **Start a run…** (D1122,
+[run-view.md](run-view.md#start-a-run)) as a secondary action before it. Every card and every step has
 **Give to…** (D249), the one action that changes who does it, and it opens the same dialog everywhere. Prototype:
 [`prototypes/modules/work.html`](prototypes/modules/work.html).
 
@@ -2021,7 +2022,7 @@ their cells, each card a `BoardCard` with its `moves`), `GET /v1/board/cards` fo
 Prototype: [`prototypes/work.html`](prototypes/work.html), as a list [`prototypes/items.html`](prototypes/items.html).
 
 ```text
-Work                                         [⟲ Now ▾] [Board|List] [Group: Person] [Filter] [Add work item]
+Work                          [⟲ Now ▾] [Board|List] [Group: Person] [Filter] [Start a run…] [Add work item]
 11 open items and 2 done in EU fee launch; 2 have nobody on them
 Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
  Ready        4 │ In progress  ⚠ 4 of 3 │ Blocked      1 │ In review    2 │ Done          2
@@ -2337,8 +2338,11 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
 R52.8)
 
 The Run view is the **Run** tab of its item's page in Work (`/items/:id/run`, a step at `?step=8`), and `/runs/:run`
-opens any run, with the run's own header when it has no item (D421). It is read-only: no step controls, the inbox to
-approve, Who does what to give a step to someone, and the command to copy for the person who may run it. Under the
+opens any run, with the run's own header when it has no item (D421). Its run controls (D1122) are for the people the
+API lets act: **Start step n** on a ready step and the **Move step n** menu (close, block, unblock, skip, reopen) for
+the step's assignee and the run's owner, and **Carry into a session…** on an orphaned run's banner for its owner,
+listing her live sessions of the run's project and her others disabled with **Works in Payments.**; the inbox
+approves, Who does what gives a step to someone, and the command to copy stays beside each control. Under the
 item's header come the status line (the run's state, **3 of 6 steps done · 2 skipped**, **Now 6. Fact check**), then
 the steps as an ordered list whose leading closed steps fold into one row (D422), with every open step expanded: who
 it waits for first, then **To start**, **To close**, its marks, **Closes as**, its approvals and its last checkpoint.
@@ -2630,7 +2634,7 @@ giver's reason, the work, your load with it; Hand it back… and Open my work).
 | Team assignment (R37.1) | The item as a board card shows it: its title as the link (**Partial refunds**), its type and project (**Feature · Payments**), its due date, and the team; never its id alone | **Take it** → **You took Partial refunds; the others see it as taken.** |
 | Saved outside baton (R47.3, C30) | To the holder: **Ana Ruiz's save of fee-model.xlsx at 10:36 touched `Summary!B2:D40`, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file.** The attribution line with the Observed chip (**Ana Ruiz · person or unattributed process on ana-mbp, watched folder**) and the content hash | **Open the claim** (the claims map with its sheet) · **Mark done**. Nothing to accept or refuse: the save happened |
 | Lessons to confirm (D69) | Under Waiting for you, only for the project's contributors and maintainers: **Confirm 3 agent lessons for EU fee launch**, who wrote them and since when; it has no due time, so it sorts with the rest | The row opens Project settings, Agent lessons, where **Confirm for the team** answers it; the item leaves when none wait |
-| Session ended by an admin (R17.9, AC-457, as Ben) | Under For your information, one notice per ended session: **Lea Park ended your Codex session on ben-xps: “Ben left for the day; releasing his claims”** (her reason as authored text), what it released (**Its claim on Dataset: sales.orders was released.**) and what it kept (**Its progress run is kept as orphaned; carry it into your next session: ask your agent to carry it, or run `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1`.**; no session-start briefing offers it, D671), with **Trace this session** | **Mark done** |
+| Session ended by an admin (R17.9, AC-457, as Ben) | Under For your information, one notice per ended session: **Lea Park ended your Codex session on ben-xps: “Ben left for the day; releasing his claims”** (her reason as authored text), what it released (**Its claim on Dataset: sales.orders was released.**) and what it kept (**Its progress run is kept as orphaned; carry it into a session from its page, or ask your agent to carry it, or run `baton run carry run_01jfb0q4z6x8n2m4k6h8g0f2b1`.**; no session-start briefing offers it, D671), with **Open the run** (its **Carry into a session…**, D1122) and **Trace this session** | **Mark done** |
 | Notices | The fact in a sentence, with a link | **Mark done**, and the link [quiet or primary](#which-notice-link-leads) |
 
 #### Which notice link leads
@@ -3781,7 +3785,8 @@ Withdraw version 2 of Vendor due diligence?
   the count loads or when it fails: **Runs that follow version 2 keep running on it. New runs start on version 3.**
 - Toast: **Withdrew version 2 of Vendor due diligence. New runs start on version 3; the 2 running keep version 2.**
 - A run on a withdrawn version shows it in its sheet's header: **Vendor due diligence, version 2 · withdrawn on Dec 21
-  and fixed by version 3; this run keeps running on version 2.** (no action: runs are read-only in v1).
+  and fixed by version 3; this run keeps running on version 2.** (no action of its own: its steps start, move and
+close on version 2 as the run controls do).
 
 **Playbooks** list the playbooks a member may start, newest version of each: title, reference, the item type it
 serves, its steps, the capabilities its steps need, and the project for a project playbook. Answer: **7 playbooks:
@@ -3973,6 +3978,9 @@ added when it names something specific (a path, a holder).
 | `reason-required` | **Write a reason of at least 10 characters.** (an older session: **Write at least 10 characters, so the journal says why.**) |
 | `item-locked` | **Ana Ruiz holds the lock on this item; you can still comment.** |
 | `self-approval` | **You cannot approve work done on your own behalf. Ask another maintainer.** |
+| `run-in-another-project` | A carry: **Fee table refresh belongs to EU fee launch, and Claude Code on lea-mbp works in Payments. Carry it into a session of EU fee launch.**; any other move, the server's `detail` ([run-view.md](run-view.md#run-controls-d1122)) |
+| `entry-criteria-unmet` | The server's `detail`: **Step 6 cannot start yet: it needs 5. Extract findings with citations closed.** |
+| `exit-criteria-unmet` | The server's `detail`, then **Still missing:** and the `missing` list: **Step 6 cannot close yet: it needs a passed fact check of every finding, by someone other than its author.** |
 | `archived-project` | **Payments is archived: it takes no new claims or changes.** |
 | `root-claim-needs-maintainer` | By the claim's source kind (D663): a git source, **Claiming the whole repository needs a maintainer in an enforce project.**; a watched folder, **Claiming the whole folder needs a maintainer in an enforce project.** |
 | `carried-elsewhere` | **This claim is already in another handoff, to Ben Okafor.** (Hand it over: **This claim is already in your handoff to Ben Okafor. Withdraw that one first.**) |
@@ -4074,7 +4082,7 @@ What NFR-12 asks, and where this design answers it:
 | `bt-finding` | a finding result with its citations and latest fact check | The finding block and its fold |
 | `bt-mark` | a computed mark and what it is on | The chip and the two sentences of the marks table |
 | `bt-source-row` | a `Source` | Kind icon, name, kind and provider, address, one fact |
-| `bt-run-view` | a `Run` with its steps, the reader, the reader's open approval request, `as_of` | The item's Run tab ([run-view.md](run-view.md)): the status line, the fold of closed steps, each open step with its `needs`, marks and checkpoint, the waits-for line per reader, the commands to copy; a step waiting for the reader's approval links to it in the inbox |
+| `bt-run-view` | a `Run` with its steps, the reader, the reader's open approval request, `as_of` | The item's Run tab ([run-view.md](run-view.md)): the status line, the fold of closed steps, each open step with its `needs`, marks and checkpoint, the waits-for line per reader, the commands to copy, and the run controls (Start step n, Move step n, Carry into a session…); a step waiting for the reader's approval links to it in the inbox |
 | `bt-definition-editor` | the kind, the version it starts from, its meta-schema | The JSON document field, the debounced check with problems by line, What changes and Who it affects, the review dialog |
 | `bt-version-list` | a `SchemaVersionPage`, the counts by version | Versions newest first, digests with Copy, withdrawn versions with their fix, the Withdraw dialog (items or runs counted, with the fallback sentence while a count loads or fails) and its fresh sign-in |
 | `bt-step-approval` | an approval request whose subject is a step, its marks, the approver's inputs, the evidence checks | The inbox detail of **Approval of a step**: marks first, the inputs line, the evidence checkboxes under **Approve against this evidence** and then Approve and Reject… with its consequence |
@@ -4226,7 +4234,7 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | The time control's banner is a shell row, info-colored, with actions not rendered (C25, D101) | A full-width row under the header, `--layout-as-of`, `--info` colors; actions absent, one line in their place | The reader must never act on a past they mistake for now; absent actions keep the tab order honest, and info (not warning or amber) says it is a choice, not a problem |
 | Part claims keep the one bar (C26, D102) | The pill names the document and the part; the kind and **advisory** follow the mode in words; no new icons per kind | One memorable element for every claim; kind icons in a 20 px pill would compete with the mode icon, which carries the state |
 | Non-git sources are grouped by source, not a file tree (C31, D103) | A section per source with its own tree or list | Documents, datasets and questions have no common hierarchy; the source is what people recognize |
-| The Run view is read-only, with commands to copy (C28, D94) | Steps as an ordered list; no step controls | D94 and R16.13 keep runs read-only in v1 |
+| The Run view's run controls (C28, D94, then D1122) | Steps as an ordered list with commands to copy; since D1122, **Start step n**, **Move step n** and **Carry into a session…** for the people the API lets act, and **Start a run…** on Work's header | D94 kept runs read-only; D1122 gives the person in the console the start, move and carry that AC-453 and AC-456 describe ([run-view.md](run-view.md#run-controls-d1122)) |
 | The Run view is its item's Run tab (D421) | `/items/:id/run` and `/runs/:run`, replacing the 440 px sheet | A page has an address every entry point links to at a step, and the steps, needs, marks and checkpoints no longer fit 440 px ([run-view.md](run-view.md)) |
 | The open step near the top (D422) | The closed steps before the first open one fold into one row; steps needing attention never fold | On an 8-step run the current step sat below the fold on a phone |
 | A failed run in words, and Ended (D423) | A failed check and a change request read on their step; a run ended before its steps closed gets the state **Ended** with who and why | Neither a failed check nor a change request stops the run; a run ended early must not read Done |
