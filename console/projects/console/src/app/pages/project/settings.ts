@@ -149,12 +149,12 @@ const TYPES = [
             <span class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></span>
           }
           <button class="btn" type="button" (click)="discard()">Discard</button>
-          <button class="btn primary" type="button" [disabled]="form().visibility === 'team' && saved()?.visibility !== 'team' && visibilityReason().trim().length < 10" [btBusy]="busy()" (click)="save()">{{ busy() ? 'Saving…' : 'Save changes' }}</button>
+          <button class="btn primary" type="button" [disabled]="form().visibility === 'team' && saved()?.visibility !== 'team' && visibilityReason().trim().length < 10" [btBusy]="saveBusy()" (click)="save()">{{ saveBusy() ? 'Saving…' : 'Save changes' }}</button>
         </div>
       }
     }
 
-    <dialog #archive aria-labelledby="ar-t" (cancel)="busy() && $event.preventDefault()" (close)="archiveRefusal.set(null)">
+    <dialog #archive aria-labelledby="ar-t" (cancel)="archiveBusy() && $event.preventDefault()" (close)="archiveRefusal.set(null)">
       <form class="dlg" novalidate (submit)="sendArchive($event)">
         <h1 id="ar-t">Archive {{ name() }}?</h1>
         @if (archiveRefusal(); as lines) {
@@ -179,8 +179,8 @@ const TYPES = [
             <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line [said]="error" /></span></p>
           }
           <div class="actions">
-            <button class="btn" type="button" [disabled]="busy()" (click)="archiveDialog().nativeElement.close()">Keep it active</button>
-            <button class="btn danger" type="submit" [disabled]="archiveReason().trim().length < 10" [btBusy]="busy()">{{ busy() ? 'Archiving…' : 'Archive the project' }}</button>
+            <button class="btn" type="button" [disabled]="archiveBusy()" (click)="archiveDialog().nativeElement.close()">Keep it active</button>
+            <button class="btn danger" type="submit" [disabled]="archiveReason().trim().length < 10" [btBusy]="archiveBusy()">{{ archiveBusy() ? 'Archiving…' : 'Archive the project' }}</button>
           </div>
         }
       </form>
@@ -194,7 +194,7 @@ const TYPES = [
         safeLabel="Keep it archived"
         actionLabel="Unarchive"
         tone="primary"
-        [busy]="busy()"
+        [busy]="unarchiveBusy()"
         (confirmed)="sendUnarchive($event)"
         (closed)="unarchiving.set(false)"
       >
@@ -214,7 +214,10 @@ export class ProjectSettingsPage extends ProjectPageBase {
   protected readonly form = signal<Form>(this.empty());
   private readonly limitsVersion = signal<number | null>(null);
   protected readonly loaded = computed(() => !!this.saved());
-  protected readonly busy = signal(false);
+  /** Each action waits for baton on its own: archiving never labels a pending save bar Saving…, nor the reverse. */
+  protected readonly saveBusy = signal(false);
+  protected readonly archiveBusy = signal(false);
+  protected readonly unarchiveBusy = signal(false);
   protected readonly saveError = signal<string | Said | null>(null);
   protected readonly visibilityReason = signal('');
   protected readonly archiveReason = signal('');
@@ -306,7 +309,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
     if (!project || !saved) return;
     const form = this.form();
     const changed = (key: keyof Form) => saved[key] !== form[key];
-    this.busy.set(true);
+    this.saveBusy.set(true);
     this.saveError.set(null);
     try {
       const update: Record<string, unknown> = {};
@@ -332,7 +335,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
     } catch (error) {
       this.saveError.set(this.failed(error));
     } finally {
-      this.busy.set(false);
+      this.saveBusy.set(false);
     }
   }
 
@@ -348,7 +351,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
     event.preventDefault();
     const project = this.record();
     if (!project || this.archiveReason().trim().length < 10) return;
-    this.busy.set(true);
+    this.archiveBusy.set(true);
     try {
       await firstValueFrom(this.api.post('/v1/projects/{projectId}:archive', {path: {projectId: project.id}, body: {reason: this.archiveReason().trim()}, idempotencyKey: newIdempotencyKey()}));
       this.archiveDialog().nativeElement.close();
@@ -360,7 +363,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
       if (failure.status === 409 && problem?.blocking) this.archiveRefusal.set(await this.namesOf(project, problem.blocking));
       else this.archiveError.set(this.failed(error));
     } finally {
-      this.busy.set(false);
+      this.archiveBusy.set(false);
     }
   }
 
@@ -395,14 +398,14 @@ export class ProjectSettingsPage extends ProjectPageBase {
   protected async sendUnarchive(result: ReasonDialogResult): Promise<void> {
     const project = this.record();
     if (!project) return;
-    this.busy.set(true);
+    this.unarchiveBusy.set(true);
     try {
       await firstValueFrom(this.api.post('/v1/projects/{projectId}:unarchive', {path: {projectId: project.id}, body: {reason: result.reason}, idempotencyKey: newIdempotencyKey()}));
       this.unarchiveDialog()?.close();
       this.toasts.show(`Unarchived. ${project.name} is active.`);
       await this.projects.load();
     } finally {
-      this.busy.set(false);
+      this.unarchiveBusy.set(false);
     }
   }
 

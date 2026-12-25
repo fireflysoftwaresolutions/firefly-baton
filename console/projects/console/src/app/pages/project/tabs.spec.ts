@@ -26,6 +26,8 @@ interface Fake {
   archive: 'refused' | 'ok';
   /** Whether saving the board limits fails: someone changed them since the page read them; `stale-empty` says so with no body. */
   limits?: 'stale' | 'stale-empty';
+  /** A write baton has not answered yet, by the end of its address (":archive", "/v1/board/limits"): it stays pending. */
+  held?: string;
 }
 
 async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
@@ -34,6 +36,7 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
     for (const request of open) {
       const {url, method, body} = request.request;
       if (method !== 'GET') {
+        if (fake.held && url.endsWith(fake.held)) continue;
         fake.writes.push({method, url, body});
         if (url.endsWith(':archive') && fake.archive === 'refused')
           request.flush({type: 'https://baton.firefly.dev/problems/work-in-flight', title: 'work in flight', status: 409, blocking: {claims: ['clm_1'], locks: [], runs: []}}, {status: 409, statusText: 'Conflict'});
@@ -231,6 +234,47 @@ describe('Project settings', () => {
     await again();
     expect(visibleText(dialog.querySelector('bt-banner') as HTMLElement)).toContain('Not yet: 1 thing is live here');
     expect([...dialog.querySelectorAll('.consequences li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Lea Park’s claim on 2 Market size in EU fee report.docx']);
+  });
+
+  it('keeps a pending save bar’s Save changes as it is while the project archives behind the dialog', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', held: ':archive'};
+    const {element, again} = await render(ProjectSettingsPage, 'maintainer', fake);
+    const inProgress = [...element.querySelectorAll<HTMLInputElement>('.limits input')][1];
+    inProgress.value = '4';
+    inProgress.dispatchEvent(new Event('input'));
+    await again();
+    [...element.querySelectorAll<HTMLButtonElement>('.danger-zone button')][0].click();
+    await again();
+    const dialog = element.querySelector('dialog[aria-labelledby="ar-t"]') as HTMLDialogElement;
+    const why = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    why.value = 'Launch moved to Q2; keeping the study.';
+    why.dispatchEvent(new Event('input'));
+    await again();
+    (dialog.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    await again();
+    const archive = dialog.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect([visibleText(archive), archive.getAttribute('aria-disabled')]).toEqual(['Archiving…', 'true']);
+    // Behind the dialog the save bar still offers the change it holds: nothing of it is being saved.
+    const save = [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.classList.contains('primary'))!;
+    expect([visibleText(save), save.getAttribute('aria-disabled'), save.getAttribute('aria-busy')]).toEqual(['Save changes', null, null]);
+  });
+
+  it('keeps the archive dialog’s buttons as they are while the save bar saves', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', held: '/v1/board/limits'};
+    const {element, again} = await render(ProjectSettingsPage, 'maintainer', fake);
+    const inProgress = [...element.querySelectorAll<HTMLInputElement>('.limits input')][1];
+    inProgress.value = '4';
+    inProgress.dispatchEvent(new Event('input'));
+    await again();
+    [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.textContent?.includes('Save changes'))!.click();
+    await again();
+    [...element.querySelectorAll<HTMLButtonElement>('.danger-zone button')][0].click();
+    await again();
+    const dialog = element.querySelector('dialog[aria-labelledby="ar-t"]') as HTMLDialogElement;
+    const [keep, archive] = [...dialog.querySelectorAll<HTMLButtonElement>('.actions button')];
+    // Nothing is archiving: the way out is open and the action keeps its name.
+    expect([visibleText(keep), keep.disabled]).toEqual(['Keep it active', false]);
+    expect([visibleText(archive), archive.getAttribute('aria-busy')]).toEqual(['Archive the project', null]);
   });
 
   it('shows a contributor the form read-only, with who changes it', async () => {
