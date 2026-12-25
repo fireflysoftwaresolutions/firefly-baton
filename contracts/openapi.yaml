@@ -23562,8 +23562,8 @@ components:
             says it exists; a client shows that id as it is. Read in the report''s own unit: as of the report''s
             moment (as_of), each title and state as it stood then (ADR 0036), and without as_of, as the report''s
             position has them. Sessions have no key: each session line''s attribution already names its agent,
-            device and surface. Keys come in no order a client may rely on. Absent from a server older than this
-            field; a client that finds no titles reads each record as before'
+            device and surface. Keys come in no order a client may rely on. Every answer carries the map, empty when
+            the entries name no id'
       required: [since, time_zone, entries]
       additionalProperties: false
     StandupTitle:
