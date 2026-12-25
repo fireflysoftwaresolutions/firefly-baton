@@ -1,6 +1,7 @@
 import {ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {Icon} from '../icon/icon';
 import {BusyButton} from '../busy-button/busy-button';
+import {BusyDialog} from '../dialog/busy-dialog';
 
 /** A person who can take the work: their open work against what they take on at once, and an away date. */
 export interface GivePerson {
@@ -57,11 +58,11 @@ let next = 0;
  */
 @Component({
   selector: 'bt-give-dialog',
-  imports: [BusyButton, Icon],
+  imports: [BusyButton, BusyDialog, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <!-- While baton gives it, Escape is a way out like Keep: the dialog stays until baton answers. -->
-    <dialog #dialog [attr.aria-labelledby]="id + '-t'" (cancel)="busy() && $event.preventDefault()" (close)="onClose()">
+    <dialog #dialog [attr.aria-labelledby]="id + '-t'" [btBusy]="busy()" (close)="onClose()">
       <form class="dlg give-dlg" method="dialog" (submit)="submit($event)">
         <h1 [id]="id + '-t'">Give {{ subject().title }} to…</h1>
         <fieldset class="choice give-list">

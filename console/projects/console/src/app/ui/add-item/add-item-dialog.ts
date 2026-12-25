@@ -3,6 +3,7 @@ import {Component, DestroyRef, ElementRef, Injector, ViewEncapsulation, afterNex
 import {firstValueFrom} from 'rxjs';
 import {
   BusyButton,
+  BusyDialog,
   CopyDetails,
   AssigneePicker,
   Banner,
@@ -69,7 +70,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-add-item-dialog',
-  imports: [BusyButton, CopyDetails, AssigneePicker, Banner, FailureLine, Icon, NgTemplateOutlet],
+  imports: [BusyButton, BusyDialog, CopyDetails, AssigneePicker, Banner, FailureLine, Icon, NgTemplateOutlet],
   templateUrl: './add-item-dialog.html',
   // Every rule is scoped by .add-item; the picker's button is styled as this form's field.
   styleUrl: './add-item-dialog.css',

@@ -1,6 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {FormField, form, maxLength, validate} from '@angular/forms/signals';
 import {BusyButton} from '../busy-button/busy-button';
+import {BusyDialog} from './busy-dialog';
 import {Icon} from '../icon/icon';
 import {FailureLine} from '../problem/failure-line';
 import type {Said} from '../problem/said';
@@ -14,13 +15,13 @@ export interface ReasonDialogResult {
  * The dialog of every consequential action (break, end, revoke, remove, decline): the question as its title, the
  * consequences for the people affected (projected as a list), the reason the API needs with its count, an
  * optional "I know" box, then the action named by its result and a "Keep …" button. A native modal dialog: the
- * page behind is inert, Esc closes it, focus returns to the opener.
+ * page behind is inert, Esc closes it except while its action works, focus returns to the opener.
  */
 @Component({
   selector: 'bt-reason-dialog',
-  imports: [BusyButton, FailureLine, FormField, Icon],
+  imports: [BusyButton, BusyDialog, FailureLine, FormField, Icon],
   template: `
-    <dialog #dialog [attr.aria-labelledby]="headingId" (close)="onClose()" (cancel)="onCancel($event)">
+    <dialog #dialog [attr.aria-labelledby]="headingId" [btBusy]="busy()" (close)="onClose()">
       <form class="dlg" novalidate (submit)="submit($event)">
         <h1 [id]="headingId">{{ heading() }}</h1>
         @if (lead(); as lead) {
@@ -283,10 +284,6 @@ export class ReasonDialog {
       return;
     }
     this.confirmed.emit({reason: this.value().reason.trim(), confirmed: this.value().confirmed});
-  }
-
-  protected onCancel(event: Event): void {
-    if (this.busy()) event.preventDefault();
   }
 
   protected onClose(): void {

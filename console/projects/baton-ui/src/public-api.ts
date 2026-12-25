@@ -42,6 +42,7 @@ export {claimInSentence, claimIsKey, claimPattern, claimsInSentence, claimStyle,
 export {Command} from './lib/command/command';
 export {CopyValue} from './lib/copy-value/copy-value';
 export {ReasonDialog, type ReasonDialogResult} from './lib/dialog/reason-dialog';
+export {BusyDialog} from './lib/dialog/busy-dialog';
 export {SaveBar} from './lib/save-bar/save-bar';
 export {BusyButton} from './lib/busy-button/busy-button';
 export {PageTabs, type PageTab} from './lib/page-tabs/page-tabs';

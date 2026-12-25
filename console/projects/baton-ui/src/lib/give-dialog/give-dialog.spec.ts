@@ -1,6 +1,7 @@
 import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {expectNoAxeViolations} from '../../../testing';
+import {userEvent} from 'vitest/browser';
+import {expectNoAxeViolations, openAfterEscapes} from '../../../testing';
 import {GiveDialog, type GivePerson, type GiveTeam, type Given, type GiveSubject} from './give-dialog';
 
 const person = (id: string, name: string, open: number, capacity: number, away: string | null = null): GivePerson => ({id, name, open, capacity, away});
@@ -100,6 +101,21 @@ describe('GiveDialog', () => {
     fixture.componentInstance.busy.set(false);
     await fixture.whenStable();
     expect([keep.disabled, text(go)]).toEqual([false, 'Give it to Cara']);
+  });
+
+  it('stays open through Escape after Escape while baton gives it, and Escape closes it once baton answers', async () => {
+    const {fixture, dialog} = await open();
+    await userEvent.click(dialog.querySelector<HTMLInputElement>('input[value="person:cara"]')!);
+    await userEvent.type(dialog.querySelector('textarea')!, 'Raj is away until Jan 6.');
+    // The person presses Give it to Cara, and the page sends it: focus stays on the button at work.
+    await userEvent.click(dialog.querySelector<HTMLButtonElement>('button.primary')!);
+    fixture.componentInstance.busy.set(true);
+    await fixture.whenStable();
+    expect(await openAfterEscapes(dialog)).toBe(true);
+    fixture.componentInstance.busy.set(false);
+    await fixture.whenStable();
+    await userEvent.keyboard('{Escape}');
+    expect(dialog.open).toBe(false);
   });
 
   it('says how many more characters the reason needs while the give waits for it, then how many are left (WCAG 3.3.2)', async () => {

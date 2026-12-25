@@ -1,8 +1,9 @@
 import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {userEvent} from 'vitest/browser';
 import {RunView, Toasts, type Result, type Run, type Session, type Step} from 'baton-ui';
-import {finding, lea, run, session, visibleText} from 'baton-ui/testing';
+import {finding, lea, openAfterEscapes, run, session, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me} from '../../../testing/console-testing';
 import {RunControls} from './run-controls';
@@ -340,6 +341,52 @@ describe('RunControls', () => {
     expect(dialog.open).toBe(false);
     expect(TestBed.inject(Toasts).message()?.text).toBe('Carried Fee table refresh into Claude Code on lea-mbp.');
     expect(host.changes).toBe(1);
+  });
+
+  it('closes the Close step dialog on Escape, except while it closes the step', async () => {
+    const {button, transitions, settle, element} = await render(running());
+    const dialog = element.querySelector<HTMLDialogElement>('bt-close-step-dialog dialog')!;
+    const ask = async () => {
+      button('Close step 6…')!.click();
+      await settle();
+      await userEvent.click(dialog.querySelector<HTMLInputElement>('input[name="close-glyph"][value="✓"]')!);
+      await userEvent.type(dialog.querySelector('textarea')!, 'Checked 3 findings against their sources.');
+    };
+    await ask();
+    await userEvent.keyboard('{Escape}');
+    expect(dialog.open).toBe(false);
+    await ask();
+    await userEvent.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    await settle();
+    // baton has not answered the close yet.
+    expect(transitions()).toHaveLength(1);
+    expect(await openAfterEscapes(dialog)).toBe(true);
+  });
+
+  it('closes the Carry dialog on Escape, except while it carries', async () => {
+    const orphaned = run({id: RUN, goal: {text: 'Fee table refresh', author: lea}, owner: {id: 'mbr_lea', display_name: 'Lea Park'}, state: 'orphaned', session: 'ses_lea_old', project: 'prj_eu_fee_launch'});
+    const {button, settle, element} = await render(orphaned);
+    answer('/v1/sessions/ses_lea_old', session({id: 'ses_lea_old', member: lea, state: 'ended', ended_at: '2026-12-19T16:05:00Z'}));
+    await settle();
+    const ask = async () => {
+      button('Carry into a session…')!.click();
+      await settle();
+      const live = session({id: 'ses_lea_cc', member: lea, project: {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'}});
+      http().expectOne((request) => request.url === '/v1/sessions').flush({items: [live], next_cursor: null});
+      await settle();
+      const dialog = element.querySelector<HTMLDialogElement>('bt-carry-dialog dialog')!;
+      await userEvent.click(dialog.querySelector<HTMLInputElement>('input[name="carry-session"]')!);
+      return dialog;
+    };
+    const idle = await ask();
+    await userEvent.keyboard('{Escape}');
+    expect(idle.open).toBe(false);
+    const dialog = await ask();
+    await userEvent.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+    await settle();
+    // baton has not answered the carry yet.
+    http().expectOne(`/v1/runs/${RUN}:carry`);
+    expect(await openAfterEscapes(dialog)).toBe(true);
   });
 
   it('keeps the run orphaned and says why when baton refuses a carry into a session of another project (AC-453)', async () => {

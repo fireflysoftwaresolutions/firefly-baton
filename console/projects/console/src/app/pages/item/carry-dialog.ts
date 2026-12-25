@@ -1,5 +1,5 @@
 import {Component, ElementRef, computed, input, output, signal, viewChild} from '@angular/core';
-import {Command, FailureLine, Icon, relativeTime, sessionName, type Said, type Session} from 'baton-ui';
+import {BusyDialog, Command, FailureLine, Icon, relativeTime, sessionName, type Said, type Session} from 'baton-ui';
 
 /**
  * Carry a run into a session? (docs/design/run-view.md, Carry into a session…; D1125): the owner's live sessions in
@@ -8,9 +8,9 @@ import {Command, FailureLine, Icon, relativeTime, sessionName, type Said, type S
  */
 @Component({
   selector: 'bt-carry-dialog',
-  imports: [Command, FailureLine, Icon],
+  imports: [BusyDialog, Command, FailureLine, Icon],
   template: `
-    <dialog #dialog aria-labelledby="carry-title" (close)="closed.emit()" (cancel)="busy() && $event.preventDefault()">
+    <dialog #dialog aria-labelledby="carry-title" [btBusy]="busy()" (close)="closed.emit()">
       <form class="dlg" novalidate (submit)="submit($event)">
         <h1 id="carry-title">Carry {{ runName() }} into a session?</h1>
         <p class="lead">It belongs to {{ project() }}, so a session of {{ project() }} runs it.</p>

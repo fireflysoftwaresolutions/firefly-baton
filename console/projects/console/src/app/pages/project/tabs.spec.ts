@@ -2,10 +2,11 @@ import {Type} from '@angular/core';
 import {userEvent} from 'vitest/browser';
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
-import {expectNoAxeViolations, session, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, openAfterEscapes, session, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
+import {ProjectMembersPage} from './members';
 import {ProjectMilestonesPage} from './milestones';
 import {ProjectOverviewPage} from './overview';
 import {ProjectSettingsPage} from './settings';
@@ -53,6 +54,8 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
       else if (url === '/v1/reports/who') request.flush({generated_at: '2026-12-21T09:42:05Z', sessions: [{session: session({id: 'ses_ana', member: ana, project: {id: 'prj_eu', key: 'acme/eu-fee-launch'}}), step: null, claims: []}]});
       else if (url === '/v1/projects/prj_eu/milestones') request.flush({items: [milestone('mst_pricing', 'Pricing proposal', '2027-01-15'), milestone('mst_board', 'Board review', '2026-12-12', {state: 'done', items_done: 4, items_total: 4, overdue_items: 0, closed_at: '2026-12-12T17:00:00Z'})], next_cursor: null});
       else if (url === '/v1/projects/prj_eu') request.flush(project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', time_zone: 'Europe/Madrid', team_leads: [lea]}));
+      else if (url === '/v1/projects/prj_eu/grants') request.flush([{member: lea, role: 'maintainer'}]);
+      else if (url === '/v1/members') request.flush({items: [{id: 'mbr_ida', display_name: 'Ida Novak', kind: 'person', status: 'active', org_role: 'member', capabilities: [], version: 1}], next_cursor: null});
       else if (url === '/v1/claims') request.flush({items: [{id: 'clm_1', holder: {member: lea}, state: 'granted', resource: {kind: 'doc_part', uri: 'x/EU fee report.docx', part: {scheme: 'heading', path: ['2 Market size']}, branches: '**'}}], next_cursor: null});
       else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
     }
@@ -157,6 +160,26 @@ describe('Project sources', () => {
   });
 });
 
+describe('Project members', () => {
+  it('closes the grant dialog on Escape, except while it grants', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', held: '/grants/mbr_ida'};
+    const {element, again} = await render(ProjectMembersPage, 'maintainer', fake);
+    const dialog = element.querySelector('dialog[aria-labelledby="mb-grant-t"]') as HTMLDialogElement;
+    const ask = async () => {
+      [...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Grant a role')!.click();
+      await again();
+      await userEvent.type(dialog.querySelector('textarea')!, 'Audits the fee schedule before the board.');
+    };
+    await ask();
+    await userEvent.keyboard('{Escape}');
+    expect(dialog.open).toBe(false);
+    await ask();
+    await userEvent.click(dialog.querySelector('button[type="submit"]')!);
+    await again();
+    expect(await openAfterEscapes(dialog)).toBe(true);
+  });
+});
+
 describe('Project settings', () => {
   it('shows what changed in the save bar and saves the limits as a whole set with the version read', async () => {
     const {element, fake, again} = await render(ProjectSettingsPage);
@@ -234,6 +257,24 @@ describe('Project settings', () => {
     await again();
     expect(visibleText(dialog.querySelector('bt-banner') as HTMLElement)).toContain('Not yet: 1 thing is live here');
     expect([...dialog.querySelectorAll('.consequences li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Lea Park’s claim on 2 Market size in EU fee report.docx']);
+  });
+
+  it('closes the archive dialog on Escape, except while it archives', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', held: ':archive'};
+    const {element, again} = await render(ProjectSettingsPage, 'maintainer', fake);
+    const dialog = element.querySelector('dialog[aria-labelledby="ar-t"]') as HTMLDialogElement;
+    const ask = async () => {
+      [...element.querySelectorAll<HTMLButtonElement>('.danger-zone button')][0].click();
+      await again();
+      await userEvent.type(dialog.querySelector('textarea')!, 'Launch moved to Q2; keeping the study.');
+    };
+    await ask();
+    await userEvent.keyboard('{Escape}');
+    expect(dialog.open).toBe(false);
+    await ask();
+    await userEvent.click(dialog.querySelector('button[type="submit"]')!);
+    await again();
+    expect(await openAfterEscapes(dialog)).toBe(true);
   });
 
   it('keeps a pending save bar’s Save changes as it is while the project archives behind the dialog', async () => {

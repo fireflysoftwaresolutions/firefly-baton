@@ -1,5 +1,5 @@
 import {Component, ElementRef, computed, input, output, signal, viewChild} from '@angular/core';
-import {CopyDetails, Icon, outcomeWord, resultTitle, type Result, type Run, type Step} from 'baton-ui';
+import {BusyDialog, CopyDetails, Icon, outcomeWord, resultTitle, type Result, type Run, type Step} from 'baton-ui';
 import {closeConsequence, type CloseRefusal} from './run-control-words';
 
 /** What the person closes a step with (StepTransition close: outcome, glyph, and text or results, R28.2). */
@@ -23,9 +23,9 @@ const GLYPHS: readonly {glyph: StepClose['glyph']; label: string}[] = [
  */
 @Component({
   selector: 'bt-close-step-dialog',
-  imports: [CopyDetails, Icon],
+  imports: [BusyDialog, CopyDetails, Icon],
   template: `
-    <dialog #dialog class="wide" aria-labelledby="close-step-title" (close)="closed.emit()" (cancel)="busy() && $event.preventDefault()">
+    <dialog #dialog class="wide" aria-labelledby="close-step-title" [btBusy]="busy()" (close)="closed.emit()">
       @if (step(); as step) {
         <form class="dlg" novalidate (submit)="submit($event)">
           <h1 id="close-step-title">Close step {{ step.number }}, {{ step.name }}?</h1>

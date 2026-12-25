@@ -1,6 +1,6 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {BusyButton, CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, saidFor, type ProjectGrant, type ReasonDialogResult, type Said, type Team} from 'baton-ui';
+import {BusyButton, BusyDialog, CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, saidFor, type ProjectGrant, type ReasonDialogResult, type Said, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {ProjectPageBase} from './project-tabs';
@@ -15,7 +15,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
  */
 @Component({
   selector: 'bt-project-members',
-  imports: [BusyButton, CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
+  imports: [BusyButton, BusyDialog, CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !rows() && !failure()">
@@ -74,7 +74,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
       </section>
     }
 
-    <dialog #grant aria-labelledby="mb-grant-t" (cancel)="busy() && $event.preventDefault()" (close)="grantError.set(null)">
+    <dialog #grant aria-labelledby="mb-grant-t" [btBusy]="busy()" (close)="grantError.set(null)">
       <form class="dlg" novalidate (submit)="sendGrant($event)">
         <h1 id="mb-grant-t">Grant a role in {{ name() }}</h1>
         <label class="field">Person

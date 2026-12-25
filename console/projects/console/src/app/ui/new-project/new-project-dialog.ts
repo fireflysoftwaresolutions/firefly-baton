@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, signal, viewChild} from '@angular/core';
 import {Router} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {BusyButton, Icon, Toasts, listOf, teamName, type ItemType, type Team} from 'baton-ui';
+import {BusyButton, BusyDialog, Icon, Toasts, listOf, teamName, type ItemType, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {Projects} from '../../core/projects';
@@ -18,7 +18,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-new-project-dialog',
-  imports: [BusyButton, Icon],
+  imports: [BusyButton, BusyDialog, Icon],
   templateUrl: './new-project-dialog.html',
   // Every rule is scoped by .new-project.
   styleUrl: './new-project-dialog.css',
@@ -122,10 +122,6 @@ export class NewProjectDialog {
     this.keyEdited.set(true);
     this.keyRefusal.set(null);
     this.failure.set(null);
-  }
-
-  protected onCancel(event: Event): void {
-    if (this.busy()) event.preventDefault();
   }
 
   protected async submit(event: Event): Promise<void> {

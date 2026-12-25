@@ -4,7 +4,7 @@ import {type TestRequest} from '@angular/common/http/testing';
 import {Router} from '@angular/router';
 import {userEvent} from 'vitest/browser';
 import {ToastOutlet, Toasts, type Me, type Team} from 'baton-ui';
-import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, openAfterEscapes, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {NewProjectDialog} from './new-project-dialog';
@@ -85,6 +85,16 @@ describe('NewProjectDialog', () => {
     expect(dialog.open).toBe(false);
     expect(TestBed.inject(Router).url).toBe('/projects/acme/fee-pricing-study-2026');
     expect(TestBed.inject(Toasts).message()?.text).toBe('Created Fee pricing study 2026. Add its sources next, on its Sources page.');
+  });
+
+  it('stays open on Escape while it creates the project', async () => {
+    const {fixture, dialog} = await render(me('member'), payments);
+    await userEvent.fill(field(dialog, 'Name'), 'Fee pricing study 2026');
+    await userEvent.click(button(dialog, 'Create project'));
+    await fixture.whenStable();
+    // baton has not answered the create yet.
+    http().expectOne((request) => request.method === 'POST' && request.url === '/v1/projects');
+    expect(await openAfterEscapes(dialog)).toBe(true);
   });
 
   it('keeps an edited key, says how to write a valid one when the field is left, and names a taken one', async () => {

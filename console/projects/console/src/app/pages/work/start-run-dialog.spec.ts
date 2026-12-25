@@ -2,8 +2,9 @@ import {Component, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {userEvent} from 'vitest/browser';
 import {Toasts} from 'baton-ui';
-import {run, session, visibleText} from 'baton-ui/testing';
+import {openAfterEscapes, run, session, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import type {Problem} from 'baton-ui';
@@ -69,6 +70,20 @@ describe('StartRunDialog', () => {
     await submit();
     expect(visibleText(dialog)).toContain('Write what the run is for.');
     expect(http().match((request) => request.method === 'POST')).toHaveLength(0);
+  });
+
+  it('closes on Escape, except while it starts the run', async () => {
+    const idle = await open();
+    await userEvent.type(idle.dialog.querySelector('textarea, input')!, 'DE fee check');
+    await userEvent.keyboard('{Escape}');
+    expect(idle.dialog.open).toBe(false);
+    const {dialog, settle} = await open();
+    await userEvent.type(dialog.querySelector('textarea, input')!, 'DE fee check');
+    await userEvent.click(dialog.querySelector('button[type="submit"]')!);
+    await settle();
+    // baton has not answered the start yet.
+    http().expectOne((request) => request.method === 'POST' && request.url === '/v1/runs');
+    expect(await openAfterEscapes(dialog)).toBe(true);
   });
 
   it('starts the run in the project with one call, then opens its page and says so (AC-453)', async () => {

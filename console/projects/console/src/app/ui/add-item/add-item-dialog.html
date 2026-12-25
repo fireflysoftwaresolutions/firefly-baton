@@ -1,4 +1,4 @@
-<dialog #dialog class="add-item" [attr.aria-labelledby]="id + '-heading'" (cancel)="onCancel($event)" (close)="onClose()">
+<dialog #dialog class="add-item" [attr.aria-labelledby]="id + '-heading'" [btBusy]="busy()" (cancel)="onCancel($event)" (close)="onClose()">
   <form class="dlg" novalidate (submit)="submit($event)">
     <h1 [id]="id + '-heading'">{{ heading() }}</h1>
 

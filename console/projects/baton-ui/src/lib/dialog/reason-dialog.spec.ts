@@ -1,7 +1,7 @@
 import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {userEvent} from 'vitest/browser';
-import {expectNoAxeViolations, visibleText} from '../../../testing';
+import {expectNoAxeViolations, openAfterEscapes, visibleText} from '../../../testing';
 import {saidFor, type Said} from '../problem/said';
 import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
 
@@ -180,6 +180,23 @@ describe('ReasonDialog', () => {
     fixture.componentInstance.busy.set(false);
     await fixture.whenStable();
     expect([safe.disabled, working.getAttribute('aria-busy')]).toEqual([false, null]);
+  });
+
+  it('stays open through Escape after Escape while the action works, and Escape closes it once baton answers', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it.');
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    // The person presses Break claim, and the page sends it: focus stays on the button at work.
+    await userEvent.click(action());
+    fixture.componentInstance.busy.set(true);
+    await fixture.whenStable();
+    expect([await openAfterEscapes(dialog), fixture.componentInstance.closes]).toEqual([true, 0]);
+    fixture.componentInstance.busy.set(false);
+    await fixture.whenStable();
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+    expect([dialog.open, fixture.componentInstance.closes]).toEqual([false, 1]);
   });
 
   it('shows a refusal in place, above the actions, as an alert', async () => {

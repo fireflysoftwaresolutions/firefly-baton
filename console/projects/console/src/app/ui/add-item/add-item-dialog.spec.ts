@@ -1,8 +1,9 @@
 import {Component, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
+import {userEvent} from 'vitest/browser';
 import type {ItemType, Plan, Project} from 'baton-ui';
-import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, openAfterEscapes, visibleText} from 'baton-ui/testing';
 import {FakeEventSource, answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
@@ -340,6 +341,17 @@ describe('AddItemDialog', () => {
     await fixture.whenStable();
     expect(dialog.open).toBe(false);
     expect(host.added.map((one) => [one.item.id, one.toast, one.state])).toEqual([['RS-iitfees00001', 'Added IT fees to Backlog.', 'backlog']]);
+  });
+
+  it('stays open on Escape while it adds the item', async () => {
+    const {fixture, dialog, type, add, server} = await render();
+    await type('Title', 'IT fees');
+    await type('Question', 'What do card fees cost small merchants in Italy?');
+    await userEvent.click(add());
+    await serve(fixture, server);
+    // baton has not answered the add yet.
+    expect(server.creates.length).toBe(1);
+    expect(await openAfterEscapes(dialog)).toBe(true);
   });
 
   it('shows a part the template refuses under that part, opening the folded parts, and keeps what was typed', async () => {

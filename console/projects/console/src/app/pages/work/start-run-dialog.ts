@@ -1,7 +1,7 @@
 import {Component, ElementRef, inject, input, signal, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, Icon, Toasts, problemSlug, said, saidFor, type Project, type Said} from 'baton-ui';
+import {BusyDialog, CopyDetails, Icon, Toasts, problemSlug, said, saidFor, type Project, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 
@@ -12,9 +12,9 @@ import {ConsoleSession} from '../../core/session';
  */
 @Component({
   selector: 'bt-start-run-dialog',
-  imports: [CopyDetails, Icon, RouterLink],
+  imports: [BusyDialog, CopyDetails, Icon, RouterLink],
   template: `
-    <dialog #dialog aria-labelledby="start-run-title" (cancel)="busy() && $event.preventDefault()">
+    <dialog #dialog aria-labelledby="start-run-title" [btBusy]="busy()">
       <form class="dlg" novalidate (submit)="submit($event)">
         <h1 id="start-run-title">Start a run in {{ project().name }}?</h1>
         @if (refusal(); as refusal) {
