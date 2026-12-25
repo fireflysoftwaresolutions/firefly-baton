@@ -2165,7 +2165,7 @@ CREATE TABLE inbox_items (
   ref_id      text NOT NULL,               -- InboxItem.ref as sent; a mention in a comment holds <item id>#<cmt_ id>
   project_id  uuid,
   group_key   text,                        -- team fan-out: one taker closes the others (R37.1)
-  summary     text NOT NULL CHECK (char_length(summary) <= 300),   -- fixed words and ids; names resolved when read
+  summary     text NOT NULL CHECK (char_length(summary) <= 300),   -- the words baton wrote, names included; an erasure rewrites hers (D993)
   created_at  timestamptz NOT NULL DEFAULT now(),
   taken_by_member_id uuid,
   done_at     timestamptz,
@@ -3382,6 +3382,7 @@ both.
 | A member's data export: sign-in records, away periods, runner subjects, delegations, capabilities (D697, D698) | each by `org_id` and the member, ordered by time, then id; the login attempts by her id or her email as she typed it, read from her `members` row | `members_pkey`, `identity_links_pkey` or `identity_links_list_ix` (both lead with `org_id`; the planner takes the smaller, and random ids make either one smaller) with the reasons on `texts_pkey`, `member_away_periods_member_ix` with the notes on `texts_pkey`, `runner_member_subjects_pkey`, `delegations_pkey`, `member_capabilities_pkey` | On the privacy data set (`test_privacy_query_plans.py`: one organization of 200 people among 49 of 100, NFR-6's scale for these tables; 102,000 away periods, 30,600 delegations, 25,500 capabilities, 10,400 links and 10,200 runner subjects), as generic plans: 0.05 to 0.56 ms each, none reads a table over 10,000 rows whole. Login attempts (at most 1,000, their cap) and a day's provider tests are read whole |
 | Erasure: the reasons of the links that move her, her runner subjects, connector watermarks, and invitations | `UPDATE texts … WHERE org_id = $o AND erased_at IS NULL AND id = ANY (ARRAY(SELECT reason_text_id FROM identity_links WHERE org_id = $o AND member_id = $m))`; `DELETE` of each table's rows `WHERE org_id = $o AND member_id = $m`; the invitations that may carry her email (lowercase match, or beyond ASCII), then those the key chose by id | `texts_pkey` by the ids `identity_links_pkey` reads; the keys of `runner_member_subjects`, `connector_revocations` and `invitations` | On the privacy data set: 0.06 to 1.87 ms each (the invitations' candidates of 300, among 15,000, the slowest) |
 | Erasure sweep: what others wrote on her data requests, notices, grants and entries about her (D707, D715, D719) | one `UPDATE texts … WHERE id = ANY (ARRAY(…))` over eight reads of text ids, one of them her notices' reasons that no other member's notice shares | `texts_pkey`; `data_requests_member_ix`, `journal_entries_subject_ix` on each partition, `inbox_items_member_ix`, `inbox_items_reason_ix` (0070), `project_grants_member_ix`, `project_grants_history_pkey`, `journal_entries_type_ix`, `journal_entries_payload_member_ix` through `baton_member_payload_entries` | On the privacy data set (250,000 texts, 200,000 inbox items, 400,000 journal entries), as a generic plan: 7.1 ms with the shared-reason check on `inbox_items_reason_ix` (6.16 ms for the six reads before it). Without that index the check read the 200,000 inbox items whole; a read of her notices without the member reads every inbox item, and the plan check fails |
+| Erasure sweep: the inbox items that word a name of hers or are about one of her devices | one `SELECT … FOR UPDATE` of the organization's inbox items | `inbox_items_pkey`, the organization's range and no other organization's (no index finds a name in a summary) | On the privacy data set (200,000 inbox items): 243 ms, once per erasure (`test_privacy_query_plans.py`, its own 500 ms bound) |
 | A session's agent (`SqlAgents.find`, every session start; R46.9) | `agents WHERE org_id = $o AND coalesce(member_id, service_account_id) = $p AND host_kind = $h AND device_id = $d` (`device_id IS NULL` for the agent on no device), never `IS NOT DISTINCT FROM`, which no index condition takes | `agents_owner_device_uq` (0063) | On 20,000 agents in 50 organizations (`test_revision_0063.py`): a device's agent one index entry, 0.03 ms and 10 buffers. Under row-level security `coalesce(...) = $p` stays a filter, so the agent on no device reads the organization's agents of that host kind on none: 200 entries, 0.05 ms and 14 buffers. `IS NOT DISTINCT FROM` read every agent of the host kind in the organization (200 rows from the heap) |
 | Stale detection | `sessions WHERE state IN ('active','idle') AND liveness = 'heartbeat' AND last_heartbeat_at < now() - '90 s'` | `sessions_heartbeat_ix`, `sessions_lease_due_ix` | BitmapAnd of both, 0.10 ms |
 | Briefing | pending handoffs (`handoffs_pending_member_ix`), note digest (`note_sections` PK), Now items (`work_items_assignee_ix`), the member's own claims in the project that other sessions hold (`of_member_in_project`: `claims_member_live_ix`, limit 5, with their count), the member's unverified steps in the project (`unverified_of`: `run_steps_assignee_ix` with `run_steps_agent_ix`, a probe of `run_step_checkpoints_step_ix` per step, limit 5, with their count), locks by others (`claims_item_ix`), live sessions (`sessions_live_project_ix`), claims by others of the session's source in the project (`others_in_source`: one limited read on `claims_source_live_ix`, the newest 5; their exact count from `others_by_branch`, one narrow count per stored branch key that loads no claim), decisions of 7 days (`decisions_project_ix`), lessons (replica cache). The others' claims and the member's own go through one views call, whose waiting queue is one read of the waiters that can overlap them (`waiting_in_scopes` with the claims' pattern prefixes, through `claim_patterns_candidates_ix`), counted in SQL; the caller's project roles are read once per briefing (`remembering_roles`) | as named | Seven reads, each `LIMIT 6`: Now items 0.05 ms, decisions of seven days 0.03 ms, 0.33 ms in total when last summed. Claims by others read the source's granted claims only: before 0052 they went through the organization's 49,000 on `claims_project_live_ix`. The member's own claims 0.12 ms and unverified steps 0.06 ms (test_query_plans.py adds three steps to each run and a running run to each live session: the data set's runs are all done). The whole briefing on the NFR-6 data set (30 requests, `test_claims_performance.py`): 95 ms at the median and 150 ms at p95, against 282 and 436 ms when the others' claims were one read with `count(*) OVER ()` over every one of them (53.8 ms, against 0.69 ms limited plus 20.7 ms counted), a `DISTINCT` over every granted claim of the source for the wildcard branches (9.9 ms), the waiting queue read twice and mapped whole for five queue lengths, and the roles read about eight times |
@@ -3594,6 +3595,14 @@ Under a legal hold the work does nothing and the request waits; a member still a
 administrator deactivates her (R9.10, D579).
 
 ```sql
+-- the request's work first reads what identity is about to replace, which baton worded into inbox summaries and
+-- import maps (SqlErasureSweep):
+SELECT display_name FROM members WHERE org_id = $o AND id = $m
+ UNION SELECT display_name FROM members_history WHERE org_id = $o AND id = $m;          -- every name she had
+SELECT id, name FROM devices WHERE org_id = $o AND member_id = $m
+ UNION SELECT id, name FROM devices_history WHERE org_id = $o AND member_id = $m;       -- every name her devices had
+SELECT placeholder_identity FROM members WHERE org_id = $o AND merged_into_member_id = $m
+   AND placeholder_identity IS NOT NULL;                   -- the user@machine of each placeholder merged into her
 -- identity (MemberErasure), the member row locked first:
 UPDATE members SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
        subject_hash = sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())),   -- D382
@@ -3601,6 +3610,10 @@ UPDATE members SET display_name = 'former member ' || n, email = NULL, oidc_issu
        placeholder_identity = CASE WHEN kind = 'placeholder' THEN 'erased:' || n END
  WHERE org_id = $o AND id = $m;           -- n from organizations.pseudonym_counter, incremented in the same transaction
 UPDATE devices SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
+-- each import placeholder merged into her (R32.3) is part of her: locked on the organization's range of
+-- members_pkey, each is erased as she is, with a pseudonym of its own (placeholder_identity 'erased:' || n), its
+-- devices renamed, its texts erased and its history rewritten, journaled member.erased:
+SELECT * FROM members WHERE org_id = $o AND merged_into_member_id = $m ORDER BY created_at, id FOR UPDATE;
 DELETE FROM member_away_periods WHERE org_id = $o AND member_id = $m;    -- their notes and past versions: below
 DELETE FROM member_capabilities WHERE org_id = $o AND member_id = $m;    -- the set made empty; past versions: below
 DELETE FROM invitations WHERE org_id = $o AND (member_id = $m OR id = ANY (<the invitations whose email is the
@@ -3652,8 +3665,23 @@ DELETE FROM idempotency_keys WHERE org_id = $o AND (principal_id = $m
 -- Reasons on shared work stay with their authors:
 UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND erased_at IS NULL
    AND id = ANY (ARRAY(<those text ids>));
-UPDATE imports SET identity_map = <map with the member's user@machine keys replaced by 'former member n'>,
-       report = <report with the same replacement> WHERE org_id = $o AND <either names the member>;
+-- the imports whose map names her or whose report names a placeholder merged into her, on the organization's range
+-- of imports_pkey, locked; each identity of hers becomes 'former member n' wherever it stands whole (a key of the
+-- map, a chain break's file, a problem line, the private state's chain names), and each device name the map gives
+-- one of her identities becomes that device's pseudonym, or goes when no device of hers had it:
+SELECT id, identity_map, report FROM imports WHERE org_id = $o AND (<the map names her>
+    OR report -> '_state' -> 'applied_identities' ?| <the merged placeholders' identities>) ORDER BY id FOR UPDATE;
+UPDATE imports SET identity_map = <the map rewritten>, report = <the report rewritten>, version = version + 1
+ WHERE org_id = $o AND id = $i;
+-- every inbox summary, any member's, done or not, that holds one of her names (as written, and as a template's slot
+-- cut it to 80, 60, 40 and 20 characters), and every item about one of her devices (ref_type 'device'), on the
+-- organization's range of inbox_items_pkey, locked; a summary keeps words, so no index finds a name in it:
+SELECT id, summary, CASE WHEN ref_type = 'device' THEN ref_id END FROM inbox_items WHERE org_id = $o
+   AND (<the summary holds a spelling of her names> OR (ref_type = 'device' AND ref_id = ANY (<her devices>)))
+ ORDER BY id FOR UPDATE;
+SELECT display_name FROM members WHERE org_id = $o AND id <> $m;   -- a name of hers inside another member's stays
+UPDATE inbox_items SET summary = <her names as 'former member n', her devices' names as their pseudonyms, cut to 300>
+ WHERE org_id = $o AND id = $i;
 -- the request (DataRequestWork): her export artifacts go, then the request completes
 UPDATE data_requests SET artifact = NULL, artifact_ref_hash = NULL, download_until = NULL
  WHERE org_id = $o AND member_id = $m AND artifact IS NOT NULL;
@@ -3666,11 +3694,16 @@ random bytes, the SHA-256 of two random UUIDs, so nothing recomputes it from an 
 gone. The erasure writes the live rows, one random value per identity; `baton_erase_member_history` (0051) gives
 every version of the identities a value of its own and the member's versions the erased row's.
 
-The other places a name could live hold ids instead, so erasure needs nothing there: `inbox_items.summary` is fixed
-words and ids, with names resolved when read, and a person's reason on an item is a text (`reason_text_id`),
-scrubbed with the member's other texts, or with the records about the member the procedure lists; `session_notices.payload` and `live_events.event` carry ids, rendered
-at delivery. Idempotency rows of other principals expire within 24 hours, well inside the erasure window of
-ADR 0016.
+`inbox_items.summary` keeps the words baton wrote, names included, such as `Lea Park broke your claim on …` or `baton
+revoked the tokens of your device Lea's MacBook Pro: …`, not the ids it wrote them from, so the sweep rewrites them by name,
+as above. A summary cannot say whom a name meant: where another member has one of her names, or a name a template
+cut to the same words, the summaries about that member are rewritten too (D993: stored summaries stay for v1;
+wording them from ids when read, as session notices are, would lift the limit). A name of hers that stands inside
+another member's longer name there stays. A person confirmation's summary that names her through its request's
+body, not its path, stays until the hourly cleanup removes the confirmation (D964). A person's reason on an item is
+a text (`reason_text_id`), scrubbed with the member's other texts, or with the records about the member the
+procedure lists; `session_notices.payload` and `live_events.event` carry ids, rendered at delivery. Idempotency rows
+of other principals expire within 24 hours, well inside the erasure window of ADR 0016.
 
 ## Connections, timeouts and pooling
 
