@@ -147,6 +147,8 @@ async def research_corpus(baton: Any, organization: Organization) -> uuid.UUID:
 async def test_a_source_is_added_to_a_research_corpus(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
+    """AC-280 (in part: the corpus entry only): a chat agent adds a corpus entry with its URI, title and retrieval
+    time."""
     corpus = await research_corpus(baton, organization)
     token = await issue(organization)
     async with connected(application.url, token, "2026-07-28") as client:

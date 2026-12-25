@@ -271,6 +271,34 @@ async def test_rest_claims_name_the_session_the_delegated_tokens_own_account_ope
     assert [session for session, _ in await grants(baton, organization)] == [decode(own["id"], "ses")]
 
 
+async def test_a_claim_of_a_service_account_acting_for_ana_is_journaled_as_the_account_for_her(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """AC-318 (in part: the integrating system), R46.6: the server's attribution of an integrating system's write
+    names the service account and the member it acts for, which the console and the CLI read as "forge, for Ana Ruiz"
+    (``attribution.spec.ts``, ``packages/cli/tests/test_attribution_names.py``)."""
+    token = await delegated_token(application, baton, organization)
+    async with connected(application.url, token, MODERN) as client:
+        opened = await client.call_tool("baton_session", {})
+        claimed = await client.call_tool(
+            "baton_claim",
+            {**path_claim(organization, "reports/q4/**"), "session": opened.structured_content["session"]["id"]},
+        )
+    assert not claimed.is_error, text_of(claimed)
+    reader = await issue(organization, scopes=frozenset({Scope.READ, Scope.JOURNAL_READ}))
+    async with httpx.AsyncClient(base_url=application.url, headers={"Authorization": f"Bearer {reader}"}) as client:
+        page = await client.get("/v1/journal/entries", params={"limit": 200})
+    assert page.status_code == 200, page.text
+    (granted,) = [entry for entry in page.json()["items"] if entry["type"] == "claim.granted"]
+    attribution = granted["attribution"]
+    assert (attribution["service_account"]["name"], attribution["trust"]) == ("Reporting", "service")
+    assert attribution["on_behalf_of"]["id"] == attribution["member"]["id"] == encode("mbr", organization.member_id)
+    assert attribution["on_behalf_of"]["display_name"] == "Ana"
+
+
 async def recalled_entries(baton: Any, org: Organization) -> list[tuple[str, str]]:
     """The session and the surface each ``lesson.recalled`` entry names."""
     async with baton.transaction("baton_app", org.id) as connection:

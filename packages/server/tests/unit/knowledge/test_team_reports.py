@@ -167,6 +167,8 @@ async def test_a_step_that_needs_a_new_responsible_names_its_runs_item_goal_and_
 async def test_the_project_overview_counts_open_work_who_holds_it_what_waits_and_who_needs_a_new_responsible(
     harness: Harness,
 ) -> None:
+    """AC-333 (in part: the server's counts of unassigned work, waiting take requests with their age, and away
+    responsibles): the overview a lead reads."""
     bens = await _item(harness, "Interview five distributors", assignee_member_id=BEN)
     await _item(harness, "Size the market", assignee_member_id=ANA)
     await _item(harness, "Clean the survey data")

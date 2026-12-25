@@ -54,6 +54,7 @@ def test_a_project_is_created_for_the_team_named(baton: Baton, api: ApiServer) -
 
 
 def test_the_project_overview_prints_what_a_lead_reads(baton: Baton, api: ApiServer) -> None:
+    """AC-333 (in part: the CLI's half against a fake API): the overview is read for the project named."""
     api.answer(
         "reportProjectOverview",
         {
@@ -152,6 +153,7 @@ def _corpus_binding(api: ApiServer) -> None:
 
 
 def test_a_corpus_entry_is_added_by_corpus_name_with_the_time_of_the_call(baton: Baton, api: ApiServer) -> None:
+    """AC-279 (in part: the CLI's half against a fake API): the corpus entry is sent with the time of the call."""
     _corpus_binding(api)
     api.answer("addCorpusEntry", {"id": "cpe_01jfb0q4z6x8n2m4k6h8g0f2d4", "added_in_version": 4})
 
@@ -299,6 +301,8 @@ def test_away_periods_are_listed_with_the_text_of_their_note(baton: Baton, api: 
 
 
 def test_agent_set_changes_the_sessions_own_agent_with_its_session_token(baton: Baton, api: ApiServer) -> None:
+    """AC-279 (in part: the CLI's half against a fake API, without the console confirmation): the agent's capabilities
+    are sent as the session's own agent's."""
     baton.in_agent_session()
     api.answer("getSession", {"id": SESSION, "agent": {"id": AGENT, "host_kind": "claude-code"}})
     api.answer("listAgents", {"items": [{"id": AGENT, "host_kind": "claude-code", "version": 2}]})
