@@ -10,6 +10,7 @@ and a commit recorded meanwhile is skipped. ``PushedCommitRecorder`` (``ledger.a
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Sequence
@@ -84,9 +85,10 @@ class PushedCommits:
             )
             for sha in commits
         ]
-        return await self._queue.queue(
-            QueuedPush(org_id, source_id, project_id, branch, principal.attribution(), named)
-        )
+        # The pusher's member, agent and device, never its session or lane: a cloud session's git hooks send its
+        # session token, and a commit the push brings is no session's work.
+        pusher = dataclasses.replace(principal.attribution(), session_id=None, lane_id=None)
+        return await self._queue.queue(QueuedPush(org_id, source_id, project_id, branch, pusher, named))
 
     async def organizations(self) -> list[uuid.UUID]:
         return await self._queue.organizations()

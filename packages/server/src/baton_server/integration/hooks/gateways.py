@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Sequence
@@ -64,9 +65,12 @@ class LedgerRecords(HookLedger):
             session_resolution=session_resolution,
             session_candidates=tuple(session_candidates),
         )
+        # A commit of no session is no session's work, whatever token sent it: ``record_result`` reads no session
+        # as the caller's own, so a session token's session would stand in for the one the hook did not find.
+        recorder = principal if session is not None else dataclasses.replace(principal, session_id=None, lane_id=None)
         await self._ledger.get().record_result(
             RecordResult(
-                principal,
+                recorder,
                 kind="commit",
                 details=details,
                 project_id=project_id,

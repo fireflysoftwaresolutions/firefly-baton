@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
@@ -19,6 +19,7 @@ from pyfly.core import PyFlyApplication
 
 from baton_protocol.ids import encode
 from baton_server.app import BatonApplication, configuration_path, create_application
+from baton_server.identity.domain.tokens import TokenKind
 from baton_server.ledger.application.jobs import PushedCommitRecorder
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp import conftest as served
@@ -27,7 +28,7 @@ from packages.server.tests.mcp.support import http, serving
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
-port, organization, issue = served.port, served.organization, served.issue
+port, organization, issue, start_session = served.port, served.organization, served.issue, served.start_session
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -165,3 +166,48 @@ async def test_a_pushed_commit_is_nobodys_work_in_the_standup_and_the_project_re
     assert (listing, in_own) == ([None], [])
     assert ben_made == [encode("mbr", ben.member_id)] * 2
     assert encode("mbr", ben.member_id) not in team
+
+
+async def test_a_push_sent_with_a_session_token_records_commits_of_no_session(
+    baton: Any, application: Running, organization: Organization, issue: Any, start_session: Callable[..., Any]
+) -> None:
+    """A cloud session's git hooks send its session token first: the commits its push brings are still nobody's
+    session's work. The result has no session, the standup lists it under no member, and the project report's
+    journal coverage counts it as a commit without a session."""
+    person = await issue(organization)
+    agent = await issue(organization, kind=TokenKind.SESSION, session_id=await start_session(person, organization))
+    since = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    unseen = secrets.token_hex(20)
+    push = {"remote_ref": "refs/heads/main", "commits": [unseen]}
+    await post(application, agent, git_event(organization, "push.intent", "git-push-session", push=push))
+    assert await application.bean(PushedCommitRecorder).record() == 1
+    async with baton.transaction("baton_app", organization.id) as connection:
+        row = await connection.fetchrow("SELECT id, session_id FROM results WHERE commit_sha = $1", unseen)
+    result, project = encode("res", row["id"]), encode("prj", organization.project_id)
+    async with http(person) as rest:
+        standup = await rest.get(f"{application.url}/v1/reports/standup", params={"since": since, "project": project})
+        report = await rest.get(f"{application.url}/v1/reports/project", params={"project": project, "days": 1})
+    for answer in (standup, report):
+        assert answer.status_code == 200, answer.text
+    listing = [entry["member"] for entry in standup.json()["entries"] if result in entry["results"]]
+    coverage = report.json()["journal_coverage"]
+    assert (row["session_id"], listing, coverage["commits"], coverage["with_session"]) == (None, [None], 1, 0)
+
+
+async def test_a_commit_of_no_session_sent_with_a_session_token_has_no_session_in_a_source_split_by_prefixes(
+    baton: Any, application: Running, organization: Organization, issue: Any, start_session: Callable[..., Any]
+) -> None:
+    """The source binds only its ``reports`` folder to the project, so a commit no session made is recorded once per
+    covering project, with no session: the session token that sent it does not make it that session's commit."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE source_bindings SET path_prefix = 'reports', prefix_range = '[reports/,reports0)' "
+            "WHERE source_id = $1",
+            organization.source_id,
+        )
+    person = await issue(organization)
+    agent = await issue(organization, kind=TokenKind.SESSION, session_id=await start_session(person, organization))
+    made = secrets.token_hex(20)
+    done = git_event(organization, "commit.done", "git-done-split", commit={"sha": made, "parents": []})
+    await post(application, agent, done)
+    assert (await commit_results(baton, organization))[made] == [(None, "none", None), ("entry",)]
