@@ -278,6 +278,8 @@ class DecisionModel(Base):
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     due_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     """By when the decision is needed; null for one with no deadline."""
+    initiative_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    """The initiative the decision was asked in, with no run and no project; null for any other decision."""
 
 
 class RunMessageModel(Base):

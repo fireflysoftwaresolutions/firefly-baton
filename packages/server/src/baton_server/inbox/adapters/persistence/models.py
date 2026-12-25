@@ -85,3 +85,5 @@ class InboxItemModel(Base):
     waiting_since: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     ends_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    initiative_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    """The initiative the item is about, with no project; null for any other item."""

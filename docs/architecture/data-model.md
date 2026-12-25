@@ -1709,7 +1709,7 @@ CREATE TABLE decisions (
   FOREIGN KEY (org_id, run_id) REFERENCES progress_runs (org_id, id),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
   FOREIGN KEY (org_id, initiative_id) REFERENCES initiatives (org_id, id),
-  CHECK (initiative_id IS NULL OR (run_id IS NULL AND project_id IS NULL)),
+  CONSTRAINT decisions_initiative_ck CHECK (initiative_id IS NULL OR (run_id IS NULL AND project_id IS NULL)),
   CHECK (jsonb_array_length(options) BETWEEN 2 AND 4),
   CHECK ((state = 'taken') = (chosen IS NOT NULL)),
   CHECK (mode = 'auto' OR addressee_member_id IS NOT NULL)
@@ -2255,7 +2255,7 @@ CREATE TABLE inbox_items (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
   FOREIGN KEY (org_id, initiative_id) REFERENCES initiatives (org_id, id),
-  CHECK (project_id IS NULL OR initiative_id IS NULL)
+  CONSTRAINT inbox_items_initiative_ck CHECK (project_id IS NULL OR initiative_id IS NULL)
 );
 CREATE INDEX inbox_items_open_ix ON inbox_items (org_id, member_id, created_at DESC) WHERE done_at IS NULL;
 CREATE INDEX inbox_items_group_ix ON inbox_items (org_id, group_key) WHERE group_key IS NOT NULL AND done_at IS NULL;
@@ -3925,8 +3925,16 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   and the partitions, `members_oidc_uq`, `members_oidc_subject_ix` and 0002's erased check, adds
   `members_erased_no_email_ck` validated after the commit, and drops `baton_sign_in_memberships`; no row is
   rewritten. Measured on PostgreSQL 17 with 100,000 members in 50 organizations, 1,000 of them without an identity:
-  the whole upgrade, validation included, took 0.8 s, and each organization's backfill and check read its members
-  through `members_pkey` and the identities through `member_identities_member_ix`.
+  `alembic upgrade 0089`, validation included, took 0.81 to 0.93 s of wall time in three runs, of which a no-op
+  upgrade (the interpreter and env.py) took 0.59 to 0.68 s; it linked the 1,000, and each organization's backfill
+  and check read its members through `members_pkey` and the identities through `member_identities_member_ix`.
+  Revision 0090 locks `decisions`,
+  `decisions_history` and `inbox_items` in `ACCESS EXCLUSIVE` mode, then `initiatives` in `SHARE ROW EXCLUSIVE` mode,
+  which the new foreign keys need, with the same `NOWAIT` retries; it adds `decisions.initiative_id` (nullable, in
+  history too) and `inbox_items.initiative_id` (nullable), so only the catalog changes, with their foreign keys and
+  checks validated after the commit, and builds `decisions_initiative_ix` concurrently. Measured on PostgreSQL 17 with
+  1,000,000 decisions and 1,000,000 inbox items in 50 organizations: the transaction that holds the locks took 4 to
+  5 ms, and after it the four validations and the index took 0.2 to 0.3 s.
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -4040,13 +4048,17 @@ of other principals expire within 24 hours, well inside the erasure window of AD
 
 ### 2026-12-25: a decision asked in an initiative
 
-- **Added:** `decisions.initiative_id` (nullable, in `decisions_history` too), with a foreign key
-  `(org_id, initiative_id)` to `initiatives` and the check `initiative_id IS NULL OR (run_id IS NULL AND project_id IS
-  NULL)`, from `DecisionCreate.initiative` (AC-135). `decisions_initiative_ix` (partial, `initiative_id IS NOT NULL`)
-  serves `listDecisions` over the initiatives a reader sees, as `decisions_project_ix` serves their projects.
-- **Added:** `inbox_items.initiative_id` (nullable), with a foreign key to `initiatives` and the check `project_id IS
-  NULL OR initiative_id IS NULL`: the initiative an item is about, which `listInbox` answers as `InboxItem.initiative`
-  through the portfolio's initiative summaries in the read's own unit. No index: an item is read with its member.
+- **Added:** `decisions.initiative_id` (revision 0090; nullable, in `decisions_history` too), with a foreign key
+  `decisions_initiative_id_fk` `(org_id, initiative_id)` to `initiatives` and the check `decisions_initiative_ck`
+  `initiative_id IS NULL OR (run_id IS NULL AND project_id IS NULL)`, from `DecisionCreate.initiative` (AC-135).
+  `decisions_initiative_ix` (partial, `initiative_id IS NOT NULL`, built concurrently) serves `listDecisions` over the
+  initiatives a reader sees, as `decisions_project_ix` serves their projects: a page of one initiative reads its
+  index in order with no sort, and a page of several reads only their decisions and sorts the top of them.
+- **Added:** `inbox_items.initiative_id` (nullable), with a foreign key `inbox_items_initiative_id_fk` to
+  `initiatives` and the check `inbox_items_initiative_ck` `project_id IS NULL OR initiative_id IS NULL`: the
+  initiative an item is about, which `listInbox` answers as `InboxItem.initiative` through the portfolio's initiative
+  summaries in the read's own unit. No index: an item is read with its member, and initiatives are archived, never
+  deleted, so the foreign key never looks items up by their initiative.
   Both columns are nullable and every existing row names none, so the revision is forward-only with no backfill;
   the foreign keys and checks are added `NOT VALID` and validated after the commit, as on other large tables.
 
