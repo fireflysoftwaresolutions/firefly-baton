@@ -273,6 +273,22 @@ describe('the live board in a chat', () => {
     expect(spokenText(document.activeElement!).trim()).toBe('Accept handoff');
   });
 
+  it('marks only Decline handoff as working while it declines, and holds its sibling and the reason until baton answers', async () => {
+    const {host, root} = await open(benHandoff);
+    await userEvent.click(button(root, 'Decline…'));
+    await until(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    await userEvent.keyboard('The FR source is not out yet');
+    host.writeAnswer = {kind: 'held'};
+    await userEvent.click(button(root, 'Decline handoff'));
+    await until(() => expect(host.callsOf('baton_handoff_respond')).toHaveLength(1));
+    expect([button(root, 'Decline handoff').getAttribute('aria-busy'), (button(root, 'Cancel') as HTMLButtonElement).disabled]).toEqual(['true', true]);
+    // Esc while it declines leaves the reason open, so Accept handoff never shows as working when nobody pressed it.
+    await userEvent.keyboard('{Escape}');
+    expect([root.querySelector('bt-handoff-card textarea') !== null, named(root, 'Accept handoff').map((one) => one.getAttribute('aria-busy'))]).toEqual([true, []]);
+    host.release!();
+    await until(() => expect(host.release).toBeNull());
+  });
+
   it('keeps keyboard focus on a waiting card’s Send request while it sends and after baton refuses it', async () => {
     const {host, root} = await open(payments);
     await userEvent.click(button(root, 'Ask Ben to hand it over'));

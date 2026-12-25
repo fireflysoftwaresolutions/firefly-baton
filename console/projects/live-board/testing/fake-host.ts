@@ -12,7 +12,7 @@ export interface ToolCall {
 }
 
 /** How the host answers the next write: through, the member canceled its prompt, the host blocks writes, or baton refuses. */
-export type WriteAnswer = {readonly kind: 'ok'; readonly result?: unknown} | {readonly kind: 'canceled'} | {readonly kind: 'blocked'} | {readonly kind: 'problem'; readonly problem: Problem};
+export type WriteAnswer = {readonly kind: 'ok'; readonly result?: unknown} | {readonly kind: 'canceled'} | {readonly kind: 'blocked'} | {readonly kind: 'problem'; readonly problem: Problem} | {readonly kind: 'held'};
 
 /**
  * The host's side of the frame for component tests: it answers `ui/initialize`, sends the tool's input and result,
@@ -27,6 +27,8 @@ export class FakeHost implements BridgeTransport {
   /** The next answers of baton_board, in order, before the world's: a problem, a failed call, or no answer at all. */
   readonly boardAnswers: ('timeout' | 'error' | Problem)[] = [];
   writeAnswer: WriteAnswer = {kind: 'ok'};
+  /** Answers a held write as done: the write waits until a test calls it, so the test sees the button at work. */
+  release: (() => void) | null = null;
   /** After a write that went through, the board answers from this world. */
   afterWrite: World | null = null;
   /** False plays a page outside a chat app: nothing answers ui/initialize. */
@@ -123,6 +125,12 @@ export class FakeHost implements BridgeTransport {
         return;
       case 'problem':
         this.reply(id, {result: {isError: true, structuredContent: {problem: answer.problem}, content: [{type: 'text', text: answer.problem.title}]}});
+        return;
+      case 'held':
+        this.release = () => {
+          this.release = null;
+          this.reply(id, {result: {structuredContent: {}, content: [{type: 'text', text: 'done'}]}});
+        };
         return;
       default:
         if (this.afterWrite) this.world = this.afterWrite;

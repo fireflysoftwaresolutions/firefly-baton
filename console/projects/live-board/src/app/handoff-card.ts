@@ -75,8 +75,8 @@ let next = 0;
             <p class="consequence">{{ line }}</p>
           }
           <div class="actions">
-            <button type="button" class="btn" [btBusy]="busy()" (click)="decline()">Decline handoff</button>
-            <button type="button" class="btn quiet" (click)="closeDecline()">Cancel</button>
+            <button type="button" class="btn" [btBusy]="busy() === 'decline'" (click)="decline()">Decline handoff</button>
+            <button type="button" class="btn quiet" [disabled]="busy() === 'decline'" (click)="closeDecline()">Cancel</button>
           </div>
         </div>
       } @else {
@@ -92,8 +92,8 @@ let next = 0;
       }
       @if (!declining()) {
         <footer>
-          <button type="button" class="btn primary" data-first [btBusy]="busy()" (click)="accept()">Accept handoff</button>
-          <button #declineButton type="button" class="btn quiet" [disabled]="busy()" (click)="openDecline()">Decline…</button>
+          <button type="button" class="btn primary" data-first [btBusy]="busy() === 'accept'" (click)="accept()">Accept handoff</button>
+          <button #declineButton type="button" class="btn quiet" [disabled]="!!busy()" (click)="openDecline()">Decline…</button>
         </footer>
       }
     </article>
@@ -157,7 +157,8 @@ export class HandoffCard {
   protected readonly declining = signal(false);
   protected readonly reason = signal('');
   protected readonly tooShort = signal(false);
-  protected readonly busy = signal(false);
+  /** The answer being sent: only its button works, and the other way out waits for baton's answer. */
+  protected readonly busy = signal<'accept' | 'decline' | null>(null);
   protected readonly problem = signal<string | null>(null);
   private readonly why = viewChild<ElementRef<HTMLTextAreaElement>>('why');
   private readonly declineButton = viewChild<ElementRef<HTMLButtonElement>>('declineButton');
@@ -166,7 +167,7 @@ export class HandoffCard {
     const target = this.chosen();
     const args: Record<string, unknown> = {handoff: this.handoff().id, action: 'accept'};
     if (target?.kind === 'session') args['claims_session'] = target.session.id;
-    await this.run(args, () => acceptToast(target, this.handoff().claims, this.projectName(), this.parkedUntil()));
+    await this.run('accept', args, () => acceptToast(target, this.handoff().claims, this.projectName(), this.parkedUntil()));
   }
 
   protected openDecline(): void {
@@ -176,6 +177,8 @@ export class HandoffCard {
   }
 
   protected closeDecline(): void {
+    // While the decline is sent, the reason stays open: Esc would otherwise bring back an Accept nobody pressed.
+    if (this.busy() === 'decline') return;
     this.declining.set(false);
     this.tooShort.set(false);
     setTimeout(() => this.declineButton()?.nativeElement.focus());
@@ -190,15 +193,15 @@ export class HandoffCard {
     }
     this.tooShort.set(false);
     const back = this.handoff().claims.length ? (this.senderLive() ? ` The claims went back to ${possessive(this.senderName())} session.` : ' The claims were released.') : '';
-    await this.run({handoff: this.handoff().id, action: 'decline', reason}, () => `Declined.${back}`);
+    await this.run('decline', {handoff: this.handoff().id, action: 'decline', reason}, () => `Declined.${back}`);
   }
 
-  private async run(args: Record<string, unknown>, said: () => string): Promise<void> {
-    this.busy.set(true);
+  private async run(action: 'accept' | 'decline', args: Record<string, unknown>, said: () => string): Promise<void> {
+    this.busy.set(action);
     this.problem.set(null);
     const message = said();
     const outcome = await this.store.act('baton_handoff_respond', args);
-    this.busy.set(false);
+    this.busy.set(null);
     if (outcome.ok) this.done.emit(message);
     else this.problem.set(outcome.message);
   }
