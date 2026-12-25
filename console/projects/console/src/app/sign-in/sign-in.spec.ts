@@ -108,6 +108,23 @@ describe('SignIn with organization sign-in (R61.6, ADR 0049 decision 4)', () => 
     expect(leftTo.at(-1)).toBe('/auth/login?organization=acme&return_to=%2Finbox');
   });
 
+  it('keeps the organization of ?org= on the deployment’s provider, so a break-glass admin reaches the second-factor check', async () => {
+    const element = await render('/sign-in?org=acme', {...withProviders, auth: {...withProviders.auth, organization_provider: {id: 'idp_1', kind: 'entra_id', name: 'Acme Entra ID'}}});
+    expect(visibleText(element.querySelector('button.primary'))).toBe('Sign in with Acme Entra ID');
+    const other = [...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Sign in with Acme ID instead');
+    expect(other?.classList.contains('primary')).toBe(false);
+    other!.click();
+    expect(leftTo.at(-1)).toBe('/auth/login?provider=deployment&organization=acme&return_to=%2Finbox');
+    await expectNoAxeViolations(element);
+  });
+
+  it('keeps ?org= on the deployment’s provider when that organization’s own provider is off and the page asks for the email', async () => {
+    const element = await render('/sign-in?org=acme', withProviders);
+    const other = [...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Sign in with Acme ID instead')!;
+    other.click();
+    expect(leftTo.at(-1)).toBe('/auth/login?provider=deployment&organization=acme&return_to=%2Finbox');
+  });
+
   it('says the organization requires its provider, and that stopped agents work again after signing in there', async () => {
     const element = await render('/sign-in?problem=provider-required&org=acme', {...withProviders, auth: {...withProviders.auth, organization_provider: {id: 'idp_1', kind: 'entra_id', name: 'Acme Entra ID'}}});
     expect(visibleText(element.querySelector('bt-banner'))).toBe('Acme signs in through Acme Entra ID Sign in with Acme Entra ID to go on. If your agents or devices stopped, they work again once you do.');

@@ -103,5 +103,10 @@ test.describe('Organization sign-in @sso', () => {
     await expect(page.getByLabel('Work email')).toHaveCount(0);
     await page.goto('/sign-in?problem=provider-required&org=acme');
     await expect(page.getByRole('alert')).toContainText('Acme signs in through Acme Entra ID');
+    // A break-glass admin signs in through the deployment's provider with the organization named.
+    const breakGlass = page.waitForRequest((request) => new URL(request.url()).pathname === '/auth/login');
+    await page.getByRole('button', {name: 'Sign in with Acme ID instead'}).click();
+    const asked = new URL((await breakGlass).url()).searchParams;
+    expect([asked.get('provider'), asked.get('organization')]).toEqual(['deployment', 'acme']);
   });
 });

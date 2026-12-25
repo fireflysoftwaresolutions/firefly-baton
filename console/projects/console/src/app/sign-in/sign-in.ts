@@ -16,7 +16,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * Sign in (console.md): one amber button to the identity provider, and what baton records about the reader. When an
  * organization of the deployment signs in through its own provider (R61.6), the page asks for the work email first,
  * and baton routes it by its verified domain; `?org=<slug>` names the organization and its provider at once. The
- * deployment's provider stays one press away, for break-glass admins (R61.8).
+ * deployment's provider stays one press away, for break-glass admins (R61.8), with the organization of ?org= kept.
  */
 @Component({
   selector: 'bt-sign-in',
@@ -47,12 +47,14 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
               {{ signingIn() ? 'Signing you in…' : 'Continue' }}
             </button>
           </form>
-          <button type="button" class="btn quiet other-way" [disabled]="signingIn() || unreachable()" (click)="signInWithDeployment()">Sign in with {{ deploymentName() }} instead</button>
         } @else {
           <button type="button" class="btn primary block" [disabled]="signingIn() || unreachable()" [attr.aria-busy]="signingIn() || null" (click)="signIn()">
             <bt-icon [name]="signingIn() ? 'refresh-cw' : 'log-in'" />
             {{ signingIn() ? 'Signing you in…' : 'Sign in with ' + buttonName() }}
           </button>
+        }
+        @if (askEmail() || orgProvider()) {
+          <button type="button" class="btn quiet other-way" [disabled]="signingIn() || unreachable()" (click)="signInWithDeployment()">Sign in with {{ deploymentName() }} instead</button>
         }
         <p class="fine">baton shows who and which agents work on which part of the work. It keeps what sessions report: the parts they claim, times and outcomes; never the contents of your documents or what you type.</p>
       </div>
@@ -167,7 +169,12 @@ export class SignIn {
     this.go({login_hint: email});
   }
 
+  /**
+   * The deployment's provider, for break-glass admins: it keeps the organization of ?org=, because a break-glass sign-in
+   * names its organization and the callback checks the second factor there (ADR 0049 decision 9).
+   */
   protected signInWithDeployment(): void {
-    this.go({provider: 'deployment'});
+    const slug = this.orgSlug();
+    this.go(slug ? {provider: 'deployment', organization: slug} : {provider: 'deployment'});
   }
 }
