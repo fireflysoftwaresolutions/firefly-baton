@@ -20,6 +20,7 @@ and gives the check to run by hand until it exists.
 | The lesson cache's LISTEN connection is lost | [lesson-cache-listen-lost.md](lesson-cache-listen-lost.md) |
 | The live lock saturates | [live-lock-saturated.md](live-lock-saturated.md) |
 | The sweeper stopped | [sweeper-stopped.md](sweeper-stopped.md) |
+| Claim checks are slow | [claim-checks-slow.md](claim-checks-slow.md) |
 | A scheduled job stopped | [scheduled-job-stopped.md](scheduled-job-stopped.md) |
 | The identity provider is down | [identity-provider-down.md](identity-provider-down.md) |
 | Sign-in starts fill the login attempts | [sign-in-attempts-fill-up.md](sign-in-attempts-fill-up.md) |

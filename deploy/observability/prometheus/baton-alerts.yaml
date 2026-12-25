@@ -184,3 +184,21 @@ groups:
             replica does for itself falls behind: its live readers' digests and polls, its gauges, its checkpoint
             retries. Restart this replica.
           runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+      - alert: BatonClaimChecksSlow
+        # NFR-14 and NFR-1: the p99 of one-path claim checks across the replicas over 200 ms for 5 minutes. 0.2 is a
+        # bucket of baton_claim_check_duration_seconds, so the bound is read, never interpolated; larger checks have
+        # budgets of their own (1 s for 1,000 paths, 3 s for 10,000) and are left out.
+        expr: >-
+          histogram_quantile(0.99,
+            sum by (le) (rate(baton_claim_check_duration_seconds_bucket{operation="check", paths="1"}[5m])))
+          > 0.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "One-path claim checks take {{ $value | humanizeDuration }} at p99, over the 200 ms budget"
+          description: >-
+            Hooks wait longer before each edit, and a client that waits past its own budget works uncoordinated
+            until baton answers in time again.
+          runbook_url: docs/operations/runbooks/claim-checks-slow.md

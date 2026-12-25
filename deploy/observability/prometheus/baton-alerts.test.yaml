@@ -313,3 +313,45 @@ tests:
                 People behind the refused addresses wait up to 30 seconds for each sign-in start. When the refusals all
                 come from your proxy's own address, every person shares one bucket.
               runbook_url: docs/operations/runbooks/sign-in-attempts-fill-up.md
+
+  # One replica answers 100 one-path checks a minute, all within 50 ms for 10 minutes, then 5 in 100 over 200 ms:
+  # p99 reads 0.44 s once the 5-minute window holds 2 slow minutes (12m), and the alert fires once that held for 5
+  # minutes. Checks of more paths and claim requests are left out.
+  - interval: 1m
+    input_series:
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.01"}'
+        values: "0x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.025"}'
+        values: "0x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.05"}'
+        values: "0+100x10 1000+95x30"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.1"}'
+        values: "0+100x10 1000+95x30"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.2"}'
+        values: "0+100x10 1000+95x30"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.5"}'
+        values: "0+100x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="+Inf"}'
+        values: "0+100x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="10000", le="0.2"}'
+        values: "0x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="10000", le="+Inf"}'
+        values: "0+100x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BatonClaimChecksSlow
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BatonClaimChecksSlow
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: BatonClaimChecksSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "One-path claim checks take 440ms at p99, over the 200 ms budget"
+              description: >-
+                Hooks wait longer before each edit, and a client that waits past its own budget works uncoordinated
+                until baton answers in time again.
+              runbook_url: docs/operations/runbooks/claim-checks-slow.md

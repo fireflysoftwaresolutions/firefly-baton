@@ -39,6 +39,7 @@ CATALOG = {
     ),
     "BatonScheduledJobStale": ("baton_job_last_success_timestamp_seconds", None, "scheduled-job-stopped.md"),
     "BatonScheduledJobStaleOnReplica": ("baton_job_last_success_timestamp_seconds", None, "scheduled-job-stopped.md"),
+    "BatonClaimChecksSlow": ("baton_claim_check_duration_seconds", "5m", "claim-checks-slow.md"),
 }
 """Each alert: the metric its expression reads, how long it must hold (``for``), and its runbook."""
 
@@ -55,6 +56,12 @@ def rules() -> dict[str, dict[str, Any]]:
             assert rule["alert"] not in found, f"{rule['alert']} is defined twice"
             found[rule["alert"]] = rule
     return found
+
+
+def metrics_read(expression: str) -> set[str]:
+    """The metrics an expression reads: a histogram's by the name of its ``_bucket``, ``_count`` or ``_sum``."""
+    of_sample = {sample: definition.name for definition in METRICS for sample in definition.samples}
+    return {of_sample.get(str(name), str(name)) for name in METRIC_NAME.findall(expression)}
 
 
 def section(runbook: Path, heading: str) -> str:
@@ -75,14 +82,14 @@ def test_each_catalog_detection_with_a_metric_has_exactly_its_alert() -> None:
 def test_an_alert_reads_its_metric_holds_as_the_catalog_says_and_has_a_severity(alert: str) -> None:
     metric, holds, _ = CATALOG[alert]
     rule = rules()[alert]
-    assert metric in METRIC_NAME.findall(rule["expr"])
+    assert metric in metrics_read(rule["expr"])
     assert rule.get("for") == holds
     assert rule["labels"]["severity"] in {"warning", "critical"}
     assert rule["annotations"]["summary"].strip()
 
 
 def test_every_expression_uses_only_metrics_the_server_registers() -> None:
-    registered = {definition.name for definition in METRICS}
+    registered = {sample for definition in METRICS for sample in definition.samples}
     used = {name for rule in rules().values() for name in METRIC_NAME.findall(rule["expr"])}
     assert used - registered == set()
 
