@@ -168,10 +168,12 @@ def take_text(result: Mapping[str, Any]) -> str:
     else:
         request = cast("Mapping[str, Any]", result.get("request") or {})
         said = [f"{member_name(result.get('decider'))} has your request."]
+        # A decider passed over is away, or no longer holds the role that decides: the console's words for both.
         for skipped in cast("list[Mapping[str, Any]]", result.get("passed_over") or []):
             why = "is away" + (f" until {day_of(skipped['until'])}" if skipped.get("until") else "")
             said.append(
-                f"{member_name(skipped.get('member'))} {why if skipped.get('reason') == 'away' else 'has no role'}."
+                f"{member_name(skipped.get('member'))} "
+                f"{why if skipped.get('reason') == 'away' else 'no longer decides it'}."
             )
         lines.add(
             f"Asked to take {name(unit.get('id'))} {name(unit.get('title'), 160)} "

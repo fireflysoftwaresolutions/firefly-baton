@@ -122,5 +122,5 @@ def test_each_skipped_decider_follows_in_the_same_sentence_run_with_its_own_reas
     )
 
     assert text.endswith(
-        ": Cara Lind has your request. Lea Park is away until Dec 24. Raj Mehta has no role. Ana Ruiz is away."
+        ": Cara Lind has your request. Lea Park is away until Dec 24. Raj Mehta no longer decides it. Ana Ruiz is away."
     )
