@@ -368,7 +368,7 @@ space.
 | Hook | Event | Paths | Answer used |
 | --- | --- | --- | --- |
 | `pre-commit` | `commit.intent` | staged paths (`git diff --cached --name-status -M`), both sides of renames, deletions | enforce: exit 1 with `text` on stderr when `decision = deny`; advise: print and exit 0 (R13.3) |
-| `pre-push` | `push.intent` | paths of every commit being pushed that the remote lacks (`git rev-list <remote>..<local>` then `git diff-tree`), batched by 10,000 within the budget; the remainder past the budget gets the fail policy and the count is printed (EC-16) | same |
+| `pre-push` | `push.intent` | paths of every commit being pushed that the remote lacks (`git rev-list <remote>..<local>` then `git diff-tree`), batched by 10,000 within the budget; the remainder past the budget gets the fail policy and the count is printed (EC-16). One push per ref line git passes on stdin, a ref it deletes skipped; every batch carries `push = {"remote_ref", "commits": [...]}`, that ref's commits the remote lacks, newest first, at most 10,000 (a longer push names its 10,000 newest). A push whose commits change no path (an empty commit) sends one batch with no paths, so its commits are still named | same; and each named commit baton has not recorded is recorded as an unattributed commit result ([Pushed commits](#pushed-commits)) |
 | `post-commit` | `commit.done` | changed paths; `commit = {"sha", "parents": [...], "author_email_sha256"}` | recorded as a commit result (`result.recorded`) and its ledger entries; never blocks. `author_email_sha256` (SHA-256 of the author email, trimmed and lowercased) is input only: the server maps it to the member whose verified email matches, records `author` as that member id or null, and discards the hash; no email and no hash of one is stored or journaled (G-3, TM-20) |
 
 Session resolution (R13.4): `session_hint.session` from `BATON_SESSION` (set by the session-start hook in the host's
@@ -436,6 +436,25 @@ The server records how it resolved the session on the commit result of `commit.d
   one in `details` (422 `validation`).
 - `commit.intent` and `push.intent` keep their answer line when no session resolves and two or more match ("set
   BATON_SESSION to say which one is committing"); `commit.done` answers no line.
+
+### Pushed commits
+
+A commit made where no baton hook runs (a clone without them, `git commit --no-verify`) reaches baton only when a
+`pre-push` with baton's hooks carries it. `push.intent` records each commit of `push.commits` that has no live commit
+result in the event's source (the commit kind's natural key, `commit:{repository}:{sha}`) as a commit result:
+
+- **Unattributed:** no session, `session_resolution: none`, `author` null, whoever pushes it and whatever session the
+  hint names. A pushed commit is someone's work that no session recorded, never the pushing session's.
+- **What the push knows:** `sha` and `branch` (`repo.branch`); `parents` empty, `paths_changed` 0 and no committed
+  paths, since the event's paths are the whole push's, not one commit's.
+- **Its project:** the project that binds the source whole, else the project of the event's first path, in the order
+  sent, that a binding covers. A push in a source split by prefixes with no covered path records none.
+- **Once:** a commit `commit.done` recorded, or an earlier push or batch named, is not recorded again, so a retried
+  push and every batch of one push record each commit at most once.
+- **Whatever the decision:** recorded when the check denies the push too, as `commit.done` records a commit whatever
+  becomes of it.
+
+It counts among the commits without a session in the journal coverage (R13.7, ADR 0057).
 
 ## Timeouts and budgets
 

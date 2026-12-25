@@ -6720,8 +6720,10 @@ export interface components {
                 /** @description SHA-256, lowercase hex, of the commit's author email trimmed and lowercased. Input only (G-3, TM-20): the server matches it against the verified emails of the organization's members, records the commit's author as that member's id or as null, and then discards it. It is never stored, logged, journaled or returned */
                 author_email_sha256?: string;
             } | null;
+            /** @description push.intent only (contracts/hooks.md "Pushed commits"): the ref being pushed and its commits */
             push?: {
                 remote_ref?: string;
+                /** @description The commits of remote_ref the remote lacks, newest first, the same in every batch of the push; a longer push names its 10,000 newest. baton records each one with no live commit result in the source as an unattributed commit result (session_resolution none, author null), once, whatever the decision */
                 commits?: string[];
             } | null;
             batch: {
@@ -9652,12 +9654,12 @@ export interface components {
             parents?: string[];
             paths_changed?: number;
             /**
-             * @description Commit only, set by baton on a commit the post-commit hook records: the member whose verified email is the commit's author email, or null; no email and no hash of one is kept (G-3). recordResult and baton_result_record refuse it (422 validation), so no caller names another member as a commit's author
+             * @description Commit only, set by baton on a commit the post-commit hook records: the member whose verified email is the commit's author email, or null, as on a commit a push named; no email and no hash of one is kept (G-3). recordResult and baton_result_record refuse it (422 validation), so no caller names another member as a commit's author
              * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
              */
             author?: string | null;
             /**
-             * @description Commit only, set by baton on a commit the post-commit hook records (R13.4): named, the session the agent host's environment names, counted only when its source is the commit's own source; a hint naming a session of another source is ignored (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session. recordResult and baton_result_record refuse it (422 validation)
+             * @description Commit only, set by baton on a commit a git hook records (R13.4): named, the session the agent host's environment names, counted only when its source is the commit's own source; a hint naming a session of another source is ignored (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session, or a commit a push named that no hook had recorded (contracts/hooks.md "Pushed commits"). recordResult and baton_result_record refuse it (422 validation)
              * @enum {string}
              */
             session_resolution?: "named" | "only_live" | "ambiguous" | "none";

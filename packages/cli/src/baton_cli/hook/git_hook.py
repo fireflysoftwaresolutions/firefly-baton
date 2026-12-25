@@ -3,7 +3,8 @@
 - **pre-commit** sends the staged paths (both sides of renames, deletions) as ``commit.intent``; in an enforce
   project a foreign exclusive claim stops the commit (exit 1, the server's text on stderr), in advise it warns.
 - **pre-push** sends the paths of every commit the remote lacks as ``push.intent``, in batches of 10,000 paths within
-  15 seconds; past the budget the remainder gets the fail policy and the count is printed (EC-16).
+  15 seconds; past the budget the remainder gets the fail policy and the count is printed (EC-16). Every batch names
+  those commits, so baton records the ones no hook recorded; a push of commits that change no path sends one batch.
 - **post-commit** records the commit (``commit.done``: sha, parents, the author email's SHA-256) and never blocks.
 
 An unbound repository makes the hook exit at once (R2.4). baton unreachable: the cached policy decides (fail open
@@ -92,9 +93,10 @@ def _check(
     commits: list[str] | None,
     remote_ref: str | None,
 ) -> int:
-    if not paths:
+    if not paths and not commits:
         return 0
-    batches = [paths[start : start + PUSH_BATCH] for start in range(0, len(paths), PUSH_BATCH)]
+    # A push whose commits change no path still names them in one batch (contracts/hooks.md "Pushed commits").
+    batches = [paths[start : start + PUSH_BATCH] for start in range(0, len(paths), PUSH_BATCH)] or [[]]
     deadline = time.monotonic() + (PUSH_BUDGET if hook == "pre-push" else COMMIT_BUDGET)
     attempt = uuid.uuid4().hex
     denied: list[str] = []

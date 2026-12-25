@@ -294,6 +294,66 @@ def test_pre_push_checks_the_paths_of_every_commit_the_remote_lacks(
     assert body["push"]["remote_ref"] == "refs/heads/feat/refunds"
 
 
+def _upstream(repository: Path, tmp_path: Path) -> Path:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repository, "remote", "add", "upstream", str(remote))
+    _git(repository, "push", "-q", "upstream", "feat/refunds")
+    return remote
+
+
+def _commit_file(repository: Path, name: str) -> str:
+    (repository / name).write_text(name, encoding="utf-8")
+    _git(repository, "add", name)
+    _git(repository, "commit", "-q", "-m", name)
+    return _git(repository, "rev-parse", "HEAD")
+
+
+def test_pre_push_names_the_commits_each_ref_line_pushes_newest_first_and_none_for_a_deleted_ref(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
+) -> None:
+    """AC-124 (in part: the hook's side): the pushed commits a clone without baton hooks made reach baton by name. A
+    fast-forward names the commits past the remote's head, a new branch the commits on no remote branch, and a deleted
+    ref names none."""
+    remote = _upstream(repository, tmp_path)
+    pushed = _git(repository, "rev-parse", "upstream/feat/refunds")
+    first, second = _commit_file(repository, "a.py"), _commit_file(repository, "b.py")
+    _git(repository, "checkout", "-q", "-b", "notes/pricing", pushed)
+    note = _commit_file(repository, "pricing.md")
+    _git(repository, "checkout", "-q", "feat/refunds")
+    zero = "0" * 40
+    sent = _events(server, _answer())
+    lines = (
+        f"refs/heads/feat/refunds {second} refs/heads/feat/refunds {pushed}\n"
+        f"refs/heads/notes/pricing {note} refs/heads/notes/pricing {zero}\n"
+        f"(delete) {zero} refs/heads/old-survey {pushed}\n"
+    )
+
+    assert run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=lines) == 0
+
+    named = {request.body["push"]["remote_ref"]: request.body["push"]["commits"] for request in sent}
+    assert named == {"refs/heads/feat/refunds": [second, first], "refs/heads/notes/pricing": [note]}
+    assert {request.body["event"] for request in sent} == {"push.intent"}
+
+
+def test_a_pushed_commit_that_changes_no_path_still_names_it(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
+) -> None:
+    """AC-124 (in part: the hook's side): a push of an empty commit has no path to check, and still names the commit,
+    so baton can record it."""
+    remote = _upstream(repository, tmp_path)
+    base = _git(repository, "rev-parse", "HEAD")
+    _git(repository, "commit", "-q", "--allow-empty", "-m", "rerun the checks")
+    empty = _git(repository, "rev-parse", "HEAD")
+    sent = _events(server, _answer())
+    line = f"refs/heads/feat/refunds {empty} refs/heads/feat/refunds {base}\n"
+
+    assert run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=line) == 0
+
+    assert [(request.body["paths"], request.body["push"]["commits"]) for request in sent] == [([], [empty])]
+    assert sent[0].body["batch"] == {"index": 0, "count": 1}
+
+
 def test_a_very_large_push_is_sent_in_batches(
     server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
 ) -> None:
