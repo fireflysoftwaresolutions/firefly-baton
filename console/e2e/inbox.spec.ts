@@ -62,6 +62,34 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toContainText('Market sizing/Europe in EU fee study.docx');
   });
 
+  test('leads with a research handoff and a document ask, each opened by its id', async ({page, world, consoleErrors}) => {
+    await world('research-handoff', 'lea');
+    await signIn(page, '/inbox');
+    const waiting = page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link');
+    await expect(waiting.nth(0)).toHaveAttribute('href', '/inbox/inb_research_handoff');
+    await expect(waiting.nth(1)).toHaveAttribute('href', '/inbox/inb_eu_request');
+    // Ana's handoff carries her research item, her two claims on its questions and the run she owns, then her notes.
+    await page.goto('/inbox/inb_research_handoff');
+    const detail = page.locator('dialog.sheet');
+    await expect(detail.getByRole('heading', {level: 2})).toHaveText(['Handoff from Ana Ruiz']);
+    const carries = detail.locator('.carries');
+    await expect(carries.getByRole('link', {name: 'EU fee benchmarks'})).toHaveAttribute('href', '/items/RS-ii8vx2k4m9pq');
+    await expect(carries.locator('.work .sub')).toHaveText('Research · EU fee launch');
+    await expect(carries).toContainText('Question: eu-fees-de');
+    await expect(carries).toContainText('Topic: interchange-caps');
+    await expect(carries.locator('li').last()).toHaveText('Run “EU fee benchmarks”');
+    await expect(detail).toContainText('the DE source changed since Dec 19, and the FR source is gone.');
+    // Research goes to the chat Lea last used in EU fee launch, her Claude Cowork.
+    await expect(detail.getByRole('group', {name: 'Give the claims to'}).getByRole('radio', {name: /Claude Cowork/})).toBeChecked();
+    await expect(detail.getByRole('button', {name: 'Accept handoff'})).toBeInViewport({ratio: 1});
+    // Ben's ask names the section of the document he waits for.
+    await page.goto('/inbox/inb_eu_request');
+    await expect(detail.getByRole('heading', {level: 2})).toHaveText(['Ben Okafor asks for 3 Fees by country in EU fee report.docx']);
+    await expect(detail).toContainText('Paste the EU volumes table into the fees section.');
+    await expect(detail.getByRole('button', {name: 'Hand it over…'})).toBeVisible();
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('keeps the side column and an open sheet whole while a long inbox scrolls to its end', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_handoff');

@@ -13,7 +13,7 @@ import type {Claim, Problem, Session} from '../../projects/baton-ui/src/lib/api/
 import {globMatch} from '../../projects/baton-ui/src/lib/glob/glob.ts';
 import {chooseOrganization, startPendingSignIn, startsPendingSignIn} from './routes/organizations.ts';
 import {readWhole} from './worlds/runs.ts';
-import {NOW, buildWorld, meOf, meta, members, organization, ownedRunStepWords, placeholder, runStepOf, signInState, teams, type Person, type World} from './world.ts';
+import {NOW, buildWorld, handOverResearch, meOf, meta, members, organization, ownedRunStepWords, placeholder, runStepOf, signInState, teams, type Person, type World} from './world.ts';
 
 /**
  * full: the design's moment. empty: no sessions or claims. new-org: no projects. error: the main read of a page
@@ -64,6 +64,8 @@ export type Scenario =
   | 'needs-attention'
   // Ana's device was revoked as lost, so a claim her handoff to Lea carried was released: Lea's inbox has the notice.
   | 'handoff-released'
+  // Ana hands Lea the desk research of EU fee benchmarks from her Claude chat (world.ts): Lea's inbox leads with it.
+  | 'research-handoff'
   // Work types (routes/definitions.ts, AC-273): Lea publishes version 2 of the type an admin edits while he edits it,
   // so his publish answers stale-version and the type's versions lead with hers.
   | 'definition-stale'
@@ -208,6 +210,7 @@ function reset(scenario: Scenario, reader: Person): void {
       console.error(`fixture reset hook failed: ${(error as Error).message}`);
     }
   }
+  if (scenario === 'research-handoff') handOverResearch(state.world);
   if (scenario === 'cowork-elsewhere') {
     const index = state.world.sessions.findIndex((session) => session.id === 'ses_ben_factcheck');
     if (index >= 0) state.world.sessions.splice(index, 1);

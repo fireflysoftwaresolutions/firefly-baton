@@ -888,6 +888,39 @@ export function buildWorld(reader: Person = 'lea'): World {
 }
 
 /**
+ * The scenario research-handoff: before her day ends, Ana hands Lea the desk research of EU fee benchmarks from her
+ * Claude chat, with her claims on its two questions and the run she owns. It is the newest of what waits for Lea, so
+ * her inbox lists it first, beside Ana's handoff of Refunds API.
+ */
+export function handOverResearch(world: World): void {
+  if (world.reader !== 'lea') return;
+  const ana = world.sessions.find((one) => one.id === 'ses_ana_claude');
+  if (!ana) return;
+  const claims = world.claims.filter((claim) => claim.id === 'clm_ana_de' || claim.id === 'clm_ana_topic');
+  for (const claim of claims) claim.carried_by = 'hof_benchmarks';
+  world.handoffs.push({
+    id: 'hof_benchmarks',
+    project: 'prj_eu_fee_launch',
+    sender: {member: ref('ana'), agent: ana.agent, device: ana.device, session: {id: ana.id, host_kind: ana.host_kind, started_at: ana.started_at}, trust: 'mcp_connector', at: at(-6)},
+    sender_kind: 'session',
+    receiver: {kind: 'member', member: ref('lea')},
+    state: 'proposed',
+    claims,
+    items: ['RS-ii8vx2k4m9pq'],
+    runs: ['run_01jfb0q4z6x8n2m4k6h8g0f2b1'],
+    context: {
+      current_state: {text: 'Step 6 checked the findings: NL passed, the DE source changed since Dec 19, and the FR source is gone.', author: ref('ana')},
+      next_steps: {text: 'Recheck DE against its new source and find a 2026 source for FR before the review step.', author: ref('ana')},
+    },
+    evidence: [],
+    expires_at: seconds(16 * 60 - 6),
+    created_at: at(-6),
+    version: 1,
+  });
+  world.inbox.push({id: 'inb_research_handoff', kind: 'handoff', ref: 'hof_benchmarks', project: {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'}, summary: 'Ana Ruiz handed you “EU fee benchmarks” with 2 claims.', created_at: at(-6), actions: ['open', 'accept', 'decline']});
+}
+
+/**
  * How the reader's console session signed in, which the organization's sign-in area sets per scenario: through the
  * deployment's provider (Acme ID) or the organization's own, a break-glass session, and what GET /v1/meta says
  * about organization providers.
