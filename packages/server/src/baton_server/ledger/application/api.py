@@ -22,7 +22,6 @@ from baton_server.ledger.application.bodies import LedgerBodies, approval_body, 
 from baton_server.ledger.application.commands import RecordResult
 from baton_server.ledger.application.ports import (
     ApprovalRepository,
-    IntervalStore,
     TraceEdge,
     TraceGraph,
 )
@@ -54,8 +53,6 @@ from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.references import References
-
-EARLIEST = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
 
 __all__ = [
     "ApprovalRules",
@@ -99,7 +96,6 @@ class LedgerApi:
         self,
         results: ResultService,
         accounting: AccountingService,
-        intervals: IntervalStore,
         graph: TraceGraph,
         clock: DatabaseClock,
         bodies: LedgerBodies,
@@ -111,7 +107,6 @@ class LedgerApi:
         commits a push names."""
         self._results = results
         self._accounting = accounting
-        self._intervals = intervals
         self._graph = graph
         self._clock = clock
         self._bodies = bodies

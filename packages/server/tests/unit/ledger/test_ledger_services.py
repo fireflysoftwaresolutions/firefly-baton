@@ -217,7 +217,6 @@ class Harness:
         self.api = LedgerApi(
             self.service,
             self.accounting,
-            self.intervals,
             self.graph,
             self.clock,
             LedgerBodies(FakeReferences(), self.execution),
