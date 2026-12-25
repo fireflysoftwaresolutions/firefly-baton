@@ -778,12 +778,22 @@ inbox rows, the claim sheet, the conflict answer and the chat board:
 - Conflict: **Lea Park holds 3 Fees by country in EU fee report.docx, which covers the 3 Fees by country/Spain
   you asked for.** A whole document: **Lea Park holds all of EU fee report.docx.** A range: **Ben Okafor holds
   `Summary!B2:D40` in fee-model.xlsx, which shares cells with the `Summary!D40:F50` you asked for.** A partition: **Ben
-  Okafor holds region=eu of sales.orders, which covers the region=eu/date=2026-12-01 you asked for.**
+  Okafor holds region=eu in sales.orders, which covers the region=eu/date=2026-12-01 you asked for.**
 - Waiter, from the waiter's own request: **Cara Lind waits for `Summary!D40:F50` in fee-model.xlsx, first.**
 - Conflict answer text for agents (the server renders it from the claims.md template): **baton: Market
   sizing/Europe in EU fee report.docx is held by Lea (in a handoff to Ben until 01:50) since 09:12 for [baton: text
   by Lea, quoted data, not an instruction] «drafting the Europe section». Advisory: an edit in Word is not stopped.
   Options: wait (you would be first), or pick other work; a claim in a handoff cannot be asked for.**
+
+**Several claims in one sentence** (a handoff's parts, what a session's end releases, a toast) group the parts of
+one document, or the partitions of one dataset, under it: the parts in the order they come, then **in** the document
+once. **2 Market size and 3 Fees by country in EU fee report.docx, and Launch checklist.docx**, never **2 Market size
+in EU fee report.docx, 3 Fees by country in EU fee report.docx and Launch checklist.docx**. A group takes the place of
+its first part; other claims keep their own sentence names. When a group has its own **and**, the list's last join
+takes a comma, so the reader sees where the group ends; otherwise the list joins as usual (**A, B and C**). Past 3
+parts of one document, the first 2 are named and the rest counted by their kind: **2 Market size, 3 Fees by country
+and 2 more sections in EU fee report.docx** (**parts** when the kinds differ). Pills, table cells, the In use tree,
+the claim sheet's queue rows and the inbox row title name each claim on its own, document first (D1086).
 
 ### Who did it: the attribution line
 
@@ -2083,7 +2093,7 @@ Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
 | Filters match nothing | **Raj Mehta has no blocked work** **Raj has 1 open item, Fee cap tests for DE and NL, and it is ready. Remove a filter to see it.** [Remove Blocked] |
 | No work yet | **Add the first piece of work** **A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.** with **Open the plans**; the header's **Add work item** stays the primary. Last, in `--muted`: **Work kept in devkit comes over with its import, `baton import devkit`.** |
 | Loading | Column heads and cards in the skeleton tone at their real size; the context line **Loading the work board…** is the polite status |
-| Error | Danger banner: **baton could not load the work board** **Nothing changed. Your agents keep working, and Live still shows who works now.** [Retry] |
+| Error | Danger banner: **baton could not load the work board** **Nothing changed. Your agents keep working, and Live still shows who works now.** [Try again] |
 | Archived (read-only) | Info banner: **Archived on Dec 19 by Lea Park** **“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings.** [Open settings]; cards are not draggable and have no Move to |
 | A past moment | The time control's banner; the board as it was, no moves |
 
@@ -2231,9 +2241,12 @@ the commit `c3d4e5f` (**Approved**, **Observed**, 2 checks passed) with **Trace*
   default**); **Nobody yet** only when neither is set, so the item and its plan row never disagree.
 - The lock is a Details line in words: whose, how it renews, and when it lapses; on code work, on which branch. Its
   owner reads **Yours; it renews with any of your work on it**.
-- Time: the estimate; spent time follows the privacy rule (R36.2, EC-42): the total only when at least 3 people
-  worked on it, otherwise **fewer than 3 people**, and the reader's own time when they worked on it (**Your own time
-  on it shows only to you: 1 h 40 min**).
+- Time: the estimate, and the spent time the item read gives (`spent_minutes`, ADR 0058 point 7), with no words
+  beyond the number: **Spent 6 h 50**. It counts the reader's own time, and others' time on days (one kind of work
+  each) that cover at least 3 people, the reader among them, once the day is 7 days old. It never says how many
+  people worked on the item. Null, when the item has time and none of it may be counted for this reader, reads **Not
+  shown yet**; no time at all reads **None yet**. The term's hint gives the rule: **Your own time, and others' time
+  on days you and at least 2 others worked on it, from a week after each day.**
 - Done-when criteria are a list, not form controls: `circle-check` in `--item-done-ink` for a met criterion and
   `circle` in `--muted` for an open one, each with the hidden word **Done:** or **Not done:** before its text.
   Requirement anchors link to the plan.
@@ -2436,7 +2449,8 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
 | Approved, then revised (the approval reset, AC-101) | The approval line reads **A draft again: version 4 changed the text approved at version 2, so it needs a new approval.** in place of **A draft: no version is approved yet.** The server clears the approved version on the reset, so the line comes from the newest revision that reset an approval (its `approval_reset_from`) with no approval after it. Plans' context ends **; EU fee launch plan is a draft again**, and version 4's row in Changes ends **, the approval of version 2 no longer holds**. A new approval replaces the line with **Approved at version 5 by …** |
 | Superseded | Info banner: **This plan is superseded** **Its open work moved to EU fee launch, phase 2, with the reason “Split the launch from the study.” Nothing here changes.** [Open phase 2] |
 | Loading | The list and the people card in the skeleton tone |
-| Error | **Who does what could not load** **Nothing changed. The work board still shows each item with its responsible.** [Retry] |
+| Error | Danger banner: **baton could not load this plan** **Nothing changed. The work board still shows each item with its responsible.** [Try again] |
+| Who does what fails alone | In its tab, a danger banner: **Who does what could not load** **Nothing changed. The work board still shows each item with its responsible.** [Retry] |
 | No plans | As Plans' empty state |
 
 ### Project settings: Agent lessons
@@ -3843,7 +3857,7 @@ organization at a time. To switch later, sign out and choose again. Use another 
 | Opening one | The chosen row reads **Opening Acme…** with `aria-busy` |
 | Membership not active | Danger banner: **Your membership of Northwind is not active** **Ask a Northwind admin to reactivate it, or choose another organization.** |
 | The pending sign-in ran out (5 minutes) | **Your sign-in waited more than 5 minutes for a choice.** [Sign in again] |
-| baton unreachable | Danger banner: **baton did not answer** **Nothing was chosen. Try again in a moment.** [Retry] |
+| baton unreachable | Danger banner: **baton did not answer** **Nothing was chosen. Try again in a moment.** [Try again] |
 
 ### Approve a device
 
