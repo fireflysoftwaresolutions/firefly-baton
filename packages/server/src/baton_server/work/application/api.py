@@ -619,9 +619,9 @@ class WorkApi:
     async def agent_notices(
         self, principal: Principal, agent_id: uuid.UUID, since: dt.datetime, until: dt.datetime, *, limit: int = 5
     ) -> tuple[list[RoleNotice], int]:
-        """The changes of items in projects the caller may see that the agent is consulted or informed on, recorded
-        after ``since`` and up to ``until`` (R54.3, ADR 0057 decision 3): the newest ``limit``, and how many there
-        are."""
+        """The changes of items and runs' steps in projects the caller may see that the agent is consulted or
+        informed on, recorded after ``since`` and up to ``until`` (R54.3, ADR 0057 decision 3): the newest ``limit``,
+        and how many there are."""
         if self._notices is None:
             return [], 0
         roles = await self._portfolio.roles(principal)

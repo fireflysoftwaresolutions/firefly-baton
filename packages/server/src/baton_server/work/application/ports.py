@@ -1152,10 +1152,11 @@ class PlanRuns(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class RoleNotice:
-    """A journaled change of an item an agent is consulted or informed on (R54.3, ADR 0057 decision 3): ``kind``
-    consulted for the item's start, informed for any change of its state or responsible; ``state`` the state it
-    moved to (None for a change of responsible), ``responsible`` who holds the item after a change of responsible
-    (None: nobody, or a change of state), ``actor_member_id`` the person the entry names."""
+    """A journaled change of an item or a run's step an agent is consulted or informed on (R54.3, ADR 0057 decision
+    3): ``kind`` consulted for its start, informed for any change of its state or responsible; ``ref`` the item's
+    human id or the step's ``stp_`` id; ``state`` the state it moved to (None for a change of responsible),
+    ``responsible`` who holds it after a change of responsible (None: nobody, or a change of state),
+    ``actor_member_id`` the person the entry names."""
 
     kind: str
     ref: str
@@ -1177,8 +1178,8 @@ class RoleNotices(Protocol):
         until: dt.datetime,
         limit: int,
     ) -> tuple[list[RoleNotice], int]:
-        """Of the projects' items the agent is consulted or informed on, the changes whose journal entries were
-        recorded after ``since`` and up to ``until``: a consulted agent the item's start, an informed one every
-        change of state or responsible; the newest ``limit``, newest first, the entry id last, and how many there
-        are."""
+        """Of the projects' items and runs' steps the agent is consulted or informed on, the changes whose journal
+        entries were recorded after ``since`` and up to ``until``: a consulted agent the start, an informed one every
+        change of state or responsible; the newest ``limit`` of both together, newest first, the entry id last, and
+        how many there are."""
         ...

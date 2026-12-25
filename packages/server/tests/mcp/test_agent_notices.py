@@ -12,14 +12,16 @@ from typing import Any
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
+from baton_server.execution.application import assignments as steps
+from baton_server.execution.application.runs import RunService
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.work.application.api import WorkApi
 from baton_server.work.application.assignments import AssigneeSpec, RoleChange
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
-from packages.server.tests.mcp.support import MODERN, connected
+from packages.server.tests.mcp.support import MODERN, connected, http
 from packages.server.tests.mcp.test_briefing import hook_start
 from packages.server.tests.mcp.test_playbook_runs import body, session_in
 from packages.server.tests.mcp.test_who_does_what import added, join_team
@@ -63,8 +65,8 @@ def console_of(org: Organization) -> Principal:
     )
 
 
-async def assigned(application: Running, baton: Any, org: Organization, item: str, change: RoleChange) -> None:
-    """Ana, who maintains the project, changes the item's roles in the console (``assignItem``)."""
+async def maintains(baton: Any, org: Organization) -> None:
+    """Ana maintains the project, so she may change the roles of her teammates' work."""
     async with baton.transaction("baton_app", org.id) as connection:
         await connection.execute(
             "INSERT INTO project_grants (org_id, project_id, member_id, role, granted_by) "
@@ -73,9 +75,28 @@ async def assigned(application: Running, baton: Any, org: Organization, item: st
             org.project_id,
             org.member_id,
         )
+
+
+async def assigned(application: Running, baton: Any, org: Organization, item: str, change: RoleChange) -> None:
+    """Ana, who maintains the project, changes the item's roles in the console (``assignItem``)."""
+    await maintains(baton, org)
     service = application.bean(WorkApi).service
     await application.in_unit(
         org.id, org.member_id, lambda: service.assign_item(console_of(org), item, change, based_on=None)
+    )
+
+
+async def step_assigned(
+    application: Running, baton: Any, org: Organization, run: dict[str, Any], step: str, change: steps.RoleChange
+) -> None:
+    """Ana, who maintains the project, changes the roles of a step of the run in the console (``assignStep``)."""
+    await maintains(baton, org)
+    runs = application.bean(RunService)
+    run_id, step_id = decode(run["id"], "run"), decode(step, "stp")
+    await application.in_unit(
+        org.id,
+        org.member_id,
+        lambda: runs.assign_step(console_of(org), run_id, step_id, change, base_version=None),
     )
 
 
@@ -147,5 +168,56 @@ async def test_a_consulted_agent_hears_of_the_start_only_and_an_informed_one_of_
     assert notices(second["briefing"]) == [
         ("informed", survey, f"{survey} responsible changed to Ana (Ana)"),
         ("consulted", sizing, f"{sizing} started (Ben)"),
+    ]
+    assert second["briefing"]["counts"]["agent_notices"] == 0
+
+
+async def test_an_agent_consulted_or_informed_on_run_steps_sees_their_changes_in_its_next_briefing(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """R54.3 for a run's steps: Ana's laptop agent is consulted on the first step of Ben's desk research run and
+    informed of the other two. Ben starts and closes the first and starts the second, and Ana takes the third over: the
+    agent's next briefing lists the first one's start, as consulted, and not its close, the second one's new state and
+    the third one's new responsible, as informed, newest first."""
+    await join_team(baton, organization)
+    ana = await issue(organization)
+    ben_member = await add_member(baton, organization, "Ben")
+    ben = await issue(organization, member=ben_member)
+    await hook_start(application, ana, organization)
+    names = ["Collect the price lists", "Compare the fees", "Write the summary"]
+    async with connected(application.url, ben, MODERN, client_name="claude-ai") as bens:
+        session = await session_in(bens, organization)
+        async with http(ben, **{"Idempotency-Key": uuid.uuid4().hex}) as rest:
+            started = await rest.post(
+                f"{application.url}/v1/runs",
+                json={
+                    "goal": "Compare the card fees of the five largest EU markets",
+                    "project": encode("prj", organization.project_id),
+                    "session": session,
+                    "steps": [{"name": name} for name in names],
+                },
+            )
+        assert started.status_code == 201, started.text
+        run = started.json()
+        collect, compare, summary = (step["id"] for step in run["steps"])
+        agent = steps.AssigneeSpec(agent_id=organization.agent_id)
+        consulted, informed = steps.RoleChange(consulted_add=(agent,)), steps.RoleChange(informed_add=(agent,))
+        await step_assigned(application, baton, organization, run, collect, consulted)
+        for step in (compare, summary):
+            await step_assigned(application, baton, organization, run, step, informed)
+        moves = {"session": session, "run": run["id"]}
+        body(await bens.call_tool("baton_step", {**moves, "step": collect, "action": "start"}))
+        closing = {"action": "close", "glyph": "\u2713", "text": "Price lists of the five markets collected."}
+        body(await bens.call_tool("baton_step", {**moves, "step": collect, **closing}))
+        body(await bens.call_tool("baton_step", {**moves, "step": compare, "action": "start"}))
+    ana_holds = steps.AssigneeSpec(member_id=organization.member_id)
+    to_ana = steps.RoleChange(responsible=ana_holds, reason="Ana writes the summary.")
+    await step_assigned(application, baton, organization, run, summary, to_ana)
+    second = await hook_start(application, ana, organization)
+
+    assert notices(second["briefing"]) == [
+        ("informed", summary, f"{summary} responsible changed to Ana (Ana)"),
+        ("informed", compare, f"{compare} moved to running (Ben)"),
+        ("consulted", collect, f"{collect} started (Ben)"),
     ]
     assert second["briefing"]["counts"]["agent_notices"] == 0
