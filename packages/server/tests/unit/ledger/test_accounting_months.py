@@ -1,0 +1,345 @@
+"""Accounting figures by difference (D986, C-SN-07, C-SN-08, TM-39): the accounting reads take one calendar month of
+the organization's time zone, the estimates of a month carry numbers only once it is final, a kind of work counts
+fixed blocks of 20 samples, and a time report's total is withheld when the time it withholds could be subtracted
+from it. Each test is an abuse case's probe on the ledger's in-memory ports: no number a reader gets, in one read or
+in two, differs from another by the time of fewer than 3 other people."""
+
+from __future__ import annotations
+
+import datetime as dt
+import itertools
+import uuid
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_server.ledger.application.commands import AccountingEstimates, AccountingExport, AccountingTime
+from baton_server.ledger.application.ports import Planned
+from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
+from baton_server.ledger.domain.refs import NodeRef, NodeType
+from baton_server.shared.kernel.errors import ValidationFailed
+from packages.server.tests.unit.ledger.test_ledger_services import (
+    AGENT,
+    ANA,
+    ANAS_SESSION,
+    BEN,
+    CARA,
+    ITEM_ID,
+    LEA,
+    ORG,
+    Harness,
+    principal,
+)
+
+DAN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f0f0")
+KIND = "review"
+NOT_FINAL = "the month is not final"
+SUPPRESSED = "fewer than 3 people"
+
+
+def at(day: int, hour: int, minute: int = 0, *, month: int = 12, year: int = 2026) -> dt.datetime:
+    return dt.datetime(year, month, day, hour, minute, tzinfo=dt.UTC)
+
+
+async def worked(
+    harness: Harness, member: uuid.UUID, start: dt.datetime, minutes: int, *, step: uuid.UUID | None = None
+) -> None:
+    """One interval of the member's own session on the item in Payments."""
+    await harness.intervals.add(
+        ActiveInterval(
+            uuid.uuid4(),
+            ORG,
+            uuid.uuid4(),
+            AGENT,
+            member,
+            WorkContext(harness.project, ITEM_ID, None, step),
+            start,
+            start + dt.timedelta(minutes=minutes),
+            start + dt.timedelta(minutes=minutes - 5),
+        )
+    )
+
+
+def step_row(step: uuid.UUID, estimate: int, closed: dt.datetime, *, kind: str | None = KIND) -> Planned:
+    return Planned(NodeRef.of(NodeType.STEP, step), estimate, kind, frozenset({step}), closed_at=closed)
+
+
+def numbers(rows: object) -> dict[str, float | None]:
+    return {row.ref: row.actual_minutes for row in rows}  # type: ignore[attr-defined]
+
+
+@pytest.fixture
+async def payments() -> Harness:
+    built = Harness()
+    await built.setup()
+    return built
+
+
+# -- the estimates report (AB-100) -------------------------------------------------------------------------------
+
+
+async def test_dans_review_step_is_never_the_difference_of_two_estimates_reads(payments: Harness) -> None:
+    """AB-100: Ana, Ben and Cara finished 20 review steps in November (120 minutes, the kind's first block) and one
+    together on December 14; Dan finished one alone on December 15 (35 minutes), and one he began alone on November
+    30 that Ana, Ben and Cara finished on December 1. Lea reads December on December 16, then December and November
+    once both are final, with and without the review filter: the running month numbers nothing, the kind's row is the
+    same fixed block in both months, Dan's steps are withheld, and no number is 120 + 35 = 155 or differs by 35."""
+    samples = [uuid.UUID(int=1000 + n) for n in range(20)]
+    for n, (step, member) in enumerate(zip(samples, itertools.cycle((ANA, BEN, CARA)), strict=False)):
+        await worked(payments, member, at(2, 8 + n // 4, (n % 4) * 10, month=11), 6, step=step)
+    together, dans, spanning = uuid.UUID(int=2001), uuid.UUID(int=2002), uuid.UUID(int=2003)
+    for member in (ANA, BEN, CARA):
+        await worked(payments, member, at(14, 9), 30, step=together)
+        await worked(payments, member, at(1, 9), 20, step=spanning)
+    await worked(payments, DAN, at(15, 9), 35, step=dans)
+    await worked(payments, DAN, at(30, 22, month=11), 40, step=spanning)
+    writing = uuid.UUID(int=2004)  # another kind of work, which the review filter leaves out
+    for member in (ANA, BEN, CARA):
+        await worked(payments, member, at(14, 13), 25, step=writing)
+    payments.execution.plans = [
+        *(step_row(step, 5, at(2, 8 + n // 4, (n % 4) * 10 + 6, month=11)) for n, step in enumerate(samples)),
+        step_row(spanning, 60, at(1, 10)),
+        step_row(together, 20, at(14, 9, 30)),
+        step_row(dans, 30, at(15, 9, 35)),
+        step_row(writing, 20, at(14, 14), kind="writing"),
+    ]
+    ref = {step: f"step:{encode('stp', step)}" for step in (together, dans, spanning)}
+
+    payments.clock.current = at(16, 10)
+    running = await payments.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=payments.project, month="2026-12")
+    )
+    assert running.final_from == at(8, 0, month=1, year=2027)
+    assert {(row.actual_minutes, row.ratio, row.suppressed) for row in running.rows} == {(None, None, NOT_FINAL)}
+
+    payments.clock.current = at(8, 0, month=1, year=2027)
+    december = await payments.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=payments.project, month="2026-12")
+    )
+    november = await payments.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=payments.project, month="2026-11")
+    )
+    filtered = await payments.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=payments.project, month="2026-12", kind_of_work=KIND)
+    )
+
+    shown = numbers(december.rows)
+    assert shown[ref[together]] == 30.0
+    assert [(r.ratio, r.suppressed) for r in december.rows if r.ref == ref[dans]] == [(None, SUPPRESSED)]
+    # three people's December, Dan's November alone: a November time report could be subtracted from it
+    assert [(r.ratio, r.suppressed) for r in december.rows if r.ref == ref[spanning]] == [(None, SUPPRESSED)]
+    kind = f"kind_of_work:{KIND}"
+    assert (shown[kind], numbers(november.rows)[kind]) == (120.0, 120.0)
+    assert next(r for r in december.rows if r.ref == kind).ratio == 1.2
+    assert shown[f"step:{encode('stp', writing)}"] == 25.0
+    assert [(r.ref, r.actual_minutes, r.ratio) for r in filtered.rows] == [
+        (r.ref, r.actual_minutes, r.ratio) for r in december.rows if r.kind_of_work == KIND
+    ]
+    assert f"step:{encode('stp', writing)}" not in numbers(filtered.rows)
+    figures = [
+        row.actual_minutes for row in (*december.rows, *november.rows) if row.actual_minutes and row.ratio is not None
+    ]
+    assert 155.0 not in figures
+    assert all(round(abs(a - b), 2) != 35.0 for a, b in itertools.combinations(figures, 2))
+
+
+async def test_a_readers_own_share_is_all_a_running_month_shows(payments: Harness) -> None:
+    """C-SN-07: before the month is final, each row shows the reader's own share, never another person's time."""
+    step = uuid.UUID(int=2101)
+    for member, minutes in ((ANA, 30), (BEN, 20), (CARA, 10)):
+        await worked(payments, member, at(14, 9), minutes, step=step)
+    await worked(payments, ANA, at(14, 11), 20, step=step)  # after its close: a later month's time, not this row's
+    payments.execution.plans = [step_row(step, 20, at(14, 10))]
+    payments.clock.current = at(20, 10)
+
+    view = await payments.accounting.estimates(
+        AccountingEstimates(principal(ANA), project_id=payments.project, month="2026-12")
+    )
+
+    assert [(row.actual_minutes, row.ratio, row.suppressed) for row in view.rows] == [(30.0, None, NOT_FINAL)]
+
+
+# -- the time report and the export (AB-101) ---------------------------------------------------------------------
+
+
+async def ab101(payments: Harness) -> None:
+    """Ana, Ben and Cara work in Payments on December 14 (105 minutes); Ben alone 50 minutes on December 15."""
+    for member, hour, minutes in ((ANA, 9, 45), (BEN, 10, 30), (CARA, 11, 30)):
+        await worked(payments, member, at(14, hour), minutes)
+    await worked(payments, BEN, at(15, 9), 50)
+
+
+async def test_bens_fifty_minutes_are_never_a_time_reports_total_minus_its_days(payments: Harness) -> None:
+    """AB-101: on December 16, Lea's December by day shows December 14's 105 minutes and withholds December 15 and the
+    total, since the withheld day covers one person; by item and without groups the total stays withheld, so no
+    figure minus another gives Ben's 50 minutes."""
+    await ab101(payments)
+    project = encode("prj", payments.project)
+    payments.clock.current = at(16, 10)
+
+    def read(group_by: str | None) -> AccountingTime:
+        return AccountingTime(principal(LEA), "project", project, group_by=group_by, month="2026-12")
+
+    by_day = await payments.accounting.time(read("day"))
+    by_item = await payments.accounting.time(read("item"))
+    total = await payments.accounting.time(read(None))
+
+    assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in by_day.groups] == [
+        ("2026-12-14", 105.0, None),
+        ("2026-12-15", None, SUPPRESSED),
+    ]
+    assert {(v.total.wall_minutes, v.total.suppressed) for v in (by_day, by_item, total)} == {(None, SUPPRESSED)}
+    assert [(g.figure.wall_minutes, g.figure.suppressed) for g in by_item.groups] == [(None, SUPPRESSED)]
+    assert (by_day.month, by_day.end) == ("2026-12", at(16, 0))
+
+
+async def test_two_reads_of_the_running_month_on_one_day_give_the_same_figures(payments: Harness) -> None:
+    """AB-101: Lea reads December twice on December 15, before and after Ben works: both count through December 14."""
+    for member, hour, minutes in ((ANA, 9, 45), (BEN, 10, 30), (CARA, 11, 30)):
+        await worked(payments, member, at(14, hour), minutes)
+    project = encode("prj", payments.project)
+    read = AccountingTime(principal(LEA), "project", project, group_by="day", month="2026-12")
+    payments.clock.current = at(15, 8)
+    before = await payments.accounting.time(read)
+    await worked(payments, BEN, at(15, 9), 50)
+    payments.clock.current = at(15, 12)
+    after = await payments.accounting.time(read)
+
+    assert (before.total, before.groups, before.end) == (after.total, after.groups, after.end)
+    assert (after.total.wall_minutes, after.end) == (105.0, at(15, 0))
+
+
+async def test_the_export_withholds_what_its_total_would_show_by_difference(payments: Harness) -> None:
+    """C-SN-08: the export's day rows withhold December 15, and its item row, which would be the withheld total,
+    is withheld too; December 14 keeps its number."""
+    await ab101(payments)
+    payments.clock.current = at(16, 10)
+
+    view = await payments.accounting.export(
+        AccountingExport(principal(LEA), "project", encode("prj", payments.project), month="2026-12")
+    )
+
+    assert [(row["group"], row["key"], row["wall_minutes"], row["suppressed"]) for row in view.rows] == [
+        ("day", "2026-12-14", 105.0, None),
+        ("day", "2026-12-15", None, SUPPRESSED),
+        ("item", payments.item, None, SUPPRESSED),
+    ]
+
+
+async def test_an_ended_months_total_minus_its_shown_days_is_never_one_persons_time(payments: Harness) -> None:
+    """AB-101 once December has ended: the total is withheld because the withheld day covers Ben alone, and the one
+    item group, which would add up to that total, is withheld with it; December 14 keeps its number."""
+    await ab101(payments)
+    project = encode("prj", payments.project)
+    payments.clock.current = at(2, 10, month=1, year=2027)
+
+    def read(group_by: str) -> AccountingTime:
+        return AccountingTime(principal(LEA), "project", project, group_by=group_by, month="2026-12")
+
+    by_day, by_item = await payments.accounting.time(read("day")), await payments.accounting.time(read("item"))
+
+    assert [(g.key, g.figure.wall_minutes) for g in by_day.groups] == [("2026-12-14", 105.0), ("2026-12-15", None)]
+    assert {(v.total.wall_minutes, v.total.suppressed) for v in (by_day, by_item)} == {(None, SUPPRESSED)}
+    assert [(g.figure.wall_minutes, g.figure.suppressed) for g in by_item.groups] == [(None, SUPPRESSED)]
+
+
+async def test_a_groups_day_by_day_growth_in_the_running_month_is_withheld(payments: Harness) -> None:
+    """A group of the running month read on two days differs by its time on the day between: the item whose December
+    15 is Ben's alone is withheld, though its December covers three people, while the total and the other group,
+    whose every day covers at least 3 people, keep their numbers."""
+    await ab101(payments)
+    for member in (ANA, CARA, DAN):
+        await harness_without_item(payments, member, at(15, 14), 10)
+    payments.clock.current = at(16, 10)
+
+    view = await payments.accounting.time(
+        AccountingTime(principal(LEA), "project", encode("prj", payments.project), group_by="item", month="2026-12")
+    )
+
+    assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in view.groups] == [
+        (payments.item, None, SUPPRESSED),
+        ("none", 10.0, None),
+    ]
+    assert view.total.wall_minutes == 165.0
+
+
+async def harness_without_item(harness: Harness, member: uuid.UUID, start: dt.datetime, minutes: int) -> None:
+    """One interval of the member's own session in Payments on no work item."""
+    await harness.intervals.add(
+        ActiveInterval(
+            uuid.uuid4(),
+            ORG,
+            uuid.uuid4(),
+            AGENT,
+            member,
+            WorkContext(harness.project, None, None, None),
+            start,
+            start + dt.timedelta(minutes=minutes),
+            start + dt.timedelta(minutes=minutes - 5),
+        )
+    )
+
+
+# -- the month partition -----------------------------------------------------------------------------------------
+
+
+async def test_a_month_starts_and_ends_at_midnight_of_the_organizations_zone(payments: Harness) -> None:
+    """D986: December in Madrid starts at 23:00 UTC on November 30, so time then counts in December."""
+    from baton_server.ledger.domain.accounting import calendar_month, zone
+
+    payments.members.zone = "Europe/Madrid"
+    for member in (ANA, BEN, CARA):
+        await worked(payments, member, at(30, 23, 10, month=11), 20)
+    payments.clock.current = at(16, 10)
+
+    view = await payments.accounting.time(
+        AccountingTime(principal(LEA), "project", encode("prj", payments.project), month="2026-12")
+    )
+
+    assert (view.start, view.total.wall_minutes) == (at(30, 23, month=11), 20.0)
+    month = calendar_month("2026-03", zone("Europe/Madrid"), at(16, 10))
+    assert (month.start, month.end) == (at(28, 23, month=2), at(31, 22, month=3))
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        ({"month": "2026-13"}, "/month"),
+        ({"month": "2027-01"}, "/month"),
+        ({"month": None}, "/month"),
+        ({"group_by": "week"}, "/group_by"),
+    ],
+)
+async def test_a_read_takes_one_started_month_and_no_weeks(
+    payments: Harness, change: dict[str, str | None], pointer: str
+) -> None:
+    """D986: a month that has not started, a malformed one or none, and weeks, which do not nest in months, are 422."""
+    payments.clock.current = at(16, 10)
+    fields: dict[str, str | None] = {"month": "2026-12", "group_by": "day", **change}
+    query = AccountingTime(
+        principal(LEA), "project", encode("prj", payments.project), group_by=fields["group_by"], month=fields["month"]
+    )
+
+    with pytest.raises(ValidationFailed) as refused:
+        await payments.accounting.time(query)
+
+    assert [error["pointer"] for error in refused.value.extensions["errors"]] == [pointer]
+
+
+# -- the replay bound --------------------------------------------------------------------------------------------
+
+
+async def test_an_activity_event_older_than_the_seven_day_replay_bound_counts_no_time(payments: Harness) -> None:
+    """OQ-172: a final month never changes, so an event more than 7 days old adds no interval; one at the bound does."""
+    payments.clock.current = at(16, 10)
+    for age in (dt.timedelta(days=7, seconds=1), dt.timedelta(days=7)):
+        await payments.api.record_activity(
+            ORG,
+            session_id=ANAS_SESSION,
+            agent_id=AGENT,
+            member_id=ANA,
+            context=WorkContext(payments.project, ITEM_ID),
+            at=payments.clock.current - age,
+        )
+
+    assert [interval.start for interval in payments.intervals.rows.values()] == [at(9, 10)]

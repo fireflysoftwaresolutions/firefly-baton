@@ -677,6 +677,11 @@ async def test_a_link_naming_a_result_by_its_id_takes_that_results_project_when_
 # -- accounting --------------------------------------------------------------------------------------------------
 
 
+CLOSED = dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.UTC)
+DECEMBER_22 = dt.datetime(2026, 12, 22, 10, 0, tzinfo=dt.UTC)  # December 21 has ended
+DECEMBER_FINAL = dt.datetime(2027, 1, 8, tzinfo=dt.UTC)  # December's end plus the 7-day replay bound
+
+
 def interval(
     member: uuid.UUID,
     session: uuid.UUID,
@@ -704,12 +709,13 @@ def interval(
 async def test_parallel_sessions_are_one_hour_of_wall_time_and_three_of_agent_time_to_their_member(
     harness: Harness,
 ) -> None:
+    harness.clock.current = DECEMBER_22
     for n in range(3):
         await harness.intervals.add(interval(ANA, uuid.UUID(int=n + 1), 0, 60, project=harness.project))
-    view = await harness.accounting.time(AccountingTime(principal(ANA), "member", "me"))
+    view = await harness.accounting.time(AccountingTime(principal(ANA), "member", "me", month="2026-12"))
     assert (view.total.wall_minutes, view.total.agent_minutes) == (60.0, 180.0)
     await harness.intervals.add(interval(LEA, uuid.UUID(int=8), 0, 20, project=harness.project))
-    lea = await harness.accounting.time(AccountingTime(principal(LEA), "member", encode("mbr", ANA)))
+    lea = await harness.accounting.time(AccountingTime(principal(LEA), "member", encode("mbr", ANA), month="2026-12"))
     assert (lea.total.wall_minutes, lea.total.suppressed) == (None, "fewer than 3 people")
 
 
@@ -724,13 +730,13 @@ async def test_the_minutes_spent_on_an_item_add_up_its_readers_activities(harnes
 async def test_an_items_time_over_two_people_shows_a_lead_no_figure_and_each_their_own(harness: Harness) -> None:
     await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 30, project=harness.project))
     await harness.intervals.add(interval(BEN, uuid.UUID(int=2), 10, 50, project=harness.project))
-    day = dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
+    harness.clock.current = DECEMBER_22
     lea = await harness.accounting.time(
-        AccountingTime(principal(LEA), "item", harness.item, group_by="day", start=day, end=day + dt.timedelta(days=1))
+        AccountingTime(principal(LEA), "item", harness.item, group_by="day", month="2026-12")
     )
     assert (lea.total.wall_minutes, lea.total.suppressed) == (None, "fewer than 3 people")
     assert [(g.key, g.figure.suppressed) for g in lea.groups] == [("2026-12-21", "fewer than 3 people")]
-    ana = await harness.accounting.time(AccountingTime(principal(ANA), "item", harness.item))
+    ana = await harness.accounting.time(AccountingTime(principal(ANA), "item", harness.item, month="2026-12"))
     assert (ana.total.wall_minutes, ana.total.contributors) == (30.0, 1)
     spent = await harness.api.spent_minutes(principal(LEA), [uuid.UUID(int=99)])
     assert spent == {uuid.UUID(int=99): None}
@@ -742,10 +748,13 @@ async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harn
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=shared, project=harness.project))
     await harness.intervals.add(interval(BEN, uuid.UUID(int=9), 0, 60, step=solo, project=harness.project))
     harness.execution.plans = [
-        Planned(NodeRef.of(NodeType.STEP, shared), 20, "backend", frozenset({shared})),
-        Planned(NodeRef.of(NodeType.STEP, solo), 30, "backend", frozenset({solo})),
+        Planned(NodeRef.of(NodeType.STEP, shared), 20, "backend", frozenset({shared}), closed_at=CLOSED),
+        Planned(NodeRef.of(NodeType.STEP, solo), 30, "backend", frozenset({solo}), closed_at=CLOSED),
     ]
-    view = await harness.accounting.estimates(AccountingEstimates(principal(LEA), project_id=harness.project))
+    harness.clock.current = DECEMBER_FINAL
+    view = await harness.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=harness.project, month="2026-12")
+    )
     rows = {row.ref: row for row in view.rows}
     assert (rows[f"step:{encode('stp', shared)}"].actual_minutes, rows[f"step:{encode('stp', shared)}"].ratio) == (
         30.0,
@@ -755,52 +764,69 @@ async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harn
         None,
         "fewer than 3 people",
     )
-    # the kind of work's median less the shared step's ratio would give Ben's solo step: it shows no number either
-    assert (rows["kind_of_work:backend"].ratio, rows["kind_of_work:backend"].suppressed) == (
-        None,
-        "fewer than 3 people",
-    )
+    # the kind of work's median less the shared step's ratio would give Ben's solo step: a kind counts only complete
+    # blocks of 20 samples, so two samples make no kind row
+    assert "kind_of_work:backend" not in rows
+
+    # frontend has one sample, no complete block of 20: no kind of work row yet
 
 
 async def test_estimates_meet_actuals_per_step_run_item_and_kind_of_work(harness: Harness) -> None:
     """AC-507 (R36.3): Estimates meet actuals per step, run, item and kind of work: Ana's run U-1 in T-1 had "api"
     (estimated 60 minutes, took 84) and "ui" (60, took 60); she reads 1.4, 1.0, 1.2 for U-1 and T-1, and 1.4 for
-    backend work."""
+    backend work, whose last complete block of 20 samples is her 19 November steps and "api"."""
     api, ui, run = uuid.UUID(int=51), uuid.UUID(int=52), uuid.UUID(int=53)
+    november = [uuid.UUID(int=560 + n) for n in range(19)]
     harness.clock.current = dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.UTC)  # both steps ended by noon
     await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 84, step=api, project=harness.project))
     await harness.intervals.add(interval(ANA, uuid.UUID(int=2), 84, 144, step=ui, project=harness.project))
+    for n, step in enumerate(november):  # one a day from November 2, each estimated 60 minutes and taking 84
+        days = -(49 - n) * 24 * 60
+        await harness.intervals.add(
+            interval(ANA, uuid.UUID(int=n + 3), days, days + 84, step=step, project=harness.project)
+        )
     harness.execution.plans = [
-        Planned(NodeRef.of(NodeType.STEP, api), 60, "backend", frozenset({api})),
-        Planned(NodeRef.of(NodeType.STEP, ui), 60, "frontend", frozenset({ui})),
-        Planned(NodeRef.of(NodeType.RUN, run), 120, None, frozenset({api, ui}), ITEM_ID),
+        *(
+            Planned(
+                NodeRef.of(NodeType.STEP, step),
+                60,
+                "backend",
+                frozenset({step}),
+                closed_at=CLOSED - dt.timedelta(days=49 - n),
+            )
+            for n, step in enumerate(november)
+        ),
+        Planned(NodeRef.of(NodeType.STEP, api), 60, "backend", frozenset({api}), closed_at=CLOSED),
+        Planned(NodeRef.of(NodeType.STEP, ui), 60, "frontend", frozenset({ui}), closed_at=CLOSED),
+        Planned(NodeRef.of(NodeType.RUN, run), 120, None, frozenset({api, ui}), ITEM_ID, closed_at=CLOSED),
     ]
+    harness.clock.current = DECEMBER_FINAL
 
-    view = await harness.accounting.estimates(AccountingEstimates(principal(ANA), run_id=run))
+    view = await harness.accounting.estimates(AccountingEstimates(principal(ANA), run_id=run, month="2026-12"))
 
     assert [(row.ref, row.estimate_minutes, row.actual_minutes, row.ratio) for row in view.rows] == [
         (f"step:{encode('stp', api)}", 60, 84.0, 1.4),
         (f"step:{encode('stp', ui)}", 60, 60.0, 1.0),
         (f"run:{encode('run', run)}", 120, 144.0, 1.2),
         (f"item:{harness.item}", 120, 144.0, 1.2),
-        ("kind_of_work:backend", 60, 84.0, 1.4),
-        ("kind_of_work:frontend", 60, 60.0, 1.0),
+        ("kind_of_work:backend", 1200, 1680.0, 1.4),
     ]
 
 
 async def test_the_teams_backend_figure_over_two_members_shows_lea_no_number(harness: Harness) -> None:
     """AC-507 (R36.2): Lea reads the team's backend figure, which covers Ana and Ben: "fewer than 3 people" and no
     number."""
-    anas, bens = uuid.UUID(int=54), uuid.UUID(int=55)
-    await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 84, step=anas, project=harness.project))
-    await harness.intervals.add(interval(BEN, uuid.UUID(int=2), 0, 30, step=bens, project=harness.project))
+    steps = [uuid.UUID(int=540 + n) for n in range(20)]  # one complete block of backend samples
+    for n, step in enumerate(steps):
+        member = ANA if n % 2 else BEN
+        await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=step, project=harness.project))
     harness.execution.plans = [
-        Planned(NodeRef.of(NodeType.STEP, anas), 60, "backend", frozenset({anas})),
-        Planned(NodeRef.of(NodeType.STEP, bens), 30, "backend", frozenset({bens})),
+        Planned(NodeRef.of(NodeType.STEP, step), 30, "backend", frozenset({step}), closed_at=CLOSED) for step in steps
     ]
+    harness.clock.current = DECEMBER_FINAL
 
     view = await harness.accounting.estimates(
-        AccountingEstimates(principal(LEA), project_id=harness.project, kind_of_work="backend")
+        AccountingEstimates(principal(LEA), project_id=harness.project, kind_of_work="backend", month="2026-12")
     )
 
     backend = next(row for row in view.rows if row.ref == "kind_of_work:backend")
@@ -829,13 +855,15 @@ async def test_a_run_whose_steps_leave_one_persons_time_unnumbered_shows_no_numb
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=a, project=harness.project))
     await harness.intervals.add(interval(OUTSIDER, uuid.UUID(int=9), 0, 60, step=b, project=harness.project))
     harness.execution.plans = [
-        Planned(NodeRef.of(NodeType.STEP, a), 20, "backend", frozenset({a})),
-        Planned(NodeRef.of(NodeType.RUN, run_a), 20, None, frozenset({a}), ITEM_ID),
-        Planned(NodeRef.of(NodeType.STEP, b), 30, "backend", frozenset({b})),
-        Planned(NodeRef.of(NodeType.RUN, run_b), 30, None, frozenset({b}), item_b.id),
+        Planned(NodeRef.of(NodeType.STEP, a), 20, "backend", frozenset({a}), closed_at=CLOSED),
+        Planned(NodeRef.of(NodeType.RUN, run_a), 20, None, frozenset({a}), ITEM_ID, closed_at=CLOSED),
+        Planned(NodeRef.of(NodeType.STEP, b), 30, "backend", frozenset({b}), closed_at=CLOSED),
+        Planned(NodeRef.of(NodeType.RUN, run_b), 30, None, frozenset({b}), item_b.id, closed_at=CLOSED),
     ]
 
-    view = await harness.accounting.estimates(AccountingEstimates(principal(LEA), project_id=harness.project))
+    view = await harness.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=harness.project, month="2026-12")
+    )
 
     assert [(row.ref.split(":")[0], row.ratio, row.suppressed) for row in view.rows] == [
         ("step", 1.5, None),
@@ -844,30 +872,37 @@ async def test_a_run_whose_steps_leave_one_persons_time_unnumbered_shows_no_numb
         ("run", None, "fewer than 3 people"),
         ("item", 1.5, None),
         ("item", None, "fewer than 3 people"),
-        ("kind_of_work", None, "fewer than 3 people"),
     ]
-    anas = await harness.accounting.estimates(AccountingEstimates(principal(ANA), project_id=harness.project))
-    kind = anas.rows[-1]
-    assert (kind.actual_minutes, kind.ratio, kind.suppressed) == (30.0, None, "fewer than 3 people")  # her share
 
 
 async def test_a_step_of_an_ended_run_shows_against_its_estimate_and_calibrates_nothing(harness: Harness) -> None:
     """D534: a step its ended run closed has its own row, but its kind of work calibrates on done runs' work only."""
-    done, ended = uuid.UUID(int=43), uuid.UUID(int=44)
+    done, ended = [uuid.UUID(int=430 + n) for n in range(20)], uuid.UUID(int=44)
+    for n, step in enumerate(done):
+        member = (ANA, BEN, CARA)[n % 3]
+        await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=step, project=harness.project))
     for n, member in enumerate((ANA, BEN, CARA)):
-        await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=done, project=harness.project))
-        await harness.intervals.add(interval(member, uuid.UUID(int=n + 5), 0, 60, step=ended, project=harness.project))
+        await harness.intervals.add(interval(member, uuid.UUID(int=n + 50), 0, 60, step=ended, project=harness.project))
     harness.execution.plans = [
-        Planned(NodeRef.of(NodeType.STEP, done), 20, "backend", frozenset({done})),
-        Planned(NodeRef.of(NodeType.STEP, ended), 30, "backend", frozenset({ended}), calibrates=False),
+        # closed first: were it a sample, the block would hold it and 19 done steps, and estimate 410 minutes
+        Planned(
+            NodeRef.of(NodeType.STEP, ended), 30, "backend", frozenset({ended}), calibrates=False, closed_at=CLOSED
+        ),
+        *(
+            Planned(NodeRef.of(NodeType.STEP, step), 20, "backend", frozenset({step}), closed_at=CLOSED)
+            for step in done
+        ),
     ]
-    view = await harness.accounting.estimates(AccountingEstimates(principal(LEA), project_id=harness.project))
+    harness.clock.current = DECEMBER_FINAL
+    view = await harness.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=harness.project, month="2026-12")
+    )
     rows = {row.ref: row for row in view.rows}
     assert (rows[f"step:{encode('stp', ended)}"].actual_minutes, rows[f"step:{encode('stp', ended)}"].ratio) == (
         60.0,
         2.0,
     )
-    assert (rows["kind_of_work:backend"].estimate_minutes, rows["kind_of_work:backend"].ratio) == (20, 1.5)
+    assert (rows["kind_of_work:backend"].estimate_minutes, rows["kind_of_work:backend"].ratio) == (400, 1.5)
 
 
 async def test_each_session_event_extends_its_interval_or_starts_the_next(harness: Harness) -> None:

@@ -3,7 +3,9 @@ intervals the hook endpoints extend with every session event.
 
 Every figure goes through ``ledger.domain.accounting.figure``: a reader sees a figure over at least 3 people, or
 only their own share of one over fewer (D21). Time outside the projects the reader may see is not counted, except
-the reader's own time when they ask for themself.
+the reader's own time when they ask for themself. Each read takes one calendar month of the organization's time zone
+(D986): the time report and the export count it through its last ended day (C-SN-08), and the estimates report
+numbers it only once it is final, from each project's canonical rows of the month (C-SN-07).
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 
 from pyfly.container import service
 
@@ -19,24 +22,30 @@ from baton_server.ledger.application.commands import AccountingEstimates, Accoun
 from baton_server.ledger.application.ports import Directory, Execution, IntervalQuery, IntervalStore, Planned
 from baton_server.ledger.application.views import EstimateRow, EstimatesView, ExportView, TimeView
 from baton_server.ledger.domain.accounting import (
+    BLOCK,
+    NOT_FINAL,
     SUPPRESSED,
     ActiveInterval,
+    CalendarMonth,
     EstimateScope,
+    Figure,
     Group,
     GroupBy,
     ScopeKind,
     Span,
     WorkContext,
     against_estimate,
-    by_calendar,
-    by_key,
-    calendar_windows,
+    calendar_days,
+    calendar_month,
     calibration,
     clip,
-    figure,
+    day_parts,
+    key_parts,
     numbered_rows,
-    period,
     place_event,
+    replayable,
+    time_report,
+    withheld,
     zone,
 )
 from baton_server.ledger.domain.refs import NodeRef, NodeType
@@ -49,7 +58,6 @@ from baton_server.shared.kernel.principal import Principal, Scope
 from baton_server.work.application.api import ItemDirectory
 
 EARLIEST = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
-CALIBRATION_RUNS = 20
 _PREFIX = {
     ScopeKind.SESSION: "ses",
     ScopeKind.ACTIVITY: "act",
@@ -96,7 +104,10 @@ class AccountingService:
         at: dt.datetime,
     ) -> None:
         """One event of a session: extend its interval or start the next (R36.1). Intervals are derived state and
-        are not journaled (events.md, ``accounting.interval_closed``)."""
+        are not journaled (events.md, ``accounting.interval_closed``). An event older than the replay bound adds no
+        time, so a final month never changes (OQ-172)."""
+        if not replayable(at, await self._clock.now()):
+            return
         current, following = await self._intervals.around(org_id, session_id, at)
 
         def new_interval(start: dt.datetime, end: dt.datetime) -> ActiveInterval:
@@ -166,55 +177,52 @@ class AccountingService:
     ) -> list[Span]:
         return clip(await self._intervals.overlapping(principal.org_id, query, start, end), start, end, now)
 
-    async def _groups(
-        self,
-        principal: Principal,
-        spans: Sequence[Span],
-        group_by: GroupBy,
-        start: dt.datetime,
-        end: dt.datetime,
-        tz_name: str | None,
-    ) -> list[Group]:
-        reader = principal.member_id
-        match group_by:
-            case GroupBy.DAY | GroupBy.WEEK:
-                return by_calendar(spans, calendar_windows(start, end, zone(tz_name), group_by), reader)
-            case GroupBy.ITEM:
-                items = await self._items.item_summaries(principal.org_id, {s.item_id for s in spans if s.item_id})
-                return by_key(
-                    spans,
-                    lambda s: s.item_id,
-                    lambda k: items[k].human_id if k is not None and k in items else "none",
-                    reader,
-                )
-            case GroupBy.PROJECT:
-                projects = await self._portfolio.projects(
-                    principal.org_id, {s.project_id for s in spans if s.project_id}
-                )
-                return by_key(
-                    spans,
-                    lambda s: s.project_id,
-                    lambda k: projects[k].key if k is not None and k in projects else "none",
-                    reader,
-                )
-            case GroupBy.KIND_OF_WORK:
-                kinds = await self._execution.kinds_of_work(principal.org_id, {s.step_id for s in spans if s.step_id})
-                return by_key(
-                    spans, lambda s: kinds.get(s.step_id) if s.step_id else None, lambda k: k or "none", reader
-                )
+    async def _month(self, principal: Principal, value: str | None) -> tuple[CalendarMonth, dt.datetime]:
+        now = await self._clock.now()
+        return calendar_month(value, zone(await self._directory.time_zone(principal.org_id)), now), now
+
+    async def _partitions(
+        self, principal: Principal, spans: Sequence[Span], days: Sequence[tuple[str, dt.datetime, dt.datetime]]
+    ) -> dict[GroupBy, list[tuple[str, list[Span]]]]:
+        """The month's spans under every partition a read may group by: the total is decided over all of them."""
+        org_id = principal.org_id
+        items = await self._items.item_summaries(org_id, {s.item_id for s in spans if s.item_id})
+        projects = await self._portfolio.projects(org_id, {s.project_id for s in spans if s.project_id})
+        kinds = await self._execution.kinds_of_work(org_id, {s.step_id for s in spans if s.step_id})
+        return {
+            GroupBy.DAY: day_parts(spans, days),
+            GroupBy.ITEM: key_parts(
+                spans, lambda s: s.item_id, lambda k: items[k].human_id if k is not None and k in items else "none"
+            ),
+            GroupBy.PROJECT: key_parts(
+                spans, lambda s: s.project_id, lambda k: projects[k].key if k is not None and k in projects else "none"
+            ),
+            GroupBy.KIND_OF_WORK: key_parts(
+                spans, lambda s: kinds.get(s.step_id) if s.step_id else None, lambda k: k or "none"
+            ),
+        }
+
+    async def _report(
+        self, principal: Principal, scope: ScopeKind, scope_id: str, month_key: str | None
+    ) -> tuple[CalendarMonth, dt.datetime, Figure, dict[GroupBy, list[Group]]]:
+        """The month through its last ended day (C-SN-08): its total and its groups under every partition."""
+        month, now = await self._month(principal, month_key)
+        query = await self._query(principal, scope, scope_id)
+        end = month.ended_through(now)
+        spans = await self._spans(principal, query, month.start, end, now) if end > month.start else []
+        days = calendar_days(month.start, end, month.zone)
+        running = [(lower, upper) for _, lower, upper in days] if end < month.end else None
+        total, groups = time_report(spans, await self._partitions(principal, spans, days), running, principal.member_id)
+        return month, end, total, groups
 
     async def time(self, query: AccountingTime) -> TimeView:
         principal = query.principal
         require_scope(principal, Scope.READ)
         scope = parse_enum(ScopeKind, query.scope, "/scope")
         group_by = parse_enum(GroupBy, query.group_by, "/group_by") if query.group_by is not None else None
-        now = await self._clock.now()
-        start, end = period(query.start, query.end, now)
-        tz_name = query.tz
-        zone(tz_name)
-        spans = await self._spans(principal, await self._query(principal, scope, query.scope_id), start, end, now)
-        groups = await self._groups(principal, spans, group_by, start, end, tz_name) if group_by is not None else []
-        return TimeView(scope, query.scope_id, start, end, figure(spans, principal.member_id), groups)
+        month, end, total, groups = await self._report(principal, scope, query.scope_id, query.month)
+        shown = groups[group_by] if group_by is not None else []
+        return TimeView(scope, query.scope_id, month.start, end, total, shown, month.key)
 
     # -- estimates -----------------------------------------------------------------------------------------------
 
@@ -227,18 +235,60 @@ class AccountingService:
         return frozenset({project_id})
 
     async def estimates(self, query: AccountingEstimates) -> EstimatesView:
+        """The month's canonical rows, project by project (C-SN-07): the steps and runs closed in it, their items and
+        one row per kind of work, decided over the whole project whatever the filters; ``run_id`` and ``kind_of_work``
+        select rows and never rebuild one. Rows carry numbers only once the month is final."""
         principal = query.principal
         require_scope(principal, Scope.READ)
         if query.kind_of_work is not None and not 1 <= len(query.kind_of_work) <= 60:
             raise ValidationFailed("A kind of work is 1 to 60 characters.", errors=[("/kind_of_work", "length")])
-        now = await self._clock.now()
-        start, end = period(query.start, query.end, now)
+        month, now = await self._month(principal, query.month)
         projects = await self._projects(principal, query.project_id)
-        planned = await self._execution.planned(
-            principal, project_ids=projects, run_id=query.run_id, kind_of_work=query.kind_of_work, start=start, end=end
+        history = await self._execution.planned(
+            principal, project_ids=projects, run_id=None, kind_of_work=None, start=EARLIEST, end=month.end
         )
-        steps = frozenset(step for row in planned for step in row.step_ids)
-        items = frozenset(row.item_id for row in planned if row.item_id is not None)
+        closed = sorted(
+            (row for row in history if row.closed_at is not None), key=lambda row: row.closed_at or EARLIEST
+        )
+        by_project: dict[uuid.UUID | None, list[Planned]] = {}
+        for row in closed:
+            by_project.setdefault(row.project_id, []).append(row)
+        sets = [await self._month_set(principal, rows, month) for rows in by_project.values()]
+        spans = await self._estimate_spans(
+            principal, projects, [row for lines, kinds in sets for row in lines], sets, now
+        )
+        rows: list[EstimateRow] = []
+        for lines, kinds in sets:
+            rows += self._project_rows(principal, query, month, now, lines, kinds, spans)
+        scope = "run" if query.run_id is not None else "project" if query.project_id is not None else "organization"
+        return EstimatesView(scope, rows, month.key, month.final_from)
+
+    async def _month_set(
+        self, principal: Principal, history: Sequence[Planned], month: CalendarMonth
+    ) -> tuple[list[Planned], list[tuple[str, list[Planned]]]]:
+        """One project's rows of the month: its steps and runs closed in it, oldest first, then their items; and per
+        kind of work with work in it, by name, the last block of samples complete at the month's end."""
+        planned = [row for row in history if row.closed_at is not None and month.start <= row.closed_at < month.end]
+        calibrating = [row for row in history if row.calibrates and row.ref.type is not NodeType.ITEM]
+        kinds: list[tuple[str, list[Planned]]] = []
+        for kind in sorted({row.kind_of_work for row in planned if row.calibrates and row.kind_of_work is not None}):
+            samples = [row for row in calibrating if row.kind_of_work == kind]
+            complete = len(samples) // BLOCK
+            if complete:
+                kinds.append((kind, samples[(complete - 1) * BLOCK : complete * BLOCK]))
+        return [*planned, *await self._item_lines(principal, planned)], kinds
+
+    async def _estimate_spans(
+        self,
+        principal: Principal,
+        projects: frozenset[uuid.UUID],
+        lines: Sequence[Planned],
+        sets: Sequence[tuple[list[Planned], list[tuple[str, list[Planned]]]]],
+        now: dt.datetime,
+    ) -> list[Span]:
+        samples = [row for _, kinds in sets for _, block in kinds for row in block]
+        steps = frozenset(step for row in (*lines, *samples) for step in row.step_ids)
+        items = frozenset(row.item_id for row in lines if not row.step_ids and row.item_id is not None)
         spans: list[Span] = []
         if steps:
             spans += await self._spans(
@@ -248,31 +298,75 @@ class AccountingService:
             spans += await self._spans(
                 principal, IntervalQuery(item_ids=items, project_ids=projects), EARLIEST, now, now
             )
-        lines = [*planned, *await self._item_lines(principal, planned)]
-        kinds = self._kinds(planned)
+        return spans
+
+    def _project_rows(
+        self,
+        principal: Principal,
+        query: AccountingEstimates,
+        month: CalendarMonth,
+        now: dt.datetime,
+        lines: Sequence[Planned],
+        kinds: Sequence[tuple[str, list[Planned]]],
+        spans: Collection[Span],
+    ) -> list[EstimateRow]:
         scopes = [EstimateScope(row.step_ids, tuple(self._covered(row, spans))) for row in lines]
         scopes += [
             EstimateScope(
-                frozenset(step for row in recent for step in row.step_ids),
-                tuple(span for row in recent for span in self._covered(row, spans)),
+                frozenset(step for row in block for step in row.step_ids),
+                tuple(span for row in block for span in self._covered(row, spans)),
             )
-            for _, recent in kinds
+            for _, block in kinds
         ]
-        numbered = numbered_rows(scopes, principal.member_id)
-        rows = [
-            self._row(principal, row, scope.spans, numbered=shown)
-            for row, scope, shown in zip(lines, scopes, numbered, strict=False)
-        ]
-        rows += [
-            self._calibration(principal, kind, recent, spans, numbered=shown)
-            for (kind, recent), shown in zip(kinds, numbered[len(lines) :], strict=True)
-        ]
-        scope = "run" if query.run_id is not None else "project" if query.project_id is not None else "organization"
-        return EstimatesView(scope, rows)
+        numbered = numbered_rows(scopes, principal.member_id, month.zone)
+        final = month.is_final(now)
+        selected = self._selected(query, lines)
+        rows: list[EstimateRow] = []
+        for row, scope, shown in zip(lines, scopes[: len(lines)], numbered[: len(lines)], strict=True):
+            if row in selected:
+                rows.append(
+                    self._row(principal, row, scope.spans, numbered=shown)
+                    if final
+                    else self._withheld(
+                        principal, str(row.ref), row.kind_of_work, row.estimate_minutes, scope.spans, NOT_FINAL
+                    )
+                )
+        chosen = {row.kind_of_work for row in selected if row.kind_of_work is not None}
+        for (kind, block), scope, shown in zip(kinds, scopes[len(lines) :], numbered[len(lines) :], strict=True):
+            if (query.run_id is None and query.kind_of_work is None) or kind in chosen:
+                rows.append(
+                    self._calibration(principal, kind, block, spans, numbered=shown)
+                    if final
+                    else self._withheld(
+                        principal, f"kind_of_work:{kind}", kind, self._block_estimate(block), scope.spans, NOT_FINAL
+                    )
+                )
+        return rows
+
+    @staticmethod
+    def _selected(query: AccountingEstimates, lines: Sequence[Planned]) -> list[Planned]:
+        """The rows the filters select: a run's steps, the run and its item; a kind of work's steps and runs."""
+        chosen = list(lines)
+        if query.run_id is not None:
+            wanted = NodeRef.of(NodeType.RUN, query.run_id)
+            run = next((row for row in lines if row.ref == wanted), None)
+            steps = run.step_ids if run is not None else frozenset[uuid.UUID]()
+            chosen = [
+                row
+                for row in chosen
+                if run is not None
+                and (
+                    (row.ref.type is NodeType.ITEM and steps <= row.step_ids)
+                    or (row.ref.type is not NodeType.ITEM and row.step_ids and row.step_ids <= steps)
+                )
+            ]
+        if query.kind_of_work is not None:
+            chosen = [row for row in chosen if row.kind_of_work == query.kind_of_work]
+        return chosen
 
     async def _item_lines(self, principal: Principal, planned: Sequence[Planned]) -> list[Planned]:
         """One row per work item with a run row here, in the order of its first run row: its runs' steps and the sum
-        of their estimates, null when none has one (ADR 0055)."""
+        of their estimates, null when none has one (ADR 0055), closed with its last run."""
         runs: dict[uuid.UUID, list[Planned]] = {}
         for row in planned:
             if row.ref.type is NodeType.RUN and row.item_id is not None:
@@ -292,34 +386,42 @@ class AccountingService:
                     None,
                     frozenset(step for row in found for step in row.step_ids),
                     item_id,
+                    closed_at=max((row.closed_at for row in found if row.closed_at is not None), default=None),
+                    project_id=found[0].project_id,
                 )
             )
         return lines
 
     @staticmethod
-    def _kinds(planned: Sequence[Planned]) -> list[tuple[str, list[Planned]]]:
-        """Per kind of work, by name, its last 20 finished steps and runs of done runs (R28.9, D534)."""
-        calibrating = [row for row in planned if row.calibrates and row.ref.type is not NodeType.ITEM]
-        return [
-            (kind, [row for row in calibrating if row.kind_of_work == kind][-CALIBRATION_RUNS:])
-            for kind in sorted({row.kind_of_work for row in calibrating if row.kind_of_work is not None})
-        ]
+    def _covered(row: Planned, spans: Collection[Span]) -> list[Span]:
+        """A step, run or item's time is its steps'; an item's estimate without steps is the item's time; each up to
+        its close (C-SN-07), so work after a close never changes the month it closed in."""
+        if row.step_ids:
+            found = [span for span in spans if span.step_id is not None and span.step_id in row.step_ids]
+        else:
+            found = [span for span in spans if row.item_id is not None and span.item_id == row.item_id]
+        if row.closed_at is None:
+            return found
+        upper = row.closed_at
+        return [replace(span, end=min(span.end, upper)) for span in found if span.start < upper]
 
     @staticmethod
-    def _covered(row: Planned, spans: Collection[Span]) -> list[Span]:
-        """A step, run or item's time is its steps'; an item's estimate without steps is the item's time."""
-        if row.step_ids:
-            return [span for span in spans if span.step_id is not None and span.step_id in row.step_ids]
-        return [span for span in spans if row.item_id is not None and span.item_id == row.item_id]
+    def _block_estimate(block: Sequence[Planned]) -> int | None:
+        return sum(row.estimate_minutes or 0 for row in block) or None
 
     @staticmethod
     def _withheld(
-        principal: Principal, ref: str, kind: str | None, estimate: int | None, spans: Collection[Span]
+        principal: Principal,
+        ref: str,
+        kind: str | None,
+        estimate: int | None,
+        spans: Collection[Span],
+        reason: str = SUPPRESSED,
     ) -> EstimateRow:
-        """A row without a number: "fewer than 3 people" and the reader's own share, as every suppressed figure."""
-        own = [span for span in spans if principal.member_id is not None and span.member_id == principal.member_id]
-        share = figure(own, principal.member_id).wall_minutes if own else None
-        return EstimateRow(ref, kind, estimate, share, None, SUPPRESSED)
+        """A row without a number: the reason and the reader's own share, as every suppressed figure."""
+        return EstimateRow(
+            ref, kind, estimate, withheld(list(spans), principal.member_id, reason).wall_minutes, None, reason
+        )
 
     def _row(self, principal: Principal, row: Planned, spans: Collection[Span], *, numbered: bool) -> EstimateRow:
         if not numbered:
@@ -330,11 +432,11 @@ class AccountingService:
         )
 
     def _calibration(
-        self, principal: Principal, kind: str, recent: Sequence[Planned], spans: Collection[Span], *, numbered: bool
+        self, principal: Principal, kind: str, block: Sequence[Planned], spans: Collection[Span], *, numbered: bool
     ) -> EstimateRow:
-        """A kind of work's row: the median ratio of its samples (R28.9, D534)."""
-        samples = [(self._covered(row, spans), row.estimate_minutes) for row in recent]
-        estimate = sum(row.estimate_minutes or 0 for row in recent) or None
+        """A kind of work's row: the median ratio of its last complete block of samples (R28.9, D534, C-SN-07)."""
+        samples = [(self._covered(row, spans), row.estimate_minutes) for row in block]
+        estimate = self._block_estimate(block)
         if not numbered:
             return self._withheld(
                 principal, f"kind_of_work:{kind}", kind, estimate, [span for sample, _ in samples for span in sample]
@@ -345,26 +447,22 @@ class AccountingService:
     # -- export --------------------------------------------------------------------------------------------------
 
     async def export(self, query: AccountingExport) -> ExportView:
-        """Time per day (UTC) and per item of a member, team or project scope, under the same minimum (R36.6)."""
+        """Time per day and per item of a member, team or project scope for one month, under the time report's rules
+        (R36.6, C-SN-08)."""
         principal = query.principal
         require_scope(principal, Scope.READ)
         scope = parse_enum(ScopeKind, query.scope, "/scope")
         if scope not in _EXPORT_SCOPES:
             raise ValidationFailed("Exports cover a member, a team or a project.", errors=[("/scope", "not exported")])
-        now = await self._clock.now()
-        start, end = period(query.start, query.end, now)
-        spans = await self._spans(principal, await self._query(principal, scope, query.scope_id), start, end, now)
+        _, _, _, groups = await self._report(principal, scope, query.scope_id, query.month)
         rows: list[dict[str, object]] = []
-        for kind, groups in (
-            ("day", await self._groups(principal, spans, GroupBy.DAY, start, end, None)),
-            ("item", await self._groups(principal, spans, GroupBy.ITEM, start, end, None)),
-        ):
-            for group in groups:
+        for by in (GroupBy.DAY, GroupBy.ITEM):
+            for group in groups[by]:
                 rows.append(
                     {
                         "scope": scope.value,
                         "id": query.scope_id,
-                        "group": kind,
+                        "group": by.value,
                         "key": group.key,
                         "wall_minutes": group.figure.wall_minutes,
                         "agent_minutes": group.figure.agent_minutes,

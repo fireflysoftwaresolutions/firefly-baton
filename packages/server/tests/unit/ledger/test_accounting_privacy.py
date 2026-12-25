@@ -43,9 +43,10 @@ async def test_a_lead_reads_the_project_and_team_totals_over_three_people_and_no
     await worked(harness, BEN, 1, 30)
     await worked(harness, CARA, 1, 20)
     project = encode("prj", harness.project)
+    harness.clock.current = BASE + dt.timedelta(days=1)  # December 21 has ended
 
     def read(reader: uuid.UUID, scope: str, scope_id: str) -> AccountingTime:
-        return AccountingTime(principal(reader), scope, scope_id)
+        return AccountingTime(principal(reader), scope, scope_id, month="2026-12")
 
     for scope, scope_id in (("project", project), ("team", encode("team", TEAM))):
         total = (await harness.accounting.time(read(LEA, scope, scope_id))).total

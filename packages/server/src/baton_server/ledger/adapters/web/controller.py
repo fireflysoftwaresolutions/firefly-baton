@@ -59,7 +59,6 @@ from baton_server.shared.web.representation import (
     path_id,
     query_bool,
     query_id,
-    query_time,
 )
 
 READ = "hasPermission('scope:read')"
@@ -358,17 +357,10 @@ class LedgerController:
         scope: QueryParam[str],
         id: QueryParam[str],
         group_by: QueryParam[str | None] = None,
-        tz: QueryParam[str | None] = None,
+        month: QueryParam[str | None] = None,
     ) -> Response:
-        query = AccountingTime(
-            current_principal(),
-            scope,
-            id,
-            group_by=group_by,
-            start=query_time(request.query_params.get("from"), "from"),
-            end=query_time(request.query_params.get("to"), "to"),
-            tz=tz,
-        )
+        _one_month(request)
+        query = AccountingTime(current_principal(), scope, id, group_by=group_by, month=month)
         return json_answer(await self._queries.query(query))
 
     @get_mapping("/accounting/estimates")
@@ -379,14 +371,15 @@ class LedgerController:
         project: QueryParam[str | None] = None,
         run: QueryParam[str | None] = None,
         kind_of_work: QueryParam[str | None] = None,
+        month: QueryParam[str | None] = None,
     ) -> Response:
+        _one_month(request)
         query = AccountingEstimates(
             current_principal(),
             project_id=query_id(project, "prj", "project"),
             run_id=query_id(run, "run", "run"),
             kind_of_work=kind_of_work,
-            start=query_time(request.query_params.get("from"), "from"),
-            end=query_time(request.query_params.get("to"), "to"),
+            month=month,
         )
         return json_answer(await self._queries.query(query))
 
@@ -397,12 +390,22 @@ class LedgerController:
         request: Request,
         scope: QueryParam[str],
         id: QueryParam[str],
+        month: QueryParam[str | None] = None,
     ) -> Response:
-        query = AccountingExport(
-            current_principal(),
-            scope,
-            id,
-            start=query_time(request.query_params.get("from"), "from"),
-            end=query_time(request.query_params.get("to"), "to"),
-        )
+        _one_month(request)
+        query = AccountingExport(current_principal(), scope, id, month=month)
         return json_answer(await self._queries.query(query))
+
+
+_NOT_A_PERIOD = ("from", "to", "tz")
+
+
+def _one_month(request: Request) -> None:
+    """The accounting reads take one calendar month and nothing else (D986, ADR 0058): a request that sends from, to
+    or tz answers 422 naming it, so no two reads cover periods that overlap without nesting."""
+    sent = [name for name in _NOT_A_PERIOD if name in request.query_params]
+    if sent:
+        raise ValidationFailed(
+            "The accounting reads take one month (month=YYYY-MM).",
+            errors=[(f"/{name}", "not a parameter; use month") for name in sent],
+        )

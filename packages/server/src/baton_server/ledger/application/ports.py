@@ -373,6 +373,9 @@ class Planned:
     step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     item_id: uuid.UUID | None = None
     calibrates: bool = True
+    closed_at: dt.datetime | None = None
+    """Its close (a step's, or a run's end): the month it belongs to, and the end of the time it counts (C-SN-07)."""
+    project_id: uuid.UUID | None = None
 
 
 class Execution(Protocol):
@@ -417,3 +420,6 @@ class Directory(Protocol):
     async def active_members(self, org_id: uuid.UUID) -> int: ...
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
     async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None: ...
+    async def time_zone(self, org_id: uuid.UUID) -> str | None:
+        """The organization's IANA time zone, which the accounting months follow (D986); None for UTC."""
+        ...

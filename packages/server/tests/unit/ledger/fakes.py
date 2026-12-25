@@ -466,6 +466,7 @@ class FakeExecution:
 @dataclasses.dataclass
 class FakeLedgerDirectory:
     members: int = 3
+    zone: str | None = None
     teams: dict[uuid.UUID, list[uuid.UUID]] = dataclasses.field(default_factory=dict[uuid.UUID, list[uuid.UUID]])
 
     async def active_members(self, org_id: uuid.UUID) -> int:
@@ -476,6 +477,9 @@ class FakeLedgerDirectory:
 
     async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None:
         return None
+
+    async def time_zone(self, org_id: uuid.UUID) -> str | None:
+        return self.zone
 
 
 @dataclasses.dataclass

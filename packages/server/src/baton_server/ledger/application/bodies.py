@@ -369,6 +369,7 @@ class LedgerBodies:
             "scope": {"kind": view.scope.value, "id": view.scope_id},
             "from": format_time(view.start),
             "to": format_time(view.end),
+            "month": view.month,
             "wall_minutes": view.total.wall_minutes,
             "agent_minutes": view.total.agent_minutes,
             "contributors": view.total.contributors,
@@ -393,6 +394,8 @@ class LedgerBodies:
                 }
                 for row in view.rows
             ],
+            "month": view.month,
+            **({"final_from": format_time(view.final_from)} if view.final_from is not None else {}),
         }
 
     @staticmethod

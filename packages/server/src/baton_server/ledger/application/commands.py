@@ -6,7 +6,6 @@ decoded from their TypeIDs and devkit human ids left as written.
 
 from __future__ import annotations
 
-import datetime as dt
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -170,9 +169,8 @@ class AccountingTime(Query[Body]):
     scope_id: str
     """The scope's TypeID, a work item's human id, or ``me`` for the caller (member scope)."""
     group_by: str | None = None
-    start: dt.datetime | None = None
-    end: dt.datetime | None = None
-    tz: str | None = None
+    month: str | None = None
+    """``YYYY-MM`` in the organization's time zone (D986); the web layer requires it."""
 
 
 @dataclass(frozen=True)
@@ -181,8 +179,7 @@ class AccountingEstimates(Query[Body]):
     project_id: uuid.UUID | None = None
     run_id: uuid.UUID | None = None
     kind_of_work: str | None = None
-    start: dt.datetime | None = None
-    end: dt.datetime | None = None
+    month: str | None = None
 
 
 @dataclass(frozen=True)
@@ -190,5 +187,4 @@ class AccountingExport(Query[Body]):
     principal: Principal
     scope: str
     scope_id: str
-    start: dt.datetime | None = None
-    end: dt.datetime | None = None
+    month: str | None = None

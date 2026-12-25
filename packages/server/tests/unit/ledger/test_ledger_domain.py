@@ -9,16 +9,15 @@ from baton_protocol.ids import encode
 from baton_server.ledger.domain.accounting import (
     ActiveInterval,
     EstimateScope,
-    GroupBy,
     Placement,
     Span,
     WorkContext,
     against_estimate,
-    calendar_windows,
+    calendar_days,
+    calendar_month,
     calibration,
     figure,
     numbered_rows,
-    period,
     place_event,
     zone,
 )
@@ -641,20 +640,25 @@ def test_a_figure_over_three_people_is_shown_to_anyone() -> None:
     assert (shown.wall_minutes, shown.agent_minutes, shown.contributors) == (70.0, 100.0, 3)
 
 
-def test_a_day_with_the_daylight_saving_change_is_23_hours_in_the_readers_zone() -> None:
+def test_a_day_with_the_daylight_saving_change_is_23_hours_in_the_organizations_zone() -> None:
     start = dt.datetime(2026, 3, 28, 23, 0, tzinfo=dt.UTC)  # 2026-03-29 00:00 in Madrid
-    windows = calendar_windows(start, start + dt.timedelta(days=2), zone("Europe/Madrid"), GroupBy.DAY)
-    assert [(key, upper - lower) for key, lower, upper in windows][:1] == [("2026-03-29", dt.timedelta(hours=23))]
-    weeks = calendar_windows(start, start + dt.timedelta(days=2), zone("Europe/Madrid"), GroupBy.WEEK)
-    assert [key for key, _, _ in weeks] == ["2026-W13", "2026-W14"]
+    windows = calendar_days(start, start + dt.timedelta(days=2), zone("Europe/Madrid"))
+    assert [(key, upper - lower) for key, lower, upper in windows] == [
+        ("2026-03-29", dt.timedelta(hours=23)),
+        ("2026-03-30", dt.timedelta(hours=24)),
+        ("2026-03-31", dt.timedelta(hours=1)),
+    ]
 
 
-def test_a_period_defaults_to_the_last_seven_days_and_refuses_an_unknown_zone() -> None:
-    assert period(None, None, NOW) == (NOW - dt.timedelta(days=7), NOW)
+def test_a_month_counts_through_its_last_ended_day_and_is_final_seven_days_after_it_ends() -> None:
+    december = calendar_month("2026-12", zone("UTC"), NOW)
+    assert december.ended_through(NOW) == dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
+    assert december.ended_through(dt.datetime(2026, 12, 1, 9, tzinfo=dt.UTC)) == december.start
+    assert december.ended_through(dt.datetime(2027, 2, 1, tzinfo=dt.UTC)) == december.end
+    final = dt.datetime(2027, 1, 8, tzinfo=dt.UTC)
+    assert (december.is_final(final - dt.timedelta(seconds=1)), december.is_final(final)) == (False, True)
     with pytest.raises(ValidationFailed):
         zone("Mars/Olympus")
-    with pytest.raises(ValidationFailed):
-        period(NOW, NOW - dt.timedelta(hours=1), NOW)
 
 
 def test_an_estimate_shows_no_ratio_against_a_share_of_the_time() -> None:

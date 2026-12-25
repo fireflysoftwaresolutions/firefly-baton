@@ -248,6 +248,9 @@ class PlannedWork:
     step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     item_id: uuid.UUID | None = None
     calibrates: bool = True
+    closed_at: dt.datetime | None = None
+    """A step's close or a run's end: the month the accounting estimates count it in (C-SN-07)."""
+    project_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -923,6 +926,8 @@ class ExecutionApi:
                             step.kind_of_work,
                             frozenset({step.id}),
                             calibrates=done,
+                            closed_at=step.closed_at,
+                            project_id=run.project_id,
                         )
                     )
             if not done:
@@ -935,6 +940,8 @@ class ExecutionApi:
                     run.kind_of_work,
                     frozenset(step.id for step in run.steps),
                     run.item_id,
+                    closed_at=run.ended_at,
+                    project_id=run.project_id,
                 )
             )
         return found

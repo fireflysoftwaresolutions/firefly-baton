@@ -128,6 +128,7 @@ class TimeView:
     end: dt.datetime
     total: Figure
     groups: Sequence[Group] = ()
+    month: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +145,8 @@ class EstimateRow:
 class EstimatesView:
     scope: str
     rows: Sequence[EstimateRow]
+    month: str = ""
+    final_from: dt.datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

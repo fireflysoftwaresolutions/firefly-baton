@@ -184,6 +184,8 @@ class ExecutionGateway(Execution):
                 planned.step_ids,
                 planned.item_id,
                 planned.calibrates,
+                planned.closed_at,
+                planned.project_id,
             )
             for planned in work
         ]
@@ -295,3 +297,6 @@ class IdentityDirectory(Directory):
 
     async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None:
         return (await self._identity.agent_members(org_id, [agent_id])).get(agent_id)
+
+    async def time_zone(self, org_id: uuid.UUID) -> str | None:
+        return (await self._identity.organization(org_id)).time_zone

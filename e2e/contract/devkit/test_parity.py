@@ -13,6 +13,7 @@ sessions end with the seats' devices.
 from __future__ import annotations
 
 import ast
+import datetime as dt
 import hashlib
 import re
 import uuid
@@ -700,8 +701,10 @@ def test_dev_team_standup_report_and_overview_read_the_project(
 
 @pytest.mark.criteria("AC-155")
 def test_dev_time_and_the_estimate_calibration(acme: Acme, ana: Seat, parity: Project) -> None:
-    time = ana.api.call("accountingTime", query={"scope": "project", "id": parity.id}).expect(200).json()
-    assert time["scope"] == {"kind": "project", "id": parity.id}
+    last_month = (dt.datetime.now(dt.UTC).date().replace(day=1) - dt.timedelta(days=1)).strftime("%Y-%m")  # started
+    query = {"scope": "project", "id": parity.id, "month": last_month}
+    time = ana.api.call("accountingTime", query=query).expect(200).json()
+    assert (time["scope"], time["month"]) == ({"kind": "project", "id": parity.id}, last_month)
     fresh = own_project(acme, "devkit-parity-calibration", "devkit parity calibration")  # no run has ended in it
     calibration = ana.api.call("getCalibration", query={"project": fresh.id}).expect(200).json()
     assert (calibration["project"], calibration["runs_counted"]) == (fresh.id, 0)

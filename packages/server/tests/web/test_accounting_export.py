@@ -23,7 +23,6 @@ from packages.server.tests.unit.ledger.test_ledger_services import ANA, BEN, CAR
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 from packages.server.tests.web.test_ledger import BEANS, CALLERS, Web
 
-NOVEMBER = ("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z")
 SUPPRESSED = "fewer than 3 people"
 
 
@@ -73,7 +72,7 @@ async def test_a_months_json_export_holds_the_views_figures_and_none_over_fewer_
     for member in (ANA, BEN):
         await worked(harness, member, 10, 45)
     project = encode("prj", harness.project)
-    period = f"&from={NOVEMBER[0]}&to={NOVEMBER[1]}"
+    period = "&month=2026-11"
 
     exported = web.client.get(f"/v1/accounting/export?scope=project&id={project}{period}", headers=bearer("lea"))
     answer(exported, "accountingExport", 200)
@@ -96,3 +95,6 @@ async def test_a_months_json_export_holds_the_views_figures_and_none_over_fewer_
     assert (days["2026-11-03"]["wall_minutes"], days["2026-11-03"]["agent_minutes"]) == (60.0, 110.0)
     assert (days["2026-11-10"]["wall_minutes"], days["2026-11-10"]["suppressed"]) == (None, SUPPRESSED)
     assert all(row["scope"] == "project" and row["id"] == project for row in rows)
+    # the withheld November 10 covers two people, so the total is withheld, and the one item row, which would be it
+    assert (view["wall_minutes"], view["suppressed"]) == (None, SUPPRESSED)
+    assert [(row["key"], row["wall_minutes"]) for row in rows if row["group"] == "item"] == [("none", None)]

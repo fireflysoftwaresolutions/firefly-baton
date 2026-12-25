@@ -5,6 +5,7 @@ and ``IdentityApi``."""
 import datetime as dt
 import uuid
 from collections.abc import Collection
+from types import SimpleNamespace
 from typing import Any, cast
 
 from pyfly.container import Provider
@@ -61,6 +62,9 @@ class Identity:
     async def active_member_count(self, org_id: uuid.UUID) -> int:
         return 1
 
+    async def organization(self, org_id: uuid.UUID) -> SimpleNamespace:
+        return SimpleNamespace(time_zone="Europe/Madrid")
+
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]:
         return [ANA]
 
@@ -101,7 +105,11 @@ class Execution:
         return OwnSession(SESSION, ANA, AGENT, LAPTOP, None) if session_id == SESSION else None
 
     async def planned(self, principal: Principal, **_: object) -> list[PlannedWork]:
-        return [PlannedWork("step", STEP, 30, "backend", frozenset({STEP}), calibrates=False)]
+        return [
+            PlannedWork(
+                "step", STEP, 30, "backend", frozenset({STEP}), calibrates=False, closed_at=AT, project_id=PROJECT
+            )
+        ]
 
     async def describe(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, NodeView]:
         if kind != "session" or SESSION not in ids:
@@ -184,6 +192,7 @@ async def test_the_execution_gateway_maps_executions_reads_onto_the_ledgers_port
         frozenset({STEP}),
         False,
     )
+    assert (planned.closed_at, planned.project_id) == (AT, PROJECT)  # the month it counts in, and its project
 
 
 async def test_each_activity_is_answered_with_its_sessions_agent_and_no_ids_read_nothing() -> None:
@@ -241,3 +250,4 @@ async def test_the_directory_counts_members_and_finds_an_agents_member() -> None
     assert await directory.active_members(ORG) == 1
     assert await directory.agent_member(ORG, AGENT) == ANA
     assert await directory.agent_member(ORG, uuid.uuid4()) is None
+    assert await directory.time_zone(ORG) == "Europe/Madrid"  # the accounting months follow it

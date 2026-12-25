@@ -397,24 +397,40 @@ def test_a_link_and_the_walk_answer_the_trace_shapes(web: Web) -> None:
     assert created["id"]
 
 
-def test_accounting_answers_its_reports_and_refuses_a_time_that_names_no_moment(web: Web) -> None:
+def test_accounting_answers_one_month_and_refuses_any_other_period(web: Web) -> None:
+    """D986: the three accounting reads take month=YYYY-MM; from, to and tz, and weeks, answer 422 naming them."""
     time = web.client.get(
-        f"/v1/accounting/time?scope=project&id={encode('prj', web.harness.project)}"
-        "&from=2026-12-01T00:00:00Z&to=2026-12-21T00:00:00Z",
+        f"/v1/accounting/time?scope=project&id={encode('prj', web.harness.project)}&month=2026-12",
         headers=bearer("ana"),
     )
     figures = answer(time, "accountingTime", 200)
     assert figures["scope"] == {"kind": "project", "id": encode("prj", web.harness.project)}
-    estimates = web.client.get(
-        f"/v1/accounting/estimates?project={encode('prj', web.harness.project)}", headers=bearer("ana")
+    assert (figures["month"], figures["from"], figures["to"]) == (
+        "2026-12",
+        "2026-12-01T00:00:00.000000Z",
+        "2026-12-21T00:00:00.000000Z",
     )
-    assert answer(estimates, "accountingEstimates", 200)["rows"] == []
-    export = web.client.get("/v1/accounting/export?scope=member&id=me", headers=bearer("ana"))
+    estimates = web.client.get(
+        f"/v1/accounting/estimates?project={encode('prj', web.harness.project)}&month=2026-12", headers=bearer("ana")
+    )
+    report = answer(estimates, "accountingEstimates", 200)
+    assert (report["rows"], report["month"], report["final_from"]) == ([], "2026-12", "2027-01-08T00:00:00.000000Z")
+    export = web.client.get("/v1/accounting/export?scope=member&id=me&month=2026-12", headers=bearer("ana"))
     assert all(row["scope"] == "member" for row in answer(export, "accountingExport", 200)["rows"])
-    for sent in ("2026-12-01T00:00:00", "0001-01-01T00:00:00%2B23:59"):  # no offset; before year 1 in UTC
-        refused = web.client.get(f"/v1/accounting/time?scope=member&id=me&from={sent}", headers=bearer("ana"))
-        errors = answer(refused, "accountingTime", 422)["errors"]
-        assert errors == [{"pointer": "/query/from", "message": "an RFC 3339 time"}]
+    for path, operation in (
+        ("/v1/accounting/time?scope=member&id=me", "accountingTime"),
+        ("/v1/accounting/estimates?", "accountingEstimates"),
+        ("/v1/accounting/export?scope=member&id=me", "accountingExport"),
+    ):
+        refused = web.client.get(
+            f"{path}&month=2026-12&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&tz=UTC", headers=bearer("ana")
+        )
+        assert [error["pointer"] for error in answer(refused, operation, 422)["errors"]] == ["/from", "/to", "/tz"]
+    weeks = web.client.get("/v1/accounting/time?scope=member&id=me&group_by=week&month=2026-12", headers=bearer("ana"))
+    assert [error["pointer"] for error in answer(weeks, "accountingTime", 422)["errors"]] == ["/group_by"]
+    for month in ("2026-13", "2027-01"):  # no such month; one that has not started
+        refused = web.client.get(f"/v1/accounting/time?scope=member&id=me&month={month}", headers=bearer("ana"))
+        assert [error["pointer"] for error in answer(refused, "accountingTime", 422)["errors"]] == ["/month"]
 
 
 def test_reads_need_read_and_records_need_the_ledger_scope(web: Web) -> None:
