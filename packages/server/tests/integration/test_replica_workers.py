@@ -5,7 +5,8 @@ database of its own in the integration suite's PostgreSQL 17. Each worker is a p
 management port too, and the kernel hands each connection to one of them, so:
 
 - One scrape of ``/actuator/prometheus`` counts every worker: both workers' startups, and every request the replica
-  served, whichever worker served it and whichever worker answers the scrape.
+  served, whichever worker served it and whichever worker answers the scrape; and each worker reports the 2 workers
+  the replica runs, as ``pyfly run`` makes them report it.
 - A gauge that a worker computes when it is read, such as how long its LISTEN connection has been down, reaches the
   scrape from every worker, and the replica's value is its worst worker's: one worker without its LISTEN connection
   shows in every scrape, as ``BatonListenConnectionDown`` reads it.
@@ -156,6 +157,13 @@ def test_one_scrape_counts_the_startup_of_every_worker(replica: Replica) -> None
         started = _started(replica.scrape())
         assert len(started) == WORKERS, f"one scrape counted the startups of {started}; log: {replica.logs()}"
         assert set(started.values()) == {1.0}
+
+
+def test_every_worker_reports_the_number_of_workers_the_replica_runs(replica: Replica) -> None:
+    workers = {
+        sample.labels["worker_pid"]: sample.value for sample in replica.scrape() if sample.name == "server_workers"
+    }
+    assert workers == dict.fromkeys(_started(replica.scrape()), float(WORKERS)), replica.logs()
 
 
 def test_one_scrape_counts_every_request_the_replica_served(replica: Replica) -> None:
