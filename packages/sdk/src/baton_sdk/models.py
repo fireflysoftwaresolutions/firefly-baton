@@ -4540,6 +4540,7 @@ class SessionLogWrite(TypedDict):
 class SessionPage(TypedDict):
     items: list[Session]
     next_cursor: str | None
+    withheld: NotRequired[str | None]
 
 
 class SessionRef(TypedDict):

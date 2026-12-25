@@ -2818,7 +2818,7 @@ export interface paths {
         };
         /**
          * List sessions
-         * @description Others' sessions appear only while live and for 24 hours after they end (for handoffs); the caller's own sessions without that limit (D51, ADR 0025). A member or device filter that names another member or another member's device needs the admin or auditor role (403 forbidden otherwise) and the X-Baton-Access-Reason header (422 reason-required otherwise); with both, that member's whole session history is listed, and one access.member_history_read entry is appended in its own transaction before the answer.
+         * @description Others' sessions appear only while live and for 24 hours after they end (for handoffs); the caller's own sessions without that limit (D51, ADR 0025). A member or device filter that names another member or another member's device needs the admin or auditor role (403 forbidden otherwise) and the X-Baton-Access-Reason header (422 reason-required otherwise); with both, that member's whole session history is listed, and one access.member_history_read entry is appended in its own transaction before the answer. As of a past moment (as_of), the sessions that matched then are listed as they stood then, and today's rights and those 24 hours, counted on each session's row of now, decide which others' sessions show (R51.6): a session of another member that has ended more than 24 hours before the read is left out, and the page's withheld says why. An admin or auditor who sends X-Baton-Access-Reason reads those sessions too, and one access.member_history_read entry (filters [as_of]) is appended per member whose sessions the answer adds, before the answer.
          */
         get: operations["listSessions"];
         put?: never;
@@ -10185,6 +10185,8 @@ export interface components {
             items: components["schemas"]["Session"][];
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
+            /** @description Why this page leaves sessions out, in the reader's words: "Other members' sessions that ended more than 24 hours ago are left out: only an admin or an auditor reads them, with an access reason." Set only on a read with as_of whose page left out at least one session of another member that matched at that moment and has ended more than 24 hours before the read, counted on its row of now (D51, D81, R51.6). Null otherwise: on a read of the present, on a page that left nothing out, and on an admin's or auditor's read with X-Baton-Access-Reason, which lists those sessions. The sentence is fixed: it names no member, no session and no count. */
+            withheld?: string | null;
         };
         SessionRef: {
             /** @description The surface the session runs on (R38, R12.1 names), shown beside the agent (R46.5) */
