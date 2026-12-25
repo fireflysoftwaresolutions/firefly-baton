@@ -560,6 +560,15 @@ capacity, never time, and never ranks people.
 - **Tooltip**: the full value of a cut text and the name of an icon-only control, on hover and focus, dismissed by
   Escape, hoverable (WCAG 1.4.13). The console uses `interestfor` with `popover="hint"`; the prototypes position one
   shared tip.
+- **Term** (`bt-term`): a word whose meaning needs a sentence (a column head such as Agents or Open, a Details label
+  such as Spent, a status word) is a native button in the line's own type with a dotted underline; its hint shows in
+  the shared tip on hover, focus and press, Escape hides it, and a screen reader hears it as the term's description.
+  A 24 px target (44 px on a phone) that never moves the line, a ring that hugs the word, and a tip above the term
+  when there is room, so the value it explains stays in view. Where a layout hides a term, the label that replaces it
+  is the term.
+- **Values are not terms**: a value never gets the dotted underline. A value the task needs goes on the face
+  (**Away until Jan 6**, an email to copy); a cut value is whole in the tip and in the sheet or page its row opens; a
+  tip never holds the only copy of something a person must read or copy. See console.md, Terms and value tips.
 - **Side sheet**: see Layout. Its head holds the record's mark, title and person; its foot holds its actions. A sheet's
   action is amber only when the page under it has no primary action (the inbox), so one view never shows two.
 - **Dialog** (`showModal()`, `aria-labelledby` its question): only for actions that affect someone. The question as

@@ -367,10 +367,10 @@ WCAG 2.2 AA inside the frame (R38.15, NFR-12, AC-171):
 
 ## For the builders
 
-- Reuse from `baton-ui`: `bt-state-chip`, `bt-claim-bar` (dense, with the parked state), `bt-session-line` (compact
-  variant), `bt-session-pick` (the accept's **Give the claims to**), `bt-attribution`, `bt-authored-text` (3-line
-  fold), `bt-time`, `bt-problem`, `bt-live-announcer`. The board adds
-  `bt-needs-you` (conflict, handoff and approval cards) and the header.
+- Reuse from `baton-ui`: `bt-state-chip`, `bt-claim-bar` (dense, with the parked state), `bt-session-pick` (the
+  accept's **Give the claims to**), `bt-attribution`, `bt-authored-text` (3-line fold), `bt-time`, `bt-problem`,
+  `bt-live-announcer`. The board adds `bt-needs-you` (conflict, handoff and approval cards), the Who works here rows
+  and the header.
 - Icons inline from the sprite's symbols the board uses (about 20), not the whole sprite, to stay inside the
   250 KB gzipped budget.
 - The prototype is a static stand-in: its refresh timer and its actions change local fixture data only.

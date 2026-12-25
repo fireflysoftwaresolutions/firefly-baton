@@ -636,8 +636,9 @@ the whole width (sidebar and content), sticky under the header. It is the first 
 
 **Actions are off.** A past moment cannot be changed (R51.8), so while `as_of` is set:
 
-- The live stream is paused for the page: the header's connection status reads **Paused** with the `paused` icon (title
-  **Showing Dec 20, 17:00, not live**). The sidebar's Inbox count (on a phone, the header's inbox button) stays live:
+- The live stream is paused for the page: the header's connection status reads **Paused** with the `paused` icon, and
+  no hint: the as-of banner right under it already says the moment, that nothing can change, and **Back to now**
+  (D1113). The sidebar's Inbox count (on a phone, the header's inbox button) stays live:
   it is about now, and the banner says that the content is not.
 - Every action button, every dialog opener and every composer is not rendered (not disabled, so nothing sits in the
   tab order that does nothing): Break, Release, Ask for a handoff, End session, Accept, Comment, Watch, and the
@@ -2238,7 +2239,9 @@ the commit `c3d4e5f` (**Approved**, **Observed**, 2 checks passed) with **Trace*
 - The context line says the kind and where the work is, then what done still needs (the **Done needs** rule below).
   Who does it is in **Who does what**, with the person first and their agent after them. **Answers for it** reads as
   the plan does: the item's own accountable, else its plan's default with the source (**Lea Park, the plan's
-  default**); **Nobody yet** only when neither is set, so the item and its plan row never disagree.
+  default**); **Nobody yet** only when neither is set, so the item and its plan row never disagree. The item page is
+  the record itself, so its Who does what names wrap whole and are never cut (D1113); the plan's rows may cut them,
+  whole in the unit sheet.
 - The lock is a Details line in words: whose, how it renews, and when it lapses; on code work, on which branch. Its
   owner reads **Yours; it renews with any of your work on it**.
 - Time: the estimate, and the spent time the item read gives (`spent_minutes`, ADR 0058 point 7), with no words
@@ -2999,8 +3002,10 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 **Reads:** `GET /v1/members`, `GET /v1/teams`, `GET /v1/devices?member=…`, `GET /v1/sessions?member=…&state=live`,
 `GET /v1/claims?member=…`. **Acts:** `POST /v1/members/{id}/deactivate` (`successor`, `reason`).
 
-The list is a table: name, email, organization role, teams with their team role, **Devices and agents**, **Working
-now**, state (Active, Deactivated, Erased as **Former member 7**, Placeholder from an import). No **last active**
+The list is a table: the person (the name, **(you)** for the reader, and the email as a caption line under the name,
+selectable text, since the page's `baton invite revoke <email>` needs it; an away person's tag reads **Away until
+Jan 6** in warning ink with the plane icon, as on a team page; neither lives only in a tip, D1113), organization role,
+teams with their team role, **Devices and agents**, **Working now**, state (Active, Deactivated, Erased as **Former member 7**, Placeholder from an import). No **last active**
 column (principle 6).
 
 - **Devices and agents** counts a person's agents beside their devices (R46.9, AC-435): **2 devices, 2 agents** for Lea
@@ -3091,8 +3096,11 @@ row list in name order: Person, Role (Lead, Member), Agents (their marks and the
 **Claude Cowork** and **Claude Code on lea-mbp** for Lea; **Claude in claude.ai**, **Claude Code on ana-mbp** and
 **Codex on ana-mbp** for Ana; **Claude Cowork** and **Codex on ben-xps** for Ben; **No agent in these projects** for
 Tom), Can do, Open (**4 of 5**), Availability (**Here**, **Away Jan 2 to Jan 3**, **Away until Jan 6** in warning ink
-with the plane icon); its meta line says **Agents are those that worked in, or have open work in, the team's
-projects. Open counts each person's and their agents' open items and steps, of what they take on at once.** No column
+with the plane icon); its meta line reads **Who works in the team's 3 projects**. The **Agents** and **Open** heads are
+[terms](#terms-and-value-tips) (D588): their hints read **Agents that worked in, or have open work in, the team's
+projects** and **Open items and steps of each person and their agents, of what they take on at once**, and a screen
+reader hears the same words with the list. Below 760 px, where the head row is hidden, each row's **Agents** and
+**Open** labels are the terms, so a phone reaches the same hints. No column
 sorts by load. On the Ledger team page Cara's row reads **No agent in these projects**: her Claude Code on the web ran
 only in EU fee launch and Payments, which the Payments team owns. **Projects** lists what the team owns with its status and
 open items; for its leads and admins, its footer has **New project** ([New project](#new-project)).
@@ -3915,6 +3923,34 @@ terminal shows this code:
 The code is read letter by letter by screen readers: the visible code is `aria-hidden`, and a visually hidden span
 next to it reads **Code W D J B, M J H T** (an `aria-label` on a paragraph is not reliably announced).
 
+## Terms and value tips
+
+A **term** is a word whose meaning needs a sentence: a column head (**Agents** and **Open** on a team page), a Details
+label (**Spent** on an item), a status word. It is `bt-term`:
+
+- A native button in the line's own type and color, with a dotted underline (offset 3 px) and the help cursor. The
+  dotted underline means "a hint is here" and nothing else; a link keeps its solid underline.
+- Its hint shows in the page's one tip on hover, on keyboard focus and on press (a tap gives no focus), stays while
+  focus or the pointer is on it or the tip, and Escape hides it (WCAG 2.1.1, 1.4.13). A screen reader hears the hint
+  as the term's description: the words the page already has when it names them (`describedBy`), otherwise its own.
+- Its target is 24 px, 44 px on a phone or a touch screen, and it never moves the line. The focus ring hugs the word:
+  the larger touch target is a hit area around it, so the ring never crosses the value next to or under the term.
+- The tip opens above the term when the viewport has room, below it otherwise, so the value the term explains stays
+  in view.
+- Where a layout hides a term (a row head below 760 px), the label that replaces it is the term.
+- A hint says what the term counts or means in one plain sentence: **Agents that worked in, or have open work in, the
+  team's projects**.
+
+A **value** is never a term and never gets the dotted underline (D1113). What a value needs depends on the task:
+
+- A value the task needs whole goes on the face: **Away until Jan 6**, not **Away** with its date in a tip; a person's
+  email as a caption line under their name, selectable, because an admin copies it into `baton invite` commands.
+- A value cut in a row or a card shows whole in the tip on hover and in the sheet or page the row opens, which is the
+  keyboard's and the phone's path to it. The facts of a record's own page (an item's Who does what and Details) wrap
+  and are never cut.
+- A tip never holds the only copy of something a person must read or copy, and a status that the page says in words
+  elsewhere (**Paused** under the as-of banner) needs no tip.
+
 ## Errors: one sentence per problem type
 
 Every API error is a problem detail with a `type` slug (`ProblemType`). The console shows the sentence below in
@@ -3956,7 +3992,23 @@ added when it names something specific (a path, a holder).
 | `as-of-on-write` | **This screen shows a past moment, so nothing was changed. Go back to now to act.** (the console never sends one; the sentence covers a stale tab) |
 | `session-not-eligible` | **That session cannot take these claims now: it ended or works in another project. Nothing changed; choose where the claims go again.** |
 | `capability-missing` | **Ben Okafor's Claude Cowork agent cannot do writing, which this step needs. Pick a person or an agent that can.** (the console shows it only in copied-command help and the chat board) |
-| Any other | **baton could not do this (`<type>`). Try again; if it keeps failing, copy the details for your admin.** with **Copy details** (the type, the time and the request id, never a token) |
+| Any other | **baton could not do this (`<type>`). Try again; if it keeps failing, copy the details for your admin.** with **Copy details** (the type, the status, the time and the request id, never a token) |
+
+**Copy details** (`bt-copy-details`) is for the reader's admin, so it shows only beside the generic sentence: never
+beside a sentence of the table above, and never when baton did not answer (offline or the network failed), where the
+banner's own sentence says what to do.
+
+- **Where:** on the failure's action line, right after **Try again** (or **Retry**), with the same weight: a quiet
+  button inside one part of a page, a secondary button in a page's danger banner and in a dialog; never the primary,
+  never amber, and it never moves **Try again** from its place. A failure the generic sentence covers shows in place
+  with its sentence, never only in a toast, whose 6 seconds are too short to copy.
+- **What it copies:** four lines, `type: <slug>`, `status: <code>`, `time: <ISO time in UTC>` and
+  `request: <id>` when baton sent one; never a body, a token or a field's value.
+- **After a press:** the button reads **Copied** for 2 seconds, then **Copy details** again, and the page's polite
+  region says **Copied the details for your admin.**
+- **When the browser refuses the clipboard:** the four lines show under the sentence in code type, selectable as one
+  block, and the region says **Copying did not work here. Select the details and copy them.**
+- A new failure starts again with **Copy details**, whatever the one before it showed.
 
 ## Responsive rules
 
@@ -4002,7 +4054,8 @@ What NFR-12 asks, and where this design answers it:
 | --- | --- | --- |
 | `bt-state-chip` | `group`, `state` | Label, icon and border from tokens; the label text from i18n |
 | `bt-claim-bar` | a `Claim`, `showHolder` | The pill (mode icon and pattern) and the text after it (mode, holder, lease or the handoff it is in, queue); the parked state; one button with the accessible name above |
-| `bt-session-line` | a `Session`, its claims | State, agent and device, branch, step, Done line, bars; its live sub-agents as lines under it, three at most, then **and N more sub-agents** |
+| `bt-term` | the term's words, `hint`, `describedBy` | A native button with a dotted underline; the hint in the shared tip on hover, focus and press, Escape hides it, the hint as the term's description; 24 px target, 44 px on a phone, ring on the word ([Terms and value tips](#terms-and-value-tips)) |
+| `bt-copy-details` | a failure: its problem, request id and time | **Copy details** beside the generic problem sentence only, **Copied** for 2 s, the lines to select when the clipboard refuses ([Errors](#errors-one-sentence-per-problem-type)) |
 | `bt-day-control` | the view's `day`, the project's time zone, `GET /v1/meta`'s retention | Previous day, the day button and its popover, Next day; the Standup view's place for the time control |
 | `bt-attribution` | an `Attribution` or `HolderSummary` | Every variant of the attribution table |
 | `bt-authored-text` | an `AuthoredText`, `size` | Text nodes only, `dir="auto"`, fold after 6 lines |
@@ -4132,7 +4185,7 @@ label where there is no ancestor page), and an `identity` slot for an object's i
 Every page passes its trail; a page in another place than the block's links to it with **Open in {place}**.
 
 **6. Move and rename inside pages.** Live: drop the Needs you cards from `BoardPage` and add the row's wait note
-(`bt-session-line` gains a `wait` input: the text and the inbox item it links to); People and Parts held become the
+(the session row's wait note after its pills: the text and the inbox item it links to); People and Parts held become the
 two tabs of one header (`bt-page-tabs`), **People** and **In use** (D263); pills write a named resource's kind in words
 (**Question: eu-fees-de**, D266). Work: one tab bar (Board, List, Plans, Milestones) over the four pages; the
 work card's ⇄ button (with its **Give to…** tooltip), its sheet's **Give to…**, the **Move to…** menu's Give to group and
