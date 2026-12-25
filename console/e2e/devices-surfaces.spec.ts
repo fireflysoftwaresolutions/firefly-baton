@@ -79,9 +79,10 @@ test.describe('Surfaces, and whom to ask', () => {
     const dialog = page.getByRole('dialog', {name: 'Change whom to ask?'});
     await dialog.getByLabel('Why (shown in Acme’s journal)').fill('Send surface requests to the desk');
     await dialog.getByRole('button', {name: 'Save whom to ask'}).click();
-    const refused = dialog.getByRole('alert');
-    await expect(refused).toContainText(
-      'baton did not save it: The contact text is 1 to 200 characters on one line, with no control, hidden or bidirectional character. Whom to ask is still The console.',
+    // The console's own sentence, never the server's detail; Edit the contact sits after the alert, outside it.
+    const refused = dialog.locator('.refused');
+    await expect(refused.getByRole('alert')).toHaveText(
+      'baton did not save it: the contact must be 1 to 200 characters on one line, with no hidden control or direction character. Whom to ask is still The console.',
     );
     await refused.getByRole('button', {name: 'Edit the contact'}).click();
     await expect(dialog).toBeHidden();

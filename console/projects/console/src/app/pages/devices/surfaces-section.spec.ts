@@ -186,7 +186,7 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
     expect(TestBed.inject(Toasts).message()?.text).toBe('Whom to ask saved. A refused agent now names Lea Park and Omar Haddad.');
   });
 
-  it('shows the server’s refusal of a contact in the dialog, and Edit the contact keeps the reason for the next save', async () => {
+  it('says the console’s own sentence when baton refuses a contact, never its detail, and Edit the contact keeps the reason', async () => {
     const {fixture, element, pick, dialog} = await render('manage');
     await pick('A contact you write');
     await userEvent.type(element.querySelector<HTMLInputElement>('#contact-text')!, 'the desk');
@@ -202,11 +202,13 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
       errors: [{pointer: '/surface_contact/text', detail: 'format'}],
     });
     await settle(fixture);
-    const alert = dialog().querySelector('.refused[role=alert]')!;
-    expect(visibleText(alert.querySelector('p'))).toBe(
-      'baton did not save it: The contact text is 1 to 200 characters on one line, with no control, hidden or bidirectional character. Whom to ask is still The console.',
+    const refused = dialog().querySelector('.refused')!;
+    expect(visibleText(refused.querySelector('[role=alert]'))).toBe(
+      'baton did not save it: the contact must be 1 to 200 characters on one line, with no hidden control or direction character. Whom to ask is still The console.',
     );
-    await userEvent.click([...alert.querySelectorAll('button')].find((one) => visibleText(one) === 'Edit the contact')!);
+    // The console has its own words for this refusal, so no Copy details.
+    expect([...refused.querySelectorAll('button')].map((one) => visibleText(one))).toEqual(['Edit the contact']);
+    await userEvent.click([...refused.querySelectorAll('button')].find((one) => visibleText(one) === 'Edit the contact')!);
     await fixture.whenStable();
     expect(dialog().open).toBe(false);
     expect(document.activeElement).toBe(element.querySelector('#contact-text'));
@@ -214,6 +216,22 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
     await fixture.whenStable();
     expect(dialog().querySelector('textarea')!.value).toBe('Send surface requests to the desk');
     expect(dialog().querySelector('.refused')).toBeNull();
+  });
+
+  it('says another refusal in the dialog in the console’s words with Copy details, never the server’s detail', async () => {
+    const {fixture, element, pick, dialog} = await render('manage');
+    await pick('Acme’s admins, by name');
+    await userEvent.click(element.querySelector<HTMLButtonElement>('.savebar .btn.primary')!);
+    await fixture.whenStable();
+    await userEvent.type(dialog().querySelector('textarea')!, 'Name the admins from now on');
+    await userEvent.click([...dialog().querySelectorAll('button')].find((one) => visibleText(one) === 'Save whom to ask')!);
+    patched(422, {type: 'https://baton.firefly.dev/problems/contact-limit', title: 'Contact limit', status: 422, detail: 'surface_contact rejected by policy rule 7'});
+    await settle(fixture);
+    expect(dialog().querySelector('.refused')).toBeNull();
+    const line = dialog().querySelector('bt-failure-line')!;
+    expect(visibleText(line.querySelector('[role=alert]'))).toBe('baton could not do this (contact-limit). Try again; if it keeps failing, copy the details for your admin. Whom to ask did not change.');
+    expect(visibleText(dialog())).not.toContain('policy rule 7');
+    expect([...line.querySelectorAll('button')].map((one) => visibleText(one))).toEqual(['Copy details']);
   });
 
   it('asks for a fresh sign-in before the save when the last one is older than 15 minutes, keeping the choice and the reason', async () => {

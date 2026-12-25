@@ -104,8 +104,8 @@
       }
     </ul>
     @if (refused(); as words) {
-      <div class="refused" role="alert">
-        <p><bt-icon name="circle-x" [size]="16" class="inherit" /> {{ words }}</p>
+      <div class="refused">
+        <p><bt-icon name="circle-x" [size]="16" class="inherit" /><bt-failure-line [said]="words" /></p>
         <button type="button" class="btn" (click)="editContact()">Edit the contact</button>
       </div>
     }

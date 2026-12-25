@@ -2,7 +2,7 @@ import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, 
 import {DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {ActivatedRoute, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, READER_TIME_ZONE, ReasonDialog, type ReasonDialogResult, Toasts, absoluteTime, possessive, problemSentence, problemSlug, said, type Member, type Organization, type Said, type SurfaceContact} from 'baton-ui';
+import {Banner, Clock, Command, FailureLine, Icon, READER_TIME_ZONE, ReasonDialog, type ReasonDialogResult, Toasts, absoluteTime, possessive, problemSlug, said, saidFor, type Member, type Organization, type Said, type SurfaceContact} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
@@ -37,7 +37,7 @@ const DEFAULT_CONTACT: SurfaceContact = {setting: 'nobody', text: null};
  */
 @Component({
   selector: 'bt-surfaces',
-  imports: [Banner, Command, Icon, NgTemplateOutlet, ReasonDialog, RouterLink],
+  imports: [Banner, Command, FailureLine, Icon, NgTemplateOutlet, ReasonDialog, RouterLink],
   templateUrl: './surfaces-section.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/surfaces.css',
 })
@@ -72,8 +72,8 @@ export class SurfacesSection {
   protected readonly busy = signal(false);
   protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly dialogNotice = signal<string | null>(null);
-  /** baton refused the contact (422): its words, with Edit the contact. */
-  protected readonly refused = signal<string | null>(null);
+  /** baton refused the contact (422 validation): the console's own sentence, with Edit the contact. */
+  protected readonly refused = signal<Said | null>(null);
   /** A save another admin's save made stale: the page shows theirs and keeps this choice. */
   protected readonly stale = signal(false);
   /** baton said the reader is no longer an admin: the section turns read-only. */
@@ -224,15 +224,13 @@ export class SurfacesSection {
         this.demoted.set(true);
         return;
       }
-      if (failure.status === 422 && failure.problem) {
-        this.refused.set(`baton did not save it: ${failure.problem.detail ?? 'the contact must be 1 to 200 characters on one line, with no hidden control or direction character.'} Whom to ask is still ${this.cardName(this.current().setting)}.`);
+      // The console's sentence, never the server's detail (console.md, Errors); its own words need no Copy details.
+      if (slug === 'validation') {
+        this.refused.set(said(`baton did not save it: the contact must be 1 to 200 characters on one line, with no hidden control or direction character. Whom to ask is still ${this.cardName(this.current().setting)}.`));
         return;
       }
-      this.dialogError.set(
-        failure.unreachable || !failure.problem
-          ? 'baton did not answer, so whom to ask did not change. Try again in a moment.'
-          : said(`${problemSentence(failure.problem, {organization: this.orgName()})} Whom to ask did not change.`, failure),
-      );
+      const why = saidFor(failure, 'baton did not answer, so whom to ask did not change. Try again in a moment.', {organization: this.orgName()});
+      this.dialogError.set(failure.unreachable || !failure.problem ? why.text : said(`${why.text} Whom to ask did not change.`, failure));
     } finally {
       this.busy.set(false);
     }
