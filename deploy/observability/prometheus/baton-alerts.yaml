@@ -167,7 +167,7 @@ groups:
               max by (instance, scheduled_job) (baton_job_scheduled_since_timestamp_seconds)
             )
             > on (instance, scheduled_job)
-            clamp_min(2 * max by (instance, scheduled_job) (baton_job_interval_seconds{scheduled_job=~`ClaimSweeper\.sweep|DataRequestJobs\.run|HandoffTimers\.sweep|JournalJobs\.sink_health|JournalJobs\.stale_chains|LiveFanOut\.poll|PresenceDigests\.publish|SessionSweeper\.sweep|SignInAttemptsGauge\.count`}), 600)
+            clamp_min(2 * max by (instance, scheduled_job) (baton_job_interval_seconds{scheduled_job=~`ClaimSweeper\.sweep|DataRequestJobs\.run|HandoffTimers\.sweep|JournalJobs\.sink_health|JournalJobs\.stale_chains|LiveFanOut\.poll|PresenceDigests\.publish|PushedCommitRecorder\.record|SessionSweeper\.sweep|SignInAttemptsGauge\.count`}), 600)
           )
           and on (scheduled_job)
           (
