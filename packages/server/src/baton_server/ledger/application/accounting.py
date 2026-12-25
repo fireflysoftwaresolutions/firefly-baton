@@ -694,7 +694,10 @@ class AccountingService:
     async def export(self, query: AccountingExport) -> ExportView:
         """The totals the time report shows the reader for one month of a member, team or project scope (R36.6,
         AC-130): the month's total, keyed by the month, then each day, item and agent kind, under the time report's
-        rules and with its one decision (C-SN-08), so a row carries a number only when the time read does."""
+        rules and with its one decision (C-SN-08), so a row carries a number only when the time read does. A project's
+        export then holds the rows the estimates read answers the reader for the project and month, in its order and
+        from its one decision, read in the same transaction and so at the same database time; a member or a team has
+        no estimates of its own, since a month's estimates are rows of a project (C-SN-07)."""
         principal = query.principal
         require_scope(principal, Scope.READ)
         scope = parse_enum(ScopeKind, query.scope, "/scope")
@@ -713,8 +716,31 @@ class AccountingService:
                 "key": group.key,
                 "wall_minutes": group.figure.wall_minutes,
                 "agent_minutes": group.figure.agent_minutes,
+                "kind_of_work": None,
+                "estimate_minutes": None,
+                "actual_minutes": None,
+                "ratio": None,
                 "suppressed": group.figure.suppressed,
             }
             for by, group in totals
         ]
+        if scope is ScopeKind.PROJECT:
+            project_id = self._decode(scope, query.scope_id)
+            estimated = await self.estimates(AccountingEstimates(principal, project_id=project_id, month=query.month))
+            rows += [
+                {
+                    "scope": scope.value,
+                    "id": query.scope_id,
+                    "group": "estimate",
+                    "key": row.ref,
+                    "wall_minutes": None,
+                    "agent_minutes": None,
+                    "kind_of_work": row.kind_of_work,
+                    "estimate_minutes": row.estimate_minutes,
+                    "actual_minutes": row.actual_minutes,
+                    "ratio": row.ratio,
+                    "suppressed": row.suppressed,
+                }
+                for row in estimated.rows
+            ]
         return ExportView(rows)

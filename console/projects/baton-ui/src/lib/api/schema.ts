@@ -3777,7 +3777,7 @@ export interface paths {
         };
         /**
          * Export time and estimates as JSON for one calendar month and a scope (R36.6; CSV next release)
-         * @description The month's time as accountingTime answers it and its estimates as accountingEstimates answers them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day, each day and item row carrying a number only when every cell (day, item, project and kind of work) it covers is empty, the reader's own, or covers at least 3 people, and, for a team or a member other than the reader, when its part of each cell may be shown as accountingTime decides (D1060), so no day row minus an item row, nor a row minus a row of another scope's export or time read, shows the time of fewer than 3 people other than the reader (D1048), and others' time of a day only once the 7-day replay bound has passed after it (D1019); the estimates only once the month is final. The time rows (AccountingExportRow) are the totals accountingTime shows the reader for the month: one row of its total (group total, keyed by the month), and one row per day, per item and per agent kind, each with the figures and the suppressed reason accountingTime answers for it (R36.6, AC-130). Breaking change from from and to (ADR 0058).
+         * @description The month's time as accountingTime answers it and, for a project, its estimates as accountingEstimates answers them for that project and month, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day, each day and item row carrying a number only when every cell (day, item, project and kind of work) it covers is empty, the reader's own, or covers at least 3 people, and, for a team or a member other than the reader, when its part of each cell may be shown as accountingTime decides (D1060), so no day row minus an item row, nor a row minus a row of another scope's export or time read, shows the time of fewer than 3 people other than the reader (D1048), and others' time of a day only once the 7-day replay bound has passed after it (D1019); the estimates with numbers only once the month is final. The time rows (AccountingExportRow) are the totals accountingTime shows the reader for the month: one row of its total (group total, keyed by the month), and one row per day, per item and per agent kind, each with the figures and the suppressed reason accountingTime answers for it (R36.6, AC-130). A project's export then holds one estimate row (group estimate, keyed by its ref) per row accountingEstimates answers the reader for the project and month, in its order, with its kind_of_work, estimate_minutes, actual_minutes, ratio and suppressed (ADR 0058 points 2, 6 and 8): before the month is final, ratio null, suppressed "the month is not final" and the reader's own share in actual_minutes. A member's or a team's export holds no estimate rows, since a month's estimates are rows of a project (D1135). Breaking change from from and to (ADR 0058).
          */
         get: operations["accountingExport"];
         put?: never;
@@ -5126,21 +5126,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description One row of a month's time in an accountingExport, with the figures accountingTime shows the reader for it (R36.6) */
+        /** @description One row of a month's time or of a project's estimates in an accountingExport, with the figures accountingTime or accountingEstimates shows the reader for it (R36.6) */
         AccountingExportRow: {
             /** @enum {string} */
             scope: "member" | "team" | "project";
             /** @description The scope's id as the request sent it; member 'me' */
             id: string;
             /**
-             * @description total: the month's total, keyed by the month (YYYY-MM); day, item and agent_kind: a group of accountingTime's group_by of that name, keyed as there. The total comes first, then the days, the items and the agent kinds, each by key
+             * @description total: the month's total, keyed by the month (YYYY-MM); day, item and agent_kind: a group of accountingTime's group_by of that name, keyed as there; estimate: a row of accountingEstimates for the project and month, keyed by its ref. The total comes first, then the days, the items and the agent kinds, each by key, then the estimates in accountingEstimates' order
              * @enum {string}
              */
-            group: "total" | "day" | "item" | "agent_kind";
+            group: "total" | "day" | "item" | "agent_kind" | "estimate";
             key: string;
+            /** @description A time row's; null on an estimate row */
             wall_minutes: number | null;
+            /** @description A time row's; null on an estimate row */
             agent_minutes: number | null;
-            /** @description Null when the row carries its number; otherwise "fewer than 3 people" or "the day is not final", with the reader's own share in the minutes (null when the reader has none) */
+            /** @description An estimate row's, as accountingEstimates answers it; null on a time row */
+            kind_of_work: string | null;
+            /** @description An estimate row's, as accountingEstimates answers it; null on a time row */
+            estimate_minutes: number | null;
+            /** @description An estimate row's, as accountingEstimates answers it; null on a time row */
+            actual_minutes: number | null;
+            /** @description An estimate row's, as accountingEstimates answers it; null on a time row */
+            ratio: number | null;
+            /** @description Null when the row carries its number; otherwise, on a time row, "fewer than 3 people" or "the day is not final", with the reader's own share in the minutes (null when the reader has none), and, on an estimate row, "the month is not final" or "fewer than 3 people", with the reader's own share in actual_minutes, or "past retention", with none */
             suppressed: string | null;
         };
         /** @description Active time (R36.1) under D21: per-person figures only to that person; totals shown to others need 3 contributors */
@@ -21244,7 +21254,7 @@ export interface operations {
                 scope: "session" | "activity" | "step" | "item" | "run" | "member" | "agent" | "team" | "project";
                 /** @description The scope's id; member 'me' */
                 id: string;
-                /** @description day is a day of the organization's time zone (EC-33); agent_kind is the host_kind of the session's agent (claude-code, codex, direct, mcp:<host>), keyed by it */
+                /** @description day is a day of the organization's time zone (EC-33); agent_kind is the host_kind of the session's agent (claude-code, codex, claude-agent-sdk, openai-agents-sdk, direct, unknown or mcp:<host>), keyed by it, and none for time whose session has no agent */
                 group_by?: "day" | "item" | "project" | "kind_of_work" | "agent_kind";
                 /** @description The one calendar month the figures cover, in the organization's time zone (Organization.time_zone, UTC without one): the only partition of time the accounting reads take (D986, C-SN-07, C-SN-08), so no two reads cover periods that overlap without nesting. from, to and tz are not parameters of these reads: a request that sends any of them answers 422 validation naming it. A month that has not started answers 422 validation at /month */
                 month: components["parameters"]["AccountingMonth"];
