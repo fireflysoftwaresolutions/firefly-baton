@@ -1921,7 +1921,7 @@ export interface paths {
         };
         /**
          * Read the organization's policy defaults
-         * @description An organization that never stored defaults has the R8.1 values as version 1 (ETag "1"); its first putPolicyDefaults stores version 2.
+         * @description An organization that never stored defaults has the R8.1 values as version 1 (ETag "1"), with kinds_needing_claims [path, item, named, doc, doc_part] (ADR 0056); its first putPolicyDefaults stores version 2.
          */
         get: operations["getPolicyDefaults"];
         /**
@@ -2778,7 +2778,7 @@ export interface paths {
         };
         /**
          * Requirement and criterion ids addressable as P-…#R4 (R26.5)
-         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5).
+         * @description A plan the caller may not see answers 404 not-found exactly like an unknown one, "No such plan." (R1.5). Each revision of a plan of kind plan, spec, spike, bugfix or adr is read for ids R<n>, R<n>.<m> and AC-<n> outside fenced code, where a plan defines them: at the start of a heading (## R4 Refunds), as a bullet's bold lead (- **R4** Refunds), or as the whole first cell of a table row (| R4 | Refunds |, the id bold or not; a header or delimiter row never). The first place an id appears counts, and a mention anywhere else is no anchor, so P-…#R10 is refused when R10 is only mentioned. A document plan is never read (ADR 0012, ADR 0056).
          */
         get: operations["listPlanAnchors"];
         put?: never;
@@ -8545,6 +8545,7 @@ export interface components {
             anchor: string;
             /** @example P-ii8hy6i0cnzb#R4.3 */
             ref: string;
+            /** @description The text after the id on its line: the rest of a heading or a bullet, or a table row's next non-empty cell, at most 300 characters; null when there is none */
             heading?: string | null;
             first_version: number;
             last_version?: number | null;
@@ -8744,6 +8745,7 @@ export interface components {
         };
         /** @description Project policy values and ranges (R8.1) */
         PolicyDocument: {
+            /** @description The kinds baton checks and claims automatically (R8.5); the server's default is path, item, named, doc and doc_part, so documents and their parts are coordinated as paths are (ADR 0056) */
             kinds_needing_claims: ("path" | "item" | "named" | "doc" | "doc_part" | "dataset" | "activity")[];
             /** @enum {string} */
             enforcement: "advise" | "enforce";

@@ -66,3 +66,5 @@ in-toto export a mapping, not a remodel.
 > **Amended by [ADR 0032](0032-results-findings-citations-and-checks-of-every-kind.md)** (2026-12-21): relations `wasQuotedFrom`, `hadPrimarySource` and `baton:cites`, and nodes for findings, citations, datasets, sources and URIs; a result that names a work item but no activity is `baton:partOf` that item, and a decision on a project is walkable (`project` nodes; the Senior engineer's points).
 >
 > **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): the relation table and the nodes state what ADR 0032 added and the ledger builds: `wasQuotedFrom`, `hadPrimarySource`, `baton:cites`, and `uri` node ids as the SHA-256 hex of the citation's `target_key` (the Senior engineer's points).
+>
+> **Amended by [ADR 0056](0056-documents-need-claims-by-default-and-requirement-ids-in-table-rows.md)** (2026-12-24): decision 4 also reads a table row whose first cell is exactly a requirement or criterion id, the row's next non-empty cell as its heading (D972, AC-103).
