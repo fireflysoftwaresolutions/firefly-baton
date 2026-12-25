@@ -25,7 +25,8 @@ import datetime as dt
 import re
 import statistics
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
@@ -403,7 +404,8 @@ def month_parts(spans: Iterable[Span], tz: ZoneInfo) -> dict[str, list[Span]]:
         while lower < span.end:
             local = lower.astimezone(tz).date().replace(day=1)
             upper = min(span.end, _midnight(_next_month(local), tz))
-            parts.setdefault(f"{local:%Y-%m}", []).append(replace(span, start=lower, end=upper))
+            whole = lower == span.start and upper == span.end  # most spans lie in one month: no copy
+            parts.setdefault(f"{local:%Y-%m}", []).append(span if whole else replace(span, start=lower, end=upper))
             lower = upper
     return parts
 
@@ -529,6 +531,91 @@ def remainder(spans: Iterable[Span], taken: Iterable[Span]) -> list[Span]:
             pieces = [cut for a, b in pieces for cut in ((a, min(b, lower)), (max(a, upper), b)) if cut[0] < cut[1]]
         found += [replace(span, start=a, end=b) for a, b in pieces]
     return found
+
+
+type _CellKey = tuple[str, str, str, str]
+"""A cell's day, item, project and kind of work, as :class:`Cell` names them."""
+
+
+class CellsAround:
+    """Everyone's time around an estimates report's rows, cut once at the days' bounds into the time report's cells
+    and kept by cell, so each row is decided in the cells it touches alone (ADR 0058).
+
+    ``whole(part, reader)`` answers what ``whole_cells(part, remainder(around, part), days, labels, reader)``
+    answers: a row's rest in a cell is the cell's time less the row's own, session by session, and a session's time
+    on one day lies only in that day's cells, so it is the cell's time of other sessions and, of the row's sessions,
+    what the row's time on that day does not hold. Reading every day of all of ``around`` again for each row cost
+    rows times spans times days; this reads ``around`` once and then each row's own time and its cells."""
+
+    def __init__(
+        self,
+        around: Iterable[Span],
+        days: Sequence[tuple[str, dt.datetime, dt.datetime]],
+        labels: Mapping[GroupBy, Callable[[Span], str]],
+    ) -> None:
+        self._days = days
+        self._lowers = [lower for _, lower, _ in days]
+        self._labels = labels
+        self._names: dict[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None], tuple[str, str, str]] = {}
+        self._cells: dict[_CellKey, list[Span]] = {}
+        for span in around:
+            for key, piece in self._pieces(span):
+                self._cells.setdefault(key, []).append(piece)
+
+    def _pieces(self, span: Span) -> Iterator[tuple[_CellKey, Span]]:
+        """The span cut at the bounds of the days it overlaps, as ``day_parts`` cuts it, each in its cell."""
+        names = self._name(span)
+        index = max(bisect_right(self._lowers, span.start) - 1, 0)
+        while index < len(self._days):
+            day, lower, upper = self._days[index]
+            if lower >= span.end:
+                break
+            if span.start < upper and span.end > lower:
+                inside = span.start >= lower and span.end <= upper  # most spans lie in one day: no copy
+                yield (
+                    (day, *names),
+                    span if inside else replace(span, start=max(span.start, lower), end=min(span.end, upper)),
+                )
+            index += 1
+
+    def _name(self, span: Span) -> tuple[str, str, str]:
+        """The item, project and kind of work ``labels`` names for the span, read once per combination."""
+        key = (span.item_id, span.project_id, span.step_id)
+        found = self._names.get(key)
+        if found is None:
+            labels = self._labels
+            found = (labels[GroupBy.ITEM](span), labels[GroupBy.PROJECT](span), labels[GroupBy.KIND_OF_WORK](span))
+            self._names[key] = found
+        return found
+
+    def _rest(
+        self, key: _CellKey, held: Mapping[tuple[uuid.UUID, str], list[tuple[dt.datetime, dt.datetime]]]
+    ) -> Iterator[Span]:
+        """The cell's time outside the row: other sessions' whole, and of the row's sessions what its time on the
+        cell's day does not hold, cut as ``remainder`` cuts it."""
+        day = key[0]
+        for span in self._cells.get(key, ()):
+            taken = held.get((span.session_id, day))
+            if taken is None:
+                yield span
+                continue
+            pieces = [(span.start, span.end)]
+            for lower, upper in taken:
+                pieces = [cut for a, b in pieces for cut in ((a, min(b, lower)), (max(a, upper), b)) if cut[0] < cut[1]]
+            for a, b in pieces:
+                yield replace(span, start=a, end=b)
+
+    def whole(self, part: Iterable[Span], reader_member_id: uuid.UUID | None) -> bool:
+        """Whether ``part`` may be numbered beside the time report's cells, by :func:`whole_cells`' rule over
+        :func:`remainder`'s rest: in each cell of the days it touches, its part is the reader's own, or covers at
+        least 3 people while the rest holds no one's time but the reader's."""
+        cells: dict[_CellKey, list[Span]] = {}
+        held: dict[tuple[uuid.UUID, str], list[tuple[dt.datetime, dt.datetime]]] = {}
+        for span in part:
+            for key, piece in self._pieces(span):
+                cells.setdefault(key, []).append(piece)
+                held.setdefault((span.session_id, key[0]), []).append((piece.start, piece.end))
+        return all(_part_may_show(inside, self._rest(key, held), reader_member_id) for key, inside in cells.items())
 
 
 def day_start(at: dt.datetime, tz: ZoneInfo) -> dt.datetime:

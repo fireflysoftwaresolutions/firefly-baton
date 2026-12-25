@@ -21,6 +21,7 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from baton_server.ledger.domain.accounting import (
+    CellsAround,
     EstimateScope,
     Figure,
     GroupBy,
@@ -295,3 +296,76 @@ def test_an_estimates_row_numbered_holds_whole_cells_and_never_moves(
                     for stretch, (span, on_row) in zip(stretches, month, strict=True)
                     if stretch.cell == cell and span.member_id != reader
                 ), cell
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """A stretch of one of a few sessions, so a session has several, which may cross midnight or run past the read's
+    last day; whether it lies on an estimates row's steps."""
+
+    session: int
+    item: int
+    kind: int
+    start: int
+    minutes: int
+    on_row: bool
+
+    def span(self) -> Span:
+        start = NOVEMBER + dt.timedelta(minutes=self.start)
+        return Span(
+            uuid.UUID(int=self.session + 1),
+            PEOPLE[self.session % len(PEOPLE)],
+            start,
+            start + dt.timedelta(minutes=self.minutes),
+            uuid.UUID(int=self.item + 1),
+            uuid.UUID(int=1),
+            uuid.UUID(int=self.kind + 1),
+        )
+
+
+stretches = st.builds(
+    Stretch,
+    session=st.integers(0, 7),
+    item=st.integers(0, 1),
+    kind=st.just(0),
+    start=st.integers(0, 2 * 1440 - 1),
+    minutes=st.integers(1, 600),
+    on_row=st.booleans(),
+)
+
+
+@st.composite
+def rows_around(draw: st.DrawFn) -> tuple[list[Stretch], int]:
+    """A row that often holds whole cells, and what may break it: up to 3 cells each hold 3 to 5 sessions' stretches
+    on the row, inside the cell's day; then up to 3 stretches anywhere, on the row or not; and a close, after all of
+    it or anywhere, which may cut a stretch so its session's time after it is the rest's."""
+    cells = draw(st.lists(st.tuples(st.integers(0, 1), st.integers(0, 1)), min_size=1, max_size=3, unique=True))
+    drawn: list[Stretch] = []
+    for day, item in cells:
+        for session in draw(st.lists(st.integers(0, 7), min_size=3, max_size=5, unique=True)):
+            minutes = draw(st.integers(1, 300))
+            drawn.append(Stretch(session, item, 0, day * 1440 + draw(st.integers(0, 1440 - minutes)), minutes, True))
+    drawn += draw(st.lists(stretches, max_size=3))
+    return drawn, draw(st.just(3 * 1440) | st.integers(0, 3 * 1440))
+
+
+@settings(max_examples=800, deadline=None)
+@given(rows_around(), st.sampled_from((*PEOPLE[:2], OUTSIDER)))
+def test_the_cells_around_the_rows_decide_each_row_as_its_cells_and_their_rest_do(
+    drawn: tuple[list[Stretch], int], reader: uuid.UUID
+) -> None:
+    """ADR 0058, read once for every row: everyone's time cut into cells once decides whether a row holds whole cells
+    as the cells of the row's time and everyone's time less the row's, session by session, do. The row's time is its
+    stretches up to its close, which may fall inside one of them."""
+    found, close = drawn
+    closed = NOVEMBER + dt.timedelta(minutes=close)
+    everyone = [stretch.span() for stretch in found]
+    part = [
+        replace(span, end=min(span.end, closed))
+        for stretch, span in zip(found, everyone, strict=True)
+        if stretch.on_row and span.start < closed
+    ]
+
+    assert CellsAround(everyone, DAYS, LABELS).whole(part, reader) == whole_cells(
+        part, remainder(everyone, part), DAYS, LABELS, reader
+    )

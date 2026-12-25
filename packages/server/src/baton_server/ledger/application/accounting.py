@@ -28,6 +28,7 @@ from baton_server.ledger.domain.accounting import (
     SUPPRESSED,
     ActiveInterval,
     CalendarMonth,
+    CellsAround,
     EstimateScope,
     Figure,
     Group,
@@ -45,13 +46,11 @@ from baton_server.ledger.domain.accounting import (
     month_cells,
     numbered_rows,
     place_event,
-    remainder,
     replayable,
     retained,
     retained_from,
     settled,
     time_report,
-    whole_cells,
     withheld,
     zone,
 )
@@ -76,6 +75,19 @@ _PREFIX = {
     ScopeKind.PROJECT: "prj",
 }
 _EXPORT_SCOPES = frozenset({ScopeKind.MEMBER, ScopeKind.TEAM, ScopeKind.PROJECT})
+
+
+class _EstimateSpans:
+    """An estimates read's spans by step and by item, each in the order read, so a row reads its own alone."""
+
+    def __init__(self, spans: Sequence[Span]) -> None:
+        self.by_step: dict[uuid.UUID, list[tuple[int, Span]]] = {}
+        self.by_item: dict[uuid.UUID, list[tuple[int, Span]]] = {}
+        for n, span in enumerate(spans):
+            if span.step_id is not None:
+                self.by_step.setdefault(span.step_id, []).append((n, span))
+            if span.item_id is not None:
+                self.by_item.setdefault(span.item_id, []).append((n, span))
 
 
 @service
@@ -316,12 +328,14 @@ class AccountingService:
         }
         blocks = await self._execution.calibration_blocks(principal, list(calibrating), end=month.end)
         sets = [await self._month_set(principal, rows, blocks) for rows in by_project.values()]
-        spans = await self._estimate_spans(
-            principal, projects, [row for lines, kinds in sets for row in lines], sets, now
+        spans = _EstimateSpans(
+            await self._estimate_spans(principal, projects, [row for lines, kinds in sets for row in lines], sets, now)
         )
+        scopes = [self._scopes(lines, kinds, spans) for lines, kinds in sets]
+        wholes = await self._whole_cells(principal, month, now, scopes)
         rows: list[EstimateRow] = []
-        for lines, kinds in sets:
-            rows += await self._project_rows(principal, query, month, now, lines, kinds, spans)
+        for (lines, kinds), project_scopes, whole in zip(sets, scopes, wholes, strict=True):
+            rows += self._project_rows(principal, query, month, now, lines, kinds, project_scopes, whole, spans)
         scope = "run" if query.run_id is not None else "project" if query.project_id is not None else "organization"
         return EstimatesView(scope, rows, month.key, month.final_from)
 
@@ -362,7 +376,21 @@ class AccountingService:
             )
         return spans
 
-    async def _project_rows(
+    def _scopes(
+        self, lines: Sequence[Planned], kinds: Sequence[tuple[str, list[Planned]]], spans: _EstimateSpans
+    ) -> list[EstimateScope]:
+        """One project's rows as the differencing rule reads them: each line's steps and time, then each kind of
+        work's block."""
+        scopes = [EstimateScope(row.step_ids, tuple(self._covered(row, spans))) for row in lines]
+        return scopes + [
+            EstimateScope(
+                frozenset(step for row in block for step in row.step_ids),
+                tuple(span for row in block for span in self._covered(row, spans)),
+            )
+            for _, block in kinds
+        ]
+
+    def _project_rows(
         self,
         principal: Principal,
         query: AccountingEstimates,
@@ -370,17 +398,10 @@ class AccountingService:
         now: dt.datetime,
         lines: Sequence[Planned],
         kinds: Sequence[tuple[str, list[Planned]]],
-        spans: Collection[Span],
+        scopes: Sequence[EstimateScope],
+        whole: Callable[[EstimateScope], bool],
+        spans: _EstimateSpans,
     ) -> list[EstimateRow]:
-        scopes = [EstimateScope(row.step_ids, tuple(self._covered(row, spans))) for row in lines]
-        scopes += [
-            EstimateScope(
-                frozenset(step for row in block for step in row.step_ids),
-                tuple(span for row in block for span in self._covered(row, spans)),
-            )
-            for _, block in kinds
-        ]
-        whole = await self._whole_cells(principal, month, now, scopes)
         numbered = numbered_rows(scopes, principal.member_id, month.zone, whole)
         final = month.is_final(now)
         selected = self._selected(query, lines)
@@ -407,27 +428,51 @@ class AccountingService:
         return rows
 
     async def _whole_cells(
-        self, principal: Principal, month: CalendarMonth, now: dt.datetime, scopes: Sequence[EstimateScope]
-    ) -> Callable[[EstimateScope], bool]:
-        """Whether a row of one project holds whole cells of the time report (ADR 0058): its time beside everyone's
-        time in the projects it touches, from the day its rows' time starts to the month's end, in the cells of the
-        organization's days. A row's rest is that time less the row's, session by session, so it holds other steps'
-        time and the row's own steps after its close. The month is final before a row shows a number, so no replay
-        can change the rest."""
-        parts = [span for scope in scopes for span in scope.spans]
-        if not parts:
-            return lambda row: True
-        start = day_start(min(span.start for span in parts), month.zone)
-        end = max(month.end, *(span.end for span in parts))
-        projects = frozenset(span.project_id for span in parts if span.project_id is not None)
-        around = await self._spans(principal, IntervalQuery(project_ids=projects), start, end, now) if projects else []
-        days = calendar_days(start, end, month.zone)
-        labels = await self._labels(principal, [*around, *parts])
+        self,
+        principal: Principal,
+        month: CalendarMonth,
+        now: dt.datetime,
+        projects_scopes: Sequence[Sequence[EstimateScope]],
+    ) -> list[Callable[[EstimateScope], bool]]:
+        """For each project's rows, whether a row holds whole cells of the time report (ADR 0058): its time beside
+        everyone's time in the projects its rows touch, from the day their time starts to the month's end, in the
+        cells of the organization's days. A row's rest is that time less the row's, session by session, so it holds
+        other steps' time and the row's own steps after its close. The month is final before a row shows a number,
+        so no replay can change the rest.
 
-        def whole(row: EstimateScope) -> bool:
-            return whole_cells(row.spans, remainder(around, row.spans), days, labels, principal.member_id)
-
-        return whole
+        Everyone's time and what names its cells are read once for every project, over the widest of their windows;
+        each project's is that time in its own projects, cut once into the cells of its own window's days
+        (``CellsAround``), which leaves out what lies outside them, so a row is decided in its own cells alone."""
+        windows: list[tuple[dt.datetime, dt.datetime, frozenset[uuid.UUID]] | None] = []
+        for scopes in projects_scopes:
+            parts = [span for scope in scopes for span in scope.spans]
+            if not parts:
+                windows.append(None)
+                continue
+            start = day_start(min(span.start for span in parts), month.zone)
+            end = max(month.end, *(span.end for span in parts))
+            windows.append((start, end, frozenset(span.project_id for span in parts if span.project_id is not None)))
+        read = [window for window in windows if window is not None and window[2]]
+        around: list[Span] = []
+        if read:
+            projects = frozenset(project for _, _, touched in read for project in touched)
+            first, last = min(start for start, _, _ in read), max(end for _, end, _ in read)
+            around = await self._spans(principal, IntervalQuery(project_ids=projects), first, last, now)
+        parts = [span for scopes in projects_scopes for scope in scopes for span in scope.spans]
+        labels = await self._labels(principal, [*around, *parts]) if parts else {}
+        by_project: dict[uuid.UUID | None, list[Span]] = {}
+        for span in around:
+            by_project.setdefault(span.project_id, []).append(span)
+        wholes: list[Callable[[EstimateScope], bool]] = []
+        for window in windows:
+            if window is None:
+                wholes.append(lambda row: True)
+                continue
+            start, end, touched = window
+            near = [span for project in touched for span in by_project.get(project, ())]
+            cells = CellsAround(near, calendar_days(start, end, month.zone), labels)
+            wholes.append(lambda row, cells=cells: cells.whole(row.spans, principal.member_id))
+        return wholes
 
     @staticmethod
     def _selected(query: AccountingEstimates, lines: Sequence[Planned]) -> list[Planned]:
@@ -479,13 +524,16 @@ class AccountingService:
         return lines
 
     @staticmethod
-    def _covered(row: Planned, spans: Collection[Span]) -> list[Span]:
+    def _covered(row: Planned, spans: _EstimateSpans) -> list[Span]:
         """A step, run or item's time is its steps'; an item's estimate without steps is the item's time; each up to
-        its close (C-SN-07), so work after a close never changes the month it closed in."""
-        if row.step_ids:
-            found = [span for span in spans if span.step_id is not None and span.step_id in row.step_ids]
+        its close (C-SN-07), so work after a close never changes the month it closed in. Its spans keep the order
+        they were read in."""
+        if len(row.step_ids) == 1:
+            found = [span for _, span in spans.by_step.get(next(iter(row.step_ids)), ())]
+        elif row.step_ids:
+            found = [span for _, span in sorted(pair for step in row.step_ids for pair in spans.by_step.get(step, ()))]
         else:
-            found = [span for span in spans if row.item_id is not None and span.item_id == row.item_id]
+            found = [span for _, span in spans.by_item.get(row.item_id, ())] if row.item_id is not None else []
         if row.closed_at is None:
             return found
         upper = row.closed_at
@@ -518,7 +566,7 @@ class AccountingService:
         )
 
     def _calibration(
-        self, principal: Principal, kind: str, block: Sequence[Planned], spans: Collection[Span], *, numbered: bool
+        self, principal: Principal, kind: str, block: Sequence[Planned], spans: _EstimateSpans, *, numbered: bool
     ) -> EstimateRow:
         """A kind of work's row: the median ratio of its last complete block of samples (R28.9, D534, C-SN-07)."""
         samples = [(self._covered(row, spans), row.estimate_minutes) for row in block]
