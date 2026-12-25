@@ -462,6 +462,7 @@ def standup(context: Context, options: argparse.Namespace) -> int:
             "since": _since(options.since, zone),
             "project": resolve.optional_project(client, context, options.project) if options.project else None,
             "member": resolve.member_id(client, options.member) if options.member else None,
+            "team": resolve.team_id(client, options.team) if options.team else None,
             "tz": zone,
             "as_of": options.as_of,
         }
@@ -632,7 +633,10 @@ def register(commands: Commands) -> None:
         standup,
         read=True,
         markdown=True,
-        examples=("baton standup --since 2026-12-20T09:00:00Z --project acme/market-study --markdown",),
+        examples=(
+            "baton standup --since 2026-12-20T09:00:00Z --project acme/market-study --markdown",
+            'baton standup --since "Friday 17:00" --team Research',
+        ),
     )
     daily.add_argument(
         "--since",
@@ -642,6 +646,11 @@ def register(commands: Commands) -> None:
     )
     daily.add_argument("--project")
     daily.add_argument("--member")
+    daily.add_argument(
+        "--team",
+        metavar="<team>",
+        help="only the work of the team's people, by name or team_ id; work with no person named is left out",
+    )
     daily.add_argument(
         "--tz",
         metavar="<zone>",

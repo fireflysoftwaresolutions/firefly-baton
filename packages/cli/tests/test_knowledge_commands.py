@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from baton_cli_testing import golden
@@ -372,6 +373,38 @@ def test_the_standup_names_each_id_with_the_title_the_report_gives_it(baton: Bat
         f"  results {result} Churn drivers",
         f"  handoffs {HANDOFF}",
     ]
+
+
+def test_the_standup_of_a_team_asks_for_that_team_and_prints_its_people(baton: Baton, api: ApiServer) -> None:
+    """--team names one of two teams by name: the standup is asked for that team's id, and the people the server
+    keeps for it are the ones printed."""
+    payments = {"id": "team_01jfb0q4z6x8n2m4k6h8g0fpay", "name": "Payments", "archived": False, "version": 1}
+    research = {"id": "team_01jfb0q4z6x8n2m4k6h8g0fres", "name": "Research", "archived": False, "version": 1}
+    api.answer("listTeams", {"items": [payments, research], "next_cursor": None})
+    api.answer(
+        "reportStandup",
+        {
+            "since": "2026-12-20T09:00:00Z",
+            "time_zone": "UTC",
+            "entries": [
+                {
+                    "member": BEN,
+                    "closed": [],
+                    "started": ["DOC-4d2kq8m1x0a3"],
+                    "blocked": [],
+                    "results": [],
+                    "handoffs": [],
+                    "session_lines": [],
+                }
+            ],
+        },
+    )
+
+    code, out, _ = baton("standup", "--since", "2026-12-20T09:00:00Z", "--team", "research")
+
+    assert code == 0
+    assert parse_qs(urlsplit(api.calls("reportStandup")[0].path).query).get("team") == [research["id"]]
+    assert out.splitlines() == ["Ben Ortiz", "  started DOC-4d2kq8m1x0a3"]
 
 
 def test_a_report_in_markdown_is_batons_own_text(baton: Baton, api: ApiServer) -> None:

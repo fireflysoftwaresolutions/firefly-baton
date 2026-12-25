@@ -261,7 +261,8 @@ start, end or list your sessions
 
 positional arguments:
   <action>
-    start       start a direct session for CLI use
+    start       start a direct session for CLI use, or with --host the session of an agent host
+                that runs no baton hooks
     end         end a session and release its session-bound claims
     ls          your live sessions
 
@@ -276,14 +277,19 @@ options:
 ### baton session start
 
 ```text
-usage: baton session start [-h] [--json] [--debug] [--no-browser]
+usage: baton session start [-h] [--json] [--debug] [--no-browser] [--host {claude-code,codex}]
 
 options:
-  -h, --help    show this help message and exit
-  --json        print the API's fields as JSON
-  --debug       debug output on stderr, with tokens redacted
-  --no-browser  when a change needs your confirmation in the console, print its page without
-                opening the browser
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --host {claude-code,codex}
+                        the agent host whose session this is, where it runs no baton hooks: a
+                        Codex cloud task's setup script runs baton session start --host codex with
+                        your connector token in BATON_TOKEN, and the CLI keeps that cloud session
+                        for the task's baton commands and git hooks
 ```
 
 ### baton session end
@@ -4012,7 +4018,7 @@ options:
 ```text
 usage: baton standup [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
                      [--markdown] [--since <time>] [--project PROJECT] [--member MEMBER]
-                     [--tz <zone>]
+                     [--team <team>] [--tz <zone>]
 
 what happened since a time, per member or project
 
@@ -4026,13 +4032,18 @@ options:
                         read as of a past moment: a journal position such as 1204330, or a time
                         such as 2026-12-20T17:00:00Z
   --markdown            print Markdown for a handoff note
-  --since <time>        default: 24 hours ago
+  --since <time>        a time with its zone, or a day and a time in your time zone, such as
+                        "Friday 17:00"; default: 24 hours ago
   --project PROJECT
   --member MEMBER
-  --tz <zone>           the time zone of day boundaries, such as Europe/Madrid
+  --team <team>         only the work of the team's people, by name or team_ id; work with no
+                        person named is left out
+  --tz <zone>           the time zone to read --since and show the times in, such as
+                        Europe/Madrid; default for a day and a time: your profile's
 
 examples:
   baton standup --since 2026-12-20T09:00:00Z --project acme/market-study --markdown
+  baton standup --since "Friday 17:00" --team Research
 ```
 
 ## baton report

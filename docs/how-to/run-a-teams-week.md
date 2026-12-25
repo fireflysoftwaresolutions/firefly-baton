@@ -61,7 +61,8 @@ research, data, writing, and one code change.
    ```
 
    It lists, under each person, what they started, closed, and handed over in the last 24 hours. `--since` picks
-   another start, and `--tz` the time zone of day boundaries.
+   another start, and `--tz` the time zone of day boundaries. When more than one team works in the project,
+   `--team Research` keeps only that team's people, and work with no person named is left out.
 
 3. In the console, open **Live** to see who works now and who waits for whom, and **Work** to see what is blocked or
    overdue. Give a card to someone else with **Give to…**.
