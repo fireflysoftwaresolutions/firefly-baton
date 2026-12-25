@@ -500,6 +500,27 @@ async def test_comments_read_their_mentions_hide_deleted_text_and_list_oldest_fi
     assert (await run(organization, lambda: comments.get(organization.id, made[1].id))).deleted_at is not None
 
 
+async def test_comments_name_their_items_in_one_read(work: Any, organization: Any) -> None:
+    """A page of search hits names each comment's item (AC-149): one read for every comment, none for an unknown id."""
+    first, second = item_of(organization, 1), item_of(organization, 2)
+    await add_items(organization, first, second)
+    author = Attribution(organization.id, TrustLevel.DEVICE_HOOK, member_id=organization.member_id)
+
+    async def write() -> list[Comment]:
+        made = []
+        for n, on in enumerate((first, second, first)):
+            text = await stored(organization, "comment", f"Comment {n}")
+            comment = Comment(uuid.uuid4(), organization.id, on.id, author, text, T0 + dt.timedelta(minutes=n))
+            await comments.add(comment)
+            made.append(comment)
+        return made
+
+    made = await run(organization, write)
+    wanted = [made[0].id, made[1].id, made[2].id, uuid.uuid4()]
+    found = await run(organization, lambda: comments.items_of(organization.id, wanted))
+    assert found == {made[0].id: first.id, made[1].id: second.id, made[2].id: first.id}
+
+
 async def test_a_member_watches_an_item_once(work: Any, organization: Any) -> None:
     first, second = item_of(organization, 1), item_of(organization, 2)
     await add_items(organization, first, second)

@@ -1,0 +1,68 @@
+import {Component, viewChild} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {Router} from '@angular/router';
+import {type SearchHit} from 'baton-ui';
+import {consoleProviders, http} from '../../testing/console-testing';
+import {CommandPalette} from './command-palette';
+
+// The palette's search (console.md, Search or jump to): GET /v1/search answers a comment's hit with its item's id, #
+// and the comment's id (SearchHit.ref), and the palette opens that item at the comment.
+
+@Component({imports: [CommandPalette], template: `<bt-command-palette />`})
+class Host {
+  readonly palette = viewChild.required(CommandPalette);
+}
+
+const comment = (ref: string, title: string): SearchHit => ({kind: 'comment', ref, title, snippet: 'rounding differs for JPY', project: 'prj_01jfb0q4z6x8n2m4k6h8g0f2d4', rank: 0.9});
+
+/** Opens the palette, types the query, answers its search with `hits`, and returns the Work options and a way to choose one. */
+async function searchFor(query: string, hits: SearchHit[]) {
+  TestBed.configureTestingModule({providers: consoleProviders()});
+  const router = TestBed.inject(Router);
+  const opened: string[] = [];
+  vi.spyOn(router, 'navigateByUrl').mockImplementation(async (url) => {
+    opened.push(String(url));
+    return true;
+  });
+  const fixture = TestBed.createComponent(Host);
+  await fixture.whenStable();
+  fixture.componentInstance.palette().open();
+  await fixture.whenStable();
+  const dialog = (fixture.nativeElement as HTMLElement).querySelector('dialog.palette') as HTMLDialogElement;
+  const field = dialog.querySelector('input')!;
+  field.value = query;
+  field.dispatchEvent(new Event('input'));
+  // The palette waits 200 ms after the last key before it asks baton.
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const sent = http().expectOne((request) => request.url === '/v1/search');
+  expect(sent.request.params.get('q')).toBe(query);
+  sent.flush({items: hits, next_cursor: null});
+  // The answer lands a task later, as baton's would.
+  await new Promise((resolve) => setTimeout(resolve));
+  await fixture.whenStable();
+  const work = [...dialog.querySelectorAll('[role=group][aria-label=Work] [role=option]')] as HTMLElement[];
+  const choose = async (label: string) => {
+    work.find((option) => option.querySelector('.trunc')?.textContent === label)!.click();
+    await fixture.whenStable();
+  };
+  return {work: work.map((option) => [option.querySelector('.trunc')?.textContent, option.querySelector('.hint')?.textContent]), choose, opened};
+}
+
+describe('CommandPalette', () => {
+  it('offers a comment the search finds under Work and opens its item at the comment (AC-149)', async () => {
+    const {work, choose, opened} = await searchFor('JPY', [comment('T-ihu5cyodam75#cmt_01jfb0q4z6x8n2m4k6h8g0f2d4', 'Comment on T-ihu5cyodam75')]);
+    expect(work).toEqual([['Comment on T-ihu5cyodam75 · comment', 'T-ihu5cyodam75']]);
+    await choose('Comment on T-ihu5cyodam75 · comment');
+    expect(opened).toEqual(['/items/T-ihu5cyodam75#cmt_01jfb0q4z6x8n2m4k6h8g0f2d4']);
+  });
+
+  it('opens a comment on an item of any type, whatever its prefix', async () => {
+    const {work, choose, opened} = await searchFor('JPY', [
+      comment('DOC-ii8w0c8hd2lm#cmt_01jfb0q4z6x8n2m4k6h8g0f2d5', 'Comment on DOC-ii8w0c8hd2lm'),
+      comment('RS-ii8w0a1mzk3d#cmt_01jfb0q4z6x8n2m4k6h8g0f2d6', 'Comment on RS-ii8w0a1mzk3d'),
+    ]);
+    expect(work.map(([label]) => label)).toEqual(['Comment on DOC-ii8w0c8hd2lm · comment', 'Comment on RS-ii8w0a1mzk3d · comment']);
+    await choose('Comment on RS-ii8w0a1mzk3d · comment');
+    expect(opened).toEqual(['/items/RS-ii8w0a1mzk3d#cmt_01jfb0q4z6x8n2m4k6h8g0f2d6']);
+  });
+});

@@ -5,6 +5,7 @@ work rules (transitions, the lock, approvers, cycles) as the contract's problems
 import dataclasses
 import datetime as dt
 import hashlib
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -67,9 +68,10 @@ class Web:
 
 
 @pytest.fixture
-async def web() -> AsyncIterator[Web]:
+async def web(request: pytest.FixtureRequest) -> AsyncIterator[Web]:
+    """The work API served over Payments; a test sets the project's visibility with ``indirect`` (organization)."""
     harness = Harness()
-    await harness.setup()
+    await harness.setup(getattr(request, "param", "organization"))
     plans = PlanService(
         PlanDeps(
             plans=harness.plans,
@@ -387,6 +389,29 @@ def test_watching_labels_children_and_search_answer_their_shapes(web: Web) -> No
     assert answer(children, "listChildren", 200)["items"] == []
     hits = answer(web.client.get("/v1/search?q=invoices", headers=bearer("ben")), "search", 200)
     assert [hit["ref"] for hit in hits["items"]] == [created["id"]]
+
+
+@pytest.mark.parametrize("web", ["team"], indirect=True)
+def test_a_comment_hit_names_its_item_and_the_comment_and_a_reader_outside_the_team_gets_none(web: Web) -> None:
+    """AC-149: Ben comments "rounding differs for JPY" on an item of Payments, which only its team sees. Ana's search
+    for "JPY", right after, answers the comment within a second, its ref the item's id, ``#`` and the comment's id,
+    which the console opens as the item at the comment; Carl, of another team, gets no result."""
+    created = answer(create(web, title="Refunds per currency"), "createItem", 201)
+    written = web.client.post(
+        f"/v1/items/{created['id']}/comments", headers=bearer("ben"), json={"text": "rounding differs for JPY"}
+    )
+    comment = answer(written, "createComment", 201)
+
+    started = time.perf_counter()
+    anas = answer(web.client.get("/v1/search?q=JPY", headers=bearer("ana")), "search", 200)
+    took = time.perf_counter() - started
+    carls = answer(web.client.get("/v1/search?q=JPY", headers=bearer("carl")), "search", 200)
+
+    assert [(hit["kind"], hit["ref"], hit["snippet"]) for hit in anas["items"]] == [
+        ("comment", f"{created['id']}#{comment['id']}", "rounding differs for JPY")
+    ]
+    assert took < 1.0
+    assert carls["items"] == []
 
 
 def test_reconcile_and_a_reported_merge_answer_their_reports(web: Web) -> None:

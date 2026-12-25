@@ -399,6 +399,9 @@ class MemoryComments:
         rows = sorted((c for c in self.rows.values() if c.item_id == item_id), key=lambda c: (c.created_at, c.id))
         return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda c: Cursor((None,), c.id))
 
+    async def items_of(self, org_id: uuid.UUID, comment_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        return {c: self.rows[c].item_id for c in comment_ids if c in self.rows}
+
 
 class MemoryWatches:
     def __init__(self) -> None:

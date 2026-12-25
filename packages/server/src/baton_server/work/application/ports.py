@@ -618,6 +618,10 @@ class CommentRepository(Protocol):
         then."""
         ...
 
+    async def items_of(self, org_id: uuid.UUID, comment_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        """Each comment's item, by comment id, in one read; an id with no comment is left out."""
+        ...
+
 
 class WatchRepository(Protocol):
     async def add(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
@@ -640,6 +644,8 @@ class SearchHit:
     project_id: uuid.UUID | None
     initiative_id: uuid.UUID | None
     rank: float
+    item: str | None = None
+    """A comment's item (``T-1``), which its hit's ref names before the comment; None for every other kind."""
 
 
 class SearchIndex(Protocol):

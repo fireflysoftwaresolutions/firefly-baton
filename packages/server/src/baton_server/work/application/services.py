@@ -2319,10 +2319,24 @@ class WorkService:
             if (hit.project_id in projects)
             or (hit.project_id is None and project_id is None and hit.initiative_id in initiatives)
         ]
+        kept = await self._with_items(principal.org_id, visible[: request.limit])
         if len(visible) > request.limit and offset + request.limit < SEARCH_WINDOW:
-            kept = visible[: request.limit]
             return Page(kept, Cursor((offset + request.limit,), kept[-1].record_id).encode())
-        return Page(visible[: request.limit], None)
+        return Page(kept, None)
+
+    async def _with_items(self, org_id: uuid.UUID, hits: Sequence[SearchHit]) -> list[SearchHit]:
+        """Each comment hit with its item's id, so its ref opens the item at the comment (AC-149): one read for the
+        comments' items and one for the items."""
+        comments = [hit.record_id for hit in hits if hit.kind is DocumentKind.COMMENT]
+        if not comments:
+            return list(hits)
+        item_of = await self._d.comments.items_of(org_id, comments)
+        found = await self._d.items.many(org_id, set(item_of.values()))
+        named = {comment: found[item].human_id for comment, item in item_of.items() if item in found}
+        return [
+            dataclasses.replace(hit, item=named.get(hit.record_id)) if hit.kind is DocumentKind.COMMENT else hit
+            for hit in hits
+        ]
 
 
 ITEM_UNIT = "item:"

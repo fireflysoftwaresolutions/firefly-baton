@@ -9,6 +9,9 @@ import {Projects} from '../core/projects';
 import {liveLink, projectLink} from '../core/routes';
 import {ConsoleNav} from '../shell/nav';
 
+/** A work item's id, whatever its type's prefix: T-…, DOC-…, RS-… (WorkItem.id). */
+const ITEM_ID = /^[A-Z]{1,3}-[0-9a-z]+$/;
+
 /** Where a search hit opens in the console, or null when v1 has no page for it. */
 function hitLink(hit: SearchHit, projectKey: string | null): string | null {
   const [base, anchor] = hit.ref.split('#');
@@ -18,7 +21,8 @@ function hitLink(hit: SearchHit, projectKey: string | null): string | null {
     case 'plan':
       return `/plans/${encodeURIComponent(base)}${anchor ? '#' + anchor : ''}`;
     case 'comment':
-      return anchor && /^T-/.test(base) ? `/items/${encodeURIComponent(base)}#${anchor}` : null;
+      // A comment's ref is its item's id, # and the comment's id (SearchHit.ref): the item opens at the comment.
+      return anchor && ITEM_ID.test(base) ? `/items/${encodeURIComponent(base)}#${anchor}` : null;
     case 'note_section':
       return projectKey ? `/projects/${projectKey}${anchor ? '#' + anchor : ''}` : null;
     default:

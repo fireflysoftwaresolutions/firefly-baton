@@ -147,7 +147,7 @@ AC-145	open	The host is read from the payload
 AC-146	named	The doctor finds an untrusted hook
 AC-147	named	A handoff is accepted from the console inbox
 AC-148	open	Every request is traced without personal data
-AC-149	open	Search finds comments the reader may see
+AC-149	named	Search finds comments the reader may see
 AC-150	named	An initiative document has versions but no approval
 AC-151	named	Each recall is recorded
 AC-152	named	devkit consolidates lessons through the API

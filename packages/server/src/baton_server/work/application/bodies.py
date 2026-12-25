@@ -810,6 +810,9 @@ class WorkBodies:
             if hit.kind is DocumentKind.ITEM:
                 found = items.get(hit.record_id)
                 ref = found.human_id if found is not None else encode("itm", hit.record_id)
+            elif hit.kind is DocumentKind.COMMENT and hit.item is not None:
+                # A comment's ref names its item, then the comment, as InboxItem.ref does (SearchHit.ref).
+                ref = f"{hit.item}#{encode('cmt', hit.record_id)}"
             else:
                 ref = encode(_HIT_PREFIX.get(hit.kind, "itm"), hit.record_id)
             hits.append(

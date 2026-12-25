@@ -22920,7 +22920,11 @@ components:
         kind:
           type: string
           enum: [item, note_section, plan, lesson, comment, initiative]
-        ref: {type: string}
+        ref:
+          type: string
+          description: 'Where the hit opens. An item: its id (T-1). A comment: its item''s id, then # and the comment''s
+            cmt_ id (T-1#cmt_01jfb0q4z6x8n2m4k6h8g0f2d4), as InboxItem.ref names a mention in a comment, so a client
+            that opens only the item keeps working'
         title: {type: string}
         snippet: {type: string, maxLength: 200, description: 'The first 200 characters of the matched body, unhighlighted'}
         project:

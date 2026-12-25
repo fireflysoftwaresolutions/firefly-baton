@@ -1557,6 +1557,16 @@ class SqlComments(Repository[CommentModel, tuple[uuid.UUID, uuid.UUID]], Comment
         found = await self._comments(org_id, [row] if row is not None else [])
         return found[0] if found else None
 
+    async def items_of(self, org_id: uuid.UUID, comment_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        if not comment_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(CommentModel.id, CommentModel.item_id).where(
+                CommentModel.org_id == org_id, CommentModel.id.in_(list(comment_ids))
+            )
+        )
+        return dict(rows.all())
+
     @staticmethod
     def _values(comment: Comment) -> dict[str, Any]:
         return {
