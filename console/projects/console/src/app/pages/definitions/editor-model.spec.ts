@@ -77,9 +77,9 @@ describe('A publication baton refused (AC-275)', () => {
   const factCheck = {item_type: 'research', kind: 'fact_check', on: 'finding'};
   const dropped = {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it', required_check: factCheck};
 
-  it('places a dropped check at the steps, when the step that asked for it is gone', () => {
+  it('places a dropped check at the steps by its fields, when the step that asked for it is gone', () => {
     const text = editableText({...before, steps: [before.steps[0]]});
-    const [problem] = refusedProblems(text, before, [dropped]);
+    const [problem] = refusedProblems(text, before, [{...dropped, message: 'Refused: a required check is missing.'}]);
     expect(problem.text).toBe(`Line ${text.split('\n').findIndex((line) => line.includes('"steps"')) + 1}, steps: No step asks for the fact check of the finding that the research type requires. A playbook can add requirements, never remove them.`);
     expect(text.slice(problem.offset, problem.offset + 1)).toBe('[');
   });
