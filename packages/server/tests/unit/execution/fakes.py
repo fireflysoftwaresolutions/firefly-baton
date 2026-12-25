@@ -44,6 +44,7 @@ from baton_server.execution.domain.work import (
     StepState,
 )
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
+from baton_server.identity.domain.devices import CLOUD_RUNNERS, DeviceKind
 from baton_server.identity.domain.organization import MemberStatus
 from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
 from baton_server.inbox.application.api import StepApprovalOpening
@@ -51,7 +52,7 @@ from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import EvidenceApproval, EvidenceKind, StepEvidence
 from baton_server.shared.kernel.assignment import DIRECT_HOST, WorkLimits
-from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
@@ -818,6 +819,31 @@ class Identity:
     async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
         self.device_reads.append(device_id)
         return device_id not in self.revoked_devices
+
+    async def cloud_principal(self, principal: Principal, *, host_kind: str) -> Principal:
+        runner = CLOUD_RUNNERS.get(host_kind, ("other", ""))[0]
+        found = [
+            known
+            for known in self.known_devices.values()
+            if known.kind is DeviceKind.CLOUD
+            and known.member_id == principal.member_id
+            and known.runner_platform == runner
+        ]
+        if found:
+            device = found[0]
+        else:
+            assert principal.member_id is not None
+            device, _ = Device.register_cloud(
+                org_id=principal.org_id,
+                device_id=uuid.uuid4(),
+                member_id=principal.member_id,
+                host_kind=host_kind,
+                now=self._now(),
+            )
+            self.known_devices[device.id] = device
+        return dataclasses.replace(
+            principal, trust=TrustLevel.CLOUD_REPORTED, device_id=device.id, device_label=None, agent_id=None
+        )
 
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]:
         key = (principal.member_id, host_kind, label)

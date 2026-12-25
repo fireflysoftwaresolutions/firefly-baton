@@ -60,9 +60,11 @@ class Host:
     source: str | None = None
     permission_mode: str | None = None
     model: str | None = None
+    cloud: bool = False
+    """True in the vendor's cloud (``CLAUDE_CODE_REMOTE=true``): the session only advises (R38.8, D30)."""
 
     def to_json(self) -> JsonObject:
-        return {
+        wire: JsonObject = {
             "kind": self.kind,
             "version": self.version,
             "detected_by": self.detected_by,
@@ -76,6 +78,9 @@ class Host:
             "permission_mode": self.permission_mode,
             "model": self.model,
         }
+        if self.cloud:
+            wire["cloud"] = True
+        return wire
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,7 +262,7 @@ _EVENT_FIELDS = frozenset(
 )
 _HOST_FIELDS = frozenset(
     {"kind", "version", "detected_by", "event_name", "session_id", "agent_id", "agent_type", "tool_use_id"}
-    | {"turn_id", "source", "permission_mode", "model"}
+    | {"turn_id", "source", "permission_mode", "model", "cloud"}
 )
 _DETECTED_BY = frozenset(get_args(DetectedBy))
 _OUTCOMES = frozenset(get_args(Outcome))
@@ -330,7 +335,14 @@ def _host(value: object) -> Host:
         source=_optional_string(wire.get("source"), "host.source"),
         permission_mode=_optional_string(wire.get("permission_mode"), "host.permission_mode"),
         model=_optional_string(wire.get("model"), "host.model"),
+        cloud=_cloud(wire.get("cloud", False)),
     )
+
+
+def _cloud(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise InvalidEventError("host.cloud must be a boolean")
+    return value
 
 
 def _repo(value: object) -> Repo:

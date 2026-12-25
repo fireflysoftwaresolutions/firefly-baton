@@ -1,5 +1,6 @@
 """Devices and agents (R1.3, R38.6, R46.1, ADR 0017, ADR 0022). Cloud devices of a runner identity are the next
-release (ADR 0041); v1 creates local and connector devices only."""
+release (ADR 0041); v1 creates local and connector devices, and each member's cloud device per host, which a cloud
+session started on the member's connector token runs on (R38.8, D30)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from enum import StrEnum
 from pyfly.domain import AggregateRoot
 
 from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.attribution import agent_name
 from baton_server.shared.kernel.errors import Conflict, Forbidden, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft
 
@@ -23,6 +25,9 @@ CONNECTOR_HOSTS = ("claude-ai", "claude-desktop", "chatgpt", "claude-code", "cod
 CONNECTOR_APPS = {"claude-ai": "Claude", "claude-desktop": "Claude", "chatgpt": "ChatGPT"}
 """A connector device's name by its host: the app people connected, in its product spelling (D780); any other host
 is a "Chat connector"."""
+CLOUD_RUNNERS = {"claude-code": ("claude-code-web", "Claude Code on the web"), "codex": ("codex-cloud", "Codex cloud")}
+"""A cloud device's runner platform and the vendor's name for its cloud, by the host that runs there; any other host
+runs on the platform ``other``, named by its product."""
 _CAPABILITY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 MAX_AGENT_TAGS = 20
 
@@ -123,6 +128,26 @@ class Device(AggregateRoot[uuid.UUID]):
             mcp_client_id=client_id[:200] if client_id is not None else None,
             connector_auth=auth,
             connector_host=host,
+            last_seen_at=now,
+        )
+        return device, [device.registered_event(reused=False)]
+
+    @classmethod
+    def register_cloud(
+        cls, *, org_id: uuid.UUID, device_id: uuid.UUID, member_id: uuid.UUID, host_kind: str, now: dt.datetime
+    ) -> tuple[Device, list[EntryDraft]]:
+        """The member's cloud device of a host (R38.8): where the member's cloud sessions of that host run, named as
+        the vendor names its cloud, "cloud · Claude Code on the web"."""
+        runner, cloud = CLOUD_RUNNERS.get(host_kind, ("other", agent_name(host_kind, None)))
+        device = cls(
+            org_id=org_id,
+            id=device_id,
+            kind=DeviceKind.CLOUD,
+            name=_device_name(f"cloud · {cloud}"),
+            created_at=now,
+            member_id=member_id,
+            platform="cloud",
+            runner_platform=runner,
             last_seen_at=now,
         )
         return device, [device.registered_event(reused=False)]

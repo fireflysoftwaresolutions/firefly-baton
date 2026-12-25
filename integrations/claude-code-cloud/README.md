@@ -63,9 +63,14 @@ three things.
 ## The connector token, not a runner identity
 
 v1 has no identity for a cloud runner ([ADR 0041](../../docs/adr/0041-runner-identity-leaves-v1.md)): a cloud
-session acts with your own connector token. baton records its work as a cloud device with trust `cloud_reported`,
-shows it as reported, and only advises in it: its hooks warn about a conflict but never deny an edit, so the git
-hooks and the [pull request check](../github-action/README.md) are what enforce a claim.
+session acts with your own connector token. baton records its work on your cloud device, **cloud · Claude Code on
+the web**, which your first cloud session creates, with trust `cloud_reported`, shows it as reported, and only
+advises in it: its hooks warn about a conflict but never deny an edit, so the git hooks and the
+[pull request check](../github-action/README.md) are what enforce a claim.
+
+The session start sends the connector token; the session's other calls use the session token the start returns. The
+cloud has no credential store, so the hooks keep that token in the session's own file in baton's data folder, which
+only you can read, and it ends with the session.
 
 Anyone who uses an environment can read its variables. Keep `BATON_TOKEN` in an environment of your own, never in a
 shared environment and never in the repository. When you stop, revoke it in the console, as
@@ -81,6 +86,7 @@ shared environment and never in the repository. When you stop, revoke it in the 
 | `install.sh of … has SHA-256 …, not …` | The file is not the release's | Check `BATON_REF` and `BATON_INSTALL_SHA256`; nothing was installed |
 | The briefing says "baton unreachable: working uncoordinated" | The baton host is not in **Allowed domains** | Add the host as in step 2, then start a new session |
 | The briefing says the device is not signed in | `BATON_URL` or `BATON_TOKEN` is missing | Set both as in step 3; a running session reads them again only after its VM restarts |
+| An edit inside someone's claim goes ahead with a warning, then the commit is stopped | A cloud session only advises; the git hooks enforce the claim | Ask the holder for a handoff, wait for the claim to end, or work on something else, then commit again |
 
 ## Release check
 

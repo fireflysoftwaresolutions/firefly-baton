@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, cast
 
 from baton_protocol.hooks.detect import detect_host
@@ -52,6 +52,8 @@ HOST_EVENTS: Mapping[str, EventName] = {
 }
 """The host events baton uses; Claude Code and Codex name them the same way."""
 
+CLOUD_MARKER = "CLAUDE_CODE_REMOTE"
+"""``true`` in the environment of Claude Code on the web and its cloud sessions."""
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
@@ -108,10 +110,14 @@ def parse_payload(
         if detection.kind == "unknown":
             return unknown_host_event(fields, context, declared)
         parser = claude_code.parse if detection.kind == "claude-code" else codex.parse
-        return parser(fields, detection.detected_by, context)
+        parsed = parser(fields, detection.detected_by, context)
     except ShapeError as error:
         name = fields.get("hook_event_name")
         return Unparsable(str(error), top_level_keys(fields), name if isinstance(name, str) else None)
+    if isinstance(parsed, HookEvent) and detection.kind == "claude-code" and environment.get(CLOUD_MARKER) == "true":
+        # Claude Code on the web and its cloud sessions (contracts/hooks.md "Cloud sessions"): the session advises.
+        return replace(parsed, host=replace(parsed.host, cloud=True))
+    return parsed
 
 
 def unknown_host_event(payload: Mapping[str, object], context: ParseContext, declared: DeclaredHost) -> ParseResult:

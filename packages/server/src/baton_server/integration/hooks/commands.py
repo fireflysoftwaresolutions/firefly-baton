@@ -25,7 +25,7 @@ from baton_server.execution.application.ports import IdentityGateway, KnowledgeG
 from baton_server.execution.application.views import Representations
 from baton_server.identity.application.api import TokenSecret
 from baton_server.integration.hooks.answers import SHELL_NOTE, UNCOORDINATED, HookAnswer, NoticeView, cut
-from baton_server.integration.hooks.service import HookService, policy_subset, start_request
+from baton_server.integration.hooks.service import CONNECTOR_TOKEN, HookService, policy_subset, start_request
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.principal import Principal
@@ -119,7 +119,8 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: StartSession) -> Body:
-        started = await self._sessions.start(command.principal, start_request(command.body))
+        connector = command.principal.token_kind == CONNECTOR_TOKEN
+        started = await self._sessions.start(command.principal, start_request(command.body, connector=connector))
         return await self._started(command.principal, started)
 
     async def _started(self, principal: Principal, started: StartedSession) -> Body:

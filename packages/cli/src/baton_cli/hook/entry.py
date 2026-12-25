@@ -49,6 +49,8 @@ UNKNOWN_HOST_TEXT = "baton: unknown host shape; working uncoordinated for this s
 UNPARSABLE_TEXT = "baton: this hook payload could not be read; working uncoordinated for it"
 SIGNED_OUT_TEXT = "baton: this device is not signed in; run baton login"
 REFUSED_TEXT = "baton: the server refused this device ({slug}); run baton doctor"
+CLOUD_TOKEN = "cloud_session_token"  # noqa: S105 - the cache key, not a secret
+"""Where a cloud session's token is kept in its cache."""
 _TEXT_EVENTS = frozenset({"session.start", "turn.start", "edit.intent", "edit.done"})
 
 
@@ -261,9 +263,7 @@ class HookRun:
         project = _field(session, "project").get("key")
         adopted = _field(fields, "briefing").get("adopted_claims")
         cache.update(lambda data: self._remember_start(data, session_id, project, answer, adopted))
-        secret = _field(fields, "session_token").get("token")
-        if isinstance(secret, str) and not selection.environment_token:
-            self._store_session_token(origin, session_id, secret)
+        self._keep_session_token(cache, event, selection, origin, session_id, _field(fields, "session_token"))
         if answer.get("coordinated") is not False:
             self._start_heartbeat(cache)
         text = _text(answer)
@@ -276,7 +276,7 @@ class HookRun:
         session = cache.session
         if session is None:
             return self._offline(cache, event, origin)
-        stored = self._stored_token(selection, origin, session)
+        stored = self._stored_token(selection, origin, session, cache)
         token = stored or self._standing_token(selection, origin)
         if not token:
             return self._render(event, "allow", "")
@@ -337,13 +337,11 @@ class HookRun:
         answer = _field(fields, "answer")
         cache.update(lambda data: self._remember_start(data, session_id, None, answer))
         cache.update(lambda data: (data.update(ended=False), data.pop("server_ended", None)))
-        secret = _field(fields, "session_token").get("token")
-        if isinstance(secret, str) and not selection.environment_token:
-            self._store_session_token(origin, session_id, secret)
+        self._keep_session_token(cache, event, selection, origin, session_id, _field(fields, "session_token"))
         if answer.get("coordinated") is not False:
             self._start_heartbeat(cache)
         event = replace(event, client=replace(event.client, idempotency_key=f"{session_id}:{event.client.seq}"))
-        token = self._session_token(selection, origin, session_id) or token
+        token = self._session_token(selection, origin, session_id, cache) or token
         return self._deliver(cache, origin, "POST", f"/v1/sessions/{session_id}/events", token, event, EVENT_BUDGET)
 
     def _end(self, cache: SessionCache, event: HookEvent, selection: Selection) -> str:
@@ -356,7 +354,7 @@ class HookRun:
         if session is None:
             self._offline(cache, event, origin)
             return "{}"
-        stored = self._stored_token(selection, origin, session)
+        stored = self._stored_token(selection, origin, session, cache)
         token = stored or self._standing_token(selection, origin)
         if not token:
             return "{}"
@@ -524,15 +522,41 @@ class HookRun:
                 window.failed(now=self.now())
             return None
 
-    def _session_token(self, selection: Selection, origin: str, session: str) -> str | None:
+    def _session_token(
+        self, selection: Selection, origin: str, session: str, cache: SessionCache | None = None
+    ) -> str | None:
         """The session's own token; the device token when the session token is not stored (C-BE-12)."""
-        return self._stored_token(selection, origin, session) or self._standing_token(selection, origin)
+        return self._stored_token(selection, origin, session, cache) or self._standing_token(selection, origin)
 
-    def _stored_token(self, selection: Selection, origin: str, session: str) -> str | None:
-        """The session token stored at the session's start; None under ``BATON_TOKEN``, which is sent for all."""
+    def _stored_token(
+        self, selection: Selection, origin: str, session: str, cache: SessionCache | None = None
+    ) -> str | None:
+        """The session token stored at the session's start. Under ``BATON_TOKEN``, which is sent for all, only a cloud
+        session's, kept with its cache (``_keep_session_token``)."""
         if selection.environment_token:
-            return None
+            kept = cache.data.get(CLOUD_TOKEN) if cache is not None and cache.session == session else None
+            return kept if isinstance(kept, str) and kept else None
         return read_secret(session_item(origin, session), self.environment)
+
+    def _keep_session_token(
+        self,
+        cache: SessionCache,
+        event: HookEvent,
+        selection: Selection,
+        origin: str,
+        session: str,
+        issued: Mapping[str, object],
+    ) -> None:
+        """Keep the token a start returned for the session's other calls: in the credential store; in a cloud, where
+        ``BATON_TOKEN`` holds the member's connector token and nothing is stored, with the session's cache, which only
+        its owner reads, as the cloud keeps no credential store (contracts/hooks.md "Cloud sessions")."""
+        secret = issued.get("token")
+        if not isinstance(secret, str):
+            return
+        if not selection.environment_token:
+            self._store_session_token(origin, session, secret)
+        elif event.host.cloud:
+            cache.update(lambda data: data.update({CLOUD_TOKEN: secret}))
 
     def _standing_token(self, selection: Selection, origin: str) -> str | None:
         """What stands in for a session token: ``BATON_TOKEN``, or the device token (C-BE-12)."""

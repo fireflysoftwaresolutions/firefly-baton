@@ -173,6 +173,9 @@ class IdentityDirectory(IdentityGateway):
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]:
         return await self._identity.get().resolve_agent(principal, host_kind=host_kind, label=label)
 
+    async def cloud_principal(self, principal: Principal, *, host_kind: str) -> Principal:
+        return await self._identity.get().cloud_principal(principal, host_kind=host_kind)
+
     async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
         return await self._identity.get().device_active(org_id, device_id)
 

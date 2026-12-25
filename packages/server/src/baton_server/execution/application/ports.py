@@ -602,6 +602,10 @@ class IdentityGateway(Protocol):
 
     async def organization(self, org_id: uuid.UUID) -> Organization: ...
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]: ...
+    async def cloud_principal(self, principal: Principal, *, host_kind: str) -> Principal:
+        """The caller acting from its member's cloud device of ``host_kind``, trust ``cloud_reported`` (R38.8)."""
+        ...
+
     async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
         """Whether the device is active, its row held shared until the unit ends (a revocation locks it first)."""
         ...
@@ -1050,3 +1054,12 @@ class CalibrationQuery:
 
 def samples_of(rows: Sequence[tuple[int, float, uuid.UUID]]) -> list[CalibrationSample]:
     return [CalibrationSample(estimate, actual, owner) for estimate, actual, owner in rows]
+
+
+class AgentSessionStarts(Protocol):
+    """When an agent's sessions started, for the window of its briefing's notices (ADR 0057 decision 3)."""
+
+    async def previous_start(self, org_id: uuid.UUID, session: Session) -> dt.datetime | None:
+        """The start of the newest other session of ``session``'s agent and person that started before it (by start
+        time, then id); None for the agent's first session."""
+        ...

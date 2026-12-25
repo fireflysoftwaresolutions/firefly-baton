@@ -82,6 +82,8 @@ _REPLAY_NOTICE = "baton: a session edited {listed} inside your claim while it wa
 MAX_REPLAY_EVENTS = 500
 CANDIDATE_LIMIT = 20
 """The most candidates an ambiguous commit names: the sessions started last (contracts/hooks.md "Git hooks")."""
+CONNECTOR_TOKEN = "connector"  # noqa: S105 - a token kind, not a secret
+"""The member's connector token, which a hook in a cloud presents (contracts/hooks.md "Cloud sessions")."""
 CLAIMED = ("granted", "renewed", "covered", "upgraded")
 REFUSED = ("warned", "denied")
 
@@ -167,8 +169,9 @@ def client_info(event: Mapping[str, Any], *, outage: bool = False) -> ClientInfo
     return ClientInfo(seq=count(client.get("seq")), time=client_time(client.get("time")), outage=outage)
 
 
-def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
-    """``startSession``'s body: the hook's ``session.start`` event, or the CLI's, MCP's and the SDK's request."""
+def start_request(event: Mapping[str, Any], *, connector: bool = False) -> SessionStartRequest:
+    """``startSession``'s body: the hook's ``session.start`` event, or the CLI's, MCP's and the SDK's request. A start
+    on the member's connector token, or one whose host says it runs in a cloud, starts a cloud session (R38.8)."""
     if "event" in event:
         host = event.get("host") or {}
         repo = event.get("repo") or {}
@@ -184,7 +187,7 @@ def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
             branch=branch_of(event),
             source=source,
             hooks_state="active",
-            cloud=host.get("cloud") is True,
+            cloud=connector or host.get("cloud") is True,
         )
     repo = event.get("repo") or {}
     return SessionStartRequest(
@@ -198,6 +201,7 @@ def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
         hooks_state="active" if event.get("hooks") == "active" else "none",
         place=place_of(event.get("place")),
         project_id=decode(project, "prj") if isinstance(project := event.get("project"), str) else None,
+        cloud=connector,
     )
 
 
@@ -491,10 +495,13 @@ class HookService:
         answer: HookAnswer,
         *,
         decide: bool,
+        capped: bool = True,
     ) -> None:
         # Each path is checked under its own project's policy (claims.md P2): the check says whether a project that
         # enforces has a conflict or a refused claim among its paths, whichever project the answer's policy names.
-        enforce = result.enforcement is Enforcement.ENFORCE and (session is None or session.enforcement_cap != "advise")
+        # A cloud session's host hooks only advise (its cap); its git hooks are not ``capped`` and enforce (R38.8).
+        advises = capped and session is not None and session.enforcement_cap == "advise"
+        enforce = result.enforcement is Enforcement.ENFORCE and not advises
         conflicts: list[tuple[str, Claim]] = []
         for checked in result.paths:
             if checked.answer is PathAnswer.CONFLICT:
@@ -653,7 +660,7 @@ class HookService:
             paths=wire_paths(event, valid=frozenset(names)),
             held_tokens=held_tokens(event.get("held_tokens") or []) if named else [],
         )
-        await self._apply_check(checker, session, policy, result, answer, decide=True)
+        await self._apply_check(checker, session, policy, result, answer, decide=True, capped=False)
         answer.policy = policy_subset(policy)
         if session is not None:
             answer.session = self.session_answer(session, result.checked_at or await self._clock.now())

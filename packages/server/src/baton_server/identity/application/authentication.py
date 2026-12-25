@@ -33,6 +33,7 @@ from baton_server.identity.application.ports import (
 )
 from baton_server.identity.application.sign_in_window import SignInWindow
 from baton_server.identity.domain.console import ConsoleSession, SessionPurpose, secret_hash
+from baton_server.identity.domain.devices import DeviceKind
 from baton_server.identity.domain.events import DeviceCompromised
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind, TokenState, hash_token, parse_token
 from baton_server.journal.application.api import Journal
@@ -286,10 +287,14 @@ class Authenticator(CallerAuthenticator):
             account = await self._service_accounts.get(token.org_id, account_id)
             if account is None or not account.active:
                 raise Unauthorized("The service account is disabled.")
+        trust = TRUST_OF_KIND[token.kind]
         if token.device_id is not None:
             device = await self._devices.get(token.org_id, token.device_id)
             if device is None or not device.active:
                 raise Unauthorized("The device was revoked.", slug=ProblemType.DEVICE_REVOKED)
+            if device.kind is DeviceKind.CLOUD:
+                # A cloud session's token (R38.8, D30): what it does is reported, never observed.
+                trust = TrustLevel.CLOUD_REPORTED
         if token.delegation_id is not None:
             # A second line behind the revocation of its tokens: a delegated token never outlives its delegation.
             delegation = await self._delegations.get(token.org_id, token.delegation_id)
@@ -307,7 +312,7 @@ class Authenticator(CallerAuthenticator):
             org_id=token.org_id,
             kind=PrincipalKind.SERVICE_ACCOUNT if token.subject_member_id is None else PrincipalKind.MEMBER,
             scopes=token.scopes,
-            trust=TRUST_OF_KIND[token.kind],
+            trust=trust,
             surface=surface,
             member_id=token.subject_member_id,
             service_account_id=account_id,

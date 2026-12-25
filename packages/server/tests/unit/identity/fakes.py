@@ -23,7 +23,7 @@ from baton_server.identity.application.ports import (
 from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import ConsoleSession, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
-from baton_server.identity.domain.devices import Agent, Device
+from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.joining import email_key
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
@@ -324,6 +324,17 @@ class Devices:
 
     async def find_connector(self, org_id: uuid.UUID, member_id: uuid.UUID, client_id: str) -> Device | None:
         return next((d for d in self.state.devices.values() if d.mcp_client_id == client_id), None)
+
+    async def find_cloud(self, org_id: uuid.UUID, member_id: uuid.UUID, runner_platform: str) -> Device | None:
+        clouds = [
+            d
+            for d in self.state.devices.values()
+            if d.member_id == member_id
+            and d.kind is DeviceKind.CLOUD
+            and d.runner_platform == runner_platform
+            and d.active
+        ]
+        return min(clouds, key=lambda d: (d.created_at, d.id), default=None)
 
     async def count_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         return sum(1 for d in self.state.devices.values() if d.member_id == member_id)

@@ -17,6 +17,7 @@ from baton_server.identity.application.authentication import (
     require_recent_sign_in,
     require_step_up,
 )
+from baton_server.identity.application.cloud import CloudDevices
 from baton_server.identity.application.commands import BootstrapOrganization, OrganizationBootstrapped
 from baton_server.identity.application.connectors import ConnectorSignIn, ConnectorTokenAuthenticator
 from baton_server.identity.application.erasure import ErasedMember, MemberErasure
@@ -136,6 +137,7 @@ class IdentityApi:
         imports: ImportIdentities,
         profiles: WorkProfileService,
         erasure: MemberErasure,
+        cloud: CloudDevices,
         providers: IdentityProviderRepository | None = None,
         people: MemberService | None = None,
     ) -> None:
@@ -155,6 +157,7 @@ class IdentityApi:
         self._imports = imports
         self._profiles = profiles
         self._erasure = erasure
+        self._cloud = cloud
         self._people = people
 
     async def resolve_import_identities(
@@ -478,6 +481,11 @@ class IdentityApi:
 
     async def device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
         return await self._devices.get(org_id, device_id)
+
+    async def cloud_principal(self, principal: Principal, *, host_kind: str) -> Principal:
+        """The caller acting from its member's cloud device of ``host_kind`` with trust ``cloud_reported``: a cloud
+        session's start (contracts/hooks.md "Cloud sessions"); the device is created at the first one."""
+        return await self._cloud.principal(principal, host_kind=host_kind)
 
     async def device_active(self, org_id: uuid.UUID, device_id: uuid.UUID) -> bool:
         """Whether the device is active, its row held ``FOR SHARE`` until the unit ends: a revocation locks the row

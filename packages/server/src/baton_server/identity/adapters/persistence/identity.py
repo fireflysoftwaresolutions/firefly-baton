@@ -1395,6 +1395,23 @@ class SqlDevices(Repository[DeviceModel, tuple[uuid.UUID, uuid.UUID]], DeviceRep
             DeviceModel.mcp_client_id == client_id,
         )
 
+    async def find_cloud(self, org_id: uuid.UUID, member_id: uuid.UUID, runner_platform: str) -> Device | None:
+        """The member's active cloud device of one runner platform; the oldest, so two first cloud starts that raced
+        each other converge on one device from then on."""
+        row = await self._require_session().scalar(
+            select(DeviceModel)
+            .where(
+                DeviceModel.org_id == org_id,
+                DeviceModel.member_id == member_id,
+                DeviceModel.kind == DeviceKind.CLOUD.value,
+                DeviceModel.runner_platform == runner_platform,
+                DeviceModel.status == DeviceStatus.ACTIVE.value,
+            )
+            .order_by(DeviceModel.created_at, DeviceModel.id)
+            .limit(1)
+        )
+        return _mapper.project(row, Device) if row is not None else None
+
     async def count_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         """The member's active devices (``devices_member_ix``)."""
         return int(

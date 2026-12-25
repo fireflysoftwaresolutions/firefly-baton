@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from baton_cli.context import Context
-from baton_cli.hook.entry import problem_slug
+from baton_cli.hook.entry import CLOUD_TOKEN, problem_slug
 from baton_cli.hook.files import read_json
 from baton_cli.hook.host import HostWatch, find_host, process_info
 from baton_cli.hook.origin import environment_token
@@ -69,7 +69,8 @@ def run(
         session, origin = data.get("session"), data.get("origin")
         if data.get("ended") or not isinstance(session, str) or not isinstance(origin, str) or not is_alive(host):
             return 0
-        token = environment_token(environment)
+        kept = data.get(CLOUD_TOKEN)  # a cloud session's own token, kept with its cache under BATON_TOKEN
+        token = kept if isinstance(kept, str) and kept else environment_token(environment)
         stored = None if token else read_secret(session_item(origin, session), environment)
         if not token:
             token = stored if stored and stored not in expired else read_secret(device_item(origin), environment)

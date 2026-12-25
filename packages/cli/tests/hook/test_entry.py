@@ -16,6 +16,7 @@ from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
 
 from baton_cli.context import Context
 from baton_cli.credentials import CredentialStore
+from baton_cli.heartbeat import run as heartbeat
 from baton_cli.hook import entry as entry_module
 from baton_cli.hook.buffer import OutageBuffer
 from baton_cli.hook.cache import SessionCache
@@ -949,3 +950,89 @@ def test_an_edit_of_a_file_outside_the_checkout_sends_nothing_and_proceeds(
 
     assert _hook("claude-code", outside, signed_in) == {}
     assert sent == []
+
+
+# A hook in a cloud session (contracts/hooks.md "Cloud sessions"): Claude Code on the web runs the hooks a repository
+# commits, with the member's connector token in BATON_TOKEN. The start sends that token with host.cloud; the session's
+# other calls use the session token the start returns, kept with the session's cache (the cloud keeps no credential
+# store), and the warning the server answers is shown while the edit proceeds.
+
+CONNECTOR = "btn_con_ben"
+"""Ben's connector token, set as ``BATON_TOKEN`` in the cloud environment."""
+WARNING = "baton: notes.txt is held by Ana (Claude Code on ana-mbp)"
+
+
+@pytest.fixture
+def cloud(server: FakeServer, sandbox: dict[str, str]) -> dict[str, str]:
+    """The environment of a hook in Claude Code on the web, as the cloud setup page sets it."""
+    cloud = {"BATON_TOKEN": CONNECTOR, "BATON_URL": server.origin, "CLAUDECODE": "1", "CLAUDE_CODE_REMOTE": "true"}
+    return {**sandbox, **cloud}
+
+
+def start_in(server: FakeServer, checkout: Path, environment: dict[str, str]) -> Any:
+    server.routes[("POST", "/v1/sessions")] = Reply(201, _started())
+    return _hook("claude-code", _payload("claude-code-2.1.353/SessionStart.json", checkout), environment)
+
+
+def test_a_cloud_start_sends_the_connector_token_and_says_it_runs_in_a_cloud(
+    server: FakeServer,
+    repository: Path,
+    cloud: dict[str, str],
+) -> None:
+    start_in(server, repository, cloud)
+
+    (started,) = server.requests
+    assert started.headers["authorization"] == f"Bearer {CONNECTOR}"
+    assert started.body["host"]["cloud"] is True
+
+
+def test_a_cloud_sessions_edit_goes_with_its_session_token_and_shows_the_warning(
+    server: FakeServer,
+    repository: Path,
+    cloud: dict[str, str],
+    sandbox: dict[str, str],
+) -> None:
+    start_in(server, repository, cloud)
+    sent = _route_event(server, _answer("warn", WARNING))
+
+    out = _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), cloud)
+
+    assert sent[0].headers["authorization"] == "Bearer btn_ses_secret"
+    assert out["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert WARNING in json.dumps(out)
+    assert read_secret(session_item(server.origin, SESSION), sandbox) is None  # no credential store in a cloud
+
+
+def test_a_cloud_sessions_heartbeat_renews_it_with_its_session_token(
+    server: FakeServer,
+    repository: Path,
+    cloud: dict[str, str],
+) -> None:
+    start_in(server, repository, cloud)
+    beats: list[str] = []
+
+    def beat(request: Any) -> Reply:
+        beats.append(request.headers["authorization"])
+        return Reply(204)
+
+    server.routes[("POST", f"/v1/sessions/{SESSION}/heartbeat")] = beat
+    cache = SessionCache.open(Path(cloud["BATON_DATA_DIR"]), "claude-code", "00000000-0000-4000-8000-000000000001")
+
+    heartbeat(cache.path, os.getpid(), cloud, sleep=lambda _: None, beats=1)
+
+    assert beats == ["Bearer btn_ses_secret"]
+
+
+def test_outside_a_cloud_the_environment_token_still_goes_with_every_call(
+    server: FakeServer,
+    repository: Path,
+    cloud: dict[str, str],
+) -> None:
+    ci = {key: value for key, value in cloud.items() if key != "CLAUDE_CODE_REMOTE"}
+    start_in(server, repository, ci)
+    sent = _route_event(server, _answer())
+
+    _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), ci)
+
+    assert sent[0].headers["authorization"] == f"Bearer {CONNECTOR}"
+    assert "cloud" not in server.requests[0].body["host"]
