@@ -6,7 +6,7 @@ against the contracts and builds the plugin package for one deployment.
 
 | File | What it holds |
 | --- | --- |
-| `app.json` | The listing (name, descriptions, three example prompts, brand color), the icons from `brand/exports/`, the MCP paths `/mcp` and `/mcp/all`, OAuth with dynamic client registration and baton's scopes, and the 21 tools of the chat core set |
+| `app.json` | The listing (name, descriptions, three example prompts, brand color), the icons from `brand/exports/`, the MCP paths `/mcp` and `/mcp/all`, OAuth with dynamic client registration and baton's scopes, and the 22 tools of the chat core set |
 | `app.py` | `check` compares `app.json` with the contracts and the server; `package` builds `firefly-baton.zip` for one deployment |
 
 ## Add baton to your ChatGPT
@@ -19,8 +19,8 @@ against the contracts and builds the plugin package for one deployment.
    `https://<your baton>/.well-known/oauth-protected-resource/mcp`, registers itself with your organization's
    sign-in service, and opens its sign-in page.
 5. Review the risk warning, select **I understand and want to continue**, and then select **Create as a plugin**.
-6. Review the tools ChatGPT found. At `/mcp` they are the 21 tools in `app.json`, from `baton_session` to
-   `baton_work_board`.
+6. Review the tools ChatGPT found. At `/mcp` they are the 22 tools in `app.json`, from `baton_session` to
+   `baton_standup`.
 7. Sign in with your organization's account, and ask "What is on the baton board?"
 
 ChatGPT asks you to confirm every tool that changes something. baton also marks the tools that give up or move what

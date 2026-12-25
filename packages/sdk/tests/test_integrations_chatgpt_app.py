@@ -44,9 +44,9 @@ def definition(app: ModuleType) -> dict[str, Any]:
 def test_the_definition_lists_the_chat_core_set_in_the_contracts_order(app: ModuleType) -> None:
     assert app.check(ROOT) == []
     core = app.contract_core_set(ROOT)
-    assert len(core) == 21
+    assert len(core) == 22
     assert core[:3] == ["baton_session", "baton_status", "baton_board"]
-    assert core[-3:] == ["baton_take", "baton_take_answer", "baton_work_board"]
+    assert core[-3:] == ["baton_take_answer", "baton_work_board", "baton_standup"]
 
 
 def test_a_missing_an_extra_and_a_moved_tool_are_each_named(app: ModuleType, definition: dict[str, Any]) -> None:

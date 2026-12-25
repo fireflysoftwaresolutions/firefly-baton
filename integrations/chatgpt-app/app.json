@@ -60,6 +60,7 @@
     "fetch",
     "baton_take",
     "baton_take_answer",
-    "baton_work_board"
+    "baton_work_board",
+    "baton_standup"
   ]
 }

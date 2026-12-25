@@ -16,7 +16,7 @@ A host is the app a person or an agent works in. baton reaches each one the way 
 | A browser | The console | People see the whole picture and do what only a person should do |
 | A program | The Python SDK and the REST API | Anything the API offers, with a token of its own |
 
-Chat hosts list the 21 tools people use in chat; agent hosts list every tool. A chat connector to `/mcp/all` lists
+Chat hosts list the 22 tools people use in chat; agent hosts list every tool. A chat connector to `/mcp/all` lists
 every tool too. See [MCP tools](../reference/mcp-tools.md).
 
 <picture>
