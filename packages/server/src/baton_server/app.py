@@ -113,7 +113,7 @@ def web_application(context: ApplicationContext, lifespan: Lifespan) -> FastAPI:
 def create_web_app(context: ApplicationContext, lifespan: Lifespan) -> FastAPI:
     from pyfly.web.adapters.fastapi.app import create_app
 
-    return create_app(
+    app = create_app(
         title=NAME,
         version=VERSION,
         context=context,
@@ -121,6 +121,12 @@ def create_web_app(context: ApplicationContext, lifespan: Lifespan) -> FastAPI:
         docs_enabled=False,
         actuator_enabled=True,
     )
+    # pyfly's tracing filter opens each request's server span: the one baton's log context filter annotates and the
+    # log lines name. FastAPI's own telemetry would open a second, sibling server span of every request in the same
+    # trace; FastAPI reads its telemetry settings only when the app is built, which pyfly's create_app does without
+    # them, so its request spans are switched off here.
+    app._telemetry["tracing"] = False
+    return app
 
 
 def create_application(application: PyFlyApplication | None = None) -> FastAPI:

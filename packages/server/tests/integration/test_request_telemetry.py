@@ -232,3 +232,11 @@ def test_a_correlation_id_that_is_not_a_plain_token_reaches_neither_the_log_line
     assert "correlation_id" not in line
     assert "baton.correlation_id" not in telemetry.span_of(line)["attributes"]
     assert EMAIL_AS_CORRELATION not in json.dumps(telemetry.spans(OTHER_TRACE_ID))
+
+
+def test_each_request_is_one_server_span_the_one_its_log_lines_name(telemetry: Telemetry) -> None:
+    """pyfly's tracing filter opens the request's server span, which baton's filters annotate and the log lines name;
+    no second server span of the same request sits beside it in the caller's trace."""
+    (line,) = telemetry.access_lines(TRACE_ID)
+    servers = [span for span in telemetry.spans(TRACE_ID) if span["kind"] == "SpanKind.SERVER"]
+    assert [span["context"]["span_id"] for span in servers] == [f"0x{line['span_id']}"]
