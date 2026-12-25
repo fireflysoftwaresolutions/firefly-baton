@@ -307,8 +307,8 @@ def summarize(
     and every field its body sets, each id as its name in ``names``; None when the operation is not confirmable, the
     query names a key the operation does not declare, or the summary cannot name every field within 500 characters
     (then the request is not confirmable). When the names make it longer than 500 characters, the whole summary is
-    built again with every target as its id, never a mix of names and ids and never a name cut to fit, so a
-    requester who lengthens a name it may set cannot make the request not confirmable."""
+    built again with every id in it as the id, a target's or a field's, never a mix of names and ids and never a
+    name cut to fit, so a requester who lengthens a name it may set cannot make the request not confirmable."""
     named = _summary(operation, path, query, body, names or {})
     if named is None or len(named) <= SUMMARY_LIMIT:
         return named
