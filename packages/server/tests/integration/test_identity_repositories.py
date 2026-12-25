@@ -70,6 +70,7 @@ from baton_server.shared.kernel.errors import StaleVersion, Unavailable
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
 from baton_server.shared.kernel.transactions import TransactionSettings
+from packages.server.tests.integration.test_inbox_order_pages import captured
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (
@@ -432,6 +433,24 @@ async def test_an_agent_is_found_by_its_device_whatever_its_label(identity: Any,
     assert renamed is not None
     assert (renamed.id, renamed.label) == (organization.agent_id, "Ledger Claude")
     assert elsewhere is None, "the console's agent runs on no device; Claude Code on ana-mbp is not it"
+
+
+async def test_agents_read_by_id_come_with_their_capabilities_in_one_statement(
+    identity: Any, organization: Any
+) -> None:
+    """Every answer that names an agent (a conflict's holder, a journal entry's actor) reads it by id: one round trip
+    for the agents and their capabilities, in order."""
+    agents = SqlAgents()
+    agent = await in_unit(settings(organization), lambda: agents.get(organization.id, organization.agent_id))
+    assert agent is not None
+    agent.capabilities, agent.version = ("literature_review", "code", "analysis"), 2
+    await in_unit(settings(organization), lambda: agents.save(agent, 1))
+
+    with captured() as sent:
+        many = await in_unit(settings(organization), lambda: agents.get_many(organization.id, [agent.id]))
+
+    assert many[agent.id].capabilities == ("analysis", "code", "literature_review")
+    assert len([statement for statement, _ in sent if "agent" in statement]) == 1
 
 
 async def test_an_agents_capabilities_and_surfaces_are_stored_and_read_back_by_every_read(

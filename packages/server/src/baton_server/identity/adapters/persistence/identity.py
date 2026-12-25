@@ -1079,11 +1079,19 @@ def _listed_agents(org_id: uuid.UUID, member_id: uuid.UUID | None) -> Specificat
     return Specification(apply)
 
 
+def _agent(row: AgentModel, capabilities: Sequence[str] | None) -> Agent:
+    """An agent of its row and its capabilities."""
+    agent = _mapper.project(row, Agent)
+    agent.surfaces = tuple(row.surfaces or ())
+    agent.capabilities = tuple(capabilities or ())
+    return agent
+
+
 @repository
 class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentRepository):
-    """``agents`` with the surfaces its member declares, and ``agent_capabilities`` (R46.1): an agent is read with its
-    capabilities in one more query per batch, and a save replaces them by their difference, so a capability it keeps
-    keeps its version."""
+    """``agents`` with the surfaces its member declares, and ``agent_capabilities`` (R46.1): agents read by id come
+    with their capabilities in the same statement, other reads in one more query per batch, and a save replaces them
+    by their difference, so a capability it keeps keeps its version."""
 
     async def _agents(self, org_id: uuid.UUID, rows: Sequence[AgentModel], moment: Moment | None = None) -> list[Agent]:
         """Agents of rows with their capabilities; as of ``moment``, the capabilities they had then."""
@@ -1105,13 +1113,7 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
                 .order_by(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
             ):
                 capabilities[agent_id].append(capability)
-        agents = []
-        for row in rows:
-            agent = _mapper.project(row, Agent)
-            agent.surfaces = tuple(row.surfaces or ())
-            agent.capabilities = tuple(capabilities[row.id])
-            agents.append(agent)
-        return agents
+        return [_agent(row, capabilities[row.id]) for row in rows]
 
     async def _write_capabilities(self, agent: Agent) -> None:
         """The agent's capabilities as declared: the missing ones deleted, the new ones inserted."""
@@ -1144,14 +1146,22 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
         return found[0] if found else None
 
     async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]:
+        """Agents by id with their capabilities, in one statement: every answer that names an agent (a conflict's
+        holder, a journal entry's actor) reads it here."""
         if not agent_ids:
             return {}
-        rows = list(
-            await self._require_session().scalars(
-                select(AgentModel).where(AgentModel.org_id == org_id, AgentModel.id.in_(list(dict.fromkeys(agent_ids))))
+        capabilities = func.array(
+            select(AgentCapabilityModel.capability)
+            .where(AgentCapabilityModel.org_id == AgentModel.org_id, AgentCapabilityModel.agent_id == AgentModel.id)
+            .order_by(AgentCapabilityModel.capability)
+            .scalar_subquery()
+        )
+        rows = await self._require_session().execute(
+            select(AgentModel, capabilities).where(
+                AgentModel.org_id == org_id, AgentModel.id.in_(list(dict.fromkeys(agent_ids)))
             )
         )
-        return {agent.id: agent for agent in await self._agents(org_id, rows)}
+        return {model.id: _agent(model, held) for model, held in rows}
 
     async def find(
         self,
