@@ -299,7 +299,7 @@ The same step reads differently to the person it waits for. Only that person get
 | Waits for an approval | Lea: **Waits for your approval.** and the amber **Open it in your inbox** | **Waits for Lea Park's approval, asked Jan 7 at 15:31.** |
 | Blocked on a decision | Lea: **Waits for your decision: Include Italy? Due 17:00.** and the amber **Open it in your inbox** | **Waits for Lea Park's decision 'Include Italy?', due 17:00.** |
 | Nobody could take it | The owner and maintainers: **Nobody who can do writing could take it when the run started.** and **Give to… in Who does what** | **Nobody who can do writing could take it when the run started.** |
-| Unverified | Ben: **Your session ended at 10:31 before the step closed. Your next session in EU fee launch names it in its briefing. Or resume it now:** `baton step resume stp_…` [Copy] | The owner and maintainers: **Ben Okafor's Claude Cowork session ended at 10:31 before the step closed.** and **Give to… in Who does what** (the new person starts from the last checkpoint); others the sentence only |
+| Unverified | Ben: **Your session ended at 10:31 before the step closed. Your next session in EU fee launch names it in its briefing. Or resume it now:** `baton step resume stp_…` [Copy] | The owner and maintainers: **Ben Okafor's Claude chat ended at 10:31 before the step closed.** (a coding session: **Ben Okafor's Codex session on ben-xps ended…**) and **Give to… in Who does what** (the new person starts from the last checkpoint); others the sentence only |
 
 **Give to… in Who does what** opens the run's plan with the step's sheet (`/plans/:id?unit=stp_…`), where Give to…
 works (D249). A run with no plan shows the command instead: `baton step reassign stp_… --to <member or agent>
