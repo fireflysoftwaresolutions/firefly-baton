@@ -31,6 +31,7 @@ from baton_server.ledger.application.ports import (
 )
 from baton_server.ledger.application.results import chain_of, entry_of
 from baton_server.ledger.application.views import EdgeView, NodeView, TraceView
+from baton_server.ledger.domain.approvals import SELF_APPROVED_LABEL
 from baton_server.ledger.domain.refs import (
     EXPLICIT_RELATIONS,
     RESULT_NODES,
@@ -153,9 +154,8 @@ class TraceService:
                 parent = parents.get(approval.target_id)
                 project = parent.project_id if parent is not None else None
                 if project is None or project in visible:
-                    out[ref] = NodeFacts(
-                        approval.verdict.value, approval.verdict.value, approval.id, project, at=approval.created_at
-                    )
+                    label = SELF_APPROVED_LABEL if approval.self_approved_single_member else approval.verdict.value
+                    out[ref] = NodeFacts(label, approval.verdict.value, approval.id, project, at=approval.created_at)
         return out
 
     async def _work_facts(

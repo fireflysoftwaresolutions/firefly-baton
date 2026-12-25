@@ -25,6 +25,8 @@ from baton_server.shared.kernel.errors import Forbidden, PersonRequired, Validat
 from baton_server.shared.kernel.events import EntryDraft, TextField
 
 EVIDENCE_LIMIT: Final = 50
+SELF_APPROVED_LABEL: Final = "self-approved (one-member organization)"
+"""How every view names an approval the only member of a one-member organization gave through an agent (R33.8)."""
 
 
 class TargetKind(StrEnum):

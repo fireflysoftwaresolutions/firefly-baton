@@ -154,7 +154,7 @@ AC-152	named	devkit consolidates lessons through the API
 AC-153	named	A delivery policy is a versioned document
 AC-154	named	Imported history survives the first retention run
 AC-155	named	[e2e] devkit's parity operations pass their contract tests
-AC-156	open	A one-member organization's agent approvals are labeled
+AC-156	named	A one-member organization's agent approvals are labeled
 AC-157	named	A figure over fewer than 3 people shows no number
 AC-159	open	[e2e] An unauthenticated connector call is told where to sign in
 AC-160	named	[e2e] The reference client signs in with PKCE; a token for another audience is refused
