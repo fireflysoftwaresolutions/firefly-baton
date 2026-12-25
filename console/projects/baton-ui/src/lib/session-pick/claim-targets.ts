@@ -122,10 +122,10 @@ function parkLine(facts: AcceptFacts, code: readonly Claim[], other: readonly Cl
   const first = facts.firstWaiters[0];
   const after = first ? `they expire and ${first.holder.member?.display_name ?? 'the first waiter'} gets ${claimPattern(first)}` : 'they expire';
   const adopts = !other.length
-    ? `Your next Claude Code or Codex session in ${facts.project} adopts them with new tokens.`
+    ? `Your next coding session in ${facts.project} adopts them with new tokens.`
     : !code.length
       ? `Your next session in ${facts.project}, a chat included, adopts them with new tokens.`
-      : `Your next Claude Code or Codex session in ${facts.project} adopts ${claimList(code)}, and your next session there, a chat included, adopts ${claimList(other)}, with new tokens.`;
+      : `Your next coding session in ${facts.project} adopts ${claimList(code)}, and your next session there, a chat included, adopts ${claimList(other)}, with new tokens.`;
   return [
     `baton parks ${claimList(all)} for you: others see them as parked for you and wait behind them. ${adopts}`,
     `If none starts by ${facts.parkedUntil} (${possessive(facts.project)} maximum hold of ${count(facts.maxHoldHours, 'hour')}), ${after}. Your inbox warns you 10 minutes before.`,
@@ -167,7 +167,7 @@ export function acceptOutcome(target: ClaimTarget | null, facts: AcceptFacts, en
   }
   if (target.kind === 'split') {
     const chat = chatName(target.chat);
-    const sentence = `When you accept, your ${chat} holds ${claimList(other)} with ${other.length === 1 ? 'a new token' : 'new tokens'}, and baton parks ${claimList(code)} for your next Claude Code or Codex session in ${facts.project} until ${facts.parkedUntil}. Others see ${code.length === 1 ? 'it' : 'them'} as parked for you.`;
+    const sentence = `When you accept, your ${chat} holds ${claimList(other)} with ${other.length === 1 ? 'a new token' : 'new tokens'}, and baton parks ${claimList(code)} for your next coding session in ${facts.project} until ${facts.parkedUntil}. Others see ${code.length === 1 ? 'it' : 'them'} as parked for you.`;
     return tail ? `${sentence} ${tail}.` : sentence;
   }
   const session = target.session;
@@ -190,12 +190,12 @@ export function acceptToast(target: ClaimTarget | null, claims: readonly Claim[]
   if (!all.length) return 'Accepted. The handoff is yours.';
   const until = parkedUntil ? `, until ${parkedUntil}` : '';
   if (!target || target.kind === 'next') {
-    if (!other.length) return `Accepted. ${claimList(code)} ${is(code)} parked for your next Claude Code or Codex session in ${project}${until}.`;
+    if (!other.length) return `Accepted. ${claimList(code)} ${is(code)} parked for your next coding session in ${project}${until}.`;
     if (!code.length) return `Accepted. ${claimList(other)} ${is(other)} parked for your next session in ${project}${until}.`;
-    return `Accepted. ${claimList(code)} ${is(code)} parked for your next Claude Code or Codex session in ${project} and ${claimList(other)} for your next session there${until}.`;
+    return `Accepted. ${claimList(code)} ${is(code)} parked for your next coding session in ${project} and ${claimList(other)} for your next session there${until}.`;
   }
   if (target.kind === 'split') {
-    return `Accepted. Your ${chatName(target.chat)} holds ${claimList(other)}; ${claimList(code)} ${is(code)} parked for your next Claude Code or Codex session in ${project}${until}.`;
+    return `Accepted. Your ${chatName(target.chat)} holds ${claimList(other)}; ${claimList(code)} ${is(code)} parked for your next coding session in ${project}${until}.`;
   }
   if (!isCodingSession(target.session)) return `Accepted. Your ${chatName(target.session)} holds ${claimList(all)} now.`;
   return `Accepted. ${sessionName(target.session)} holds ${claimList(all)} now.`;

@@ -142,11 +142,11 @@ export function removeLines(facts: RemoveFacts): string[] {
       lines.push(`${what} ${one ? 'moves' : 'move'} to ${possessive(successor)} ${chatName(session)} with ${one ? 'a new token' : 'new tokens'}.`);
     } else {
       const {code, other} = sessionBound(claims);
-      if (!other.length) lines.push(`${what} ${one ? 'is' : 'are'} parked for ${possessive(successor)} next Claude Code or Codex session in ${facts.project}${until}.`);
+      if (!other.length) lines.push(`${what} ${one ? 'is' : 'are'} parked for ${possessive(successor)} next coding session in ${facts.project}${until}.`);
       else if (!code.length) lines.push(`${what} ${one ? 'is' : 'are'} parked for ${possessive(successor)} next session in ${facts.project}, a chat included${until}.`);
       else {
         lines.push(
-          `${listOf(code.map(claimPattern))} ${code.length === 1 ? 'is' : 'are'} parked for ${possessive(successor)} next Claude Code or Codex session in ${facts.project}, and ${listOf(other.map(claimPattern))} for the next session there, a chat included${until}.`,
+          `${listOf(code.map(claimPattern))} ${code.length === 1 ? 'is' : 'are'} parked for ${possessive(successor)} next coding session in ${facts.project}, and ${listOf(other.map(claimPattern))} for the next session there, a chat included${until}.`,
         );
       }
     }

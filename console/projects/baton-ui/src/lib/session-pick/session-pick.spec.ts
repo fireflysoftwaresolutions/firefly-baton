@@ -54,11 +54,11 @@ async function render(sessions: Parameters<typeof claimTargets>[0], claims: read
 }
 
 describe('SessionPick', () => {
-  it('offers the latest Claude Code or Codex session first, preselected, and says a chat cannot work in the checkout', async () => {
+  it('offers the latest coding session first, preselected, and says a chat cannot work in the checkout', async () => {
     const {fixture, element, options, radio} = await render([chat, coding], code);
     expect(visibleText(element.querySelector('legend'))).toBe('Give the claims to');
     expect(options()).toEqual([
-      'Claude Code on lea-mbp, active now Your latest Claude Code or Codex session in Payments, on feat/export-paging.',
+      'Claude Code on lea-mbp, active now Your latest coding session in Payments, on feat/export-paging.',
       'Claude in claude.ai, active 2 min ago A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.',
     ]);
     expect(radio(/lea-mbp/).checked).toBe(true);
@@ -90,7 +90,7 @@ describe('SessionPick', () => {
     const options = [...element.querySelectorAll('label')].map((label) => visibleText(label));
     expect(visibleText(element.querySelector('legend'))).toBe('Give the claims to');
     expect(options).toEqual([
-      'Claude Code on ben-xps, active 2 min ago Your latest Claude Code or Codex session in Payments, on feat/refunds.',
+      'Claude Code on ben-xps, active 2 min ago Your latest coding session in Payments, on feat/refunds.',
       'Codex on ben-xps, active 7 min ago Started 09:58, on feat/refunds.',
       'Claude in claude.ai, active 1 min ago A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.',
     ]);
@@ -102,7 +102,7 @@ describe('SessionPick', () => {
   it('splits a mixed handoff when only a chat is live, preselecting the split', async () => {
     const {element, options, radio} = await render([claudeAi], [users, section]);
     expect(options()).toEqual([
-      'Split them: code waits for your next Claude Code or Codex session, the section goes to this chat src/api/users.py parks for your next Claude Code or Codex session in Payments, until 18:42. rollout.docx › Rollout/Plan goes to your Claude chat now.',
+      'Split them: code waits for your next coding session, the section goes to this chat src/api/users.py parks for your next coding session in Payments, until 18:42. rollout.docx › Rollout/Plan goes to your Claude chat now.',
       'Claude in claude.ai, active now All of them. A chat does not work in your checkout: its claim on src/api/users.py ends 10 minutes after its last call to baton.',
     ]);
     expect(radio(/Split them/).checked).toBe(true);
@@ -110,7 +110,7 @@ describe('SessionPick', () => {
     // A chat agent labelled Claude Cowork is still a Claude chat in a sentence; the console never says Cowork for it.
     TestBed.resetTestingModule();
     const labelled = await render([{...cowork, member: lea}], [users, section]);
-    expect(labelled.options()[0]).toMatch(/^Split them: code waits for your next Claude Code or Codex session, the section goes to this chat .* goes to your Claude chat now\.$/);
+    expect(labelled.options()[0]).toMatch(/^Split them: code waits for your next coding session, the section goes to this chat .* goes to your Claude chat now\.$/);
   });
 
   it('names each session’s surface once, then when it was active (D385)', async () => {

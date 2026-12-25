@@ -390,16 +390,16 @@ describe('InboxDetail', () => {
     const {fixture, element, posts} = await render(record, [claudeAi]);
     const pick = element.querySelector('fieldset')!;
     const checked = pick.querySelector<HTMLInputElement>('input:checked')!;
-    expect(visibleText(checked.closest('label'))).toContain('Split them: code waits for your next Claude Code or Codex session, the section goes to this chat');
+    expect(visibleText(checked.closest('label'))).toContain('Split them: code waits for your next coding session, the section goes to this chat');
     expect(visibleText(element.querySelector('.outcome'))).toBe(
-      'When you accept, your Claude chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next Claude Code or Codex session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your Claude chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.',
     );
     await expectNoAxeViolations(element);
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({});
     expect(TestBed.inject(Toasts).message()?.text).toBe(
-      'Accepted. Your Claude chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next Claude Code or Codex session in Payments, until 18:42.',
+      'Accepted. Your Claude chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next coding session in Payments, until 18:42.',
     );
   });
 

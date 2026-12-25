@@ -109,10 +109,10 @@ export class SessionPick {
   }
 
   protected title(choice: ClaimTarget): string {
-    if (choice.kind === 'next') return this.code().length ? `Your next Claude Code or Codex session in ${this.project()}` : `Your next session in ${this.project()}`;
+    if (choice.kind === 'next') return this.code().length ? `Your next coding session in ${this.project()}` : `Your next session in ${this.project()}`;
     if (choice.kind === 'split') {
       const noun = otherNoun(this.other());
-      return `Split them: code waits for your next Claude Code or Codex session, ${noun} ${noun.endsWith('s') && noun !== 'the rest' ? 'go' : 'goes'} to this chat`;
+      return `Split them: code waits for your next coding session, ${noun} ${noun.endsWith('s') && noun !== 'the rest' ? 'go' : 'goes'} to this chat`;
     }
     // "Claude in claude.ai, active now", "Claude Code on lea-mbp, active now": the surface once (D385).
     return `${sessionName(choice.session)}, ${this.when(choice.session)}`;
@@ -124,7 +124,7 @@ export class SessionPick {
     if (choice.kind === 'split') {
       const code = this.code();
       const other = this.other();
-      return `${listOf(code.map(claimPattern))} ${code.length === 1 ? 'parks' : 'park'} for your next Claude Code or Codex session in ${project}, until ${this.parkedUntil()}. ${listOf(other.map(claimPattern))} ${other.length === 1 ? 'goes' : 'go'} to your ${chatName(choice.chat)} now.`;
+      return `${listOf(code.map(claimPattern))} ${code.length === 1 ? 'parks' : 'park'} for your next coding session in ${project}, until ${this.parkedUntil()}. ${listOf(other.map(claimPattern))} ${other.length === 1 ? 'goes' : 'go'} to your ${chatName(choice.chat)} now.`;
     }
     const session = choice.session;
     if (!isCodingSession(session)) {
@@ -144,6 +144,6 @@ export class SessionPick {
     const branch = session.branch ? `, on ${session.branch}` : '';
     const latest = this.choices().find((one) => one.kind === 'session' && isCodingSession(one.session));
     const first = latest?.kind === 'session' && latest.session.id === session.id;
-    return first ? `Your latest Claude Code or Codex session in ${project}${branch}.` : `Started ${absoluteTime(new Date(session.started_at), this.now(), this.zone)}${branch}.`;
+    return first ? `Your latest coding session in ${project}${branch}.` : `Started ${absoluteTime(new Date(session.started_at), this.now(), this.zone)}${branch}.`;
   }
 }
