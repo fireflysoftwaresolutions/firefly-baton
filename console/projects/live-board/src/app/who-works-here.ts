@@ -1,5 +1,5 @@
 import {ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal, viewChildren} from '@angular/core';
-import {AgentMark, ClaimPill, Clock, Icon, SessionMark, firstName, resourceWords, type Claim} from 'baton-ui';
+import {AgentMark, BusyButton, ClaimPill, Clock, Icon, SessionMark, firstName, resourceWords, type Claim} from 'baton-ui';
 import {leaseWarning, sessionDoes, sessionTitle, sessionWhere, type PersonGroup, type Reader} from './board-model';
 import {BoardStore} from './board-store';
 import type {Answered} from './needs-you';
@@ -15,7 +15,7 @@ const MESSAGE_MAX = 2000;
  */
 @Component({
   selector: 'bt-who-works-here',
-  imports: [AgentMark, ClaimPill, Icon, SessionMark],
+  imports: [AgentMark, BusyButton, ClaimPill, Icon, SessionMark],
   template: `
     <section class="sec" aria-labelledby="who-title">
       <h2 id="who-title" tabindex="-1">Who works here</h2>
@@ -70,7 +70,7 @@ const MESSAGE_MAX = 2000;
                       <textarea #message [id]="'ask-' + claim.id" rows="3" [attr.maxlength]="max" [value]="draft()" (input)="draft.set(message.value)"></textarea>
                     </label>
                     <div class="actions">
-                      <button type="button" class="btn" [disabled]="busy()" (click)="ask(claim)">Send request</button>
+                      <button type="button" class="btn" [btBusy]="busy()" (click)="ask(claim)">Send request</button>
                       <button type="button" class="btn quiet" (click)="closeAsk(claim)">Cancel</button>
                     </div>
                   </div>

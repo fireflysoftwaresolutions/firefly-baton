@@ -1,6 +1,7 @@
 import {Component} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
+import {userEvent} from 'vitest/browser';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, leftTo, me} from '../../testing/console-testing';
 import {ChooseOrganization} from './choose-organization';
@@ -85,6 +86,22 @@ describe('ChooseOrganization', () => {
     await other.settle();
     expect(leftTo).toEqual([]);
     expect(navigate).toHaveBeenCalledWith('/inbox');
+  });
+
+  it('keeps keyboard focus on the chosen organization while it opens and after baton refuses it', async () => {
+    const {element, settle} = await render();
+    row(element, 'Northwind').focus();
+    await userEvent.keyboard('{Enter}');
+    await settle();
+    // While it opens: the same row, saying so, focused, and looking disabled without being disabled.
+    const opening = document.activeElement as HTMLButtonElement;
+    expect([opening.matches('button.row-link'), visibleText(opening), opening.disabled, opening.getAttribute('aria-disabled')]).toEqual([true, 'Opening Northwind…', false, 'true']);
+    http()
+      .expectOne('/auth/organizations/northwind:choose')
+      .flush({type: 'https://baton.firefly.dev/problems/membership-inactive', title: 'membership inactive', status: 403, slug: 'membership-inactive'}, {status: 403, statusText: 'Forbidden'});
+    await settle();
+    expect(document.activeElement).toBe(row(element, 'Northwind'));
+    expect(row(element, 'Northwind').getAttribute('aria-disabled')).toBeNull();
   });
 
   it('says a membership is not active and keeps the list to choose another', async () => {

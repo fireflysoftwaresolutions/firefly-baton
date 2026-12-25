@@ -1,5 +1,6 @@
 import {ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, output, signal, viewChild} from '@angular/core';
 import {
+  BusyButton,
   ClaimPill,
   Clock,
   Icon,
@@ -30,7 +31,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-handoff-card',
-  imports: [ClaimPill, Icon, SessionPick, Said],
+  imports: [BusyButton, ClaimPill, Icon, SessionPick, Said],
   template: `
     <article class="card need" [attr.aria-labelledby]="id + '-t'">
       <header>
@@ -74,7 +75,7 @@ let next = 0;
             <p class="consequence">{{ line }}</p>
           }
           <div class="actions">
-            <button type="button" class="btn" [disabled]="busy()" (click)="decline()">Decline handoff</button>
+            <button type="button" class="btn" [btBusy]="busy()" (click)="decline()">Decline handoff</button>
             <button type="button" class="btn quiet" (click)="closeDecline()">Cancel</button>
           </div>
         </div>
@@ -91,7 +92,7 @@ let next = 0;
       }
       @if (!declining()) {
         <footer>
-          <button type="button" class="btn primary" data-first [disabled]="busy()" (click)="accept()">Accept handoff</button>
+          <button type="button" class="btn primary" data-first [btBusy]="busy()" (click)="accept()">Accept handoff</button>
           <button #declineButton type="button" class="btn quiet" [disabled]="busy()" (click)="openDecline()">Decline…</button>
         </footer>
       }

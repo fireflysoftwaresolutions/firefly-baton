@@ -1,5 +1,5 @@
 import {ChangeDetectionStrategy, Component, ElementRef, inject, input, output, signal, viewChildren} from '@angular/core';
-import {ClaimPill, Icon, StateChip, firstName, type Claim} from 'baton-ui';
+import {BusyButton, ClaimPill, Icon, StateChip, firstName, type Claim} from 'baton-ui';
 import {placeWord, type ConflictCard, type NeedCard, type Reader, type WaiterCard} from './board-model';
 import {BoardStore} from './board-store';
 import {HandoffCard} from './handoff-card';
@@ -21,7 +21,7 @@ export interface Answered {
  */
 @Component({
   selector: 'bt-needs-you',
-  imports: [ClaimPill, HandoffCard, Icon, Said, StateChip],
+  imports: [BusyButton, ClaimPill, HandoffCard, Icon, Said, StateChip],
   template: `
     <section class="sec" aria-labelledby="needs-title">
       <h2 id="needs-title" tabindex="-1">Needs you</h2>
@@ -37,7 +37,7 @@ export interface Answered {
                   <article class="card need fold" [attr.aria-labelledby]="card.key + '-t'">
                     <span class="kind asks"><bt-icon name="hourglass" /></span>
                     <p class="fold-text"><span class="fold-title" role="heading" aria-level="3" [id]="card.key + '-t'">{{ card.title }}.</span>{{ ' ' }}<bdi dir="auto">{{ answer }}</bdi></p>
-                    <button type="button" class="btn quiet" [disabled]="busy() === card.key" (click)="handOver(card)">Hand it over</button>
+                    <button type="button" class="btn quiet" [btBusy]="busy() === card.key" (click)="handOver(card)">Hand it over</button>
                     @if (problems()[card.key]; as problem) {
                       <p class="problem" role="status"><bt-icon name="circle-alert" [size]="14" />{{ problem }}</p>
                     }
@@ -63,7 +63,7 @@ export interface Answered {
                           <textarea #message [id]="card.key + '-ans'" rows="3" [attr.maxlength]="max" [value]="drafts()[card.key] ?? card.notYetText" (input)="draft(card.key, message.value)"></textarea>
                         </label>
                         <div class="actions">
-                          <button type="button" class="btn" [disabled]="busy() === card.key" (click)="notYet(card)">Send not yet</button>
+                          <button type="button" class="btn" [btBusy]="busy() === card.key" (click)="notYet(card)">Send not yet</button>
                           <button type="button" class="btn quiet" (click)="closeNotYet(card)">Cancel</button>
                         </div>
                       </div>
@@ -73,7 +73,7 @@ export interface Answered {
                     }
                     @if (answering() !== card.key) {
                       <footer>
-                        <button type="button" class="btn" data-first [disabled]="busy() === card.key" (click)="handOver(card)">Hand it over</button>
+                        <button type="button" class="btn" data-first [btBusy]="busy() === card.key" (click)="handOver(card)">Hand it over</button>
                         @if (card.request?.state === 'open') {
                           <button type="button" class="btn quiet" [attr.data-not-yet]="card.key" [disabled]="busy() === card.key" (click)="openNotYet(card)">Not yet</button>
                         }
@@ -121,7 +121,7 @@ export interface Answered {
                           <textarea #message [id]="card.key + '-msg'" rows="3" [attr.maxlength]="max" [value]="drafts()[card.key] ?? card.askText" (input)="draft(card.key, message.value)"></textarea>
                         </label>
                         <div class="actions">
-                          <button type="button" class="btn" [disabled]="busy() === card.key" (click)="ask(card)">Send request</button>
+                          <button type="button" class="btn" [btBusy]="busy() === card.key" (click)="ask(card)">Send request</button>
                           <button type="button" class="btn quiet" (click)="closeAsk(card)">Cancel</button>
                         </div>
                       </div>

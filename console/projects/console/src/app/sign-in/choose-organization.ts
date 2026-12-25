@@ -2,7 +2,7 @@ import {Component, ViewEncapsulation, computed, inject, signal} from '@angular/c
 import {toSignal} from '@angular/core/rxjs-interop';
 import {ActivatedRoute, Router, RouterLink} from '@angular/router';
 import {firstValueFrom, map} from 'rxjs';
-import {Banner, Icon, Rows, TeamMark} from 'baton-ui';
+import {Banner, BusyButton, Icon, LiveAnnouncer, Rows, TeamMark} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../core/api';
 import {problemSlug} from 'baton-ui';
 import {ConsoleSession, LEAVE_CONSOLE, safeReturnPath} from '../core/session';
@@ -25,7 +25,7 @@ const BROKER_AUTHORIZE = '/auth/broker/authorize';
  */
 @Component({
   selector: 'bt-choose-organization',
-  imports: [Banner, Icon, RouterLink, Rows, TeamMark],
+  imports: [Banner, BusyButton, Icon, RouterLink, Rows, TeamMark],
   template: `
     <main class="gate" id="main">
       <div class="gate-card">
@@ -71,11 +71,10 @@ const BROKER_AUTHORIZE = '/auth/broker/authorize';
                   <span class="cell"><bt-team-mark size="md" [name]="organization.name" /></span>
                   <span class="cell">
                     <span class="t2">
-                      @if (choosing() === organization.slug) {
-                        <span class="row-link" aria-busy="true" role="status">Opening {{ organization.name }}…</span>
-                      } @else {
-                        <button class="row-link" type="button" [disabled]="!!choosing()" (click)="choose(organization)">{{ organization.name }}</button>
-                      }
+                      <!-- The pressed row stays a focused button while it opens, so a refusal leaves the person on it. -->
+                      <button class="row-link" type="button" [btBusy]="choosing() === organization.slug" [disabled]="!!choosing() && choosing() !== organization.slug" (click)="choose(organization)">
+                        {{ choosing() === organization.slug ? 'Opening ' + organization.name + '…' : organization.name }}
+                      </button>
                       <span class="meta key">{{ organization.slug }}</span>
                     </span>
                   </span>
@@ -99,6 +98,7 @@ export class ChooseOrganization {
   private readonly session = inject(ConsoleSession);
   private readonly csrf = inject(SIGN_IN_CSRF);
   private readonly leave = inject(LEAVE_CONSOLE);
+  private readonly announcer = inject(LiveAnnouncer);
   private readonly params = toSignal(inject(ActivatedRoute).queryParamMap.pipe(map((params) => params)));
 
   protected readonly organizations = signal<readonly Organization[]>([]);
@@ -145,6 +145,7 @@ export class ChooseOrganization {
 
   protected async choose(organization: Organization): Promise<void> {
     this.choosing.set(organization.slug);
+    this.announcer.announce(`Opening ${organization.name}…`);
     this.trouble.set(null);
     try {
       // No console session exists yet, so the CSRF header echoes the pending sign-in's own cookie (D180).

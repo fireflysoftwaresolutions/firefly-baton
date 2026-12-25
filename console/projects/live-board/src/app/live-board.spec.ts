@@ -236,7 +236,7 @@ describe('the live board in a chat', () => {
     host.writeAnswer = {kind: 'canceled'};
     await userEvent.click(button(root, 'Hand it over'));
     await until(() => expect(host.callsOf('baton_handoff').length).toBe(1));
-    await until(() => expect(button(root, 'Hand it over').hasAttribute('disabled')).toBe(false));
+    await until(() => expect(button(root, 'Hand it over').getAttribute('aria-disabled')).toBeNull());
     expect(root.querySelector('.problem')).toBeNull();
     host.writeAnswer = {kind: 'blocked'};
     await userEvent.click(button(root, 'Hand it over'));
@@ -244,6 +244,53 @@ describe('the live board in a chat', () => {
     host.writeAnswer = {kind: 'problem', problem: problem('claim-no-longer-held', 409)};
     await userEvent.click(button(root, 'Hand it over'));
     await until(() => expect(text()).toContain('This claim already ended. Nothing changed.'));
+  });
+
+  // A button that works keeps keyboard focus while it sends and after baton refuses, so the reader tries again from it.
+  it('keeps keyboard focus on Hand it over while it sends and after baton refuses it', async () => {
+    const {host, root, text} = await open(euLive);
+    host.writeAnswer = {kind: 'problem', problem: problem('claim-no-longer-held', 409)};
+    button(root, 'Hand it over').focus();
+    await userEvent.keyboard('{Enter}');
+    await until(() => expect(text()).toContain('This claim already ended. Nothing changed.'));
+    expect(spokenText(document.activeElement!).trim()).toBe('Hand it over');
+    expect(document.activeElement!.getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('keeps keyboard focus on Accept handoff while it sends and after baton refuses it', async () => {
+    const {host, root, text} = await open(benHandoff);
+    host.writeAnswer = {kind: 'problem', problem: problem('claim-no-longer-held', 409)};
+    button(root, 'Accept handoff').focus();
+    await userEvent.keyboard('{Enter}');
+    await until(() => expect(host.callsOf('baton_handoff_respond')).toHaveLength(1));
+    await until(() => expect(root.querySelector('bt-handoff-card .problem')).not.toBeNull());
+    expect(text()).toContain('1 thing waits for you: a handoff from Lea Park');
+    expect(spokenText(document.activeElement!).trim()).toBe('Accept handoff');
+  });
+
+  it('keeps keyboard focus on a waiting card’s Send request while it sends and after baton refuses it', async () => {
+    const {host, root} = await open(payments);
+    await userEvent.click(button(root, 'Ask Ben to hand it over'));
+    await until(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    host.writeAnswer = {kind: 'problem', problem: problem('claim-no-longer-held', 409)};
+    button(root, 'Send request').focus();
+    await userEvent.keyboard('{Enter}');
+    await until(() => expect(host.callsOf('baton_request_handoff')).toHaveLength(1));
+    await until(() => expect(root.querySelector('bt-needs-you .problem')).not.toBeNull());
+    expect(spokenText(document.activeElement!).trim()).toBe('Send request');
+  });
+
+  it('keeps keyboard focus on a claim’s Send request while it sends and after baton refuses it', async () => {
+    const {host, root} = await open(euLive);
+    await userEvent.click([...root.querySelectorAll<HTMLButtonElement>('.people button.pill')].find((one) => spokenText(one).startsWith('Dataset: sales.orders'))!);
+    await userEvent.click(button(root, 'Ask Ben to hand it over'));
+    await until(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    host.writeAnswer = {kind: 'problem', problem: problem('claim-no-longer-held', 409)};
+    button(root, 'Send request').focus();
+    await userEvent.keyboard('{Enter}');
+    await until(() => expect(host.callsOf('baton_request_handoff')).toHaveLength(1));
+    await until(() => expect(root.querySelector('bt-who-works-here .problem')).not.toBeNull());
+    expect(spokenText(document.activeElement!).trim()).toBe('Send request');
   });
 
   it('asks the holder of what the reader’s agent asked for, with a message the reader can change', async () => {
