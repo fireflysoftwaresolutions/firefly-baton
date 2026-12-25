@@ -155,7 +155,14 @@ class TraceService:
                 project = parent.project_id if parent is not None else None
                 if project is None or project in visible:
                     label = SELF_APPROVED_LABEL if approval.self_approved_single_member else approval.verdict.value
-                    out[ref] = NodeFacts(label, approval.verdict.value, approval.id, project, at=approval.created_at)
+                    out[ref] = NodeFacts(
+                        label,
+                        approval.verdict.value,
+                        approval.id,
+                        project,
+                        attribution=approval.approver,
+                        at=approval.created_at,
+                    )
         return out
 
     async def _work_facts(
