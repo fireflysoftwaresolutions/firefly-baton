@@ -29,16 +29,15 @@
 }
 .run-view .step-row:hover{background:var(--hover)}
 .run-view .step-row:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
-.run-view .step-row .caret{color:var(--muted)}
+.run-view .step-row .caret,.run-view .step-row .fact{color:var(--muted)}
 /* Only the caret turns when a step opens; the icons of its chips stay as they are. */
 .run-view details > summary bt-icon:not(.caret),.run-view details[open] > summary bt-icon:not(.caret){transform:none}
 .run-view .step-row .n{font:var(--type-strong);font-variant-numeric:tabular-nums;color:var(--muted)}
-.run-view .step-row .name{font:var(--type-strong);min-width:0;overflow-wrap:anywhere}
+.run-view .step-row .name,.run-view .produced .name{font:var(--type-strong);min-width:0;overflow-wrap:anywhere}
 .run-view .step-row .state{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1)}
 .run-view .step-row .recheck{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-label);color:var(--warning-ink)}
 .run-view .step-row .more{font:var(--type-label);color:var(--muted)}
 .run-view .step-row .who,.run-view .step-row .fact{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.run-view .step-row .fact{color:var(--muted)}
 .run-view .fold-row{grid-template-columns:1rem minmax(0,1fr) auto}
 .run-view .fold-row .fold-label{font:var(--type-strong);color:var(--muted)}
 .run-view .fold-row .show{font:var(--type-strong);color:var(--link);text-decoration:underline;text-underline-offset:3px}
@@ -65,14 +64,13 @@
 
 /* What it produced: a row list on its own template (name, kind, marks, step and who, Trace). */
 .run-view .run-produced .produced{--cols:minmax(8rem,1.2fr) 8rem minmax(0,1fr) minmax(10rem,1.4fr) auto;margin:0;padding:0;list-style:none}
-.run-view .produced .name{font:var(--type-strong);min-width:0;overflow-wrap:anywhere}
 .run-view .produced .result-kind,.run-view .produced .by{color:var(--muted);min-width:0}
 .run-view .produced .marks-cell{display:flex;flex-wrap:wrap;gap:var(--space-1)}
 .run-view .produced .end{justify-self:end}
 .run-view .status-line:focus{outline:none}
 .run-view .status-line:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:var(--radius-sm)}
 .run-view .run-carry{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) var(--space-4);border:1px solid var(--claim-shared-edge);border-radius:var(--radius-md);background:var(--info-bg);color:var(--info-ink)}
-.run-view .run-carry > bt-icon{margin-top:2px;flex:none}
+.run-view .run-carry > bt-icon,.run-view .step-body .refusal bt-icon{margin-top:2px;flex:none}
 .run-view .run-carry .grow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-2) var(--space-4);align-items:center;min-width:0}
 .run-view .run-carry .what{margin:0;color:var(--text);text-wrap:pretty}
 .run-view .run-carry .act{grid-column:2;grid-row:1}
@@ -83,7 +81,6 @@
 .run-view .controls .menu{min-width:14rem}
 .run-view .step-body .slow{margin:0 0 var(--space-3);font:var(--type-caption);color:var(--muted)}
 .run-view .step-body .refusal{display:flex;gap:var(--space-2);align-items:flex-start;margin:0 0 var(--space-3);padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);color:var(--danger-ink);background:var(--danger-bg)}
-.run-view .step-body .refusal bt-icon{margin-top:2px;flex:none}
 .run-view .step-body .refusal bt-failure-line{flex:1}
 @media (max-width:759px){
   .run-view .controls{display:grid;grid-template-columns:minmax(0,1fr)}
