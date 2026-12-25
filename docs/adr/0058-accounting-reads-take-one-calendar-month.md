@@ -5,8 +5,9 @@
 - **Deciders:** Software architect (The Architect); approval: the tech lead (Morpheus). The Security engineer (The
   Keymaker) wrote the rule (C-SN-07, C-SN-08); the Backend engineer (Tank) builds it, and the Frontend engineer
   (Trinity) moves the console's reads to it
-- **Applies:** D986; C-SN-07, C-SN-08; AB-100, AB-101, AB-102; TM-39; OQ-171, OQ-172; R36.2, R36.8; D1019 (a day's
-  time waits for the replay bound); D1048 (a time report's numbers are decided over its cells)
+- **Applies:** D986; C-SN-07, C-SN-08; AB-100, AB-101, AB-102, AB-103; TM-39; OQ-171, OQ-172; R36.2, R36.8; D1019 (a
+  day's time waits for the replay bound); D1048 (a time report's numbers are decided over its cells); D1060 (a read
+  narrower than a cell numbers only whole cells)
 - **Amends:** the parameters of `accountingTime`, `accountingEstimates` and `accountingExport`, a breaking change made
   before v1 is released
 
@@ -48,6 +49,18 @@ every finished step.
    only the reader's own time of it.
 4. **A run's calibration uses the same blocks (OQ-171).** `Run.calibration` takes the last complete block of 20, so a
    run start and an estimates report count the same samples, and two run starts cannot be subtracted.
+5. **A read narrower than a cell numbers only whole cells (D1060).** A project and an item are unions of whole cells,
+   and the reader's own time is always theirs. A team, a step, a run, an activity, an agent, a session, or another
+   member covers only part of a cell: some of its people or some of its steps. Such a read numbers a cell's part only
+   when the part holds no one's time but the reader's, or when the part may be shown and the rest of its cell
+   (everyone's time in the same day, item, project and kind of work, outside the scope) holds no one's time but the
+   reader's. Any other part is decided as a cell that may not be shown: every group and the total that cover it are
+   withheld, with suppressed "fewer than 3 people" and the reader's own share, and so is any group or total over fewer
+   than 3 people that the reader is not alone in. Every number of every time report and export is then made of whole
+   cells that may be shown and the reader's own time, so no shown number of one read, less a shown number of another
+   read of the month, gives less than a whole cell: not a team or a step less its project, not two teams that share
+   people, not a run less one of its steps, and not two reads of one team before and after its membership changes
+   (AB-103).
 
 ## Options considered
 
@@ -56,6 +69,16 @@ every finished step.
 | **A. One calendar month, final figures, fixed blocks (chosen)** | Closes every difference the threat model found; one rule for three reads | A month's estimates wait 7 days after it ends; a week view is gone | Chosen (D986) |
 | B. Any period, with a minimum length | Flexible | Two overlapping periods still differ by a slice of one person's time | Rejected |
 | C. Add noise to the figures | Keeps any period | Figures no longer add up, and accounting exports must be exact | Rejected |
+
+For a read narrower than a cell (point 5):
+
+| Option | Gains | Costs | Verdict |
+| --- | --- | --- | --- |
+| **D. Number a part only when it is the whole cell, up to the reader's own time (chosen)** | Sound for any pair of reads, whatever scopes overlap or nest and however team membership changes; one test per scope | A team's day, item or total is withheld where people outside the team worked on the same item, day and kind of work; a step's or a run's where other steps of its kind did | Chosen (D1060) |
+| E. Number a part when it and the rest of its cell may each be shown | A team keeps its numbers beside 3 or more outsiders | Unsound once scopes overlap: team A of Ana, Ben, Cara and Xavi less team B of Ana, Ben and Cara, with three more people in the cell, is Xavi's time, and a run less one of its steps is one person's time too | Rejected |
+| F. A narrowed read shows only the reader's own share | Simplest sound rule | A lead loses the team totals AC-129 asks for, even where the team worked alone | Rejected |
+| G. Cells gain a team and a step | Every scope becomes a union of cells | A step is often one person's work, so most project numbers would be withheld; team memberships overlap and change, so a person's team at the time is no fixed partition | Rejected |
+| H. Refuse narrowed reads of others' time | Nothing to subtract | Breaks the contract's scopes and AC-129, and tells the reader less than F | Rejected |
 
 ## Consequences
 
@@ -70,3 +93,9 @@ every finished step.
   someone already read with others' time in it, and two reads cannot be subtracted to show one person's late time.
   The reader's own time shows at once. A month's time report changes for 7 days after the month ends, as its
   estimates wait for the same bound.
+- A narrowed time read or export loads its projects' whole cells of the month as well as its own time, to decide
+  each part against the rest of its cell (point 5). A team that works its items alone keeps its numbers; a step, a
+  run or an activity often shows the reader only their own share, since other work of its kind on the same item and
+  day is common. The project and item reads are unchanged.
+- The estimates report's rows are parts of cells as well, and point 5 does not decide them: a step's row less its
+  item's group in the month's time report can still give one person's time. That pair needs its own rule.
