@@ -66,7 +66,9 @@ function Install-FireflyBaton {
         try {
             try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
             & $Program @Arguments 2>&1 | ForEach-Object {
-                $line = "$_"
+                # A line uv writes to stderr comes as an error record, and a blank one turns into its type name as
+                # text: its message is the line.
+                $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
                 $Lines.Add($line)
                 [Console]::Error.WriteLine($line)
             }

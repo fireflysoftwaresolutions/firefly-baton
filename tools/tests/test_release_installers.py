@@ -652,6 +652,8 @@ def test_an_upgrade_keeps_the_current_install_until_the_new_one_runs(site: Site,
         assert refused.returncode == 5, refused.stdout + refused.stderr
         assert f"Hash mismatch for `{pins[0]}`" in refused.stderr
         assert f"sha256:{ZERO}" in refused.stderr  # the hash the tampered file expects
+        # uv's blank stderr lines stay blank: PowerShell gives them as error records whose text is their type name.
+        assert "System.Management.Automation.RemoteException" not in refused.stderr
         # The last line names what failed, not the hosts: a changed file is no network problem.
         assert refused.stderr.splitlines()[-1] == (
             "baton install: a downloaded file did not match its recorded hash (uv names it above), so nothing was "
