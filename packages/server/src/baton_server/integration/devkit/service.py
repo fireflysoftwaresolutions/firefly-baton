@@ -418,6 +418,7 @@ class ImportService:
         identities = sorted(set().union(*(identities_of(record) for record in checked)))
         unmapped = set(report["unmapped_identities"]) | {i for i in identities if i not in row.identity_map}
         report["unmapped_identities"] = sorted(unmapped)
+        await self._maps_no_former(principal.org_id, row.identity_map, report)
         if not row.dry_run:
             await self._write(principal, row, checked, report)
         else:
@@ -431,6 +432,35 @@ class ImportService:
                 pass
         await self._store.save_report(principal.org_id, import_id, report)
         return public(report)
+
+    async def _maps_no_former(
+        self, org_id: uuid.UUID, identity_map: Mapping[str, Mapping[str, str]], report: Mapping[str, Any]
+    ) -> None:
+        """A batch resolves every user@machine entry of the import's map, so a member deactivated or erased since
+        the mapping stops the import at this batch, at the entry's pointer: the batch applies nothing, and what the
+        import's earlier batches applied stays and is counted in the detail."""
+        mapped = {
+            identity: member
+            for identity, target in identity_map.items()
+            if _is_key(identity) and (member := _member_of(target)) is not None
+        }
+        if not mapped:
+            return
+        people = await self._targets.people_named(org_id, set(mapped.values()))
+        former = sorted(identity for identity, member in mapped.items() if member in people and people[member].former)
+        if former:
+            applied = sum(
+                count
+                for counts in report["counts"].values()
+                for outcome, count in counts.items()
+                if outcome in ("created", "updated")
+            )
+            raise ValidationFailed(
+                "The identity map names a member who was deactivated or erased after the mapping, so this batch "
+                f"applies nothing; the {applied} records this import applied stay. Map the identity to an active "
+                "member, reactivate the member, or abandon the import.",
+                errors=[(f"/identity_map/{_token(identity)}", "former member") for identity in former],
+            )
 
     async def _check_chains(
         self,
