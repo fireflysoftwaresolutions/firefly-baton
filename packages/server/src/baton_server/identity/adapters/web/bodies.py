@@ -524,6 +524,7 @@ def merge_preview_body(preview: MergePreview) -> Json:
             "items": counts.items,
             "plans": counts.plans,
             "lessons": counts.lessons,
+            "lessons_unconfirmed": counts.lessons_unconfirmed,
             "comments": counts.comments,
             "session_lines": counts.session_lines,
         },

@@ -174,7 +174,9 @@ export function mergeLines(preview: MemberMergePreview): string[] {
     counts.comments ? count(counts.comments, 'comment') : null,
   ].filter((part): part is string => !!part);
   const lines = [parts.length ? `${listOf(parts)} are attributed to ${into} from now on.` : `Nothing is attributed to ${preview.placeholder.display_name} yet; the merge only removes the placeholder.`];
-  if (counts.lessons) lines.push(`The ${count(counts.lessons, 'lesson')} keep waiting in Lessons to confirm; merging confirms none of them.`);
+  // Only the lessons no person confirmed before the merge wait in Lessons to confirm (AC-198).
+  const waiting = counts.lessons_unconfirmed ?? 0;
+  if (waiting) lines.push(`${count(waiting, 'lesson')} still ${waiting === 1 ? 'waits' : 'wait'} for confirmation in Lessons to confirm; merging confirms none of them.`);
   lines.push(`${preview.placeholder.display_name} leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.`);
   lines.push('This cannot be undone.');
   return lines;

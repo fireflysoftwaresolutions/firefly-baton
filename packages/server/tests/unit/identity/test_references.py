@@ -100,3 +100,35 @@ def test_a_sessionless_write_from_a_chat_connector_names_the_chats_surface() -> 
     unknown_agent = Attribution(org_id=ORG, trust=TrustLevel.MCP_CONNECTOR, member_id=ANA)
     assert references.attribution_body(from_chat, at=NOW)["surface"] == "claude.ai"
     assert references.attribution_body(unknown_agent, at=NOW)["surface"] is None
+
+
+PLACEHOLDER = uuid.UUID("01930000-0000-7000-8000-0000000000b1")
+merged_placeholder = Member(
+    org_id=ORG,
+    id=PLACEHOLDER,
+    kind=MemberKind.PLACEHOLDER,
+    status=MemberStatus.ACTIVE,
+    org_role=OrgRole.MEMBER,
+    display_name="Unmapped person 1",
+    created_at=NOW,
+    placeholder_identity="ana@old-mac",
+    merged_into_member_id=ANA,
+)
+
+
+def test_a_placeholder_merged_into_a_member_names_that_member_and_so_does_a_write_it_made() -> None:
+    """AC-198: after the merge every record the placeholder named names the member it merged into (R16.12, R32.3);
+    identity merges only an unmerged placeholder into a person, so one step is the whole chain."""
+    merged = References(members={PLACEHOLDER: merged_placeholder, ANA: ana})
+    imported = Attribution(org_id=ORG, trust=TrustLevel.IMPORTED, member_id=PLACEHOLDER)
+    assert merged.member(PLACEHOLDER) == {"id": encode("mbr", ANA), "display_name": "Ana Ruiz", "former": False}
+    assert merged.attribution_body(imported, at=NOW)["member"] == merged.member(ANA)
+
+
+def test_a_merged_placeholder_whose_member_is_not_loaded_reads_as_itself_former() -> None:
+    alone = References(members={PLACEHOLDER: merged_placeholder})
+    assert alone.member(PLACEHOLDER) == {
+        "id": encode("mbr", PLACEHOLDER),
+        "display_name": "Unmapped person 1",
+        "former": True,
+    }

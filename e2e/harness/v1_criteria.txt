@@ -194,7 +194,7 @@ AC-194	named	[e2e] A parked claim not adopted lapses at the maximum hold
 AC-195	open	Adoption keeps the end set at the acceptance
 AC-196	named	A chat accept of a git path with no coding session parks by default
 AC-197	named	[e2e] The importing member's own lessons arrive confirmed, and the reports say whom they reach
-AC-198	open	A merge confirms no lesson
+AC-198	named	A merge confirms no lesson
 AC-199	named	An item of an organization's type needs its required fields
 AC-200	named	A template change leaves existing items on their version
 AC-201	named	[e2e] A project with no repository works end to end

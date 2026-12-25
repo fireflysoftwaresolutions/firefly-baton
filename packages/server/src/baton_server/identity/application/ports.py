@@ -576,6 +576,8 @@ class MergeCounts:
     items: int = 0
     plans: int = 0
     lessons: int = 0
+    lessons_unconfirmed: int = 0
+    """Of ``lessons``, those no person has confirmed yet (not shared): the merge confirms none of them."""
     comments: int = 0
     session_lines: int = 0
 

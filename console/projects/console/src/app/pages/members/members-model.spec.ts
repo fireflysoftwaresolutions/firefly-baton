@@ -98,13 +98,26 @@ describe('members model', () => {
   });
 
   it('counts what a merge attributes, from the preview', () => {
-    const preview: MemberMergePreview = {placeholder: {id: 'p', display_name: 'ana@old-mac'}, into: ana, counts: {imported_records: 1204, items: 312, plans: 0, lessons: 2400, comments: 0, session_lines: 9}};
+    const preview: MemberMergePreview = {placeholder: {id: 'p', display_name: 'ana@old-mac'}, into: ana, counts: {imported_records: 1204, items: 312, plans: 0, lessons: 2400, lessons_unconfirmed: 2400, comments: 0, session_lines: 9}};
     expect(mergeLines(preview)).toEqual([
       '1,204 imported records, 312 items and 2,400 lessons are attributed to Ana Ruiz from now on.',
-      'The 2,400 lessons keep waiting in Lessons to confirm; merging confirms none of them.',
+      '2,400 lessons still wait for confirmation in Lessons to confirm; merging confirms none of them.',
       'ana@old-mac leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.',
       'This cannot be undone.',
     ]);
     expect(mergeToast(preview)).toBe('Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons.');
+  });
+
+  // AC-198: the merge dialog counts the placeholder's lessons that still wait for confirmation, not every lesson it moves.
+  it('says how many of the placeholder’s lessons still wait for confirmation, leaving out those confirmed before', () => {
+    const preview = (lessons: number, waiting: number): MemberMergePreview => ({placeholder: {id: 'p', display_name: 'Unmapped person 1'}, into: ana, counts: {imported_records: 0, items: 0, plans: 0, lessons, lessons_unconfirmed: waiting, comments: 0, session_lines: 0}});
+    expect(mergeLines(preview(6, 5))).toEqual([
+      '6 lessons are attributed to Ana Ruiz from now on.',
+      '5 lessons still wait for confirmation in Lessons to confirm; merging confirms none of them.',
+      'Unmapped person 1 leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.',
+      'This cannot be undone.',
+    ]);
+    expect(mergeLines(preview(6, 1))[1]).toBe('1 lesson still waits for confirmation in Lessons to confirm; merging confirms none of them.');
+    expect(mergeLines(preview(6, 0))[1]).toBe('Unmapped person 1 leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.');
   });
 });

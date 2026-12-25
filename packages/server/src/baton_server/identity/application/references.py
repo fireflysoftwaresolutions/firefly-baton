@@ -2,8 +2,9 @@
 ``Attribution``), for every context's answers.
 
 ``References`` holds what one answer names, loaded with one repository call per kind, so a page of 500 rows costs
-four queries, not one per row. Bodies are plain JSON with TypeIDs. A member who left, was erased or merged into
-another member is ``former``; an erased member's name is the pseudonym the erasure wrote.
+four queries, not one per row. Bodies are plain JSON with TypeIDs. A placeholder merged into a member names that
+member (R16.12, R32.3); a member who left or was erased is ``former``, and an erased member's name is the pseudonym
+the erasure wrote.
 """
 
 from __future__ import annotations
@@ -91,7 +92,11 @@ class References:
     service_accounts: Mapping[uuid.UUID, ServiceAccount] = field(default_factory=dict[uuid.UUID, ServiceAccount])
 
     def member(self, member_id: uuid.UUID | None) -> Body | None:
+        """A placeholder merged into a member names that member once it is loaded: identity merges only an unmerged
+        placeholder into a person, so one step is the whole chain."""
         found = self.members.get(member_id) if member_id is not None else None
+        if found is not None and found.merged_into_member_id is not None:
+            found = self.members.get(found.merged_into_member_id, found)
         return member_ref(found) if found is not None else None
 
     def agent(self, agent_id: uuid.UUID | None) -> Body | None:

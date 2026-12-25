@@ -269,6 +269,34 @@ class IdentityApi:
         devices: Collection[uuid.UUID] = (),
         service_accounts: Collection[uuid.UUID] = (),
     ) -> References:
+        """What ``_named_references`` reads, with the member each merged placeholder among them merged into, so every
+        record the placeholder named names that member (R16.12, R32.3); one more read only when one is named."""
+        named = await self._named_references(
+            org_id, members=members, agents=agents, devices=devices, service_accounts=service_accounts
+        )
+        merged_into = {
+            member.merged_into_member_id
+            for member in named.members.values()
+            if member.merged_into_member_id is not None and member.merged_into_member_id not in named.members
+        }
+        if not merged_into:
+            return named
+        return References(
+            members={**named.members, **await self._members.get_many(org_id, merged_into)},
+            agents=named.agents,
+            devices=named.devices,
+            service_accounts=named.service_accounts,
+        )
+
+    async def _named_references(
+        self,
+        org_id: uuid.UUID,
+        *,
+        members: Collection[uuid.UUID] = (),
+        agents: Collection[uuid.UUID] = (),
+        devices: Collection[uuid.UUID] = (),
+        service_accounts: Collection[uuid.UUID] = (),
+    ) -> References:
         """Everything one answer names, one repository call per kind that is asked for. The agents are read first,
         so their persons, integrating systems and devices come in the same member, service account and device reads
         (R46.5, R46.9)."""

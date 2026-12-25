@@ -2222,7 +2222,7 @@ _journal = table("journal_entries", column("org_id"), column("member_id"), schem
 _items = table("work_items", column("org_id"), column("created_by_member_id"), schema="baton")
 _revisions = table("plan_revisions", column("org_id"), column("plan_id"), column("member_id"), schema="baton")
 _comments = table("comments", column("org_id"), column("author_member_id"), schema="baton")
-_lessons = table("lessons", column("org_id"), column("recorded_by_member_id"), schema="baton")
+_lessons = table("lessons", column("org_id"), column("recorded_by_member_id"), column("shared"), schema="baton")
 _lines = table("session_log_lines", column("org_id"), column("member_id"), schema="baton")
 _MOVED = (
     (_items, "created_by_member_id", "items"),
@@ -2255,6 +2255,17 @@ class SqlPlaceholderReferences(Repository[MemberModel, tuple[uuid.UUID, uuid.UUI
             counts[field] = int(
                 await session.scalar(measured.where(clause.c.org_id == org_id, clause.c[name] == placeholder_id)) or 0
             )
+        # The lessons that still wait for a person (knowledge's ``shared``, D47): the merge confirms none of them.
+        counts["lessons_unconfirmed"] = int(
+            await session.scalar(
+                select(func.count()).where(
+                    _lessons.c.org_id == org_id,
+                    _lessons.c.recorded_by_member_id == placeholder_id,
+                    _lessons.c.shared.is_(False),
+                )
+            )
+            or 0
+        )
         return counts
 
     async def count(self, org_id: uuid.UUID, placeholder_id: uuid.UUID) -> MergeCounts:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's count
