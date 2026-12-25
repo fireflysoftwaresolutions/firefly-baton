@@ -12,15 +12,21 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
+from pyfly.container.exceptions import BeanCreationException
 
 from baton_server.identity.adapters import admin_command, revocations_command
 from baton_server.privacy.adapters import data_requests_command, restore_command
+from baton_server.registry.application.contracts import ContractDocumentsError
 
 HEAD = json.dumps({"kind": "head", "seq": 1, "recorded_at": "2026-12-22T09:00:00.000000Z"})
 
 
 class UniqueViolationError(Exception):
     sqlstate = "23505"
+
+
+class IntegrityError(Exception):
+    pass
 
 
 @contextlib.asynccontextmanager
@@ -69,3 +75,64 @@ def test_a_context_that_fails_is_named_by_its_error_class_and_sqlstate_only(
 
     assert code == 1
     assert err.getvalue() == f"{prog}: the server's context failed: UniqueViolationError (SQLSTATE 23505)\n"
+
+
+def started_by(error: BaseException) -> Callable[[], contextlib.AbstractAsyncContextManager[Any]]:
+    @contextlib.asynccontextmanager
+    async def start() -> AsyncIterator[Any]:
+        raise error
+        yield  # pragma: no cover - the context never starts
+
+    return start
+
+
+def chained(outer: BaseException, inner: BaseException, *, implicit: bool = False) -> BaseException:
+    """``outer`` raised from ``inner`` (``raise ... from``), or while handling it when ``implicit``."""
+    try:
+        try:
+            raise inner
+        except BaseException as caught:
+            if implicit:
+                raise outer  # noqa: B904 - the implicit context is what this builds
+            raise outer from caught
+    except BaseException as raised:
+        return raised
+
+
+@pytest.mark.parametrize(
+    ("error", "named"),
+    [
+        (
+            chained(
+                BeanCreationException("startup", "ContractRegistry", "contracts/openapi.yaml holds ana@acme.test"),
+                ContractDocumentsError(["contracts/openapi.yaml: line 4711 holds ana@acme.test"]),
+            ),
+            "BeanCreationException caused by ContractDocumentsError",
+        ),
+        (
+            chained(
+                BeanCreationException("startup", "Seeder", "Key (email)=(ana@acme.test) already exists"),
+                chained(IntegrityError("Key (email)=(ana@acme.test)"), UniqueViolationError("ana@acme.test")),
+            ),
+            "BeanCreationException caused by IntegrityError caused by UniqueViolationError (SQLSTATE 23505)",
+        ),
+        (
+            chained(IntegrityError("ana@acme.test"), UniqueViolationError("ana@acme.test"), implicit=True),
+            "IntegrityError while handling UniqueViolationError (SQLSTATE 23505)",
+        ),
+    ],
+    ids=["contract-documents", "sqlstate-at-the-end", "implicit-context"],
+)
+def test_a_context_that_fails_names_every_class_of_its_cause_chain_and_no_message(
+    error: BaseException, named: str
+) -> None:
+    err = io.StringIO()
+    arguments = argparse.Namespace(file="-", all_tokens=False)
+
+    code = revocations_command.command(
+        arguments, start=started_by(error), out=io.StringIO(), err=err, stdin=io.StringIO("")
+    )
+
+    assert code == 1
+    assert err.getvalue() == f"baton-server revocations reapply: the server's context failed: {named}\n"
+    assert "ana@acme.test" not in err.getvalue()

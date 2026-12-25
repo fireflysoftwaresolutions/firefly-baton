@@ -168,10 +168,28 @@ def _listing(jobs: list[ScheduledJob]) -> str:
 
 
 def failure_of(error: BaseException) -> str:
-    """An error as a command prints it: its class and SQLSTATE only, never its message, which can quote column values
-    (D816)."""
+    """An error as a command prints it: the class of every exception in its chain, as a traceback follows it, and the
+    SQLSTATE; never a message, which can quote column values (D816). A context that fails to start names its cause
+    at once: ``BeanCreationException caused by ContractDocumentsError``."""
+    named, seen = type(error).__name__, {id(error)}
+    current: BaseException | None = error
+    while current is not None:
+        link, current = _next_link(current)
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        named += f" {link} {type(current).__name__}"
     code = sqlstate(error)
-    return f"{type(error).__name__} (SQLSTATE {code})" if code is not None else type(error).__name__
+    return f"{named} (SQLSTATE {code})" if code is not None else named
+
+
+def _next_link(error: BaseException) -> tuple[str, BaseException | None]:
+    """The exception a traceback prints before ``error``, and how they are linked."""
+    if error.__cause__ is not None:
+        return "caused by", error.__cause__
+    if error.__context__ is not None and not error.__suppress_context__:
+        return "while handling", error.__context__
+    return "", None
 
 
 def server_application() -> PyFlyApplication:
