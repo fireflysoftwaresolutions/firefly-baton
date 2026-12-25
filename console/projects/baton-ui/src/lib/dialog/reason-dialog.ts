@@ -23,6 +23,9 @@ export interface ReasonDialogResult {
         @if (lead(); as lead) {
           <p class="lead">{{ lead }}</p>
         }
+        @if (detail(); as detail) {
+          <p class="lead">{{ detail }}</p>
+        }
         @if (warning(); as warning) {
           <p class="warn"><bt-icon name="triangle-alert" /> <span>{{ warning }}</span></p>
         }
@@ -147,6 +150,8 @@ export class ReasonDialog {
   private static next = 0;
   readonly heading = input.required<string>();
   readonly lead = input<string | undefined>(undefined);
+  /** A second line under the lead, such as who is told. */
+  readonly detail = input<string | undefined>(undefined);
   readonly warning = input<string | undefined>(undefined);
   readonly reasonLabel = input<string | undefined>(undefined);
   /** A line under the label, in words, never a placeholder: "For example: Sold it in December". */

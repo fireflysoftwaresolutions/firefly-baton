@@ -1118,7 +1118,8 @@ def _lane_label(key: str, by: LaneBy, labels: dict[str, str]) -> str:
     if key == UNKNOWN_PLAN and by is LaneBy.PLAN:
         return "Unknown plan"
     if key == "unassigned":
-        return {LaneBy.PLAN: "No plan", LaneBy.MILESTONE: "No milestone"}.get(by, "Unassigned")
+        # The unassigned lane has one name, from this label to the console's menu (D1040).
+        return {LaneBy.PLAN: "No plan", LaneBy.MILESTONE: "No milestone"}.get(by, "Nobody yet")
     if by is LaneBy.PRIORITY:
         return key.capitalize()
     fallback = {LaneBy.PERSON: "Former member", LaneBy.PLAN: "Unknown plan"}.get(by, key)

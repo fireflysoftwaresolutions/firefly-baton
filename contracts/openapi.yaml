@@ -14984,8 +14984,8 @@ components:
         lanes:
           type: array
           items: {$ref: '#/components/schemas/BoardLane'}
-          description: 'Unassigned first, then a lane per team for work assigned to a team, then the rest by name (R57.3);
-            one lane with key all when by is none'
+          description: 'Nobody yet (the unassigned lane) first, then a lane per team for work assigned to a team, then the
+            rest by name (R57.3); one lane with key all when by is none'
         read_only: {type: boolean}
         read_only_reason:
           type: [string, 'null']
@@ -15170,7 +15170,7 @@ components:
         label:
           type: string
           description: 'The lane''s name: a person''s display name, an agent''s as "Ana Ruiz''s agent", a team''s or a
-            milestone''s name, a plan''s P- id and title, a priority, All, Unassigned, No plan or No milestone. A board by plan labels the unknown lane
+            milestone''s name, a plan''s P- id and title, a priority, All, Nobody yet (the unassigned lane, D1040), No plan or No milestone. A board by plan labels the unknown lane
             "Unknown plan", with no id and no title of any plan in it, so a plan the reader may not see reads as one
             that does not exist (R1.5, D659, D666); a member who left labels their lane "Former member"'
         holder:
@@ -15255,7 +15255,7 @@ components:
           anyOf:
           - {$ref: '#/components/schemas/AssigneeWrite'}
           - {type: 'null'}
-          description: The lane move between people, agents or teams; null moves it to Unassigned (a hand back)
+          description: The lane move between people, agents or teams; null moves it to Nobody yet, the unassigned lane (a hand back)
         assignment_reason: {type: string, minLength: 10, maxLength: 500, description: When the lane move replaces a
             responsible (R54.4)}
         after:

@@ -236,7 +236,7 @@ def test_the_board_shows_a_plans_items_by_state_with_a_lane_per_person(acme: Acm
 
     assert [c["state"] for c in board["columns"]] == ["backlog", "ready", "in_progress", "blocked", "in_review", "done"]
     lanes = [(lane["kind"], lane["label"]) for lane in board["lanes"]]
-    assert lanes[0] == ("unassigned", "Unassigned"), lanes
+    assert lanes[0] == ("unassigned", "Nobody yet"), lanes
     people = [label for kind, label in lanes[1:]]
     assert people == sorted(people), lanes  # then one lane per person, by name
     cards = cards_of(board)
@@ -247,7 +247,7 @@ def test_the_board_shows_a_plans_items_by_state_with_a_lane_per_person(acme: Acm
         ben.name,
         ben.id,
     )
-    assert (cards[loose.json()["id"]]["lane"], cards[loose.json()["id"]]["responsible"]) == ("Unassigned", None)
+    assert (cards[loose.json()["id"]]["lane"], cards[loose.json()["id"]]["responsible"]) == ("Nobody yet", None)
     assert {cards[items[s]["id"]]["lane"] for s in ("Sources", "Survey")} == {ana.name, cara.name}
 
 

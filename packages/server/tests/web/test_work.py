@@ -880,14 +880,15 @@ def test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transitio
     assert transitioned[-1].payload["wip"] == {"limit": 1, "count": 2}
 
 
-def test_the_board_by_person_shows_unassigned_first_then_each_person_by_name(web: Web) -> None:
+def test_the_board_by_person_shows_nobody_yet_first_then_each_person_by_name(web: Web) -> None:
+    """R57.3, D1040: the unassigned lane comes first, named Nobody yet, its one name from the server to the menu."""
     project = encode("prj", web.harness.project)
     answer(create(web, who="ana", title="Glossary"), "createItem", 201)
     for member, title in ((DANA, "Survey"), (BEN, "Interviews")):
         answer(create(web, who="ana", title=title, assignee_member=encode("mbr", member)), "createItem", 201)
     board = answer(web.client.get(f"/v1/board?project={project}&by=person", headers=bearer("ana")), "getBoard", 200)
     assert [(lane["kind"], lane["label"]) for lane in board["lanes"]] == [
-        ("unassigned", "Unassigned"),
+        ("unassigned", "Nobody yet"),
         ("person", "Ben"),
         ("person", "Dana"),
     ]

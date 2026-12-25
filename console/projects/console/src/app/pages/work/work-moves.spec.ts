@@ -324,8 +324,10 @@ describe('WorkPage lanes', () => {
     await fixture.whenStable();
     await new Promise((resolve) => setTimeout(resolve));
     const dialog = element.querySelector('bt-reason-dialog dialog[open]');
-    expect(visibleText(dialog?.querySelector('h1') ?? null)).toBe('Move “Fee table summary” to Nobody yet?');
-    expect(visibleText(dialog)).toContain('Ben Okafor is told, with your reason. Anyone in EU fee launch can then ask to take it.');
+    // D1045: like any move that takes a card from its responsible, it asks first, in these words.
+    expect(visibleText(dialog?.querySelector('h1') ?? null)).toBe('Move Fee table summary to Nobody yet?');
+    expect([...(dialog?.querySelectorAll('p.lead') ?? [])].map((line) => visibleText(line))).toEqual(['It waits in Nobody yet; anyone in EU fee launch can ask to take it.', 'Ben Okafor is told, with your reason.']);
+    expect([...(dialog?.querySelectorAll('.actions button') ?? [])].map((button) => visibleText(button))).toEqual(['Keep it with Ben', 'Move it to Nobody yet']);
     expect(moves()).toEqual([]);
     await giveReason('Ben moved to the pricing study');
     let sent: unknown = null;
@@ -335,6 +337,7 @@ describe('WorkPage lanes', () => {
     });
     expect(sent).toEqual({base_version: 3, responsible: null, assignment_reason: 'Ben moved to the pricing study'});
     expect(placeOf('DOC-3')).toBe('Ready, Nobody yet');
+    expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Moved “Fee table summary” to Nobody yet. Ben Okafor is told.');
   });
 
   it('hands back the mover’s own card dragged to Nobody yet, with a reason', async () => {

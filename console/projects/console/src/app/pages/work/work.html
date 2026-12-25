@@ -199,8 +199,9 @@
     #reason
     [heading]="pending.heading"
     [lead]="pending.lead"
+    [detail]="pending.detail"
     [reasonLabel]="pending.label"
-    safeLabel="Keep it where it was"
+    [safeLabel]="pending.safe ?? 'Keep it where it was'"
     [actionLabel]="pending.action"
     tone="primary"
     [busy]="busy()"

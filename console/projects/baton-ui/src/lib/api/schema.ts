@@ -5467,7 +5467,7 @@ export interface components {
             by: "none" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
             /** @description In state order backlog, ready, in_progress, blocked, in_review, done, canceled, without the hidden ones (R57.2) */
             columns: components["schemas"]["BoardColumn"][];
-            /** @description Unassigned first, then a lane per team for work assigned to a team, then the rest by name (R57.3); one lane with key all when by is none */
+            /** @description Nobody yet (the unassigned lane) first, then a lane per team for work assigned to a team, then the rest by name (R57.3); one lane with key all when by is none */
             lanes: components["schemas"]["BoardLane"][];
             read_only: boolean;
             /** @enum {string|null} */
@@ -5567,7 +5567,7 @@ export interface components {
             key: string;
             /** @enum {string} */
             kind: "all" | "unassigned" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
-            /** @description The lane's name: a person's display name, an agent's as "Ana Ruiz's agent", a team's or a milestone's name, a plan's P- id and title, a priority, All, Unassigned, No plan or No milestone. A board by plan labels the unknown lane "Unknown plan", with no id and no title of any plan in it, so a plan the reader may not see reads as one that does not exist (R1.5, D659, D666); a member who left labels their lane "Former member" */
+            /** @description The lane's name: a person's display name, an agent's as "Ana Ruiz's agent", a team's or a milestone's name, a plan's P- id and title, a priority, All, Nobody yet (the unassigned lane, D1040), No plan or No milestone. A board by plan labels the unknown lane "Unknown plan", with no id and no title of any plan in it, so a plan the reader may not see reads as one that does not exist (R1.5, D659, D666); a member who left labels their lane "Former member" */
             label: string;
             holder?: components["schemas"]["AssigneeRef"] | null;
             /** @description A person's or an agent's lane only */
@@ -5608,7 +5608,7 @@ export interface components {
             event?: "refine" | "defer" | "start" | "release" | "block" | "unblock" | "submit" | "request_changes" | "done" | "cancel" | "reopen";
             /** @description For an event that needs one (R23.3 to R23.6) */
             reason?: string;
-            /** @description The lane move between people, agents or teams; null moves it to Unassigned (a hand back) */
+            /** @description The lane move between people, agents or teams; null moves it to Nobody yet, the unassigned lane (a hand back) */
             responsible?: components["schemas"]["AssigneeWrite"] | null;
             /** @description When the lane move replaces a responsible (R54.4) */
             assignment_reason?: string;

@@ -52,8 +52,14 @@ interface PendingMove {
   readonly request: MoveRequest;
   readonly heading: string;
   readonly lead: string;
+  /** A second line under the lead, such as who is told. */
+  readonly detail?: string;
   readonly label: string;
   readonly action: string;
+  /** The button that keeps things as they were; "Keep it where it was" when unnamed. */
+  readonly safe?: string;
+  /** The toast once the move went through, in place of the board's usual one. */
+  readonly toast?: string;
 }
 
 /**
@@ -452,7 +458,7 @@ export class WorkPage {
       void this.send(move, {before: request.before});
       return;
     }
-    let needsReason: {heading: string; lead: string; label: string; action: string} | null = null;
+    let needsReason: Omit<PendingMove, 'move' | 'request'> | null = null;
     if (move.to.column !== move.from.column) {
       const transition = card.moves.find((one) => one.to === move.to.column);
       if (!transition) return;
@@ -465,7 +471,7 @@ export class WorkPage {
     if (move.to.lane !== move.from.lane) {
       const lane = this.board()?.lanes.find((one) => one.key === move.to.lane);
       request.responsible = this.assigneeOf(lane);
-      const holder = card.responsible ? (card.responsible.member?.display_name ?? 'The team') : null;
+      const holder = card.responsible ? (card.responsible.member?.display_name ?? card.responsible.team?.name ?? 'The team') : null;
       if (holder && request.responsible !== null) {
         const name = lane?.label ?? 'them';
         needsReason ??= this.isReaderLane(lane)
@@ -477,7 +483,7 @@ export class WorkPage {
         const own = !!card.responsible?.member && card.responsible.member.id === this.readerId();
         needsReason ??= own
           ? {heading: `Hand back “${card.title}”?`, lead: `It goes back to nobody, and anyone in ${scope} can ask to take it.`, label: 'Why, shown to the people it changes', action: 'Hand it back'}
-          : {heading: `Move “${card.title}” to ${lane?.label ?? 'Nobody yet'}?`, lead: `${holder} is told, with your reason. Anyone in ${scope} can then ask to take it.`, label: 'Why, shown to the people it changes', action: 'Move it'};
+          : this.toNobody(card.title, holder, card.responsible?.member ? holder.split(' ')[0] : holder, lane?.label ?? 'Nobody yet', scope);
       }
     }
     if (needsReason) {
@@ -496,7 +502,23 @@ export class WorkPage {
     if (request.responsible !== undefined) request.assignment_reason = result.reason;
     this.reasonDialog()?.close();
     this.pending.set(null);
-    void this.send(pending.move, request);
+    void this.send(pending.move, request, pending.toast);
+  }
+
+  /**
+   * Moving a card someone has to Nobody yet asks first, like any move that takes a card from its responsible (D1045):
+   * "Move Fee cap tests for DE and NL to Nobody yet?", and the toast names who is told.
+   */
+  private toNobody(title: string, holder: string, short: string, nobody: string, scope: string): Omit<PendingMove, 'move' | 'request'> {
+    return {
+      heading: `Move ${title} to ${nobody}?`,
+      lead: `It waits in ${nobody}; anyone in ${scope} can ask to take it.`,
+      detail: `${holder} is told, with your reason.`,
+      label: 'Why, shown to the people it changes',
+      action: `Move it to ${nobody}`,
+      safe: `Keep it with ${short}`,
+      toast: `Moved “${title}” to ${nobody}. ${holder} is told.`,
+    };
   }
 
   /** The reader's own lane: a move into it takes the work, or asks to take it. */
