@@ -106,16 +106,16 @@ main{grid-column:2;grid-row:3;min-width:0;max-width:calc(var(--layout-content-ma
 
 /* ------------------------------------------------------------ controls */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:var(--layout-control);padding:0 var(--space-3);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font:var(--type-strong);text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color var(--motion-fast) var(--motion-easing),border-color var(--motion-fast) var(--motion-easing)}
-.btn:not(:disabled):hover,.btn.is-hover{background:var(--hover)}
-.btn:not(:disabled):active,.btn.is-active{background:var(--selected)}
+.btn:not(:disabled,[aria-disabled="true"]):hover,.btn.is-hover{background:var(--hover)}
+.btn:not(:disabled,[aria-disabled="true"]):active,.btn.is-active{background:var(--selected)}
 .btn.is-focus{outline:3px solid var(--focus);outline-offset:2px}
 .btn.primary{background:var(--accent);border-color:var(--accent-edge);color:var(--on-accent)}
-.btn.primary:not(:disabled):hover,.btn.primary.is-hover{background:var(--accent-hover)}
-.btn.primary:not(:disabled):active,.btn.primary.is-active{background:var(--accent-press)}
+.btn.primary:not(:disabled,[aria-disabled="true"]):hover,.btn.primary.is-hover{background:var(--accent-hover)}
+.btn.primary:not(:disabled,[aria-disabled="true"]):active,.btn.primary.is-active{background:var(--accent-press)}
 .btn.danger{background:var(--danger-solid);border-color:var(--danger-solid);color:var(--danger-on-solid)}
-.btn.danger:not(:disabled):hover,.btn.danger.is-hover{background:var(--danger-solid);border-color:var(--danger-ink);box-shadow:inset 0 0 0 1px var(--danger-ink)}
+.btn.danger:not(:disabled,[aria-disabled="true"]):hover,.btn.danger.is-hover{background:var(--danger-solid);border-color:var(--danger-ink);box-shadow:inset 0 0 0 1px var(--danger-ink)}
 .btn.quiet{border-color:transparent;background:transparent}
-.btn.quiet:not(:disabled):hover,.btn.quiet.is-hover{background:var(--hover)}
+.btn.quiet:not(:disabled,[aria-disabled="true"]):hover,.btn.quiet.is-hover{background:var(--hover)}
 .btn.icon{width:var(--layout-control);padding:0}
 .btn:disabled,.btn[aria-disabled="true"]{background:var(--disabled-bg);border-color:var(--border);color:var(--disabled-ink);cursor:not-allowed;box-shadow:none}
 .btn[aria-busy="true"]{cursor:progress}
@@ -284,7 +284,7 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 .toast{position:static;display:flex;align-items:center;gap:var(--space-3);max-width:28rem;min-height:var(--layout-row-default);padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4);border-radius:var(--radius-lg);background:var(--text);color:var(--surface);box-shadow:var(--shadow-2);pointer-events:auto}
 .toast .msg{flex:1}
 .toast .btn{background:transparent;border-color:transparent;color:inherit;min-height:var(--layout-control)}
-.toast .btn:not(:disabled):hover{background:color-mix(in oklab,var(--surface) 16%,transparent)}
+.toast .btn:not(:disabled,[aria-disabled="true"]):hover{background:color-mix(in oklab,var(--surface) 16%,transparent)}
 .toast .btn.undo{text-decoration:underline;text-underline-offset:3px}
 @media (prefers-reduced-motion:no-preference){
   .toast{animation:rise var(--motion-base) var(--motion-easing)}
