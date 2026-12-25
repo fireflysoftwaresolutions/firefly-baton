@@ -268,6 +268,7 @@ describe('AddItemDialog', () => {
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
+  // AC-349 (in part): the console's add work item dialog refuses an item without its template's required parts.
   it('adds nothing until the title and every required part are written, and says what is missing on leaving it', async () => {
     const {dialog, type, leave, add} = await render();
     expect(add().disabled).toBe(true);
@@ -313,6 +314,7 @@ describe('AddItemDialog', () => {
     expect(visibleText(who.querySelector('.hint'))).toBe('Ana Ruiz is told and finds it in their inbox and on their lane.');
   });
 
+  // AC-349 (in part): the console creates the item from its template's parts and says where it went.
   it('adds the item with its template’s parts, closes, and says where it went', async () => {
     const {fixture, dialog, type, add, server, host} = await render();
     await type('Title', 'IT fees');

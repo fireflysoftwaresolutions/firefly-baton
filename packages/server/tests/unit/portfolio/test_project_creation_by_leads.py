@@ -28,10 +28,11 @@ WHO_MAY = "An admin or a lead of the owning team registers a project."
 async def test_a_lead_creates_a_project_for_her_team_and_only_an_admin_for_a_team_she_does_not_lead(
     harness: Harness,
 ) -> None:
-    """AC-319 (R58.1): Ana leads Payments and not Web and is no admin; Ben is a member of Payments; Root is an admin.
-    Ana creates `acme/market-study-eu` for Payments with no source, owned by Payments, with Ana a maintainer; Ben's
-    `acme/fee-notes` for Payments and Ana's `acme/web-copy` for Web are refused with 403 naming who may; Root's
-    `acme/web-copy` for Web is created, owned by Web."""
+    """AC-319 (R58.1) and AC-350's server part, the lead maintaining the project she creates: Ana leads Payments and
+    not Web and is no admin; Ben is a member of Payments; Root is an admin. Ana creates `acme/market-study-eu` for
+    Payments with no source, owned by Payments, with Ana a maintainer; Ben's `acme/fee-notes` for Payments and Ana's
+    `acme/web-copy` for Web are refused with 403 naming who may; Root's `acme/web-copy` for Web is created, owned by
+    Web."""
 
     async def create(by: Principal, key: str, team: uuid.UUID) -> ProjectView:
         return await harness.service.register_project(by, ProjectRegistration(key=key, name=key, team_id=team))

@@ -193,6 +193,7 @@ describe('board model', () => {
     expect(sessionDoing(stale, now, clock, 'Dec 20, 17:00')).toEqual({text: 'Stale at Dec 20, 17:00', tone: 'warn'});
   });
 
+  // AC-432 (in part: the console's row): a session that runs no step reads its own activity and names no step.
   it('names a run step only from the step the session runs: its activity, else the step’s name, then its number (R16.24)', () => {
     const now = new Date('2026-12-21T09:42:05Z');
     const clock = (at: Date) => at.toISOString().slice(11, 16);

@@ -52,7 +52,7 @@ describe('LinkPage', () => {
     await expectNoAxeViolations(element);
   });
 
-  it('keeps the link’s organization of ?org= on the sign-in, so the callback signs in there even when the chooser leaves it out', async () => {
+  it('keeps the link’s organization of ?org= on the sign-in, so the callback signs in there even when the chooser leaves it out (AC-525)', async () => {
     TestBed.configureTestingModule({providers: consoleProviders()});
     const fixture = TestBed.createComponent(LinkPage);
     fixture.componentRef.setInput('id', ID);

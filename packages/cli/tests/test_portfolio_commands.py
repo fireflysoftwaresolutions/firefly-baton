@@ -3,13 +3,18 @@ the CLI (R21, R42, R58, R59, ADR 0042, ADR 0045), against the contract-checked s
 
 from __future__ import annotations
 
+import argparse
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from baton_cli_testing import golden
 from baton_cli_testing.cli import MEMBER, PROJECT, SESSION, Baton, git_folder, signed_in
+
+import baton_cli as cli_package
+from baton_cli.cli import _parser
 
 if TYPE_CHECKING:
     from baton_cli_testing.contract import ApiServer
@@ -51,6 +56,34 @@ def test_a_project_is_created_for_the_team_named(baton: Baton, api: ApiServer) -
         "team": TEAM["id"],
     }
     assert out == "Created project acme/market-study for the Research team.\n"
+
+
+def test_project_set_changes_the_priority_and_no_command_changes_the_policy(baton: Baton, api: ApiServer) -> None:
+    """AC-514 (in part: the CLI's half): ``baton project set`` sets the priority against the version it read, and no
+    command of the CLI changes the project's policy, which only the console's editor does."""
+    api.answer("getProject", {"id": PROJECT, "key": "acme/market-study", "version": 7})
+    api.answer("updateProject", {"id": PROJECT, "key": "acme/market-study", "priority": "high", "version": 8})
+
+    code, out, _ = baton("project", "set", "acme/market-study", "--priority", "high")
+
+    assert code == 0
+    [update] = api.calls("updateProject")
+    assert update.body == {"priority": "high"}
+    assert update.headers.get("if-match") == '"7"'
+    assert out == "Changed acme/market-study (version 8).\n"
+
+    def commands_of(parser: argparse.ArgumentParser, prefix: str) -> Iterator[str]:
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    yield f"{prefix} {name}"
+                    yield from commands_of(child, f"{prefix} {name}")
+
+    commands = list(commands_of(_parser(), "baton"))
+    assert "baton project set" in commands
+    assert [name for name in commands if "polic" in name or "claim-rules" in name] == []
+    sources = Path(cli_package.__file__).parent.rglob("*.py")
+    assert [path.name for path in sources if re.search(r"put_(project_)?polic", path.read_text(encoding="utf-8"))] == []
 
 
 def test_the_project_overview_prints_what_a_lead_reads(baton: Baton, api: ApiServer) -> None:

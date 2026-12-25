@@ -101,7 +101,7 @@ test.describe('Work board, teams and choosing an organization', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
   });
 
-  // AC-352 (in part: the give's journal entry and Ana's notice are the server's): the place block is the only scope control, and Give to… takes 2 actions
+  // AC-352: the place block is the only scope control, and Give to… takes 2 actions
   test('changes the project from In use to the same view of Payments, and gives a card to Cara in two actions from Work', async ({page, world, isMobile, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live/in-use?find=Ana');
@@ -300,7 +300,7 @@ test.describe('Work board, teams and choosing an organization', () => {
     await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch\/live$/);
   });
 
-  // AC-350 (in part: that the lead becomes the project's maintainer is the server's createProject): New project in the place menu
+  // AC-350: New project in the place menu
   test('a lead makes a project for her team from the place menu and lands on its Overview, and an old claims link is not found', async ({page, world, isMobile, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/live');

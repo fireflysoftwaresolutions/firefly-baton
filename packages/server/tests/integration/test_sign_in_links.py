@@ -211,6 +211,8 @@ async def _follow(
 async def test_following_a_link_records_the_identity_on_its_member_once(
     baton: Any, context: Any, world: World, organization: Any
 ) -> None:
+    """AC-525's last part: the provider's sign-in through the link records the identity on the link's member, whose
+    devices and work stay theirs."""
     principal, provider_id = await on_provider(baton, world, organization)
     service = links_of(world)
     made = await in_unit(

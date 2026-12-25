@@ -969,3 +969,35 @@ def test_a_distribution_previews_then_applies_exactly_the_previewed_units(web: W
     stale = {**apply, "basis": {**preview["basis"], "inputs_sha256": "0" * 64}}
     refused = web.client.post(f"/v1/plans/{plan['id']}/distribution", headers=bearer("ana"), json=stale)
     assert answer(refused, "applyDistribution", 412)["preview"]["plan"] == plan["id"]
+
+
+def test_give_to_from_the_board_makes_the_new_responsible_journals_it_and_tells_who_had_it(web: Web) -> None:
+    """AC-352's server part: the console's Give to… is one ``moveItem`` naming the new responsible and the reason; the
+    change is one ``item.assigned`` entry with who had it, who has it and the reason, and both people are told."""
+    created = answer(
+        create(web, who="ana", title="Screen sources", assignee_member=encode("mbr", BEN)), "createItem", 201
+    )
+    told = len(web.harness.inbox.summaries)
+    give = {"responsible": {"member": encode("mbr", DANA)}, "assignment_reason": "Dana screens the DE sources"}
+
+    moved = answer(
+        web.client.post(f"/v1/items/{created['id']}:move", headers=bearer("ana"), json=give), "moveItem", 200
+    )
+
+    assert moved["item"]["assignee"]["member"]["id"] == encode("mbr", DANA)
+    [entry] = web.harness.entries("item.assigned")[-1:]
+    assert (entry.payload["from_member"], entry.payload["to_member"], entry.payload["via"]) == (
+        str(BEN),
+        str(DANA),
+        "board",
+    )
+    assert entry.attribution.member_id == ANA
+    assert sorted(web.harness.inbox.summaries[told:]) == sorted(
+        [
+            ((DANA,), "assignment", f"{created['id']} assigned to you by Ana"),
+            ((BEN,), "assignment", f"{created['id']} is no longer yours, changed by Ana"),
+        ]
+    )
+    assert sorted(web.harness.inbox.reasons[-2:]) == sorted(
+        [((m,), "Dana screens the DE sources", ANA) for m in (DANA, BEN)]
+    )

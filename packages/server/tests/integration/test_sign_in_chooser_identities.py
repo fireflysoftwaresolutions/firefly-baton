@@ -286,3 +286,104 @@ async def test_a_crafted_choice_of_an_organization_that_requires_its_provider_is
 
     assert named.headers["location"] == "/board", named.headers["location"]
     assert await console_purposes_of(baton, acme, ada[acme.id]) == ["break_glass"]
+
+
+async def test_the_chooser_leaves_out_a_required_organization_and_break_glass_names_it(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lea is in Acme, Beta Labs and Lumen Research: Acme requires its provider and names her its break-glass admin,
+    Beta Labs has its own provider on without requiring it, Lumen has none. Raj is in Delta Freight and Acme only,
+    both requiring their provider, and is no break-glass admin. Each signs in through the deployment provider with no
+    organization named, then Lea again at Acme's sign-in address with her second factor (AC-524)."""
+    acme, beta, lumen, delta = (organization, *[await create_organization(baton) for _ in range(3)])
+    subjects = {name: f"sub-{name}-{uuid.uuid4().hex[:8]}" for name in ("lea", "raj")}
+    lea = await ana_in(application, baton, acme, beta, lumen, subject=subjects["lea"])
+    raj = await ana_in(application, baton, delta, acme, subject=subjects["raj"])
+    await require_provider(application, acme, lea[acme.id])
+    await require_provider(application, delta, delta.member_id)
+    now = await in_unit(TransactionSettings.resolver("req-lea-provider"), application.bean(DatabaseClock).now)
+    beta_on = provider(beta, status=ProviderStatus.ON, turned_on_at=now - dt.timedelta(days=1))
+    await application.in_unit(
+        beta.id, beta.member_id, lambda: SqlIdentityProviders().add(beta_on, created_by_member_id=beta.member_id)
+    )
+    logins = application.bean(ConsoleLoginService)
+
+    async def sign_in(browser: httpx.AsyncClient, name: str, **login: str) -> httpx.Response:
+        email = f"{name}-{uuid.uuid4().hex[:8]}@example.org"
+        monkeypatch.setattr(logins, "_provider", SecondFactor(subjects[name], email, now))
+        started = await browser.get("/auth/login", params={"provider": "deployment", "return_to": "/board"} | login)
+        state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
+        return await browser.get("/auth/callback", params={"code": f"{name}-code", "state": state})
+
+    async with httpx.AsyncClient(base_url=application.url) as browser:
+        pending = await sign_in(browser, "lea")
+        listed = await browser.get("/auth/organizations")
+    async with httpx.AsyncClient(base_url=application.url) as browser:
+        named = await sign_in(browser, "lea", organization=acme.slug)
+    async with httpx.AsyncClient(base_url=application.url) as browser:
+        refused = await sign_in(browser, "raj")
+
+    assert pending.headers["location"].startswith("/choose-organization"), pending.headers["location"]
+    assert [item["slug"] for item in listed.json()["items"]] == sorted([beta.slug, lumen.slug])
+    assert named.headers["location"] == "/board", named.headers["location"]
+    assert await console_purposes_of(baton, acme, lea[acme.id]) == ["break_glass"]
+    async with baton.transaction("baton_app", acme.id) as connection:
+        journaled = await connection.fetch(
+            "SELECT member_id, payload->>'second_factor' AS factor FROM journal_entries "
+            "WHERE org_id = $1 AND type = 'member.break_glass_signed_in' AND subject_id = $2",
+            acme.id,
+            str(lea[acme.id]),
+        )
+        told = await connection.fetch(
+            "SELECT member_id FROM inbox_items WHERE org_id = $1 AND kind = 'notice' AND ref_type = 'member' "
+            "AND ref_id = $2",
+            acme.id,
+            encode("mbr", lea[acme.id]),
+        )
+    assert [(row["member_id"], row["factor"]) for row in journaled] == [(lea[acme.id], "amr")]
+    assert sorted(row["member_id"] for row in told) == sorted([acme.member_id, lea[acme.id]])
+    assert refused.headers["location"] == "/sign-in?problem=provider-required", refused.headers["location"]
+    for org in (acme, delta):
+        assert await console_sessions_of(baton, org, raj[org.id]) == 0, org.slug
+
+
+async def test_a_links_old_way_sign_in_naming_its_organization_reaches_only_the_link_there(
+    application: Running,  # noqa: F811 - the fixture imported above
+    organization: Organization,  # noqa: F811
+    baton: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ben is a member of Acme and of Lumen Research through the deployment provider; Acme requires its own provider
+    and Ben is no break-glass admin. Signed out, he follows the link Omar made for him, whose address names Acme, and
+    signs in the old way through the deployment provider: the sign-in goes to Acme, not to Lumen or a chooser, and
+    gets only the link (AC-525)."""
+    acme, lumen = organization, await create_organization(baton)
+    subject = f"sub-ben-{uuid.uuid4().hex[:8]}"
+    ben = await ana_in(application, baton, lumen, acme, subject=subject)
+    await require_provider(application, acme, acme.member_id)
+    _, omar = await console_sign_in(application, acme)
+    now = await in_unit(TransactionSettings.resolver("req-ben-provider"), application.bean(DatabaseClock).now)
+    monkeypatch.setattr(
+        application.bean(ConsoleLoginService), "_provider", DeploymentProvider(subject, "ben@example.org", now)
+    )
+
+    async with httpx.AsyncClient(base_url=application.url) as admin:
+        made = await admin.post(
+            "/v1/organization/identity-links",
+            headers={**omar, "Idempotency-Key": uuid.uuid4().hex},
+            json={"members": [encode("mbr", ben[acme.id])], "reason": "Ben moves to Acme's Entra ID"},
+        )
+    assert made.status_code == 201, made.text
+    link = made.json()["items"][0]["id"]
+    async with httpx.AsyncClient(base_url=application.url) as browser:
+        login = await browser.get("/auth/login", params={"link": link, "organization": acme.slug})
+        state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+        signed = await browser.get("/auth/callback", params={"code": "ben-code", "state": state})
+
+    assert signed.status_code == 302, signed.text
+    assert signed.headers["location"] == f"/link/{link}"
+    assert await console_purposes_of(baton, acme, ben[acme.id]) == ["link_only"]
+    assert await console_sessions_of(baton, lumen, ben[lumen.id]) == 0

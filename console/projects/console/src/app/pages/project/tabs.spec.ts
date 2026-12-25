@@ -201,4 +201,13 @@ describe('Project settings', () => {
     expect([...element.querySelectorAll('fieldset')].every((fieldset) => (fieldset as HTMLFieldSetElement).disabled)).toBe(true);
     expect(element.querySelector('.danger-zone')).toBeNull();
   });
+
+  // AC-514 (in part: the settings' policy line): the project's policy is shown with a link to its editor.
+  it('names the project policy with a link that opens its editor, the claim rules', async () => {
+    const {element} = await render(ProjectSettingsPage);
+    const term = [...element.querySelectorAll<HTMLElement>('dl.facts dt')].find((dt) => visibleText(dt) === 'Project policy')!;
+    const editor = term.nextElementSibling!.querySelector('a')!;
+    expect(visibleText(editor)).toBe('Open the claim rules');
+    expect(new URL(editor.href).pathname).toBe('/projects/acme/eu-fee-launch/settings/claim-rules');
+  });
 });

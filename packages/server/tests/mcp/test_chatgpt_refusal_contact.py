@@ -1,7 +1,7 @@
 """Whom a refusal of the ChatGPT app names (R38.25, R38.13, D556, D557) through the whole server on PostgreSQL 17:
 Acme has the ChatGPT app off, Lea Park and Omar Haddad are its active admins, and Ana Ruiz's ChatGPT agent calls
 ``baton_status``. By default the refusal names nobody, and the console's People list still shows the admins; with the
-setting admins it names them by display name only.
+setting admins it names them by display name only; with the setting text it gives that text and names no admin.
 
 ChatGPT connects with an OAuth access token from the authorization server. Its signature check is the one boundary
 replaced: the token verifies as Ana's sign-in through the ChatGPT client, and everything after it (her connector
@@ -173,4 +173,38 @@ async def test_the_setting_admins_names_the_active_admins_by_display_name_only(
     }
     for leak in (encode("mbr", organization.member_id), encode("mbr", omar), str(omar), "mbr_", "@"):
         assert leak not in json.dumps(body), leak
+        assert leak not in text, leak
+
+
+async def test_the_setting_text_gives_its_text_and_names_no_admin(
+    application: Running, organization: Organization, baton: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-443: Acme has the ChatGPT app off, its whom-to-ask setting is text, with the text "the IT service desk,
+    #baton-help in Slack", and Lea Park and Omar Haddad are Acme's active admins; Ana Ruiz's ChatGPT agent calls
+    `status`. It answers 403 `surface-disabled` whose `detail` ends with "Acme says whom to ask: the IT service desk,
+    #baton-help in Slack.", with `contact` setting text, that text and no admins, and no admin's name, member id or
+    email anywhere in the answer."""
+    omar = await acme_with_two_admins(baton, organization)
+    ana = await add_member(baton, organization, "Ana Ruiz")
+    await set_contact(baton, organization, "text", "the IT service desk, #baton-help in Slack")
+
+    status, body, text = await status_call(
+        application, await chatgpt_agent(application, baton, organization, ana, monkeypatch)
+    )
+
+    assert (status, body["slug"]) == (403, "surface-disabled")
+    assert body["detail"] == (
+        "ChatGPT is turned off for Acme. Acme says whom to ask: the IT service desk, #baton-help in Slack."
+    )
+    assert body["contact"] == {"setting": "text", "admins": [], "text": "the IT service desk, #baton-help in Slack"}
+    for leak in (
+        "Lea Park",
+        "Omar Haddad",
+        encode("mbr", organization.member_id),
+        encode("mbr", omar),
+        str(organization.member_id),
+        str(omar),
+        "mbr_",
+        "@",
+    ):
         assert leak not in text, leak

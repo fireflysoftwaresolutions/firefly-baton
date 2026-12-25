@@ -193,6 +193,21 @@ describe('ItemPage', () => {
     await expectNoAxeViolations(element);
   });
 
+  // AC-349 (in part: the item page): the item's page offers no field editing and says how to change it with the command to copy.
+  it('offers no field editing, and copies the command that changes the item, saying to run it', async () => {
+    const fixture = await render();
+    const element: HTMLElement = fixture.nativeElement;
+    const fields = [...element.querySelectorAll<HTMLElement>('.card')].filter((card) => ['What it is', 'Details'].includes(visibleText(card.querySelector('h2'))));
+    expect(fields.length).toBe(2);
+    for (const card of fields) expect(card.querySelectorAll('input, select, textarea, [contenteditable=true], [contenteditable=""]').length).toBe(0);
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    await userEvent.click(page.getByRole('button', {name: 'More for this item'}));
+    await userEvent.click(page.getByRole('button', {name: 'Copy the command to change it'}));
+    await settle(fixture);
+    expect(write).toHaveBeenCalledWith('baton task edit T-ihu5cyodam75');
+    expect(element.textContent).toContain('Copied baton task edit T-ihu5cyodam75. Run it, or ask your agent to change the item.');
+  });
+
   it('names who has an unlocked item with their agent, and says nothing of a lock nobody holds', async () => {
     const research = {...refunds, type: 'research', lock: null, assignee: {member: ana, agent: {id: 'agt_ana_claude', host_kind: 'mcp:claude-ai', label: 'Claude'}}, due_date: '2027-01-09'} as WorkItem;
     const fixture = await render(research);

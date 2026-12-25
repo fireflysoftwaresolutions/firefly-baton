@@ -345,9 +345,9 @@ AC-346	named	An agent never gets more than its person has free
 AC-347	named	Lanes by plan group the cards and offer no lane move
 AC-348	open	The person answers from their own chat through the confirmed tools
 AC-349	open	The console creates a work item from its template
-AC-350	open	The console creates a project for a lead's team
+AC-350	named	The console creates a project for a lead's team
 AC-351	named	The console opens on the Inbox, with the seven modules
-AC-352	open	The place block is the only scope control, and Give to takes 2 actions
+AC-352	named	The place block is the only scope control, and Give to takes 2 actions
 AC-353	named	Live names what people hold in plain words
 AC-354	named	All projects lists Live and History, and My agents offers two equal ways to connect
 AC-355	open	The inbox lists first what waits on you
@@ -437,7 +437,7 @@ AC-439	named	A run is carried only into a session of its own project
 AC-440	named	An approver answers a step approval from a session of any project
 AC-441	named	By default the refusal names nobody
 AC-442	named	The setting admins names the active admins by display name
-AC-443	open	The setting text names the admins' contact text
+AC-443	named	The setting text names the admins' contact text
 AC-444	named	Only an admin changes the setting, with a reason
 AC-445	named	A contact text that breaks its rules is refused
 AC-446	named	A member the sign-in window suspended learns no name
@@ -518,5 +518,5 @@ AC-520	named	Only the import's starter, or an admin with a recent sign-in, chang
 AC-521	named	A change names the version it read, and an ended import keeps its map
 AC-522	named	The estimates report takes one ended month, and no two of its numbers differ by one person's time
 AC-523	named	A time report's total is withheld when it covers a day of fewer than 3 people
-AC-524	open	The chooser leaves out an organization that requires its provider, and break-glass names it
-AC-525	open	A link's old-way sign-in reaches the link's organization
+AC-524	named	The chooser leaves out an organization that requires its provider, and break-glass names it
+AC-525	named	A link's old-way sign-in reaches the link's organization

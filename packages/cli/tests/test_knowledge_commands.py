@@ -288,7 +288,7 @@ def test_a_repeat_of_a_lesson_counts_with_its_evidence(baton: Baton, api: ApiSer
 
 
 def test_the_standup_lists_each_persons_closed_started_and_session_lines(baton: Baton, api: ApiServer) -> None:
-    """AC-501 (in part: no json or markdown form): A view comes in four forms."""
+    """AC-501 (in part: the plain form): A view comes in four forms."""
     api.answer(
         "reportStandup",
         {
@@ -324,6 +324,39 @@ def test_the_standup_lists_each_persons_closed_started_and_session_lines(baton: 
     path = api.calls("reportStandup")[0].path
     assert "since=2026-12-20T09%3A00%3A00Z" in path
     assert "tz=Europe%2FMadrid" in path
+
+
+def test_the_standup_prints_the_reports_json_and_batons_own_markdown(baton: Baton, api: ApiServer) -> None:
+    """AC-501 (in part: the CLI's two other forms): ``--json`` prints the report the plain form lists, parseable, and
+    ``--markdown`` prints baton's own Markdown of the same report as it comes, for a handoff note to take."""
+    report = {
+        "since": "2026-12-23T00:00:00Z",
+        "time_zone": "UTC",
+        "entries": [
+            {
+                "member": ANA,
+                "closed": ["DOC-4d2kq8m1x0a1"],
+                "started": [],
+                "blocked": [],
+                "results": [],
+                "handoffs": [],
+                "session_lines": [],
+            }
+        ],
+    }
+    markdown = "## Ana Ruiz\n\n- Closed: DOC-4d2kq8m1x0a1\n"
+    for answer in (report, report):
+        api.answer("reportStandup", answer)
+    api.answer("reportStandup", markdown, raw=True)
+    code, plain, _ = baton("standup", "--since", "2026-12-23T00:00:00Z")
+    json_code, as_json, _ = baton("standup", "--since", "2026-12-23T00:00:00Z", "--json")
+    markdown_code, as_markdown, _ = baton("standup", "--since", "2026-12-23T00:00:00Z", "--markdown")
+
+    assert (code, json_code, markdown_code) == (0, 0, 0)
+    assert "DOC-4d2kq8m1x0a1" in plain
+    assert json.loads(as_json)["entries"][0]["closed"] == ["DOC-4d2kq8m1x0a1"]
+    assert as_markdown == markdown
+    assert parse_qs(urlsplit(api.calls("reportStandup")[-1].path).query).get("format") == ["markdown"]
 
 
 def test_the_standup_names_each_id_with_the_title_the_report_gives_it(baton: Baton, api: ApiServer) -> None:
