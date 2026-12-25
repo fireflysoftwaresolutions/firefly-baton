@@ -83,6 +83,11 @@
       <h2 id="standup-denied">{{ scopeName() }} is visible to its team only</h2>
       <p>Ask its lead, or an admin, to give you access. The projects you can see are in the place menu at the top of the sidebar.</p>
     </section>
+  } @else if (unreadable() && filtered()) {
+    <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not read the filter in this link">
+      The address names a person or team in a form baton does not know, so the standup did not load.
+      <button actions type="button" class="btn" (click)="clearFilters()">Show everyone</button>
+    </bt-banner>
   } @else if (failure() && !report()) {
     <bt-banner tone="danger" icon="circle-x" live="alert" [heading]="'baton could not load the standup for ' + label()">
       Nothing changed. The page tries again in 10 seconds.

@@ -148,6 +148,8 @@ export class StandupPage {
   protected readonly loading = signal(false);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly denied = computed(() => this.failure()?.status === 403);
+  /** baton answers 422 to a person or team the address names in a form it does not read: reading again cannot help. */
+  protected readonly unreadable = computed(() => this.failure()?.status === 422);
   /** The organization's item types by key: undefined while they load, null when they could not. */
   private readonly typeNames = signal<ReadonlyMap<string, string> | null | undefined>(undefined);
   protected readonly teams = signal<readonly TeamOption[]>([]);
@@ -288,7 +290,7 @@ export class StandupPage {
       if (generation !== this.generation) return;
       const failure = toApiError(error);
       this.failure.set(failure);
-      if (failure.status !== 403 && !quiet) this.retryTimer = setTimeout(() => void this.load(false), 10_000);
+      if (failure.status !== 403 && failure.status !== 422 && !quiet) this.retryTimer = setTimeout(() => void this.load(false), 10_000);
     } finally {
       if (generation === this.generation) this.loading.set(false);
     }

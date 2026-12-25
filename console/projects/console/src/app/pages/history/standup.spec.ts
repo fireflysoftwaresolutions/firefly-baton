@@ -180,6 +180,29 @@ describe('History, Standup', () => {
     expect(reads()).toHaveLength(1);
   });
 
+  // baton answers 422 to a person or team in a form it does not read (?team=payments): the same read would fail again.
+  it.each([
+    ['team', 'payments'],
+    ['person', 'ben'],
+  ])('shows a %s filter baton cannot read once, offers everyone’s standup, and does not read it again', async (param, value) => {
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true});
+    try {
+      const fixture = await open(422, {[param]: value});
+      const banner = element(fixture).querySelector('bt-banner')!;
+      expect(visibleText(banner.querySelector('.heading'))).toBe('baton could not read the filter in this link');
+      expect(visibleText(banner)).not.toContain('tries again');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settle(fixture);
+      expect(reads()).toEqual([]);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      await userEvent.click(page.getByRole('button', {name: 'Show everyone'}));
+      expect(navigate).toHaveBeenCalledWith([], {queryParams: {person: null, team: null}, queryParamsHandling: 'merge'});
+      await expectNoAxeViolations(element(fixture));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends the person filter as member, narrows by team, and says who recorded nothing', async () => {
     const fixture = await open(null, {person: 'mbr_cara'});
     const [read] = reads();
