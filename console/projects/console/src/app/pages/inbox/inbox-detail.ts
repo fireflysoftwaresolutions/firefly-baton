@@ -23,6 +23,7 @@ import {
   claimInSentence,
   count,
   firstName,
+  initiativeWord,
   teamName,
   possessive,
   problemSlug,
@@ -169,8 +170,20 @@ export class InboxDetail {
             ? (loaded.run.project ?? null)
             : loaded?.kind === 'team'
               ? (loaded.work?.project?.id ?? loaded.item.project?.id ?? null)
-              : null;
+              : loaded?.kind === 'decision'
+                ? (loaded.decision.project ?? null)
+                : null;
     return id ? this.projects.byId(id) ?? null : null;
+  });
+  /**
+   * The initiative a decision was asked in, by the name its inbox item carries (InboxItem.initiative names it for an
+   * item about a record of an initiative); null for a decision of a run or a project.
+   */
+  protected readonly initiative = computed(() => {
+    const loaded = this.loaded();
+    if (loaded?.kind !== 'decision' || !loaded.decision.initiative) return null;
+    const named = loaded.item.initiative;
+    return named?.id === loaded.decision.initiative ? {name: named.name, word: initiativeWord(named.name)} : null;
   });
   protected readonly projectName = computed(() => this.project()?.name ?? 'the project');
   /** The project's History, where an input the approver wrote opens (D873). */
@@ -658,6 +671,13 @@ export class InboxDetail {
       () => firstValueFrom(this.api.post('/v1/decisions/{decisionId}:decide', {path: {decisionId: loaded.decision.id}, body: {chosen}, ifMatch: loaded.decision.version, idempotencyKey: this.actionKey})),
       `Decided: ${chosen}.${asker && loaded.decision.run ? ` ${possessive(asker)} run continues.` : ''}`,
       'baton did not answer, so nothing was decided. Try again in a moment.',
+      (failure) => {
+        // A decision of an initiative refuses a reader who views every one of its projects (403 forbidden): no
+        // project to name, so the sheet names the initiative and how to get a role in it.
+        const initiative = this.initiative();
+        if (!initiative || !failure.problem || problemSlug(failure.problem) !== 'forbidden') return null;
+        return `You view the projects of the ${initiative.name}${initiative.word}, so you cannot decide this. A maintainer of one of them can give you a contributor role.`;
+      },
     );
   }
 

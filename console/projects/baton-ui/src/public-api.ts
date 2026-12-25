@@ -53,7 +53,7 @@ export {StepApproval, markSentences, stepOfRun, type EvidenceOption} from './lib
 export {Empty} from './lib/empty/empty';
 export {PartTree, type PartNode} from './lib/part-tree/part-tree';
 export {globMatch} from './lib/glob/glob';
-export {InboxItemRow, inboxKind} from './lib/inbox-item/inbox-item';
+export {InboxItemRow, inboxKind, initiativeWord} from './lib/inbox-item/inbox-item';
 export {Markdown} from './lib/markdown/markdown';
 export {Rows} from './lib/rows/rows';
 export {Skeleton} from './lib/skeleton/skeleton';

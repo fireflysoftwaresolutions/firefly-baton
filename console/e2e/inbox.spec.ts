@@ -474,6 +474,34 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     expect(nextName, 'the next item is another row than the decision').not.toMatch(/Round JPY refunds/);
   });
 
+  // AC-135 (the console's part): a decision asked in an initiative reaches its addressee, marked with the initiative
+  test('brings a decision asked in an initiative to its addressee, marked with the initiative, and records her answer', async ({page, world, consoleErrors}) => {
+    test.skip(realServer, unseeded('decision asked in an initiative'));
+    await world('full', 'ana');
+    await signIn(page, '/inbox');
+    const region = page.getByRole('region', {name: 'Waiting for you'});
+    const ask = region.locator('a.row-link[href="/inbox/inb_refunds_decision"]');
+    await expect(ask).toHaveAccessibleName('Decision: Keep the original currency on partial refunds?');
+    // Where a project would be, the initiative, said to be one: never no place at all.
+    await expect(region.locator('bt-inbox-item').filter({has: page.locator('a[href="/inbox/inb_refunds_decision"]')}).locator('.cell.quiet')).toHaveText('Ben Okafor, Decision · Refunds v2 initiative · due Dec 22, 12:00');
+    await ask.click();
+    const sheet = page.locator('dialog.sheet');
+    await expect(sheet.locator('.detail > .sub')).toHaveText(/^\s*Asked by Ben Okafor in the Refunds v2 initiative · 10:24\s*$/);
+    const options = sheet.getByRole('group', {name: 'Keep the original currency on partial refunds?'});
+    await expect(options.getByRole('radio', {name: /Refund in the currency the customer paid in/})).toBeChecked();
+    await expectAccessible(page);
+    await sheet.getByRole('button', {name: 'Decide'}).click();
+    await expect(page.locator('bt-toasts').getByRole('status')).toHaveText('Decided: A. Nothing else waits for you.');
+    await expect(page.locator('.answer')).toHaveText('Nothing waits for you');
+    // Done keeps it, still marked with its initiative, and the decision records her option and her.
+    await page.getByRole('navigation', {name: 'Inbox views'}).getByRole('link', {name: 'Done'}).click();
+    const done = page.locator('a.row-link[href="/inbox/inb_refunds_decision?tab=done"]');
+    await expect(page.locator('bt-inbox-item').filter({has: done}).locator('.cell.quiet')).toContainText('Decision · Refunds v2 initiative');
+    await done.click();
+    await expect(sheet.locator('bt-banner')).toContainText('You decided A at');
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('answers a request to take work from its row, then opens the next ask', async ({page, world, consoleErrors}) => {
     test.skip(realServer, unseeded('lessons to confirm, the ask that follows the take request'));
     await world('full', 'lea');

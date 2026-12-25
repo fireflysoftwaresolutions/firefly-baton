@@ -38,6 +38,14 @@ export function inboxKind(kind: InboxItemRecord['kind'], ref = ''): {readonly la
   return KINDS[kind];
 }
 
+/**
+ * What follows an initiative's name wherever it shows in place of a project: " initiative", so nobody reads it as a
+ * project ("Refunds v2 initiative"); nothing when its name already ends with the word ("Refunds initiative").
+ */
+export function initiativeWord(name: string): string {
+  return /\binitiative$/i.test(name.trim()) ? '' : ' initiative';
+}
+
 /** A mark of the contract as its chip in the marks group. */
 const MARK_CHIP = {source_changed: 'sourceChanged', source_missing: 'sourceMissing', input_changed: 'inputChanged'} as const;
 
@@ -78,9 +86,13 @@ const ASKS = new Set(['handoff', 'request', 'decision', 'approval', 'delegated_i
         }
         <span class="kindword">{{ ' ' }}{{ kindLabel() }}</span>
       }
-      <!-- The project follows who sent it, so a reader of two projects knows where to act; cut after who, never itself. -->
+      <!-- The project follows who sent it, so a reader of two projects knows where to act; cut after who, never itself.
+           An item about a record of an initiative (a decision asked in one) has no project: the initiative takes its
+           place, named as people named it and said to be an initiative, so nobody reads it as a project. -->
       @if (project(); as project) {
         <span class="project">{{ ' ' }}· <bdi>{{ project }}</bdi></span>
+      } @else if (item().initiative; as initiative) {
+        <span class="project">{{ ' ' }}· <bdi>{{ initiative.name }}</bdi>{{ initiativeWord() }}</span>
       }
       <!-- What ends, or since when someone waits, follows who sent it; never cut, a deadline in warning ink. Each part
            starts with a space, so its text reads as words where the layout's gap does not show. -->
@@ -108,11 +120,12 @@ export class InboxItemRow {
   readonly dueWord = input('due');
   /** The kind as the screen names it after reading the record ("Handoff request", "Plan approval"); else the kind. */
   readonly label = input<string | null | undefined>(undefined);
-  /** The project it belongs to, by name: "EU fee launch". */
+  /** The project it belongs to, by name: "EU fee launch". With none, the item's initiative shows in its place. */
   readonly project = input<string | null | undefined>(undefined);
   /** What the screen says in place of who sent it and the kind: "Written by Ana’s, Ben’s and your agents". */
   readonly line = input<string | null | undefined>(undefined);
   protected readonly kind = computed(() => inboxKind(this.item().kind, this.item().ref));
+  protected readonly initiativeWord = computed(() => initiativeWord(this.item().initiative?.name ?? ''));
   protected readonly kindLabel = computed(() => this.label() || this.kind().label);
   /** The link says its kind once: not when the summary already starts with it ("Review request"). */
   protected readonly sayKind = computed(() => !this.item().summary.toLowerCase().startsWith(this.kindLabel().toLowerCase()));

@@ -313,8 +313,11 @@
     }
     @case ('decision') {
       <section class="detail">
+        <!-- Where it was asked, as a place reads in a sentence: in its project (a run's decision too), or in the
+             initiative, said to be one; names people gave read in their own direction. -->
         <p class="sub">
-          Asked by <bdi>{{ loaded.decision.question.author?.display_name ?? 'someone' }}</bdi> · <bt-time [at]="loaded.decision.created_at" />{{ loaded.decision.run ? ' · its run waits on it' : '' }}
+          Asked by <bdi>{{ loaded.decision.question.author?.display_name ?? 'someone' }}</bdi>@if (initiative(); as initiative) { in the <bdi>{{ initiative.name }}</bdi>{{ initiative.word }}} @else if (project(); as project) { in <bdi>{{ project.name }}</bdi>}
+          · <bt-time [at]="loaded.decision.created_at" />{{ loaded.decision.run ? ' · its run waits on it' : '' }}
         </p>
         @if (loaded.decision.state === 'taken') {
           <bt-banner tone="info">

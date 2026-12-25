@@ -275,4 +275,25 @@ describe('InboxItem', () => {
     expect(row.querySelector('.kind-tile')?.classList).toContain('asks');
     expect(spokenText(row.querySelector('a.row-link')!)).toBe('Lessons to confirm: Confirm 3 agent lessons for EU fee launch');
   });
+
+  // AC-135 (the console's part): a decision asked in an initiative is marked with it where a project would be
+  it('names the initiative where a project shows, for an item about a record of an initiative', async () => {
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.who.set('Ben Okafor');
+    fixture.componentInstance.label.set('Decision');
+    fixture.componentInstance.item.set({...handoff, kind: 'decision', ref: 'dec_refunds_currency', project: null, initiative: {id: 'ini_refunds', slug: 'refunds-v2', name: 'Refunds v2'}, summary: 'Keep the original currency on partial refunds?'});
+    await fixture.whenStable();
+    const meta: HTMLElement = fixture.nativeElement.querySelector('.cell.quiet');
+    expect(visibleText(meta)).toBe('Ben Okafor, Decision · Refunds v2 initiative · expires Dec 22, 02:00');
+    // The name people gave it reads in its own direction; the word that says what it is stays outside it.
+    expect(meta.querySelector('.project bdi')?.textContent).toBe('Refunds v2');
+  });
+
+  it('says initiative once when the initiative’s name already ends with the word', async () => {
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.due.set(null);
+    fixture.componentInstance.item.set({...handoff, kind: 'decision', project: null, initiative: {id: 'ini_refunds', slug: 'refunds', name: 'Refunds initiative'}});
+    await fixture.whenStable();
+    expect(visibleText(fixture.nativeElement.querySelector('.cell.quiet'))).toBe('Ana Ruiz, Decision · Refunds initiative');
+  });
 });

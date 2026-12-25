@@ -654,6 +654,105 @@ describe('InboxDetail, decisions and released claims', () => {
     await expectNoAxeViolations(element);
   });
 
+  // AC-135 (the console's part): the decision names where it was asked, an initiative as an initiative
+  it.each([
+    ['its project', {project: 'prj_payments'}, null, 'Asked by Ana Ruiz in Payments · 10:20'],
+    ['its project, for a run that waits on it', {project: 'prj_payments', run: 'run_01jfb0q4z6x8n2m4k6h8g0f2d4'}, null, 'Asked by Ana Ruiz in Payments · 10:20 · its run waits on it'],
+    ['its initiative, by the name on its inbox item', {initiative: 'ini_refunds'}, {id: 'ini_refunds', slug: 'refunds-v2', name: 'Refunds v2'}, 'Asked by Ana Ruiz in the Refunds v2 initiative · 10:20'],
+  ])('says the decision was asked in %s', async (_where, place, initiative, said) => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const projects = TestBed.inject(Projects);
+    const loaded = projects.load();
+    answer('/v1/projects', {items: [project('acme/payments', 'Payments')], next_cursor: null});
+    await loaded;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item: {...decisionItem, project: null, initiative}});
+    for (let round = 0; round < 6; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) {
+        if (request.request.url === `/v1/decisions/${decisionItem.ref}`) {
+          request.flush({
+            id: decisionItem.ref,
+            run: null,
+            project: null,
+            initiative: null,
+            ...place,
+            question: {text: 'Which fee table goes in the report?', author: ana},
+            options: [
+              {letter: 'A', text: 'The 2026 table from the regulator', author: ana},
+              {letter: 'B', text: 'Our own survey of 40 acquirers', author: ana},
+            ],
+            recommended: 'A',
+            mode: 'guided',
+            state: 'open',
+            automatic: false,
+            due_at: null,
+            created_at: '2026-12-21T09:20:00Z',
+            version: 1,
+          });
+        } else request.flush({items: [], next_cursor: null});
+      }
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    const line = (fixture.nativeElement as HTMLElement).querySelector('.detail > .sub') as HTMLElement;
+    expect(visibleText(line)).toBe(said);
+    // Names people gave read in their own direction.
+    expect([...line.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['Ana Ruiz', ...(initiative ? ['Refunds v2'] : ['Payments'])]);
+  });
+
+  it('says a viewer of the initiative’s projects cannot decide its decision, and how to get a role, when baton refuses', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const reader = TestBed.inject(ConsoleSession);
+    const signedIn = reader.load();
+    answer('/v1/me', me('member'));
+    await signedIn;
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.selection.set({kind: 'item', item: {...decisionItem, project: null, initiative: {id: 'ini_refunds', slug: 'refunds-v2', name: 'Refunds v2'}}});
+    const posts: string[] = [];
+    const round = async () => {
+      for (const request of http().match(() => true) as TestRequest[]) {
+        if (request.request.method === 'POST') {
+          posts.push(request.request.url);
+          request.flush({type: 'https://baton.firefly.dev/problems/forbidden', title: 'Forbidden', status: 403, detail: 'You view this initiative’s projects, so you cannot change it.'}, {status: 403, statusText: 'Forbidden'});
+        } else if (request.request.url === `/v1/decisions/${decisionItem.ref}`) {
+          request.flush({
+            id: decisionItem.ref,
+            run: null,
+            project: null,
+            initiative: 'ini_refunds',
+            question: {text: 'Keep the original currency on partial refunds?', author: ben},
+            options: [
+              {letter: 'A', text: 'Refund in the currency the customer paid in', author: ben},
+              {letter: 'B', text: 'Refund in the account’s currency', author: ben},
+            ],
+            recommended: 'A',
+            mode: 'guided',
+            state: 'open',
+            automatic: false,
+            due_at: null,
+            created_at: '2026-12-21T09:20:00Z',
+            version: 1,
+          });
+        } else request.flush({items: [], next_cursor: null});
+      }
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    };
+    for (let at = 0; at < 6; at++) await round();
+    const element = fixture.nativeElement as HTMLElement;
+    const decide = [...element.querySelectorAll<HTMLButtonElement>('.decide button')].find((button) => visibleText(button) === 'Decide')!;
+    decide.click();
+    for (let at = 0; at < 4; at++) await round();
+    expect(posts).toEqual([`/v1/decisions/${decisionItem.ref}:decide`]);
+    expect(visibleText(element.querySelector('.decide .error-line'))).toBe('You view the projects of the Refunds v2 initiative, so you cannot decide this. A maintainer of one of them can give you a contributor role.');
+    // The decision stays open, its button back to its name.
+    expect(visibleText(decide)).toBe('Decide');
+  });
+
   it('tells the receiver how many carried claims were released while the handoff waited (D356)', async () => {
     const released = claim({...section, id: 'clm_section', state: 'released'});
     const item: InboxItem = {id: 'inb_hof', kind: 'handoff', ref: 'hof_rollout', summary: 'Ana Ruiz hands you the rollout', created_at: '2026-12-21T09:00:00Z', actions: ['open', 'accept', 'decline']};

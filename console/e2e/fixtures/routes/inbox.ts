@@ -1,6 +1,6 @@
 import type {Claim, Handoff, Request, Result} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
-import {inboxItems, planRequest, results, sentHandoff, sentRequests} from '../worlds/inbox.ts';
+import {inboxItems, initiativeDecisions, planRequest, results, sentHandoff, sentRequests} from '../worlds/inbox.ts';
 import {at, members, ref, type Person, type World} from '../world.ts';
 import {itemsState} from '../worlds/items.ts';
 import {answerStepApproval, readWhole} from '../worlds/runs.ts';
@@ -14,6 +14,7 @@ export function reset(reader: Person, scenario: Scenario, core: World): void {
   resultRecords = results();
   if (scenario === 'empty' || scenario === 'new-org') return;
   core.inbox.push(...inboxItems(reader));
+  core.decisions.push(...initiativeDecisions(reader));
   if (scenario === 'handoff-released' && reader === 'lea') {
     core.inbox.push({id: 'inb_released', kind: 'notice', ref: 'hof_refunds', project: {id: 'prj_payments', key: 'acme/payments'}, summary: "2 claims left Ana Ruiz's handoff because Ana Ruiz's device ana-mbp was reported lost: src/api/**, docs/refunds.md", created_at: '2026-12-21T09:37:05Z', actions: ['open', 'done']});
   }

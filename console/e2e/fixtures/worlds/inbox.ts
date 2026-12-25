@@ -1,6 +1,6 @@
 // The inbox area of the fixture world: what waits for each reader beyond the core items, the results to approve,
 // the requests they sent and the handoffs they sent. Test data only.
-import type {Claim, Handoff, InboxItem, Request, Result} from '../../../projects/baton-ui/src/lib/api/index.ts';
+import type {Claim, Decision, Handoff, InboxItem, Request, Result} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import {DEVICES, agentRef, at, ref, type Person, type World} from '../world.ts';
 import {PARTIAL} from './items.ts';
 
@@ -10,8 +10,53 @@ const launch = {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'};
 /** Every active admin is asked to merge the devkit import's placeholder; baton refuses Done while it waits. */
 const placeholderAsk: InboxItem = {id: 'inb_placeholder', kind: 'notice', ref: 'placeholder:mbr_placeholder_ana', project: null, summary: 'A placeholder from an import waits to be merged', created_at: '2026-12-21T08:00:00Z', actions: ['open']};
 
+/**
+ * A decision asked in an initiative (AC-135): Ben asks Ana, who reads Payments, one of the Refunds v2 initiative's
+ * projects. Its inbox item names the initiative and no project, as listInbox marks it; built anew for each world,
+ * since deciding it marks the item done.
+ */
+const refunds = {id: 'ini_refunds', slug: 'refunds-v2', name: 'Refunds v2'};
+const currencyAsk = (): InboxItem => ({
+  id: 'inb_refunds_decision',
+  kind: 'decision',
+  ref: 'dec_refunds_currency',
+  project: null,
+  initiative: refunds,
+  summary: 'Ben Okafor asks you to decide: keep the original currency on partial refunds?',
+  created_at: at(-18),
+  ends_at: '2026-12-22T11:00:00Z',
+  actions: ['open', 'decide'],
+});
+
+/** The decisions of the inbox area: the one asked in the Refunds v2 initiative, for its addressee. */
+export function initiativeDecisions(reader: Person): Decision[] {
+  if (reader !== 'ana') return [];
+  return [
+    {
+      id: 'dec_refunds_currency',
+      run: null,
+      project: null,
+      initiative: refunds.id,
+      question: {text: 'Keep the original currency on partial refunds?', author: ref('ben')},
+      options: [
+        {letter: 'A', text: 'Refund in the currency the customer paid in', author: ref('ben')},
+        {letter: 'B', text: 'Refund in the account’s currency, as Ledger books it', author: ref('ben')},
+      ],
+      recommended: 'A',
+      mode: 'guided',
+      addressee: ref('ana'),
+      state: 'open',
+      automatic: false,
+      due_at: '2026-12-22T11:00:00Z',
+      created_at: at(-18),
+      version: 1,
+    },
+  ];
+}
+
 export function inboxItems(reader: Person): InboxItem[] {
   if (reader === 'omar') return [placeholderAsk];
+  if (reader === 'ana') return [currencyAsk()];
   if (reader === 'lea') {
     return [
       placeholderAsk,
