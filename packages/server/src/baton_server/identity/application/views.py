@@ -28,7 +28,8 @@ class MeView:
     csrf_token: str | None = field(default=None, repr=False)
     admin_until: dt.datetime | None = None
     session: Mapping[str, Any] | None = None
-    """The console's own sign-in session as ``SessionRef`` (R17.8, D615); None for every other caller."""
+    """The caller's own work session as ``SessionRef``: the one the console's sign-in opened (R17.8, D615), or the
+    one a session token acts in; None for every other caller."""
 
 
 @dataclass(frozen=True, slots=True)

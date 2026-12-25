@@ -128,8 +128,8 @@ class ConsoleSessionStarter(Protocol):
 
 class ConsoleSessionReader(Protocol):
     async def console_session_ref(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Mapping[str, Any] | None:
-        """The contract's ``SessionRef`` of the execution session behind a console sign-in, in the state it is in now,
-        read in the open unit; None when it is gone."""
+        """The contract's ``SessionRef`` of the execution session getMe names (a console sign-in's, or a session
+        token's), in the state it is in now, read in the open unit; None when it is gone."""
         ...
 
 

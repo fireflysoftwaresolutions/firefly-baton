@@ -1,14 +1,16 @@
-"""getMe names the console's own sign-in session (R17.8, D615), through the whole served application on PostgreSQL 17.
+"""getMe names the caller's own work session, through the whole served application on PostgreSQL 17.
 
 A console sign-in opens a ``direct`` work session for its member, and that session is where a run the console starts
 runs and where carryRun moves a run out of. ``Me.principal.session`` names it, as a ``SessionRef``, so the console
-finds its own session's run without reading the journal.
+finds its own session's run without reading the journal (R17.8, D615). A session token names the session it acts in
+the same way.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -24,6 +26,7 @@ from packages.server.tests.integration.test_sign_in_repositories import identity
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
     Running,
     application,
+    issue,
     organization,
     port,
 )
@@ -108,3 +111,26 @@ async def test_a_run_the_console_starts_runs_in_the_session_get_me_names(
     assert started.status_code == 201, started.text
     assert session is not None, "getMe named no session for the console"
     assert started.json()["session"] == session["id"], started.json()
+
+
+async def test_get_me_with_a_session_token_names_the_session_it_acts_in(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+) -> None:
+    device = {"Authorization": f"Bearer {await issue(organization)}"}
+    start = {"host_kind": "claude-agent-sdk", "project": encode("prj", organization.project_id)}
+
+    async with httpx.AsyncClient(base_url=application.url) as client:
+        started = await client.post("/v1/sessions", json=start, headers={**device, "Idempotency-Key": uuid.uuid4().hex})
+        assert started.status_code == 201, started.text
+        opened = started.json()
+        token = {"Authorization": f"Bearer {opened['session_token']['token']}"}
+        principal = (await me(client, token))["principal"]
+        recorded = await client.get(f"/v1/sessions/{opened['session']['id']}", headers=token)
+
+    assert recorded.status_code == 200, recorded.text
+    session = recorded.json()
+    assert principal["kind"] == "session"
+    assert principal["session"] == {key: session[key] for key in SESSION_REF}, principal
+    assert principal["session"]["id"] == opened["session"]["id"]

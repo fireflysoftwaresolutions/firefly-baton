@@ -230,8 +230,9 @@ class GetMeHandler(QueryHandler[GetMe, MeView]):
             console = await self._console_sessions.get(principal.org_id, principal.console_session_id)
             if console is not None and query.csrf is not None and console.csrf_matches(query.csrf):
                 csrf = query.csrf
-            if principal.session_id is not None:  # the work session the sign-in opened (R17.8, D615)
-                session = await self._sign_in_sessions.console_session_ref(principal.org_id, principal.session_id)
+        if principal.session_id is not None:
+            # The work session the console's sign-in opened (R17.8, D615), or the one a session token acts in.
+            session = await self._sign_in_sessions.console_session_ref(principal.org_id, principal.session_id)
         admin_until = principal.step_up_until if principal.org_role is OrgRole.ADMIN else None
         return MeView(principal, member, organization, device, agent, console, csrf, admin_until, session)
 

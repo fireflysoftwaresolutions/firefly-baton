@@ -536,8 +536,8 @@ class SessionService(ConsoleSessionStarter, ConsoleSessionReader):
         await self.end_session(session, reason=reason, attribution=self.attribution_of(session))
 
     async def console_session_ref(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Mapping[str, Any] | None:
-        """The ``SessionRef`` of the execution session behind a console sign-in, which getMe names (R17.8, D615), in
-        the open unit; None when it is gone."""
+        """The ``SessionRef`` of the execution session getMe names: the one behind a console sign-in (R17.8, D615), or
+        the one a session token acts in; read in the open unit; None when it is gone."""
         session = await self._sessions.get(org_id, session_id)
         return session_ref(session) if session is not None else None
 
