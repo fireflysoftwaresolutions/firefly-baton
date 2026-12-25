@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, signal, viewChild} from '@angular/core';
 import {Router} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Icon, Toasts, listOf, teamName, type ItemType, type Team} from 'baton-ui';
+import {BusyButton, Icon, Toasts, listOf, teamName, type ItemType, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {Projects} from '../../core/projects';
@@ -18,7 +18,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-new-project-dialog',
-  imports: [Icon],
+  imports: [BusyButton, Icon],
   templateUrl: './new-project-dialog.html',
   // Every rule is scoped by .new-project.
   styleUrl: './new-project-dialog.css',

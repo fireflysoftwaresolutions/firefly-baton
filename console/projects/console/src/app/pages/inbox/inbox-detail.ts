@@ -6,6 +6,7 @@ import {
   AttributionLine,
   AuthoredTextBlock,
   Banner,
+  BusyButton,
   FailureLine,
   ClaimBar,
   Clock,
@@ -102,7 +103,7 @@ function selectionKey(selection: InboxSelection): string {
 
 @Component({
   selector: 'bt-inbox-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, FailureLine, ReasonDialog, RouterLink, SessionPick, Skeleton, StepApproval, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, BusyButton, ClaimBar, Command, FailureLine, ReasonDialog, RouterLink, SessionPick, Skeleton, StepApproval, Time],
   templateUrl: './inbox-detail.html',
   styleUrl: './inbox-detail.css',
 })

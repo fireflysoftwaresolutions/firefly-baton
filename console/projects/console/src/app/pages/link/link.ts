@@ -1,7 +1,7 @@
 import {Component, ViewEncapsulation, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, Banner, Icon, READER_TIME_ZONE, problemSlug, type MyIdentityLink} from 'baton-ui';
+import {BusyButton, CopyDetails, Banner, Icon, READER_TIME_ZONE, problemSlug, type MyIdentityLink} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession, LEAVE_CONSOLE} from '../../core/session';
 
@@ -25,7 +25,7 @@ type Stage =
  */
 @Component({
   selector: 'bt-link-page',
-  imports: [CopyDetails, Banner, Icon, RouterLink],
+  imports: [BusyButton, CopyDetails, Banner, Icon, RouterLink],
   template: `
     <main class="gate" id="main">
       <div class="gate-card">
@@ -60,7 +60,7 @@ type Stage =
                   @if (error(); as error) {
                     <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" /><span>{{ error }}</span></p>
                   }
-                  <button type="button" class="btn primary block" [disabled]="busy()" (click)="start(link)"><bt-icon name="log-in" />{{ busy() ? 'Opening ' + link.provider.name + '…' : 'Sign in with ' + link.provider.name }}</button>
+                  <button type="button" class="btn primary block" [btBusy]="busy()" (click)="start(link)"><bt-icon name="log-in" />{{ busy() ? 'Opening ' + link.provider.name + '…' : 'Sign in with ' + link.provider.name }}</button>
                   <p class="fine">Works until {{ day(link.expires_at) }}, once. If you are not {{ link.member.display_name }}, close this page.</p>
                 }
                 @case ('used') {

@@ -6,6 +6,7 @@ import {
   AssigneePicker,
   Avatar,
   Banner,
+  BusyButton,
   Clock,
   CopyDetails,
   GiveDialog,
@@ -71,7 +72,7 @@ type Pending =
  */
 @Component({
   selector: 'bt-who-does-what',
-  imports: [AgentMark, AssigneePicker, Avatar, Banner, CopyDetails, DistributeDialog, GiveDialog, Icon, Raci, ReasonDialog, RouterLink, Rows, Sheet, StateChip, TeamMark, Time],
+  imports: [AgentMark, AssigneePicker, Avatar, Banner, BusyButton, CopyDetails, DistributeDialog, GiveDialog, Icon, Raci, ReasonDialog, RouterLink, Rows, Sheet, StateChip, TeamMark, Time],
   templateUrl: './who-does-what.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
 })

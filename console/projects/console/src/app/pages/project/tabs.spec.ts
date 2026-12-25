@@ -1,4 +1,5 @@
 import {Type} from '@angular/core';
+import {userEvent} from 'vitest/browser';
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {expectNoAxeViolations, session, visibleText} from 'baton-ui/testing';
@@ -23,6 +24,8 @@ const board = {
 interface Fake {
   writes: {method: string; url: string; body: unknown}[];
   archive: 'refused' | 'ok';
+  /** Whether saving the board limits fails: someone changed them since the page read them. */
+  limits?: 'stale';
 }
 
 async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
@@ -34,6 +37,8 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
         fake.writes.push({method, url, body});
         if (url.endsWith(':archive') && fake.archive === 'refused')
           request.flush({type: 'https://baton.firefly.dev/problems/work-in-flight', title: 'work in flight', status: 409, blocking: {claims: ['clm_1'], locks: [], runs: []}}, {status: 409, statusText: 'Conflict'});
+        else if (url === '/v1/board/limits' && fake.limits === 'stale')
+          request.flush({type: 'https://baton.firefly.dev/problems/stale-version', title: 'stale version', status: 412}, {status: 412, statusText: 'Precondition Failed'});
         else request.flush({});
         continue;
       }
@@ -160,6 +165,25 @@ describe('Project settings', () => {
     [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.textContent?.includes('Save changes'))!.click();
     await again();
     expect(fake.writes).toEqual([{method: 'PUT', url: '/v1/board/limits', body: {columns: [{state: 'in_progress', limit: 4}], base_version: 3}}]);
+  });
+
+  it('keeps keyboard focus on Save changes while it saves and after the save fails, so the person can try again', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', limits: 'stale'};
+    const {fixture, element, again} = await render(ProjectSettingsPage, 'maintainer', fake);
+    const inProgress = [...element.querySelectorAll<HTMLInputElement>('.limits input')][1];
+    inProgress.value = '4';
+    inProgress.dispatchEvent(new Event('input'));
+    await again();
+    const save = [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.textContent?.includes('Save changes'))!;
+    save.focus();
+    await userEvent.keyboard('{Enter}');
+    fixture.detectChanges();
+    // While it saves: still focused, saying so, and looking disabled without being disabled.
+    expect([document.activeElement === save, visibleText(save), save.disabled, save.getAttribute('aria-disabled')]).toEqual([true, 'Saving…', false, 'true']);
+    await again();
+    expect(fake.writes.map((write) => `${write.method} ${write.url}`)).toEqual(['PUT /v1/board/limits']);
+    expect(visibleText(element.querySelector('.savebar .error') as HTMLElement)).not.toBe('');
+    expect([document.activeElement === save, visibleText(save), save.getAttribute('aria-disabled')]).toEqual([true, 'Save changes', null]);
   });
 
   it('groups the board limits under their own legend, the hint under it, four fields in one row with each label above', async () => {

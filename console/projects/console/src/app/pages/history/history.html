@@ -147,7 +147,7 @@
               @if (reasonError(node); as error) {
                 <p class="error-line" role="alert" [id]="'reason-error-' + refId(node.ref)">{{ error }}</p>
               }
-              <div class="actions"><button type="submit" class="btn" [disabled]="opening() === node.ref">{{ opening() === node.ref ? 'Opening…' : 'Open the session' }}</button></div>
+              <div class="actions"><button type="submit" class="btn" [btBusy]="opening() === node.ref">{{ opening() === node.ref ? 'Opening…' : 'Open the session' }}</button></div>
             </form>
           }
         } @else {
@@ -163,7 +163,7 @@
           <button type="button" class="btn quiet" (click)="followLinks()">{{ followText }}</button>
         }
         @if (page.next_cursor) {
-          <button type="button" class="btn quiet" [disabled]="loadingMore()" (click)="more()">{{ loadingMore() ? 'Loading more links…' : 'Show more links' }}</button>
+          <button type="button" class="btn quiet" [btBusy]="loadingMore()" (click)="more()">{{ loadingMore() ? 'Loading more links…' : 'Show more links' }}</button>
         }
       </footer>
     }

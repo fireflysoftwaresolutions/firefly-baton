@@ -1,5 +1,6 @@
 import {ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {Icon} from '../icon/icon';
+import {BusyButton} from '../busy-button/busy-button';
 
 /** A person who can take the work: their open work against what they take on at once, and an away date. */
 export interface GivePerson {
@@ -56,7 +57,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-give-dialog',
-  imports: [Icon],
+  imports: [BusyButton, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <dialog #dialog [attr.aria-labelledby]="id + '-t'" (close)="onClose()">
@@ -118,7 +119,7 @@ let next = 0;
         }
         <div class="actions">
           <button type="button" class="btn" (click)="close()">{{ keep() }}</button>
-          <button type="submit" class="btn primary" [disabled]="!target() || !reasoned() || busy()">{{ action() }}</button>
+          <button type="submit" class="btn primary" [disabled]="!target() || !reasoned()" [btBusy]="busy()">{{ action() }}</button>
         </div>
       </form>
     </dialog>

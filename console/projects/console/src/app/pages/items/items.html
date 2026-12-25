@@ -209,7 +209,7 @@
     @if (rest(); as rest) {
       <p class="rest muted">
         {{ rest.missing }} more {{ rest.missing === 1 ? 'item is' : 'items are' }} not listed yet.
-        <button class="btn" type="button" [disabled]="loadingRest()" (click)="showRest()">{{ loadingRest() ? 'Reading the rest…' : 'Show the rest' }}</button>
+        <button class="btn" type="button" [btBusy]="loadingRest()" (click)="showRest()">{{ loadingRest() ? 'Reading the rest…' : 'Show the rest' }}</button>
       </p>
     }
   }

@@ -76,7 +76,7 @@
           }
           <div class="actions">
             <button type="button" class="btn" (click)="openDecline()">Decline…</button>
-            <button type="button" class="btn primary" [disabled]="busy()" (click)="accept()">{{ busy() ? 'Accepting…' : 'Accept handoff' }}</button>
+            <button type="button" class="btn primary" [btBusy]="busy()" (click)="accept()">{{ busy() ? 'Accepting…' : 'Accept handoff' }}</button>
           </div>
         } @else if (!loaded.mine && handoffOpen()) {
           @if (actionError(); as error) {
@@ -156,7 +156,7 @@
               </label>
               <div class="actions">
                 <button type="button" class="btn quiet" (click)="answering.set(false)">Cancel</button>
-                <button type="submit" class="btn" [disabled]="busy()">Send answer</button>
+                <button type="submit" class="btn" [btBusy]="busy()">Send answer</button>
               </div>
             </form>
           } @else {
@@ -275,7 +275,7 @@
           @if (loaded.mine) {
             <div class="actions">
               <button type="button" class="btn" [disabled]="busy()" (click)="openRequestDecline()">Decline…</button>
-              <button type="button" class="btn primary" [disabled]="busy()" [attr.aria-busy]="busy() ? 'true' : null" (click)="acceptTake()">Accept</button>
+              <button type="button" class="btn primary" [btBusy]="busy()" (click)="acceptTake()">Accept</button>
             </div>
           } @else {
             <div class="actions"><button type="button" class="btn" (click)="openWithdraw()">Withdraw…</button></div>
@@ -343,7 +343,7 @@
             @if (actionError(); as error) {
               <bt-failure-line class="error-line" quiet [said]="error" />
             }
-            <div class="actions"><button type="submit" class="btn primary" [disabled]="busy() || !chosenOption()">Decide</button></div>
+            <div class="actions"><button type="submit" class="btn primary" [disabled]="!chosenOption()" [btBusy]="busy()">Decide</button></div>
           </form>
         }
       </section>
@@ -373,7 +373,7 @@
             }
             <div class="actions">
               <button type="button" class="btn" (click)="openReject()">Reject…</button>
-              <button type="submit" class="btn primary" [disabled]="busy() || !evidence().size">Approve</button>
+              <button type="submit" class="btn primary" [disabled]="!evidence().size" [btBusy]="busy()">Approve</button>
             </div>
           </form>
         }
@@ -451,7 +451,7 @@
               <a class="btn quiet" [routerLink]="['/items', loaded.item.ref]">Open the item</a>
             }
             @if (loaded.item.actions.includes('take')) {
-              <button type="button" class="btn primary" [disabled]="busy()" (click)="take()">Take it</button>
+              <button type="button" class="btn primary" [btBusy]="busy()" (click)="take()">Take it</button>
             }
           </div>
         }
@@ -475,10 +475,10 @@
           }
           <div class="actions">
             @if (loaded.work.allowed_transitions.includes('release')) {
-              <button type="button" class="btn" [disabled]="busy()" (click)="letGo()">Let it go</button>
+              <button type="button" class="btn" [btBusy]="busy()" (click)="letGo()">Let it go</button>
             }
             @if (loaded.item.actions.includes('renew')) {
-              <button type="button" class="btn primary" [disabled]="busy()" (click)="renew()">Renew</button>
+              <button type="button" class="btn primary" [btBusy]="busy()" (click)="renew()">Renew</button>
             }
           </div>
         }
@@ -499,7 +499,7 @@
           }
           <!-- Only what baton marks done: an ask that stays while its work waits (lessons, a placeholder) has no Done. -->
           @if (!loaded.item.done_at && loaded.item.actions.includes('done')) {
-            <button type="button" class="btn" [disabled]="busy()" (click)="markDone()">Mark done</button>
+            <button type="button" class="btn" [btBusy]="busy()" (click)="markDone()">Mark done</button>
           }
           @if (link?.primary) {
             <a class="btn primary" [routerLink]="link.link" [fragment]="link.fragment" [queryParams]="link.query ?? null">{{ link.label }}</a>

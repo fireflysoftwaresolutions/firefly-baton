@@ -9,6 +9,7 @@ import {resultTitle} from '../run-view/run-view-model';
 import {count, listOf} from '../text/words';
 import {Clock, READER_TIME_ZONE} from '../time/clock';
 import {absoluteTime, timePhrase} from '../time/format';
+import {BusyButton} from '../busy-button/busy-button';
 
 /** One thing the approver approves against: a check the step requires, or a result when it requires none (D124). */
 export interface EvidenceOption {
@@ -97,7 +98,7 @@ export function approverInputsLine(inputs: Request['approver_inputs'] | null | u
  */
 @Component({
   selector: 'bt-step-approval',
-  imports: [Banner, FailureLine, Icon, RouterLink],
+  imports: [Banner, BusyButton, FailureLine, Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p class="sub">
@@ -148,7 +149,7 @@ export function approverInputsLine(inputs: Request['approver_inputs'] | null | u
       <div class="actions">
         <button type="button" class="btn" (click)="reject.emit()">Reject…</button>
         @if (!wrote()?.refused) {
-          <button type="submit" class="btn primary" [disabled]="busy() || !chosen().size" [attr.aria-describedby]="chosen().size ? null : 'evidence-hint'">Approve</button>
+          <button type="submit" class="btn primary" [disabled]="!chosen().size" [btBusy]="busy()" [attr.aria-describedby]="chosen().size ? null : 'evidence-hint'">Approve</button>
         }
       </div>
     </form>

@@ -88,7 +88,7 @@
 
     <div class="actions">
       <button type="button" class="btn" (click)="close()">Cancel</button>
-      <button type="submit" class="btn primary" [disabled]="!ready() || busy()" [attr.aria-busy]="busy() ? 'true' : null">{{ busy() ? 'Creating…' : 'Create project' }}</button>
+      <button type="submit" class="btn primary" [disabled]="!ready()" [btBusy]="busy()">{{ busy() ? 'Creating…' : 'Create project' }}</button>
     </div>
   </form>
 </dialog>

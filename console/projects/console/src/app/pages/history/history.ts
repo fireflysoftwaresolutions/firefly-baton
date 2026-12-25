@@ -2,6 +2,7 @@ import {Component, DestroyRef, computed, effect, inject, input, signal, untracke
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  BusyButton,
   CopyDetails,
   AttributionLine,
   Banner,
@@ -71,7 +72,7 @@ type Entry = OutlineEntry;
  */
 @Component({
   selector: 'bt-history-page',
-  imports: [CopyDetails, AttributionLine, Banner, Command, Empty, HistoryTabs, Icon, PageHead, PartTree, ProjectUnavailable, RouterLink, Sheet, Skeleton, StateChip, Time, TimeControlButton],
+  imports: [BusyButton, CopyDetails, AttributionLine, Banner, Command, Empty, HistoryTabs, Icon, PageHead, PartTree, ProjectUnavailable, RouterLink, Sheet, Skeleton, StateChip, Time, TimeControlButton],
   templateUrl: './history.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/trace.css',
 })

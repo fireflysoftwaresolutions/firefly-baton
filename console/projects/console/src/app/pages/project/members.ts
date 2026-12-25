@@ -1,6 +1,6 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, saidFor, type ProjectGrant, type ReasonDialogResult, type Said, type Team} from 'baton-ui';
+import {BusyButton, CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, saidFor, type ProjectGrant, type ReasonDialogResult, type Said, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {ProjectPageBase} from './project-tabs';
@@ -15,7 +15,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
  */
 @Component({
   selector: 'bt-project-members',
-  imports: [CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
+  imports: [BusyButton, CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !rows() && !failure()">
@@ -97,7 +97,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
         }
         <div class="actions">
           <button class="btn" type="button" (click)="grantDialog().nativeElement.close()">Cancel</button>
-          <button class="btn primary" type="submit" [disabled]="busy() || grantReason().trim().length < 10 || !outsiders().length">Grant the role</button>
+          <button class="btn primary" type="submit" [disabled]="grantReason().trim().length < 10 || !outsiders().length" [btBusy]="busy()">Grant the role</button>
         </div>
       </form>
     </dialog>

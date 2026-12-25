@@ -207,7 +207,7 @@
       } @else {
         <button type="button" class="btn cancel" (click)="cancel()">Cancel</button>
       }
-      <button type="submit" class="btn primary" [disabled]="!ready() || busy()">{{ busy() ? 'Adding…' : 'Add work item' }}</button>
+      <button type="submit" class="btn primary" [disabled]="!ready()" [btBusy]="busy()">{{ busy() ? 'Adding…' : 'Add work item' }}</button>
     </div>
   </form>
 </dialog>

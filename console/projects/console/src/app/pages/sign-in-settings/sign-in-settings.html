@@ -1,6 +1,6 @@
 <header bt-page-header heading="Sign-in" [trail]="orgTrail()" [context]="context()" [busy]="!settings() && !failure()">
   @if (next(); as step) {
-    <button type="button" class="btn primary" [disabled]="step.kind === 'test' && testBusy()" (click)="act(step)">{{ step.kind === 'test' && testBusy() ? 'Starting the test…' : step.label }}</button>
+    <button type="button" class="btn primary" [btBusy]="step.kind === 'test' && testBusy()" (click)="act(step)">{{ step.kind === 'test' && testBusy() ? 'Starting the test…' : step.label }}</button>
   }
 </header>
 
@@ -180,7 +180,7 @@
           </div>
           <footer>
             @if (next()?.kind !== 'test') {
-              <button type="button" class="btn" [disabled]="testBusy()" (click)="startTest()">{{ testBusy() ? 'Starting the test…' : provider.staged ? 'Test the changes' : 'Test sign-in' }}</button>
+              <button type="button" class="btn" [btBusy]="testBusy()" (click)="startTest()">{{ testBusy() ? 'Starting the test…' : provider.staged ? 'Test the changes' : 'Test sign-in' }}</button>
             }
             <button type="button" class="btn" (click)="openForm('change')">Change settings</button>
             @if (provider.status === 'on') {
@@ -286,7 +286,7 @@
           </div>
           @if (test.state !== 'waiting_for_sign_in') {
             <footer>
-              <button type="button" class="btn" [disabled]="testBusy()" (click)="startTest()">{{ testBusy() ? 'Starting the test…' : 'Test again' }}</button>
+              <button type="button" class="btn" [btBusy]="testBusy()" (click)="startTest()">{{ testBusy() ? 'Starting the test…' : 'Test again' }}</button>
             </footer>
           }
         </div>

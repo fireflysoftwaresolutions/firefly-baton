@@ -5,6 +5,7 @@ import {
   AttributionLine,
   AuthoredTextBlock,
   Banner,
+  BusyButton,
   Clock,
   FailureLine,
   Icon,
@@ -56,7 +57,7 @@ interface Loaded {
  */
 @Component({
   selector: 'bt-claim-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, FailureLine, Icon, ReasonDialog, RouterLink, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, BusyButton, FailureLine, Icon, ReasonDialog, RouterLink, Time],
   templateUrl: './claim-detail.html',
   styleUrl: './claim-detail.css',
 })

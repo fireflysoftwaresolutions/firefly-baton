@@ -19,7 +19,7 @@
   <bt-time-control-button />
   @if (item(); as item) {
     @if (!time.active()) {
-      <button type="button" class="btn" [attr.aria-pressed]="item.watching ?? false" [disabled]="watchBusy()" (click)="toggleWatch()">
+      <button type="button" class="btn" [attr.aria-pressed]="item.watching ?? false" [btBusy]="watchBusy()" (click)="toggleWatch()">
         <bt-icon [name]="item.watching ? 'eye-off' : 'eye'" />
         {{ item.watching ? 'Stop watching' : 'Watch' }}
       </button>

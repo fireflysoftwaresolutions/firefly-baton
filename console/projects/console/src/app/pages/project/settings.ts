@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, FailureLine, Icon, PageHeader, ReasonDialog, SaveBar, Toasts, listOf, saidFor, type Board, type Claim, type Problem, type Project, type ReasonDialogResult, type Said} from 'baton-ui';
+import {Banner, BusyButton, FailureLine, Icon, PageHeader, ReasonDialog, SaveBar, Toasts, listOf, saidFor, type Board, type Claim, type Problem, type Project, type ReasonDialogResult, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -41,7 +41,7 @@ const TYPES = [
  */
 @Component({
   selector: 'bt-project-settings',
-  imports: [Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink, SaveBar],
+  imports: [Banner, BusyButton, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink, SaveBar],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !loaded()"></header>
@@ -149,7 +149,7 @@ const TYPES = [
             <span class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></span>
           }
           <button class="btn" type="button" (click)="discard()">Discard</button>
-          <button class="btn primary" type="button" [disabled]="busy() || (form().visibility === 'team' && saved()?.visibility !== 'team' && visibilityReason().trim().length < 10)" (click)="save()">{{ busy() ? 'Saving…' : 'Save changes' }}</button>
+          <button class="btn primary" type="button" [disabled]="form().visibility === 'team' && saved()?.visibility !== 'team' && visibilityReason().trim().length < 10" [btBusy]="busy()" (click)="save()">{{ busy() ? 'Saving…' : 'Save changes' }}</button>
         </div>
       }
     }
@@ -180,7 +180,7 @@ const TYPES = [
           }
           <div class="actions">
             <button class="btn" type="button" (click)="archiveDialog().nativeElement.close()">Keep it active</button>
-            <button class="btn danger" type="submit" [disabled]="busy() || archiveReason().trim().length < 10">Archive the project</button>
+            <button class="btn danger" type="submit" [disabled]="archiveReason().trim().length < 10" [btBusy]="busy()">Archive the project</button>
           </div>
         }
       </form>

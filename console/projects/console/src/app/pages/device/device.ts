@@ -1,7 +1,7 @@
 import {Component, ViewEncapsulation, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Icon, READER_TIME_ZONE, absoluteTime, problemSlug, relativeTime, type DeviceApprovalView} from 'baton-ui';
+import {Banner, BusyButton, Clock, Icon, READER_TIME_ZONE, absoluteTime, problemSlug, relativeTime, type DeviceApprovalView} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Preferences} from '../../core/preferences';
 import {ConsoleSession} from '../../core/session';
@@ -26,7 +26,7 @@ type Stage =
  */
 @Component({
   selector: 'bt-device-page',
-  imports: [Banner, Icon, RouterLink],
+  imports: [Banner, BusyButton, Icon, RouterLink],
   templateUrl: './device.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/device.css',
   // A gate outside the console's shell: the lockup follows the theme through :root rules, so its styles are global.

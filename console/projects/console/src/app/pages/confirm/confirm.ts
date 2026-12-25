@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, absoluteTime, problemSlug, relativeTime, type PersonConfirmationView} from 'baton-ui';
+import {BusyButton, CopyDetails, Banner, Clock, Icon, READER_TIME_ZONE, Skeleton, absoluteTime, problemSlug, relativeTime, type PersonConfirmationView} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {askedBy, confirmWords, isConfirmationId, operationWords, visibleState} from './confirm-model';
@@ -22,7 +22,7 @@ type Answer = 'approve' | 'decline';
  */
 @Component({
   selector: 'bt-confirm-page',
-  imports: [CopyDetails, Banner, Icon, RouterLink, Skeleton],
+  imports: [BusyButton, CopyDetails, Banner, Icon, RouterLink, Skeleton],
   templateUrl: './confirm.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/gates.css',
 })

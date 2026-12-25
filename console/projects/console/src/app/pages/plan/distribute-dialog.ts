@@ -5,6 +5,7 @@ import {
   AssigneePicker,
   Avatar,
   Banner,
+  BusyButton,
   CopyDetails,
   Icon,
   TeamMark,
@@ -35,7 +36,7 @@ const MAX = 500;
  */
 @Component({
   selector: 'bt-distribute-dialog',
-  imports: [AgentMark, AssigneePicker, Avatar, Banner, CopyDetails, Icon, TeamMark],
+  imports: [AgentMark, AssigneePicker, Avatar, Banner, BusyButton, CopyDetails, Icon, TeamMark],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
     <dialog #dialog class="wide" aria-labelledby="dd-title" (close)="onClose()">
@@ -118,7 +119,7 @@ const MAX = 500;
         <div class="actions">
           <button class="btn" type="button" (click)="close()">Cancel</button>
           @if (summary().apply; as apply) {
-            <button class="btn primary" type="submit" [disabled]="short() || busy() || !preview()?.can_apply">{{ busy() ? 'Applying…' : apply }}</button>
+            <button class="btn primary" type="submit" [disabled]="short() || !preview()?.can_apply" [btBusy]="busy()">{{ busy() ? 'Applying…' : apply }}</button>
           }
         </div>
       </form>

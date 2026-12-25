@@ -147,7 +147,7 @@
       @if (left()) {
         <footer>
           <span class="meta">and {{ left().toLocaleString('en-US') }} more.</span>
-          <button type="button" class="btn quiet" [disabled]="busy() === 'more'" (click)="more()">
+          <button type="button" class="btn quiet" [btBusy]="busy() === 'more'" (click)="more()">
             {{ busy() === 'more' ? 'Loading…' : 'Show ' + (left() < 50 ? left() : 50) + ' more' }}
           </button>
           @if (moreFailed()) {

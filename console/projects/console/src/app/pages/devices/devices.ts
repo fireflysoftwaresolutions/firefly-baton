@@ -2,6 +2,7 @@ import {Component, DestroyRef, ElementRef, computed, effect, inject, input, sign
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  BusyButton,
   CopyDetails,
   AgentMark,
   Avatar,
@@ -85,7 +86,7 @@ interface RevokingToken {
  */
 @Component({
   selector: 'bt-devices-page',
-  imports: [CopyDetails, AgentMark, Avatar, Banner, Command, FailureLine, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
+  imports: [BusyButton, CopyDetails, AgentMark, Avatar, Banner, Command, FailureLine, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
   templateUrl: './devices.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/devices.css',
 })

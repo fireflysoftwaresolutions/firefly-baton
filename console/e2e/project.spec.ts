@@ -118,6 +118,25 @@ test.describe('Project pages', () => {
     await expect(dialog.getByRole('link', {name: 'Open Live'})).toBeVisible();
   });
 
+  test('keeps keyboard focus on Save changes when the save fails, so Lea can try again from where she is', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, `${BASE}/settings`);
+    // Someone changed the board limits since the page read them: baton refuses the save.
+    await page.route('**/v1/board/limits*', (route) =>
+      route.request().method() === 'PUT'
+        ? route.fulfill({status: 412, contentType: 'application/problem+json', body: JSON.stringify({type: 'https://baton.firefly.dev/problems/stale-version', title: 'stale version', status: 412})})
+        : route.fallback(),
+    );
+    await page.getByRole('group', {name: 'Work board limits'}).getByLabel('In progress').fill('4');
+    const bar = page.getByRole('region', {name: 'Unsaved changes'});
+    const save = bar.getByRole('button', {name: 'Save changes'});
+    await save.focus();
+    await page.keyboard.press('Enter');
+    await expect(bar.locator('.error')).toBeVisible();
+    await expect(save).toBeFocused();
+    await expect(save).toBeEnabled();
+  });
+
   test('a contributor reads the settings without changing them', async ({page, world}) => {
     await world('full', 'ben');
     await signIn(page, `${BASE}/settings`);

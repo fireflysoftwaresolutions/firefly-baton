@@ -250,7 +250,7 @@
       }
       <div class="actions">
         <button type="button" class="btn quiet" (click)="tokenForm.set(false)">Cancel</button>
-        <button type="submit" class="btn" [disabled]="busy() === 'token'" [attr.aria-busy]="busy() === 'token' ? 'true' : null">{{ busy() === 'token' ? 'Making the token…' : 'Make the token' }}</button>
+        <button type="submit" class="btn" [btBusy]="busy() === 'token'">{{ busy() === 'token' ? 'Making the token…' : 'Make the token' }}</button>
       </div>
     </form>
   } @else {
@@ -340,7 +340,7 @@
         }
         <div class="actions">
           <button type="button" class="btn quiet" (click)="renaming.set(false)">Cancel</button>
-          <button type="submit" class="btn" [disabled]="busy() === 'rename'">Rename</button>
+          <button type="submit" class="btn" [btBusy]="busy() === 'rename'">Rename</button>
         </div>
       </form>
     }

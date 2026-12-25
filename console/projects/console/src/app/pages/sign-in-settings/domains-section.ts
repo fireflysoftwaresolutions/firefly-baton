@@ -1,6 +1,6 @@
 import {Component, computed, inject, input, signal} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {Clock, CopyValue, Icon, READER_TIME_ZONE, StateChip, Toasts, problemSlug, type SignInSettings, type VerifiedDomain} from 'baton-ui';
+import {BusyButton, Clock, CopyValue, Icon, READER_TIME_ZONE, StateChip, Toasts, problemSlug, type SignInSettings, type VerifiedDomain} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {SignInChanges} from './sign-in-changes';
@@ -18,7 +18,7 @@ const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2
 @Component({
   selector: 'bt-sign-in-domains',
   styleUrl: '../../../../../baton-ui/src/styles/screens/sign-in-settings.css',
-  imports: [CopyValue, Icon, StateChip],
+  imports: [BusyButton, CopyValue, Icon, StateChip],
   template: `
     <section class="signin-part" aria-labelledby="sp-domains-title">
       <h2 class="part-title" id="sp-domains-title">Verified domains</h2>
@@ -45,7 +45,7 @@ const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2
               }
               <div class="domain-actions">
                 @if (one.status !== 'verified') {
-                  <button type="button" class="btn" [disabled]="looking() === one.id" [attr.aria-label]="'Verify ' + one.domain" (click)="verify(one)">{{ looking() === one.id ? 'Looking it up…' : 'Verify' }}</button>
+                  <button type="button" class="btn" [btBusy]="looking() === one.id" [attr.aria-label]="'Verify ' + one.domain" (click)="verify(one)">{{ looking() === one.id ? 'Looking it up…' : 'Verify' }}</button>
                 }
                 <button type="button" class="btn quiet" (click)="askJoin(one)">{{ one.join ? 'Stop joining…' : 'Let people join…' }}<span class="vh"> through {{ one.domain }}</span></button>
                 <button type="button" class="btn quiet" (click)="askRemove(one)">Remove…<span class="vh"> {{ one.domain }}</span></button>

@@ -1,6 +1,6 @@
 import {Component, ElementRef, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {FailureLine, Icon, Toasts, saidFor, type Milestone, type Plan, type PlanWork, type Said} from 'baton-ui';
+import {BusyButton, FailureLine, Icon, Toasts, saidFor, type Milestone, type Plan, type PlanWork, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {shortDate} from '../work/work-model';
 
@@ -10,7 +10,7 @@ import {shortDate} from '../work/work-model';
  */
 @Component({
   selector: 'bt-plan-settings',
-  imports: [FailureLine, Icon],
+  imports: [BusyButton, FailureLine, Icon],
   template: `
     <button class="btn" type="button" popovertarget="plan-settings" (click)="reset()"><bt-icon name="settings" />Plan settings</button>
     <div #pop id="plan-settings" class="pop" popover role="dialog" aria-labelledby="plan-settings-t">
@@ -37,7 +37,7 @@ import {shortDate} from '../work/work-model';
       @if (error(); as error) {
         <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></p>
       }
-      <footer><button class="btn" type="button" [disabled]="busy()" (click)="save()">{{ busy() ? 'Saving…' : 'Save settings' }}</button></footer>
+      <footer><button class="btn" type="button" [btBusy]="busy()" (click)="save()">{{ busy() ? 'Saving…' : 'Save settings' }}</button></footer>
     </div>
   `,
 })

@@ -67,13 +67,13 @@
               </span>
               @switch (action(unit)) {
                 @case ('ask') {
-                  <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Ask to take it<span class="vh">: {{ unit.title }}</span></button>
+                  <button class="btn quiet pick-btn" type="button" [btBusy]="busy()" (click)="take(unit)">Ask to take it<span class="vh">: {{ unit.title }}</span></button>
                 }
                 @case ('asked') {
                   <bt-state-chip group="requests" state="open" label="You asked" />
                 }
                 @case ('take') {
-                  <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Take it<span class="vh">: {{ unit.title }}</span></button>
+                  <button class="btn quiet pick-btn" type="button" [btBusy]="busy()" (click)="take(unit)">Take it<span class="vh">: {{ unit.title }}</span></button>
                 }
                 @case ('handback') {
                   <button class="btn quiet pick-btn" type="button" (click)="menuHandBack(unit)">Hand back…<span class="vh"> {{ unit.title }}</span></button>

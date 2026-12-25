@@ -3,6 +3,7 @@ import {Component, DestroyRef, Injector, afterNextRender, afterRenderEffect, com
 import {Router, RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
+  BusyButton,
   CopyDetails,
   AgentMark,
   AttributionLine,
@@ -98,7 +99,7 @@ type WorkRow = {readonly key: string; readonly activity: Activity; readonly resu
  */
 @Component({
   selector: 'bt-item-page',
-  imports: [CopyDetails, AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Term, Time, TimeControlButton],
+  imports: [BusyButton, CopyDetails, AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Term, Time, TimeControlButton],
   templateUrl: './item.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/item.css',
 })

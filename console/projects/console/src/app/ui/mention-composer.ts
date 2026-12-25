@@ -1,5 +1,5 @@
 import {Component, ElementRef, computed, input, output, signal, viewChild} from '@angular/core';
-import {FailureLine, Icon, type Said} from 'baton-ui';
+import {BusyButton, FailureLine, Icon, type Said} from 'baton-ui';
 import {activeMention, insertMention, memberHandle} from '../pages/item/mentions';
 
 export interface MentionCandidate {
@@ -18,7 +18,7 @@ const LIMIT = 8;
  */
 @Component({
   selector: 'bt-mention-composer',
-  imports: [FailureLine, Icon],
+  imports: [BusyButton, FailureLine, Icon],
   template: `
     <form class="composer" (submit)="submit($event)">
       <label class="field" [for]="id">
@@ -65,7 +65,7 @@ const LIMIT = 8;
         <div class="error-line"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></div>
       }
       <div class="actions">
-        <button type="submit" class="btn primary" [disabled]="busy()">{{ busy() ? busyLabel() : actionLabel() }}</button>
+        <button type="submit" class="btn primary" [btBusy]="busy()">{{ busy() ? busyLabel() : actionLabel() }}</button>
       </div>
     </form>
   `,

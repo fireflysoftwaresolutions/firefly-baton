@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, Banner, Command, FailureLine, Icon, Meter, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, StateChip, Toasts, count, saidFor, type Milestone, type ReasonDialogResult, type Said} from 'baton-ui';
+import {BusyButton, CopyDetails, Banner, Command, FailureLine, Icon, Meter, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, StateChip, Toasts, count, saidFor, type Milestone, type ReasonDialogResult, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -17,7 +17,7 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
  */
 @Component({
   selector: 'bt-project-milestones',
-  imports: [CopyDetails, Banner, Command, FailureLine, Icon, Meter, PageHeader, ProjectUnavailable, WorkTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, StateChip],
+  imports: [BusyButton, CopyDetails, Banner, Command, FailureLine, Icon, Meter, PageHeader, ProjectUnavailable, WorkTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, StateChip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !list() && !failure()">
@@ -126,7 +126,7 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
         }
         <div class="actions">
           <button class="btn" type="button" (click)="addDialog().nativeElement.close()">Cancel</button>
-          <button class="btn primary" type="submit" [disabled]="busy()">{{ busy() ? 'Adding…' : 'Add milestone' }}</button>
+          <button class="btn primary" type="submit" [btBusy]="busy()">{{ busy() ? 'Adding…' : 'Add milestone' }}</button>
         </div>
       </form>
     </dialog>
