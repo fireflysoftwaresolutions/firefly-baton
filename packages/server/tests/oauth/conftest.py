@@ -1,5 +1,5 @@
 """Keycloak and baton together for the OAuth suite: the digest-pinned Keycloak of deploy/compose/compose.yaml starts
-in development mode with ``--import-realm`` and deploy/keycloak/realm-baton.json mounted, exactly as the compose
+in development mode with ``--import-realm`` and deploy/keycloak/realm-baton.json copied in, exactly as the compose
 stack starts it, with the realm's placeholders filled from the environment; the whole baton server runs on a
 database of its own (one organization, as a deployment has) with ``/mcp``'s authorization server set to that realm.
 
@@ -135,7 +135,9 @@ def keycloak(port: int) -> Iterator[RealmUnderTest]:
     container = (
         DockerContainer(compose_image("keycloak"))
         .with_command("start-dev --import-realm")
-        .with_volume_mapping(str(REALM_FILE), IMPORTED_REALM, "ro")
+        # Copied in before the start, not bind-mounted: a Docker host in a VM (Colima, Docker Desktop) shares only
+        # some host folders, and a checkout outside them would mount an empty folder and import no realm.
+        .with_copy_into_container(REALM_FILE, IMPORTED_REALM)
         .with_env("KC_BOOTSTRAP_ADMIN_USERNAME", "admin")
         .with_env("KC_BOOTSTRAP_ADMIN_PASSWORD", admin_password)
         .with_env("KC_HEALTH_ENABLED", "true")
