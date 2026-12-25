@@ -260,7 +260,7 @@ AC-260	named	A handoff of a git path and a section splits by default when only a
 AC-261	named	A console sign-in never gets claims by default
 AC-262	named	Connect Claude works for a member on any individual plan
 AC-263	named	The lesson reach counts only who may see the project
-AC-264	named	The Run view shows a run and changes nothing
+AC-264	named	The Run view shows a run, and opening it changes nothing
 AC-265	named	The Run view has the time control
 AC-266	named	The packages need no managed settings
 AC-267	named	Codex cloud works with the member's connector token
@@ -518,3 +518,5 @@ AC-520	named	Only the import's starter, or an admin with a recent sign-in, chang
 AC-521	named	A change names the version it read, and an ended import keeps its map
 AC-522	named	The estimates report takes one ended month, and no two of its numbers differ by one person's time
 AC-523	named	A time report's total is withheld when it covers a day of fewer than 3 people
+AC-524	open	The chooser leaves out an organization that requires its provider, and break-glass names it
+AC-525	open	A link's old-way sign-in reaches the link's organization
