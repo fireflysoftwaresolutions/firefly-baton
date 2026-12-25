@@ -19,7 +19,7 @@
 #   console       the Angular console: lint, unit tests, the build and its budgets, generated files, Playwright flows
 #   brand         the committed brand files are what brand/tools/build.mjs builds
 #   image         the server image: its contracts, console and live board, licenses and notices, migrations, health
-#                 check, a start on PostgreSQL, and a vulnerability scan
+#                 check, a start on PostgreSQL with a claim through it, and a vulnerability scan
 #   ci-passed     the one check to require on main
 #
 # The restore drill and the performance check are release checks, not pull request checks: restore-drill.yml and
@@ -617,8 +617,8 @@ jobs:
       - name: Build the server image
         run: docker build --file deploy/docker/Dockerfile --tag firefly-baton-server:ci .
       - name: >-
-          Contracts, console, live board, licenses and notices, migrations and health check of the image, and a start
-          on PostgreSQL 17 with the test profile (tools/ci_image.py)
+          Contracts, console, live board, licenses and notices, migrations and health check of the image, a start
+          on PostgreSQL 17 with the test profile, and a claim through it (tools/ci_image.py)
         run: uv run --frozen python -m tools.ci_image firefly-baton-server:ci
       - name: Vulnerabilities and secrets in the image (trivy, fixable HIGH and CRITICAL)
         run: >-

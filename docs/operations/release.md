@@ -37,6 +37,8 @@ Tags are `vYY.MM.PATCH`.
   immutable releases on in the repository's settings first.
 - The repository's settings hold what the release workflow relies on ([below](#repository-settings-the-release-relies-on)).
 - You have `dev` and uv, and you are a required reviewer of the `release` and `homebrew` environments.
+- You have a Mac and a Windows machine with WSL 2, each with Docker running Linux containers, for the start of the
+  release image ([below](#start-the-release-image-on-macos-and-on-windows-before-you-approve)).
 - For the surface check, you have your own Claude account on an individual plan (Free, Pro, Max, or Ultra) and your
   own ChatGPT Plus or Pro account, which includes Codex. For the SDK and API surfaces, you have your own
   pay-as-you-go Claude API and OpenAI API accounts, each with an API key.
@@ -186,6 +188,29 @@ The tag starts the release workflow, which works in this order:
 5. **It installs what it published.** On a Linux, a macOS, and a Windows runner, a check job runs the system's
    paste command with the tag's address in a new home folder and checks that `baton` runs at the version. On Linux,
    it also downloads every file and checks it with `gh attestation verify`, `SHA256SUMS`, and the cosign signature.
+
+### Start the release image on macOS and on Windows before you approve
+
+The workflow's `image` job starts the image on PostgreSQL 17 on a Linux runner and makes a claim through it
+(`tools/ci_image.py`). GitHub's macOS runners on Apple silicon have no nested virtualization, so they cannot start a
+Linux container, and Docker on its Windows runners runs Windows containers only. Before you approve the publishing
+jobs, start the same image on a Mac and in WSL 2 on Windows. On each, with Docker running Linux containers, uv, the
+GitHub CLI, and the repository at the tag:
+
+```bash
+git checkout v26.12.0 && uv sync --locked
+gh run download <run-id> --name server-image --dir image
+docker load --input image/server-image.tar
+uv run python -m tools.ci_image ghcr.io/fireflysoftwaresolutions/firefly-baton-server:26.12.0
+```
+
+`<run-id>` is the tag's run of the release workflow, as `gh run list --workflow release.yml` lists it; its
+`server-image` artifact is kept for 7 days. The check installs and migrates a database on PostgreSQL 17, starts the
+image on it, waits for its health check, and ends with
+`claim: a session started through the image claimed reports/q4-refunds.md exclusively: granted` and exit code `0`.
+Any other end names what failed, and the release waits for a fix. On Windows, run it inside a WSL 2 distribution, with
+Docker Desktop's WSL 2 engine or Docker Engine installed there. The image is built for `linux/amd64`: on a Mac with
+Apple silicon, turn on Rosetta in Docker Desktop, or start Colima with `--vm-type vz --vz-rosetta`.
 
 The Homebrew jobs stay off until the `HOMEBREW_TAP` variable names the tap. Then they run after the release is
 published and its install checks passed, and the formula takes baton's four wheels from the release's addresses.

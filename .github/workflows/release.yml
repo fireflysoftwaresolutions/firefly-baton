@@ -12,7 +12,8 @@
 #   installers      before anything is published: the install scripts, written for a local copy of the release,
 #                   install and run the CLI on Linux, macOS and Windows, and stop at a changed hash
 #   image           the server image: its contracts, console and live board, licenses and notices, migrations, health
-#                   check, a start on PostgreSQL, a vulnerability scan, an SBOM with the console's npm packages
+#                   check, a start on PostgreSQL with a claim through it, a vulnerability scan, an SBOM with the
+#                   console's npm packages; docs/operations/release.md starts it on macOS and in WSL 2 before approval
 #   integrations    the integrations people install from a file, as zips, the cloud setups stamped with the SHA-256
 #                   of the release's install.sh, and the release notes
 #   release-state   read-only: the tag's release is not published yet, so a re-run of a published release stops here
@@ -251,8 +252,8 @@ jobs:
           --label "org.opencontainers.image.revision=${GITHUB_SHA}"
           --tag "${IMAGE}:${VERSION}" .
       - name: >-
-          Contracts, console, live board, licenses and notices, migrations and health check of the image, and a start
-          on PostgreSQL 17 with the test profile (tools/ci_image.py)
+          Contracts, console, live board, licenses and notices, migrations and health check of the image, a start
+          on PostgreSQL 17 with the test profile, and a claim through it (tools/ci_image.py)
         run: uv run --frozen python -m tools.ci_image "${IMAGE}:${VERSION}"
       - name: Vulnerabilities and secrets in the image (trivy, fixable HIGH and CRITICAL)
         run: >-

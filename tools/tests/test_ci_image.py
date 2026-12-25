@@ -18,6 +18,7 @@ from tools.ci_image import (
     Health,
     allowed_contract_patterns,
     board_problems,
+    claim_problems,
     console_problems,
     contract_problems,
     current_problems,
@@ -29,6 +30,7 @@ from tools.ci_image import (
     page_problems,
     repository_revisions,
     server_license_problems,
+    session_problems,
     text_problems,
 )
 
@@ -343,4 +345,37 @@ def test_a_database_the_image_migrated_must_stand_at_the_repositorys_head() -> N
     ]
     assert current_problems("0049 (head)\n", {"0050"}) == [
         "after the image's alembic upgrade head the database is at ['0049'], not ['0050']"
+    ]
+
+
+def test_a_session_started_through_the_image_with_its_token_passes() -> None:
+    assert session_problems(201, {"session": {"id": "ses_1"}, "session_token": {"token": "btn_ses_x_y"}}) == []
+
+
+def test_a_session_start_refused_or_without_a_token_is_named_without_the_answers_other_members() -> None:
+    refused = {"type": "https://baton.dev/problems/forbidden", "title": "Forbidden", "detail": "ana@acme.test"}
+
+    assert session_problems(403, refused) == [
+        "POST /v1/sessions through the image answered 403 (https://baton.dev/problems/forbidden Forbidden), "
+        "not a session token"
+    ]
+    assert session_problems(201, {"session": {"id": "ses_1"}}) == [
+        "POST /v1/sessions through the image answered 201 (no problem), not a session token"
+    ]
+    assert session_problems(200, {"session_token": {"token": "btn_ses_x_y"}}) == [
+        "POST /v1/sessions through the image answered 200 (no problem), not a session token"
+    ]
+
+
+def test_a_claim_granted_through_the_image_passes() -> None:
+    assert claim_problems(200, {"outcome": "granted", "claim": {"id": "clm_1"}}) == []
+
+
+def test_a_claim_that_waits_or_is_refused_through_the_image_is_named() -> None:
+    assert claim_problems(200, {"outcome": "waiting"}) == [
+        "POST /v1/claims through the image answered 200 (waiting), not a granted claim"
+    ]
+    assert claim_problems(404, {"type": "https://baton.dev/problems/not-found", "title": "Not found"}) == [
+        "POST /v1/claims through the image answered 404 (https://baton.dev/problems/not-found Not found), "
+        "not a granted claim"
     ]

@@ -26,9 +26,16 @@ its health check, and a start of the whole application.
    ``alembic current`` must stand at the repository's head. The image then runs on the same Docker network with
    the test profile, connected as ``baton_app``. The check waits until Docker reports the container healthy and
    ``GET /v1/meta`` answers 200 for the firefly-baton service; then ``/`` and the console route ``/board`` must
-   answer the image's ``index.html`` with the console's Content-Security-Policy. It removes the container.
+   answer the image's ``index.html`` with the console's Content-Security-Policy.
+9. **A claim through the image.** An organization is written into the database as the integration suite writes it
+   (as ``baton_app``, each transaction journaled), with its source bound to its project and a device token of its
+   person with the read and claims scopes. Through the started image that token starts a session in the project
+   (``POST /v1/sessions``, 201), and the session claims ``reports/q4-refunds.md`` exclusively (``POST /v1/claims``):
+   the claim must be granted. It removes the container.
 
-Usage: uv run python -m tools.ci_image IMAGE (from the repository root, which holds the e2e harness it reuses)
+Usage: uv run python -m tools.ci_image IMAGE (from the repository root, which holds the e2e harness and the
+integration suite's helpers it reuses). It runs wherever Docker runs Linux containers: the image jobs of ci.yml and
+release.yml on Linux, and the release check on macOS and on Windows in WSL 2 (docs/operations/release.md).
 """
 
 from __future__ import annotations
@@ -44,7 +51,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Generator, Mapping, Sequence
+import uuid
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,6 +91,12 @@ NONCE_PLACEHOLDER = "BATON_CSP_NONCE"
 _STYLE_NONCE = re.compile(r"style-src [^;]*'nonce-(?P<nonce>[A-Za-z0-9_-]+=*)'")
 IMAGE_USER = "10001:10001"
 SERVER_PORT = 8080
+CLAIM_PATTERN = "reports/q4-refunds.md"
+# The source binding the MCP suite's organization gets (packages/server/tests/mcp/conftest.py): the source as a whole.
+SOURCE_BINDING = (
+    "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+    "VALUES ($1, $2, $3, $4, '', '(,)')"
+)
 STARTUP_SECONDS = 180.0
 DATABASE_ALIAS = "postgres"
 
@@ -463,6 +477,7 @@ class Installed:
     network: str
     owner_url: str  # what the migrations run as: baton_owner
     app_url: str  # what the server connects with: baton_app
+    seed: Callable[[], Seeded]  # writes the organization the claim is made in, from this host
 
 
 @contextmanager
@@ -503,7 +518,42 @@ def _installed_database() -> Generator[Installed]:
                 app_url=inside.dsn(
                     database=database.name, user="baton_app", password=database.app_password, driver="asyncpg"
                 ),
+                seed=lambda: _seeded(endpoint, database.name, database.app_password),
             )
+
+
+@dataclass(frozen=True)
+class Seeded:
+    """What the claim is made with: a device token of the organization's person, its project and its source."""
+
+    device_token: str
+    project: str
+    source: str
+
+
+def _seeded(endpoint: Any, name: str, app_password: str) -> Seeded:
+    """An organization written as the integration suite writes one, as ``baton_app`` through the database's port on
+    this host: its person Ana (an admin), a team, a project and a source, the source bound to the project as a whole,
+    and a device token of Ana's with the read and claims scopes, stored by the server's own token repository."""
+    import asyncio
+
+    from baton_protocol.ids import encode
+    from baton_server.shared.kernel.principal import Scope
+    from packages.server.tests.integration.conftest import BatonDatabase, Cluster, create_organization
+    from packages.server.tests.integration.test_shutdown import device_token
+
+    # The suite's cluster gives every login role one password; only baton_app is used here.
+    cluster = Cluster(endpoint.host, endpoint.port, endpoint.superuser, endpoint.password, app_password)
+    database = BatonDatabase(cluster, name)
+
+    async def seed() -> Seeded:
+        org = await create_organization(database)
+        async with database.transaction("baton_app", org.id) as connection:
+            await cast(Any, connection).execute(SOURCE_BINDING, org.id, uuid.uuid4(), org.project_id, org.source_id)
+        token = await device_token(database, org, frozenset({Scope.READ, Scope.CLAIMS}))
+        return Seeded(token, encode("prj", org.project_id), encode("src", org.source_id))
+
+    return asyncio.run(seed())
 
 
 def _page(url: str) -> tuple[int, dict[str, str], bytes]:
@@ -530,6 +580,72 @@ def _meta(url: str) -> Mapping[str, Any] | None:
             return cast(Mapping[str, Any], json.loads(cast(IO[bytes], response).read()))
     except (urllib.error.URLError, OSError, ValueError):
         return None
+
+
+def _refusal(answer: Mapping[str, Any]) -> str:
+    """The problem type and title of a refusal, never its other members."""
+    return " ".join(str(answer[key]) for key in ("type", "title") if isinstance(answer.get(key), str)) or "no problem"
+
+
+def session_problems(status: int, answer: Mapping[str, Any]) -> list[str]:
+    """What is wrong with the answer to the session start through the image: 201 with a session token."""
+    issued = answer.get("session_token")
+    token = cast(Mapping[str, Any], issued).get("token") if isinstance(issued, Mapping) else None
+    if status != 201 or not isinstance(token, str) or not token:
+        return [f"POST /v1/sessions through the image answered {status} ({_refusal(answer)}), not a session token"]
+    return []
+
+
+def claim_problems(status: int, answer: Mapping[str, Any]) -> list[str]:
+    """What is wrong with the answer to the claim through the image: 200 with the claim granted."""
+    if status != 200 or answer.get("outcome") != "granted":
+        said = answer.get("outcome") if isinstance(answer.get("outcome"), str) else _refusal(answer)
+        return [f"POST /v1/claims through the image answered {status} ({said}), not a granted claim"]
+    return []
+
+
+def _post(url: str, token: str, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """A JSON ``POST`` with ``token`` as its bearer and a new idempotency key: the status and the JSON answer."""
+    request = urllib.request.Request(  # noqa: S310 - the loopback http URL of the server this tool started
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": uuid.uuid4().hex,
+        },
+    )
+    try:
+        # The loopback URL of the server this tool started.
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+        with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 - a loopback http URL
+            status, raw = response.status, cast(IO[bytes], response).read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read()
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = {}
+    return status, cast(dict[str, Any], answer) if isinstance(answer, dict) else {}
+
+
+def _claim_through(container: str, database: Installed) -> list[str]:
+    """A session started and a claim made through the started image by a device token of a seeded organization."""
+    address = _docker("port", container, f"{SERVER_PORT}/tcp").splitlines()[0].strip()
+    seeded = database.seed()
+    start = {"host_kind": "claude-code", "host_session_id": uuid.uuid4().hex, "project": seeded.project}
+    status, session = _post(f"http://{address}/v1/sessions", seeded.device_token, start)
+    problems = session_problems(status, session)
+    if problems:
+        return problems
+    resource = {"kind": "path", "source": seeded.source, "patterns": [CLAIM_PATTERN]}
+    claim = {"resource": resource, "mode": "exclusive", "reason": "the image check claims a report"}
+    status, outcome = _post(f"http://{address}/v1/claims", str(session["session_token"]["token"]), claim)
+    problems = claim_problems(status, outcome)
+    if not problems:
+        print(f"claim: a session started through the image claimed {CLAIM_PATTERN} exclusively: {outcome['outcome']}")
+    return problems
 
 
 def current_problems(current: str, heads: set[str]) -> list[str]:
@@ -580,7 +696,7 @@ def check_application(image: str, index_sha256: str) -> list[str]:
             env=environment,
         ).strip()  # fmt: skip
         try:
-            return _wait_until_served(container, index_sha256)
+            return _wait_until_served(container, index_sha256) or _claim_through(container, database)
         finally:
             _docker("rm", "--force", "--volumes", container, check=False)
 
