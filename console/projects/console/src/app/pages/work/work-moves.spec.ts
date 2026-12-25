@@ -3,7 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {HttpHeaders} from '@angular/common/http';
 import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
-import {userEvent} from 'vitest/browser';
+import {page, userEvent} from 'vitest/browser';
 import {ToastOutlet, type Board, type BoardCard, type Me} from 'baton-ui';
 import {visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -338,6 +338,26 @@ describe('WorkPage lanes', () => {
     expect(sent).toEqual({base_version: 3, responsible: null, assignment_reason: 'Ben moved to the pricing study'});
     expect(placeOf('DOC-3')).toBe('Ready, Nobody yet');
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('Moved “Fee table summary” to Nobody yet. Ben Okafor is told.');
+  });
+
+  it('opens Move to from a card’s sheet on a phone, where the sheet is modal, and reaches Nobody yet’s dialog from it', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {fixture, element, cardEl, moveTo} = await render(boardOf([doc3, dat5]), lea);
+      cardEl('DOC-3').querySelector<HTMLButtonElement>('.wlink')!.click();
+      await fixture.whenStable();
+      expect(element.querySelector('bt-sheet dialog')?.matches(':modal')).toBe(true);
+      const menu = await moveTo();
+      expect(menu.matches(':popover-open')).toBe(true);
+      expect(choicesOf(menu)).toEqual(['In progress', 'Blocked', 'Nobody yet', 'Cara Lind', 'Top of Ready']);
+      // A real pointer: a choice the modal sheet leaves inert cannot be clicked.
+      await userEvent.click([...menu.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Nobody yet')!);
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(visibleText(element.querySelector('bt-reason-dialog dialog[open] h1'))).toBe('Move Fee table summary to Nobody yet?');
+    } finally {
+      await page.viewport(1440, 900);
+    }
   });
 
   it('hands back the mover’s own card dragged to Nobody yet, with a reason', async () => {

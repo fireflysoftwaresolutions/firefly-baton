@@ -402,11 +402,18 @@ export class WorkPage {
     if (card) afterNextRender(() => document.querySelector<HTMLElement>(`bt-work-board [id$="-t-${CSS.escape(card.id)}"]`)?.focus(), {injector: this.injector});
   }
 
-  /** The card as the board shows it now: the sheet stays open while the board reloads or changes its lanes. */
+  /**
+   * The card as the board shows it now: the sheet stays open while the board reloads or changes its lanes. Below
+   * 1100 px the sheet is a modal dialog, which leaves everything outside it inert, the board's menu too: there the
+   * sheet closes, and the menu opens from the card's title on the board, where the move then shows.
+   */
   protected moveFromSheet(trigger: HTMLElement): void {
     const open = this.sheetCard();
     const card = open ? (this.cards().find((one) => one.id === open.id) ?? open) : null;
-    if (card) this.workBoard()?.openMoveMenu(card, trigger);
+    if (!card) return;
+    const modal = !!trigger.closest('dialog:modal');
+    if (modal) this.sheetCard.set(null);
+    this.workBoard()?.openMoveMenu(card, modal ? null : trigger);
   }
 
   protected openGive(card: WorkCard, to: string | null = null): void {

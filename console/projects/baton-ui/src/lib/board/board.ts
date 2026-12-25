@@ -391,12 +391,15 @@ export class WorkBoard {
 
   // ------------------------------------------------------------ Move to…
 
-  /** Opens the Move to menu for a card, tethered to the control that asked for it (the card's sheet). */
-  openMoveMenu(card: WorkCard, trigger: HTMLElement): void {
+  /** Opens the Move to menu for a card, tethered to the control that asked for it (the card's sheet), or to the card's title. */
+  openMoveMenu(card: WorkCard, trigger: HTMLElement | null = null): void {
     this.menuCard.set(card);
     const menu = this.host.querySelector<HTMLElement>(`#${this.id}-menu`);
     if (!menu || menu.matches(':popover-open')) return;
-    afterNextRender(() => (menu as HTMLElement & {showPopover(options?: {source?: HTMLElement}): void}).showPopover({source: trigger}), {injector: this.injector});
+    afterNextRender(() => {
+      const source = trigger ?? this.host.querySelector<HTMLElement>(`#${this.id}-t-${CSS.escape(card.id)}`) ?? undefined;
+      (menu as HTMLElement & {showPopover(options?: {source?: HTMLElement}): void}).showPopover({source});
+    }, {injector: this.injector});
   }
 
   /** The menu's Give to group opens Give to… with that person or team chosen; its Nobody yet is a move to that lane. */
