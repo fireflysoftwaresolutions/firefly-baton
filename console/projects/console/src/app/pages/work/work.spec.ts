@@ -219,6 +219,17 @@ describe('WorkPage', () => {
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
+  it('offers Start a run… beside Add work item, and asks what the run is for (D1122, AC-453)', async () => {
+    const {fixture, element} = await render(boardOf([interview]));
+    const actions = [...element.querySelectorAll<HTMLButtonElement>('.page-head .btn')].map((button) => button.textContent?.trim());
+    expect(actions.slice(-2)).toEqual(['Start a run…', 'Add work item']);
+    [...element.querySelectorAll<HTMLButtonElement>('.page-head .btn')].find((button) => button.textContent?.trim() === 'Start a run…')!.click();
+    await fixture.whenStable();
+    const dialog = element.querySelector<HTMLDialogElement>('bt-start-run-dialog dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelector('h1')?.textContent).toBe('Start a run in EU fee launch?');
+  });
+
   it('sends a move with the item’s transition and its version, and confirms it with Undo', async () => {
     const {fixture, element, cardEl, openMoveMenu} = await render(boardOf([interview, benchmarks]));
     await openMoveMenu('RS-1');

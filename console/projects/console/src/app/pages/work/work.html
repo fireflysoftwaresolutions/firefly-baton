@@ -8,6 +8,8 @@
     }
   </button>
   @if (canAdd()) {
+    <!-- D1122, D1123: a run with no item starts here; a playbook run of an item starts from the item's agent. -->
+    <button class="btn" type="button" (click)="openStartRun()">Start a run…</button>
     <button class="btn primary" type="button" (click)="openAddItem()">Add work item</button>
   }
 </header>
@@ -211,4 +213,7 @@
 }
 
 <bt-add-item-dialog #addItem [project]="record()" (added)="onAdded($event)" />
+@if (record(); as project) {
+  <bt-start-run-dialog #startRun [project]="project" />
+}
 }

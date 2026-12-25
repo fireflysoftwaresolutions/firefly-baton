@@ -29,6 +29,7 @@ import {
   type WorkCard,
   type WorkMove,
 } from 'baton-ui';
+import {StartRunDialog} from './start-run-dialog';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {LiveStream} from '../../core/live-stream';
@@ -92,7 +93,7 @@ function undoReason(start: string, reason: string): string {
  */
 @Component({
   selector: 'bt-work-page',
-  imports: [CopyDetails, AddItemDialog, Banner, GiveDialog, Icon, PageHeader, ProjectUnavailable, ReasonDialog, RouterLink, Sheet, Skeleton, StateChip, TimeControlButton, WorkBoard, WorkTabs],
+  imports: [CopyDetails, AddItemDialog, Banner, GiveDialog, Icon, PageHeader, ProjectUnavailable, ReasonDialog, RouterLink, Sheet, Skeleton, StartRunDialog, StateChip, TimeControlButton, WorkBoard, WorkTabs],
   templateUrl: './work.html',
   // The loading board draws with the work board's classes before the first board is created.
   styleUrls: ['./work.css', '../../../../../baton-ui/src/lib/board/board.css'],
@@ -122,6 +123,7 @@ export class WorkPage {
   protected readonly time = inject(TimeControl);
   private readonly reasonDialog = viewChild<ReasonDialog>('reason');
   private readonly addDialog = viewChild<AddItemDialog>('addItem');
+  private readonly startRunDialog = viewChild<StartRunDialog>('startRun');
   private readonly giveDialog = viewChild<GiveDialog>('give');
   private readonly workBoard = viewChild(WorkBoard);
   private readonly directory = inject(Directory);
@@ -399,6 +401,11 @@ export class WorkPage {
 
   protected openAddItem(): void {
     this.addDialog()?.open();
+  }
+
+  /** Start a run…: a run with its goal in this project, from the person's console sign-in session (D1122). */
+  protected openStartRun(): void {
+    this.startRunDialog()?.open();
   }
 
   /** The item is added: the toast says where it went, the board shows it, and focus moves to its card. */
