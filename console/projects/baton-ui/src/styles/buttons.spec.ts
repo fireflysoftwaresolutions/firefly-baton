@@ -63,3 +63,61 @@ describe('Buttons', () => {
     expect(pressed).toEqual(resting);
   });
 });
+
+/** Choose organization while one opens: the pressed row works (busy), the others wait (disabled), and one is free. */
+function waitingRows(theme: string): Record<'busy' | 'waiting' | 'free', HTMLButtonElement> {
+  document.documentElement.dataset['theme'] = theme;
+  const box = document.createElement('div');
+  box.id = 'rows';
+  box.innerHTML = `
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><button type="button" class="row-link busy" aria-disabled="true" aria-busy="true">Opening Acme…</button></span></div>
+      <div class="row-item"><span class="cell"><button type="button" class="row-link waiting" disabled>Globex</button></span></div>
+      <div class="row-item"><span class="cell"><button type="button" class="row-link free">Initech</button></span></div>
+    </div>`;
+  document.body.append(box);
+  const link = (name: string) => box.querySelector<HTMLButtonElement>(`.row-link.${name}`)!;
+  return {busy: link('busy'), waiting: link('waiting'), free: link('free')};
+}
+
+/** The color a token gives, as the browser computes it. */
+function tokenColor(token: string): string {
+  const probe = document.createElement('span');
+  probe.style.color = `var(${token})`;
+  document.body.append(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}
+
+describe('Rows', () => {
+  afterEach(() => {
+    document.querySelector('#rows')?.remove();
+    delete document.documentElement.dataset['theme'];
+  });
+
+  it.each(['light', 'dark'])('keeps a busy or waiting row’s look under the pointer, and lights a free one, in the %s theme', async (theme) => {
+    const rows = waitingRows(theme);
+    const lit: Record<string, boolean> = {};
+    for (const [name, link] of Object.entries(rows)) {
+      const row = link.closest('.row-item')!;
+      await settled(row);
+      const resting = getComputedStyle(row).backgroundColor;
+      await userEvent.hover(link);
+      await settled(row);
+      lit[name] = getComputedStyle(row).backgroundColor !== resting;
+      await userEvent.unhover(link);
+    }
+    expect(lit).toEqual({busy: false, waiting: false, free: true});
+  });
+
+  it.each(['light', 'dark'])('draws a waiting row in the disabled ink with the not-allowed cursor, and the busy one with the progress cursor, in the %s theme', (theme) => {
+    const rows = waitingRows(theme);
+    const look = (link: HTMLButtonElement) => [getComputedStyle(link).color, getComputedStyle(link).cursor];
+    expect({busy: look(rows.busy)[1], waiting: look(rows.waiting), free: look(rows.free)}).toEqual({
+      busy: 'progress',
+      waiting: [tokenColor('--disabled-ink'), 'not-allowed'],
+      free: [tokenColor('--text'), 'pointer'],
+    });
+  });
+});

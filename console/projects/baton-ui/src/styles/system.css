@@ -284,12 +284,14 @@ button.pill:hover .lbl{text-decoration:underline;text-underline-offset:2px}
 .row-head > :has(> bt-term){overflow:visible}
 .row-item{position:relative;display:grid;grid-template-columns:var(--cols,minmax(0,1fr));column-gap:var(--space-4);row-gap:var(--space-2);align-items:center;min-height:var(--layout-row-default);padding:var(--space-2) var(--space-4);color:var(--text)}
 .row-list.lined > .row-item + .row-item{border-top:1px solid var(--line)}
-.row-item:has(.row-link:hover),.row-item.is-hover{background:var(--hover)}
+.row-item:has(.row-link:not(:disabled,[aria-disabled="true"]):hover),.row-item.is-hover{background:var(--hover)}
 .row-item.is-selected,.row-item:has(.row-link[aria-current="true"]){background:var(--selected)}
 .row-item:has(.row-link:focus-visible),.row-item.is-focus{outline:3px solid var(--focus);outline-offset:-3px}
 .row-link{min-width:0;padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;text-decoration:none;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row-link::after{content:"";position:absolute;inset:0}
 .row-link:focus-visible{outline:none}
+.row-link:disabled{color:var(--disabled-ink);cursor:not-allowed}
+.row-link[aria-busy="true"]{cursor:progress}
 .row-item :is(a,button,input,select):not(.row-link){position:relative;z-index:1}
 .cell{min-width:0;display:flex;align-items:center;gap:var(--space-2);overflow:hidden}
 /* A cell clips its width only: an agent badge and a focus ring sit past the cell's height, and a row never clips them. */
