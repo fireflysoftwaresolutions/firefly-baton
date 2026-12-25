@@ -3844,7 +3844,7 @@ the **What changes** list is a live region announced once after each check (**2 
 | State | Copy |
 | --- | --- |
 | Default | As above. The button names the identity provider from `GET /v1/meta` |
-| Signing in | **Signing you in…** with the button disabled |
+| Signing in | **Signing you in…** on the button, which is busy (`aria-disabled` and `aria-busy`) and keeps focus (DESIGN.md, Busy buttons) |
 | Signed out after the session ended | **You were signed out after 12 hours. Sign in again to go back to Live.** |
 | Identity provider error | **Acme ID did not sign you in (access denied). Try again, or ask your admin if it keeps happening.** |
 | Membership not active (`membership-inactive`) | **Your membership of Acme is not active. Ask an Acme admin to reactivate it.** |
