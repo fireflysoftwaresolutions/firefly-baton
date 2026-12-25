@@ -39,7 +39,7 @@
     </bt-banner>
   } @else if (!results()) {
     <section class="card list results-list" btSkeleton aria-label="Loading the results">
-      <div class="row-list lined"><div class="row-item"><span class="row-link">A result</span><span>Its kind</span></div></div>
+      <div class="row-list lined"><div class="row-item"><span class="row-link">A result</span><span class="meta">Its kind</span></div></div>
     </section>
   } @else if (!results()!.length) {
     <bt-empty [heading]="projectKey() ? 'No results in ' + scopeName() + ' yet' : 'No results in the last 14 days'">

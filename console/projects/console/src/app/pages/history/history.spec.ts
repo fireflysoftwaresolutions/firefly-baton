@@ -94,6 +94,14 @@ async function open(from: string | undefined, reply: TracePage | 403 | 404 | 500
 describe('HistoryPage', () => {
   afterEach(() => http().match(() => true));
 
+  it('shows no word of its placeholder row while the results load, only the skeleton tone', async () => {
+    const {element} = await open(undefined);
+    const row = element.querySelector('.results-list[aria-busy="true"] .row-item') as HTMLElement;
+    const texts = [...row.querySelectorAll('*')].filter((one) => one.children.length === 0 && one.textContent?.trim());
+    expect(texts.map((one) => one.textContent?.trim())).toEqual(['A result', 'Its kind']);
+    expect(texts.map((one) => getComputedStyle(one).color)).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
+  });
+
   it('opens on the results of the last 14 days, newest first, and Look up turns what the reader types into a reference', async () => {
     const {fixture, element} = await open(undefined);
     const results = http().expectOne((one) => one.url === '/v1/results');
