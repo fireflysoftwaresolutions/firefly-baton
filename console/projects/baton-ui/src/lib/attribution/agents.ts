@@ -1,4 +1,7 @@
 import type {AgentRef, DeviceRef, Session} from '../api';
+import {isDirect} from './direct';
+
+export {isDirect};
 
 /**
  * Every host kind the server sends (contracts/openapi.yaml, SessionStartRequest.host_kind): the hook and SDK hosts, the
@@ -148,14 +151,6 @@ export function agentSessionName(agent: Pick<AgentRef, 'host_kind' | 'label' | '
   if (where?.kind === 'local') return `${name} session on ${where.name}`;
   if (where?.kind === 'cloud') return `${name} session on the web`;
   return `${name} session`;
-}
-
-/**
- * Whether the record is the person herself, her console sign-in or her CLI outside an agent (host_kind direct, D726):
- * never an agent, so no list counts or offers it. A session takes its agent's host kind, so a session answers too.
- */
-export function isDirect(record: Pick<AgentRef, 'host_kind'> | null | undefined): boolean {
-  return record?.host_kind === 'direct';
 }
 
 /** Whether a session is the person's own, in the console or a terminal, by its host or its agent's (D726). */

@@ -18,7 +18,8 @@ export {LiveRegion} from './lib/live/live-region';
 export {SheetHost} from './lib/sheet/sheet-host';
 export {capitalize, count, firstName, listOf, ordinal, possessive, teamName} from './lib/text/words';
 // Whether a record is the person herself, never an agent (D726): the start-up Directory leaves her out of its agents.
-export {isDirect} from './lib/attribution/agents';
+// From its own module: the agent names and their host tables in agents.ts load with the pages that show them.
+export {isDirect} from './lib/attribution/direct';
 export {Clock, FixedClock, READER_TIME_ZONE, provideFixedClock} from './lib/time/clock';
 export {absoluteTime, clockWithSeconds, durationWords, fullTime, relativeTime, shortSpan, timePhrase} from './lib/time/format';
 export {ToastOutlet, Toasts, type ToastAction} from './lib/toast/toast';
