@@ -4304,7 +4304,7 @@
   {
    "name": "baton_team_view",
    "title": "A team's people, agents and load",
-   "description": "Reads a team: each person with their agents, availability, capacity and load as 3 of 5, and what they work on now; in name order, never ranked, no time spent.",
+   "description": "Reads a team: each person with their agents, availability, capacity and load as 3 of 5, and what they work on now; in name order, never ranked, no time spent. Past 64 KiB it lists the first people and says how many more.",
    "annotations": {
     "title": "A team's people, agents and load",
     "readOnlyHint": true,
@@ -4352,7 +4352,7 @@
   {
    "name": "baton_project_overview",
    "title": "A project's overview",
-   "description": "Reads what a lead needs about one project: milestones, open work by state and person, unassigned, overdue, blocked, columns over their limit, take requests and approvals waiting, and work whose responsible is away.",
+   "description": "Reads what a lead needs about one project: milestones, open work by state and person, unassigned, overdue, blocked, columns over their limit, take requests and approvals waiting, and work whose responsible is away. Past 64 KiB each list is cut from its end and it says how many more.",
    "annotations": {
     "title": "A project's overview",
     "readOnlyHint": true,
@@ -4400,7 +4400,7 @@
   {
    "name": "baton_standup",
    "title": "What happened since a time",
-   "description": "Reads the standup since a time: per person and project, the work they closed, started and blocked, the results they recorded, and their handoffs and session notes. Narrow it to a project, a person, or a team.",
+   "description": "Reads the standup since a time: per person and project, the work they closed, started and blocked, the results they recorded, and their handoffs and session notes. Narrow it to a project, a person, or a team. Past 64 KiB it lists the first entries and says how many more.",
    "annotations": {
     "title": "What happened since a time",
     "readOnlyHint": true,

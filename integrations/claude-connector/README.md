@@ -19,7 +19,7 @@ Each person adds the connector to their own account. Nothing here needs a Team o
 | Address | What Claude lists | Cost on every turn |
 | --- | --- | --- |
 | `https://<your baton>/mcp` | The 22 tools a person uses in chat: status and who, the standup, the boards, the inbox and its answers, claims, handoffs, take requests, a new plan, findings, and search | About 37,900 characters, about 9,500 tokens |
-| `https://<your baton>/mcp/all` | Every tool (60), for people who also plan, add work, and run playbooks from chat | About 107,900 characters, about 27,000 tokens |
+| `https://<your baton>/mcp/all` | Every tool (60), for people who also plan, add work, and run playbooks from chat | About 108,000 characters, about 27,000 tokens |
 
 Every tool works at either address; the address only shortens the list Claude reads on each turn. Start with
 `/mcp`. The counts come from `contracts/mcp-tools.json` through the server's tool profiles

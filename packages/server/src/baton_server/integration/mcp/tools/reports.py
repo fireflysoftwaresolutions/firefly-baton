@@ -14,6 +14,11 @@ each list with the titles the answer names and each session note through ``frame
 The team view's text names each person in the order the report gives (name order, never ranked by load) with their
 role, load as "3 of 5", availability, their agents with live sessions, and what they work on now; it never says how
 long anyone worked (R36.2). The overview's text gives the project's health and the counts a lead acts on.
+
+Each structured content stays within 64 KiB as it is sent (ADR 0038), as ``baton_board``'s and ``baton_who``'s do: a
+large team, project or organization passes it. The team view lists its first people and the overview cuts its lists
+from their ends, the longest first (``fit``); the standup lists its first entries with the titles only they name
+(``fit_standup``). The text's second line says how many it left out and how to read the rest.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import Lines, member_name, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.projects import project_id
+from baton_server.integration.mcp.tools.status import STRUCTURED_LIMIT, WITHIN, fit, sent_size
 from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.commands import ReportProjectOverview, ReportStandup, ReportTeam
 from baton_server.portfolio.application.api import PortfolioApi
@@ -40,6 +46,17 @@ from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.representation import rfc3339_moment, typeid
 
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+OVERVIEW_LISTS = {
+    "milestones": "milestones",
+    "open_by_person": "people with open work",
+    "over_limit_columns": "columns over their limit",
+    "take_requests_waiting": "take requests",
+    "step_approvals_waiting": "step approvals",
+    "needs_new_responsible": "units that need a new responsible",
+}
+"""The overview's lists, cut from their ends to fit, with the words its text counts what it left out in."""
+STANDUP_REFS = ("closed", "started", "blocked", "results", "handoffs")
+"""The lists of a standup entry whose ids ``titles`` names."""
 
 
 def _plural(count: object, one: str, many: str) -> str:
@@ -83,19 +100,27 @@ def team_row_lines(row: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def team_text(view: Mapping[str, Any], budget: int) -> str:
+def team_text(view: Mapping[str, Any], budget: int, missing: int = 0) -> str:
+    """The team as text; ``missing`` people the answer leaves out at its end, which the second line counts."""
     team = cast("Mapping[str, Any]", view.get("team") or {})
     rows = cast("list[Mapping[str, Any]]", view.get("rows") or [])
     lines = Lines(budget).add(
-        f"Team {name(team.get('name') or team.get('id'), 120)}: {_plural(len(rows), 'person', 'people')}"
+        f"Team {name(team.get('name') or team.get('id'), 120)}: {_plural(len(rows) + missing, 'person', 'people')}"
         + (", in name order." if rows else ".")
     )
+    if missing:
+        lines.add(
+            f"{_plural(missing, 'more person is', 'more people are')} not listed, {WITHIN}; the team's page in the "
+            "baton console lists everyone, and baton_standup with member reads one person's work."
+        )
     for row in rows:
         lines.extend(team_row_lines(row))
     return lines.text()
 
 
-def overview_text(overview: Mapping[str, Any], budget: int) -> str:
+def overview_text(overview: Mapping[str, Any], budget: int, cut: Mapping[str, int] | None = None) -> str:
+    """The overview as text; ``cut`` says how many entries of each list the answer leaves out, which the second line
+    counts."""
     project = cast("Mapping[str, Any]", overview.get("project") or {})
     by_state = cast("Mapping[str, Any]", overview.get("open_by_state") or {})
     milestones = cast("list[Mapping[str, Any]]", overview.get("milestones") or [])
@@ -110,6 +135,12 @@ def overview_text(overview: Mapping[str, Any], budget: int) -> str:
         + (f" ({name(project.get('health_reason'), 200).rstrip('.')})" if project.get("health_reason") else "")
         + "."
     )
+    rest = [f"{count} more {OVERVIEW_LISTS[key]}" for key, count in (cut or {}).items() if count]
+    if rest:
+        lines.add(
+            f"{' and '.join(rest)} are not listed, {WITHIN}; the project's Overview in the baton console lists them "
+            "all."
+        )
     lines.add(
         "Open work: "
         + ("; ".join(f"{name(state)} {count}" for state, count in by_state.items()) or "none")
@@ -199,17 +230,48 @@ def standup_entry_lines(
     return lines
 
 
-def standup_text(report: Mapping[str, Any], project_keys: Mapping[str, str], budget: int) -> str:
+def standup_text(report: Mapping[str, Any], project_keys: Mapping[str, str], budget: int, missing: int = 0) -> str:
+    """The standup as text; ``missing`` entries the answer leaves out at its end, which the second line counts."""
     entries = cast("list[Mapping[str, Any]]", report.get("entries") or [])
     titles = cast("Mapping[str, Any]", report.get("titles") or {})
     since = dt.datetime.fromisoformat(str(report.get("since")))
     lines = Lines(budget).add(
         f"Standup since {WEEKDAYS[since.weekday()]} {since:%Y-%m-%d %H:%M} ({name(report.get('time_zone'))}): "
-        f"{_plural(len(entries), 'entry', 'entries')}."
+        f"{_plural(len(entries) + missing, 'entry', 'entries')}."
     )
+    if missing:
+        lines.add(
+            f"{_plural(missing, 'more entry is', 'more entries are')} not listed, {WITHIN}; narrow it to a project, "
+            "a person or a team, or a later since."
+        )
     for entry in entries:
         lines.extend(standup_entry_lines(entry, titles, project_keys))
     return lines.text()
+
+
+def fit_standup(report: Mapping[str, Any]) -> tuple[dict[str, Any], int]:
+    """The standup within the structured ceiling as it is sent (ADR 0038): its first entries, as many as fit, with
+    the titles only they name; answers the report and how many entries it left out. More entries never take fewer
+    bytes, so the count is searched by halves."""
+    entries = cast("list[Mapping[str, Any]]", report.get("entries") or [])
+    if sent_size(report) <= STRUCTURED_LIMIT:
+        return dict(report), 0
+    fits, too_many = 0, len(entries)  # the first ``fits`` entries fit; the first ``too_many`` do not
+    while too_many - fits > 1:
+        middle = (fits + too_many) // 2
+        if sent_size(_first_entries(report, middle)) <= STRUCTURED_LIMIT:
+            fits = middle
+        else:
+            too_many = middle
+    return _first_entries(report, fits), len(entries) - fits
+
+
+def _first_entries(report: Mapping[str, Any], count: int) -> dict[str, Any]:
+    """The standup with its first ``count`` entries and the titles of the ids they name."""
+    kept = list(cast("list[Mapping[str, Any]]", report.get("entries") or [])[:count])
+    named = {str(ref) for entry in kept for key in STANDUP_REFS for ref in cast("list[Any]", entry.get(key) or [])}
+    titles = cast("Mapping[str, Any]", report.get("titles") or {})
+    return {**report, "entries": kept, "titles": {ref: title for ref, title in titles.items() if ref in named}}
 
 
 def _since(call: ToolCall) -> dt.datetime:
@@ -248,15 +310,17 @@ class ReportTools(ToolSet):
         return frozenset({"baton_standup"})
 
     async def team_view(self, call: ToolCall) -> ToolAnswer:
-        view = cast(
-            "Mapping[str, Any]", await self._kit.ask(ReportTeam(call.principal, call.required_id("team", "team")))
+        view = dict(
+            cast("Mapping[str, Any]", await self._kit.ask(ReportTeam(call.principal, call.required_id("team", "team"))))
         )
-        return ToolAnswer(view, team_text(view, call.spec.text_budget), position_meta())
+        missing = fit(view, ("rows",), measure=sent_size)["rows"]
+        return ToolAnswer(view, team_text(view, call.spec.text_budget, missing), position_meta())
 
     async def project_overview(self, call: ToolCall) -> ToolAnswer:
         query = ReportProjectOverview(call.principal, call.required_id("project", "prj"))
-        overview = cast("Mapping[str, Any]", await self._kit.ask(query))
-        return ToolAnswer(overview, overview_text(overview, call.spec.text_budget), position_meta())
+        overview = dict(cast("Mapping[str, Any]", await self._kit.ask(query)))
+        cut = fit(overview, tuple(OVERVIEW_LISTS), measure=sent_size)
+        return ToolAnswer(overview, overview_text(overview, call.spec.text_budget, cut), position_meta())
 
     async def standup(self, call: ToolCall) -> ToolAnswer:
         principal, since, as_of = call.principal, _since(call), _as_of(call)
@@ -277,7 +341,8 @@ class ReportTools(ToolSet):
             return report, await self._project_keys(principal, entries, moment)
 
         (report, keys), _ = await self._reads.read(principal, as_of, read)
-        return ToolAnswer(report, standup_text(report, keys, call.spec.text_budget), position_meta())
+        fitted, missing = fit_standup(report)
+        return ToolAnswer(fitted, standup_text(fitted, keys, call.spec.text_budget, missing), position_meta())
 
     async def _project_keys(
         self, principal: Principal, entries: Sequence[Mapping[str, Any]], moment: AsOf | None

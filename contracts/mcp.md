@@ -140,9 +140,9 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_work_board` | yes | no | `getBoard`, `listBoardCards` | The work board as text and JSON within the budget; `baton_board` stays the live board (R57.11) |
 | `baton_board_move` | no | no | `moveItem` | A card's state, responsible or place; cards of the agent's own, its person's, their agents', their team's or nobody's work only (R57.7, R46.7) |
 | `baton_task_renew` | no | no | `renewItemLock` | Renews the caller's lock of an item, as any action on it does (R24.2) |
-| `baton_team_view` | yes | no | `reportTeam` | A team's people with their agents, availability, capacity and load, in name order (R31.6) |
-| `baton_project_overview` | yes | no | `reportProjectOverview` | The overview a lead reads (R31.7) |
-| `baton_standup` | yes | no | `reportStandup` | What each person closed, started and blocked, recorded and handed over since a time, per project; narrowed to a project (its key or id), a person, or a team, in the reader's time zone; as of a past moment too (R31.2) |
+| `baton_team_view` | yes | no | `reportTeam` | A team's people with their agents, availability, capacity and load, in name order (R31.6); past 64 KiB as sent (ADR 0038), the first people that fit, and the text's second line counts the rest and names the team's console page (D1074) |
+| `baton_project_overview` | yes | no | `reportProjectOverview` | The overview a lead reads (R31.7); past 64 KiB as sent (ADR 0038), its lists (milestones, open work by person, columns over their limit, take requests, step approvals, work that needs a new responsible) are cut from their ends, the longest first, and the text's second line counts what each lost and names the project's Overview in the console (D1074) |
+| `baton_standup` | yes | no | `reportStandup` | What each person closed, started and blocked, recorded and handed over since a time, per project; narrowed to a project (its key or id), a person, or a team, in the reader's time zone; as of a past moment too (R31.2); past 64 KiB as sent (ADR 0038), the first entries that fit with the titles only they name, and the text's second line counts the rest and says to narrow it to a project, a person or a team, or a later `since` (D1074) |
 | `search` | yes | no | `search`, `listFindings` | OpenAI's search shape (exact name, `query` in, `results` of `id`, `title`, `url` out) for ChatGPT deep research and Claude Research; the records the caller may read, under the same surface switches |
 | `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
 
@@ -250,7 +250,7 @@ host, with the same scopes and checks, so a profile only shortens the list (D173
   that URL.
 
 What each profile costs the model (names, descriptions and input schemas as listed): the core set about 37,900
-characters, every tool about 107,900 (35%), about 9,500 to 12,500 tokens instead of 27,000 to 36,000 on every turn of
+characters, every tool about 108,000 (35%), about 9,500 to 12,500 tokens instead of 27,000 to 36,000 on every turn of
 a chat. Output schemas are not counted: hosts use them to validate.
 
 ## Resources
@@ -295,6 +295,14 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: the report tools within 64 KiB
+
+- **Changed:** `baton_team_view`, `baton_project_overview` and `baton_standup` keep their structured content within
+  64 KiB as it is sent, as `baton_board` and `baton_who` do (ADR 0038): the team view lists its first people, the
+  overview cuts its lists from their ends, the longest first, and the standup lists its first entries with the
+  titles only they name. The text's second line says how many each left out and how to read the rest, and each
+  tool's description says so (D1074). Below 64 KiB each answer is the REST answer as before.
 
 ### 2026-12-25: the live board's texts as written in `_meta`
 

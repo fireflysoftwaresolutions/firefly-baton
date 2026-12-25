@@ -1039,7 +1039,7 @@ Returns `WorkItem`. REST: `renewItemLock`. Scopes: `work`.
 
 **A team's people, agents and load** · every tool · read only
 
-Reads a team: each person with their agents, availability, capacity and load as 3 of 5, and what they work on now; in name order, never ranked, no time spent.
+Reads a team: each person with their agents, availability, capacity and load as 3 of 5, and what they work on now; in name order, never ranked, no time spent. Past 64 KiB it lists the first people and says how many more.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
@@ -1051,7 +1051,7 @@ Returns `TeamView`. REST: `reportTeam`. Scopes: `read`.
 
 **A project's overview** · every tool · read only
 
-Reads what a lead needs about one project: milestones, open work by state and person, unassigned, overdue, blocked, columns over their limit, take requests and approvals waiting, and work whose responsible is away.
+Reads what a lead needs about one project: milestones, open work by state and person, unassigned, overdue, blocked, columns over their limit, take requests and approvals waiting, and work whose responsible is away. Past 64 KiB each list is cut from its end and it says how many more.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
@@ -1063,7 +1063,7 @@ Returns `ProjectOverview`. REST: `reportProjectOverview`. Scopes: `read`.
 
 **What happened since a time** · chat · read only
 
-Reads the standup since a time: per person and project, the work they closed, started and blocked, the results they recorded, and their handoffs and session notes. Narrow it to a project, a person, or a team.
+Reads the standup since a time: per person and project, the work they closed, started and blocked, the results they recorded, and their handoffs and session notes. Narrow it to a project, a person, or a team. Past 64 KiB it lists the first entries and says how many more.
 
 | Argument | Type | Required | What it is |
 | --- | --- | --- | --- |
