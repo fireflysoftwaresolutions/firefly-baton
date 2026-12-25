@@ -213,6 +213,23 @@ describe('Project settings', () => {
     expect([document.activeElement === save, visibleText(save), save.getAttribute('aria-disabled')]).toEqual([true, 'Save changes', null]);
   });
 
+  it('holds Discard while Save changes saves, focus staying on Save changes, and offers it again after a refusal', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', limits: 'stale'};
+    const {fixture, element, again} = await render(ProjectSettingsPage, 'maintainer', fake);
+    const inProgress = [...element.querySelectorAll<HTMLInputElement>('.limits input')][1];
+    inProgress.value = '4';
+    inProgress.dispatchEvent(new Event('input'));
+    await again();
+    const [discard, save] = [...element.querySelectorAll<HTMLButtonElement>('.savebar button')];
+    expect([visibleText(discard), visibleText(save)]).toEqual(['Discard', 'Save changes']);
+    save.focus();
+    await userEvent.keyboard('{Enter}');
+    fixture.detectChanges();
+    expect([discard.disabled, visibleText(save), document.activeElement === save]).toEqual([true, 'Saving…', true]);
+    await again();
+    expect([discard.disabled, visibleText(save), document.activeElement === save]).toEqual([false, 'Save changes', true]);
+  });
+
   it('says someone changed the limits and offers a reload when baton refuses the stale version with no problem detail', async () => {
     const fake: Fake = {writes: [], archive: 'ok', limits: 'stale-empty'};
     const {element, again} = await render(ProjectSettingsPage, 'maintainer', fake);

@@ -148,7 +148,8 @@ const TYPES = [
           @if (saveError(); as error) {
             <span class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></span>
           }
-          <button class="btn" type="button" (click)="discard()">Discard</button>
+          <!-- The other way out of the change waits while Save changes works, which keeps focus (Busy buttons). -->
+          <button class="btn" type="button" [disabled]="saveBusy()" (click)="discard()">Discard</button>
           <button class="btn primary" type="button" [disabled]="form().visibility === 'team' && saved()?.visibility !== 'team' && visibilityReason().trim().length < 10" [btBusy]="saveBusy()" (click)="save()">{{ saveBusy() ? 'Saving…' : 'Save changes' }}</button>
         </div>
       }
