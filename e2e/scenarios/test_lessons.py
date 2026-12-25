@@ -65,3 +65,41 @@ async def test_an_agents_lesson_reaches_only_its_author_until_a_person_confirms_
     assert shown["confirmed_by"] == lea.id
     confirmed = only(journal(lea.api, type="lesson.confirmed"), "lesson.confirmed entry")
     assert confirmed["attribution"]["member"]["id"] == lea.id
+
+
+@pytest.mark.criteria("AC-112")
+async def test_a_lesson_anchored_on_migrations_is_recalled_at_the_first_edit_of_one_and_not_again_within_the_hour(
+    acme: Acme, ana: Seat, ben: Seat
+) -> None:
+    """AC-112 (R29.3; the hour itself is test_knowledge_services.py's, on a fixed clock): Ben's confirmed lesson
+    anchored on ``**/migrations/*.py`` comes back with its title and prevention when Ana's agent edits
+    ``db/migrations/0042.py``, and the next edit of it within the hour brings nothing back."""
+    lea = acme.members["lea"]
+    bens_agent, anas_agent = ben.host("claude-code"), ana.host("claude-code")
+    bens_session, anas_session = session_handle(bens_agent.start()), session_handle(anas_agent.start())
+    title, prevention = "Migrations run forward only", "Write a new migration; never edit one that ran."
+    async with connect(f"{acme.server_url}/mcp", version="2025-11-25", token=ben.device.login.token) as client:
+        recorded = await client.call(
+            "baton_lesson_record",
+            {
+                "session": bens_session,
+                "lesson": {
+                    "scope": {"kind": "project", "project": acme.project().id},
+                    "title": title,
+                    "kind": "bug",
+                    "severity": "high",
+                    "prevention": prevention,
+                    "anchors": {"files": ["**/migrations/*.py"]},
+                },
+            },
+        )
+    assert not recorded.is_error, recorded.text
+    lesson = recorded.structured or {}
+    lea.api.call("confirmLesson", path={"lessonId": lesson["id"]}, body={"base_version": lesson["version"]}).expect(200)
+
+    first = edit_answer(ana, anas_agent.session_id, anas_session, "db/migrations/0042.py", 201)
+    again = edit_answer(ana, anas_agent.session_id, anas_session, "db/migrations/0042.py", 202)
+
+    shown = only(recalled(first, lesson["id"]), "the lesson in the first edit's answer")
+    assert (shown["title"], shown["prevention"]["text"]) == (title, prevention)
+    assert recalled(again, lesson["id"]) == []

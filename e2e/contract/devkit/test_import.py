@@ -181,6 +181,19 @@ def test_a_work_item_keeps_its_id_state_and_history_without_a_live_lock(imported
     assert {e["attribution"]["trust"] for e in history} == {"imported"}, "each line is marked imported"
 
 
+@pytest.mark.criteria("AC-117")
+def test_an_unmapped_identitys_changelog_lines_name_its_placeholder_and_never_the_identity(imported: Imported) -> None:
+    """AC-117 (R32.3, ADR 0025; the merge into a member later is test_identity_access.py's): Ben's identity maps to
+    no member, so the lines he wrote are attributed to "unmapped person 1", and his identity string is nowhere."""
+    changelog = every(imported.api, "listItemChangelog", path={"itemId": "T-iabc00aaaaaa"})
+    bens = [e for e in changelog if e.get("original_time") and moment(e["original_time"]).hour in (8, 10)]
+    assert len(bens) == 2  # v1 and v2 of the fixture, both by ben@m-e5f6g7h8
+    assert [e["original_actor"] for e in bens] == ["unmapped person 1"] * 2  # the import is Ana's, the lines Ben's
+    [author] = {e["reason"]["author"]["id"] for e in bens if e["reason"]}  # v2's reason, written by Ben
+    assert read(imported.api, "getMember", memberId=author)["kind"] == "placeholder"
+    assert "ben@m-e5f6g7h8" not in json.dumps(changelog)
+
+
 def test_devkit_states_map_to_batons_and_old_ids_keep_their_eleven_characters(imported: Imported) -> None:
     states = {
         human_id: read(imported.api, "getItem", itemId=human_id)["state"]

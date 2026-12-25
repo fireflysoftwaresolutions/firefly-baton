@@ -382,7 +382,7 @@ async def test_an_unanswered_handoff_expires_at_its_window_frees_its_claims_and_
 
 
 async def test_a_pending_handoff_reminds_its_receiver_every_four_hours() -> None:
-    """AC-127 (in part: briefing first line): A pending handoff reminds."""
+    """AC-127 (R35.4, with the briefing of test_briefing_crowded.py): A pending handoff reminds every four hours."""
     world = World()
     handoff = await world.hand(ANA, to=BEN)
     assert not await world.service.remind(handoff.org_id, handoff.id)

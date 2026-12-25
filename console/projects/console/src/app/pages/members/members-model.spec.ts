@@ -109,6 +109,7 @@ describe('members model', () => {
     );
   });
 
+  // AC-189 (R16.12): the merge dialog's counts, before it runs, and "This cannot be undone."
   it('counts what a merge attributes, from the preview', () => {
     const preview: MemberMergePreview = {placeholder: {id: 'p', display_name: 'ana@old-mac'}, into: ana, counts: {imported_records: 1204, items: 312, plans: 0, lessons: 2400, lessons_unconfirmed: 2400, comments: 0, session_lines: 9}};
     expect(mergeLines(preview)).toEqual([

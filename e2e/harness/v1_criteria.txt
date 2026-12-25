@@ -111,12 +111,12 @@ AC-108	named	An auto decision is taken at once and marked
 AC-109	named	A new run shows its calibration
 AC-110	named	Reopening a step flags its dependents
 AC-111	named	The briefing is ordered and short
-AC-112	open	A lesson is recalled by its anchor, at most once an hour
+AC-112	named	A lesson is recalled by its anchor, at most once an hour
 AC-113	named	A repeat increments occurrences
 AC-114	open	Report and overview
 AC-115	named	[e2e] Import preserves ids and history
 AC-116	named	A second import changes nothing
-AC-117	open	An unknown identity becomes a placeholder
+AC-117	named	An unknown identity becomes a placeholder
 AC-118	named	The devkit audit chain is checked on import
 AC-119	named	A dry run writes nothing
 AC-120	named	A commit result is linked to the whole chain
@@ -126,7 +126,7 @@ AC-123	named	Trace down from a requirement
 AC-124	named	A commit with no session is unattributed
 AC-125	named	Carried claims survive the sender's session end
 AC-126	named	A decline returns the claims to a live sender
-AC-127	open	A pending handoff reminds
+AC-127	named	A pending handoff reminds
 AC-128	named	[e2e] Handing off to one's own next session
 AC-129	open	A person's time is theirs
 AC-130	open	Exports are valid JSON
@@ -185,13 +185,13 @@ AC-185	named	A set of lessons is confirmed with its count; an auditor cannot con
 AC-186	named	[e2e] An old sign-in is asked again, and the reason is kept
 AC-187	named	[e2e] An admin-purpose login gives a one-hour admin token that MCP refuses
 AC-188	named	[e2e] An auditor gives a reason to read older history; a lead is told why not
-AC-189	open	A placeholder is merged into a member, with its counts and no way back
+AC-189	named	A placeholder is merged into a member, with its counts and no way back
 AC-190	named	[e2e] An accept names another live session of the receiver
 AC-191	named	The console preselects the latest coding session and names the waiter
 AC-192	named	An accept naming a session it may not name changes nothing
 AC-193	named	[e2e] Parked claims wait for the receiver's next coding session
 AC-194	named	[e2e] A parked claim not adopted lapses at the maximum hold
-AC-195	open	Adoption keeps the end set at the acceptance
+AC-195	named	Adoption keeps the end set at the acceptance
 AC-196	named	A chat accept of a git path with no coding session parks by default
 AC-197	named	[e2e] The importing member's own lessons arrive confirmed, and the reports say whom they reach
 AC-198	named	A merge confirms no lesson
@@ -247,7 +247,7 @@ AC-247	named	The watcher leaves git repositories to the hooks
 AC-248	open	An organization adds a check kind
 AC-249	named	The contract test fails on a difference
 AC-250	named	A retried command answers the first answer; another body is refused
-AC-251	open	The choice of lessons is fixed, and no model decides
+AC-251	named	The choice of lessons is fixed, and no model decides
 AC-252	named	Moments baton cannot answer are refused
 AC-253	named	[e2e] A crashed hook process resumes its session
 AC-254	named	An event is never lost or sent without its change

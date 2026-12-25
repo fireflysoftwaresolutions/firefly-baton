@@ -23,7 +23,7 @@ from baton_server.identity.application.people import MemberService, MergePreview
 from baton_server.knowledge.application.lessons import LessonService
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp import conftest as served
 from packages.server.tests.mcp.conftest import Member, Running, add_member
@@ -190,4 +190,23 @@ async def test_the_merge_names_the_member_as_author_and_its_lessons_still_wait_i
         )
     assert [(row["human_id"], row["recorded_by_member_id"], row["confirmed"]) for row in rows] == [
         (human_id, organization.member_id, human_id == world.lessons[0]) for human_id in world.lessons
+    ]
+
+
+async def test_the_merge_is_journaled_naming_omar_and_his_reason(
+    application: Running, organization: Organization, baton: Any, issue: Callable[..., Any]
+) -> None:
+    """AC-189 (R16.12), with the dialog's words of members-model.spec.ts, the stale sign-in refused and the second
+    merge refused of test_identity_access.py, and the lessons above: the journal names Omar and his reason."""
+    world = await imported(application, organization, baton)
+
+    await world.merge()
+
+    async with http(await issue(organization, scopes=frozenset({Scope.JOURNAL_READ}))) as client:
+        answer = await client.get(f"{application.url}/v1/journal/entries", params={"type": "member.merged"})
+    assert answer.status_code == 200, answer.text
+    [entry] = [e for e in answer.json()["items"] if e["subject"]["id"] == encode("mbr", world.placeholder)]
+    assert entry["attribution"]["member"]["id"] == encode("mbr", world.omar.member_id)
+    assert [(text["field"], text["text"]["text"]) for text in entry["texts"]] == [
+        ("reason", "The same person, new laptop.")
     ]

@@ -67,8 +67,8 @@ async def test_a_crowded_start_shows_the_handoff_first_five_now_items_and_7_more
 ) -> None:
     """AC-111: a pending handoff for Ana, 12 Now items, 8 items locked by others and 6 matching lessons; Ana's
     session starts. The briefing begins with the handoff, lists 5 Now items and "7 more", lists at most 3 lessons,
-    and the whole text, the session handle included, is at most 2,000 characters. AC-127 (in part: the handoff is
-    the briefing's first section, under its title line): a pending handoff opens the briefing."""
+    and the whole text, the session handle included, is at most 2,000 characters. AC-127 (R35.4, with the reminder
+    of test_handoff_service.py): the briefing's first line is its title and its first section names the handoff."""
     await join_team(baton, organization)
     ben = await add_member(baton, organization, "Ben")
     ana_token, ben_token = await issue(organization), await issue(organization, member=ben)
@@ -103,6 +103,7 @@ async def test_a_crowded_start_shows_the_handoff_first_five_now_items_and_7_more
     assert len(text) <= 2_000
     assert LONG.strip() not in text  # the framed texts were cut to fit
     assert lines[-2] == f"baton session: {started['session']['id']}"
+    assert lines[0] == f"baton briefing for {organization.slug}/repo"
     titles = [line for line in lines if line.endswith(":") and not line.startswith(("-", " "))]
     assert titles[0] == "Pending handoffs for you:"
     assert lines[lines.index(titles[0]) + 1].startswith("- handoff from Ben ")
