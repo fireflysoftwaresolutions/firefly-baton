@@ -36,7 +36,8 @@ from prometheus_client.samples import Sample
 
 from baton_server.integration.live.components import CHANNELS
 from baton_server.shared.observability.metrics import LISTEN_DOWN, METRICS, REFRESH_SECONDS
-from packages.server.tests.integration.conftest import BatonDatabase
+from packages.server.tests.integration.conftest import BatonDatabase, create_organization
+from packages.server.tests.integration.test_shutdown import device_token
 from packages.server.tests.mcp.support import free_port
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the test stops the replica's process group")
@@ -45,7 +46,10 @@ WORKERS = 2
 STARTUP_SECONDS = 90.0
 LISTEN_GRACE_SECONDS = 5.0
 """ADR 0037: a LISTEN connection down for more than 5 seconds fails readiness and fires the alert."""
-REQUESTS = 40
+REQUESTS = 20
+"""Requests each worker serves while the other is held."""
+READ = "/v1/me"
+"""A read with a device token, outside every rate limit, so the count never depends on a worker's share of a budget."""
 SCRAPES = 12
 """Scrapes read for a property that must hold whichever worker answers: with 2 workers, a property that held on one
 worker only would pass all 12 by chance about once in 4,000 runs, if the kernel spread them evenly."""
@@ -81,18 +85,22 @@ def _answers(url: str) -> bool:
 
 HOOKED_SERVER = '''"""baton-server with test hooks. multiprocessing's spawn runs this script in every worker too, as
 __mp_main__, so the hooks reach the workers: a worker refuses its LISTEN connections while the hooks directory holds
-no-listen-<its pid>, and its event loop stops at its next metrics refresh while it holds stuck-<its pid>; readiness
-names the worker that answers it. The supervisor stops an unhealthy worker after BATON_TEST_UNHEALTHY_SECONDS instead
+no-listen-<its pid>, its event loop stops at its next metrics refresh while it holds stuck-<its pid>, and waits at
+its next claim sweep while it holds hold-<its pid>, with held-<its pid> written meanwhile; readiness names the worker
+that answers it. The supervisor stops an unhealthy worker after BATON_TEST_UNHEALTHY_SECONDS instead
 of its 30."""
+import functools
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 import asyncpg
 from pyfly.actuator import HealthStatus
 
 from baton_server import main
+from baton_server.coordination.application.jobs import ClaimSweeper
 from baton_server.integration.live import components
 from baton_server.shared.observability import metrics
 from baton_server.shared.persistence import live_source
@@ -127,6 +135,21 @@ async def readiness_naming_the_worker(self):
     return HealthStatus(answer.status, {**answer.details, "worker": str(os.getpid())})
 
 
+sweep = ClaimSweeper.sweep
+
+
+@functools.wraps(sweep)
+async def sweep_unless_held(self):
+    hold, held = hooks / f"hold-{os.getpid()}", hooks / f"held-{os.getpid()}"
+    if hold.exists():
+        held.touch()
+        while hold.exists():
+            time.sleep(0.01)  # the event loop waits here until the test lets it go
+        held.unlink()
+    return await sweep(self)
+
+
+ClaimSweeper.sweep = sweep_unless_held
 live_source.asyncpg = RefusingAsyncpg()
 metrics.BatonMetrics.refresh = refresh_unless_stuck
 components.ListenReadiness.health = readiness_naming_the_worker
@@ -257,12 +280,25 @@ def test_every_worker_reports_the_number_of_workers_the_replica_runs(replica: Re
     assert workers == dict.fromkeys(_started(replica.scrape()), float(WORKERS)), replica.logs()
 
 
-def test_one_scrape_counts_every_request_the_replica_served(replica: Replica) -> None:
-    before = _requests_served(replica.scrape(), "/v1/meta")
-    for _ in range(REQUESTS):  # each on a connection of its own, which the kernel hands to either worker
-        assert httpx.get(f"{replica.public_url}/v1/meta", timeout=5).status_code == 200
+def test_one_scrape_counts_every_request_the_replica_served(hooked: Hooked) -> None:
+    # The kernel may hand every connection to one worker, as macOS does to a burst of them. While one worker's event
+    # loop is held, the other accepts every connection, so each worker serves REQUESTS of them for sure.
+    replica = hooked.replica
+    token = asyncio.run(_device_token(replica.database))
+    before = _requests_served(replica.scrape(), READ)
+    for worker in sorted(_live_workers(replica.scrape())):
+        with _held(hooked, worker):
+            for _ in range(REQUESTS):  # each on a connection of its own
+                answer = httpx.get(
+                    f"{replica.public_url}{READ}", headers={"Authorization": f"Bearer {token}"}, timeout=5
+                )
+                assert answer.status_code == 200, replica.logs()
     for _ in range(SCRAPES):
-        assert _requests_served(replica.scrape(), "/v1/meta") - before == REQUESTS
+        assert _requests_served(replica.scrape(), READ) - before == WORKERS * REQUESTS
+
+
+async def _device_token(database: BatonDatabase) -> str:
+    return await device_token(database, await create_organization(database))
 
 
 def test_each_baton_gauge_is_one_series_per_label_set(replica: Replica) -> None:
@@ -348,6 +384,20 @@ async def test_one_worker_without_its_listen_connection_shows_in_every_scrape(re
             assert min(seen) > LISTEN_GRACE_SECONDS, f"the scrapes read {seen}; log: {replica.logs()}"
         finally:
             await superuser.execute(f'ALTER DATABASE "{name}" CONNECTION LIMIT -1')
+
+
+@contextlib.contextmanager
+def _held(hooked: Hooked, worker: str) -> Iterator[None]:
+    """``worker``'s event loop held at its next claim sweep, which runs every second, so the replica's other worker
+    accepts every new connection; let go at the end."""
+    hold, held = hooked.hooks / f"hold-{worker}", hooked.hooks / f"held-{worker}"
+    hold.touch()
+    try:
+        assert _until(held.exists, 5), hooked.replica.logs()
+        yield
+    finally:
+        hold.unlink()
+    assert _until(lambda: not held.exists(), 5), hooked.replica.logs()
 
 
 def _probe(replica: Replica) -> int | None:
