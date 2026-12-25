@@ -829,7 +829,8 @@ export class InboxDetail {
             project: loaded.request.project ?? undefined,
             claims: claim.fencing_token ? [{claim: claim.id, fencing_token: claim.fencing_token}] : [],
             context: result.reason ? {current_state: result.reason} : {},
-            session: claim.holder.session?.id,
+            // No sending session: baton refuses a console that names its member's session (404), and the claims
+            // say where the work comes from.
           },
           idempotencyKey: this.actionKey,
         }),

@@ -3,7 +3,7 @@ import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
 import {ToastOutlet, Toasts, type Claim, type Handoff, type InboxItem, type Request, type Session} from 'baton-ui';
-import {ana, claim, expectNoAxeViolations, finding, run, session, visibleText} from 'baton-ui/testing';
+import {ana, claim, expectNoAxeViolations, finding, holder, run, session, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -296,6 +296,49 @@ describe('InboxDetail', () => {
     // It waited for the reader, so the page shows the toast and opens the next waiting item (D167).
     expect(fixture.componentInstance.answered()).toBe('Accepted. Ana Ruiz is responsible for Source review for FR fees; Ana is told, with the request as the reason.');
     expect(TestBed.inject(Toasts).message()).toBeNull();
+  });
+
+  it('hands a claim over to the person who asked for it without naming the session that holds it, which baton refuses from the console', async () => {
+    const cara = {id: 'mbr_cara', display_name: 'Cara Diaz'};
+    const exportClaim = claim({id: 'clm_export', fencing_token: 80, resource: {kind: 'path', patterns: ['src/ledger/export.py'], branches: '**', source: 'src_payments'}, holder: holder(lea, {session: {id: 'ses_lea_cc', host_kind: 'claude_code', started_at: '2026-12-21T08:00:00Z', state: 'active'}})});
+    const asks = {
+      id: 'req_export',
+      kind: 'handoff',
+      project: 'prj_payments',
+      subject: 'claim:clm_export',
+      from: {member: cara, agent: null, device: null, session: null, trust: 'console', at: '2026-12-21T09:12:00Z'},
+      to: {member: lea, team: null, agent: null},
+      text: {text: 'I need the export for the month-end run.', author: cara},
+      due_at: '2026-12-22T09:12:00Z',
+      state: 'open',
+      created_at: '2026-12-21T09:12:00Z',
+      version: 1,
+    } as unknown as Request;
+    const {fixture} = await render(handoff([users]), []);
+    fixture.componentInstance.selection.set({kind: 'item', item: {id: 'inb_export', kind: 'request', ref: 'req_export', project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Cara Diaz asks for src/ledger/export.py', created_at: '2026-12-21T09:12:00Z', actions: ['open', 'accept', 'decline']}});
+    const posts: {url: string; body: unknown}[] = [];
+    const serveExport = async () => {
+      for (let round = 0; round < 8; round++) {
+        for (const request of http().match(() => true) as TestRequest[]) {
+          const url = request.request.url;
+          if (request.request.method === 'POST') posts.push({url, body: request.request.body});
+          if (url === '/v1/requests/req_export') request.flush(asks);
+          else if (url === '/v1/claims/clm_export') request.flush(exportClaim);
+          else if (url === '/v1/handoffs') request.flush({...handoff([exportClaim]), id: 'hof_export', state: 'proposed'});
+          else if (url === '/v1/projects/prj_payments/policy') request.flush({effective: {handoff_window_hours: 16}});
+          else request.flush({items: [], next_cursor: null});
+        }
+        await fixture.whenStable();
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
+    await serveExport();
+    const element = fixture.nativeElement as HTMLElement;
+    await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('.detail .actions button')].find((button) => visibleText(button) === 'Hand it over…')!);
+    await fixture.whenStable();
+    await userEvent.click(element.querySelector<HTMLButtonElement>('bt-reason-dialog dialog[open] button[type=submit]')!);
+    await serveExport();
+    expect(posts.find((post) => post.url === '/v1/handoffs')?.body).toEqual({receiver: {kind: 'member', member: 'mbr_cara'}, project: 'prj_payments', claims: [{claim: 'clm_export', fencing_token: 80}], context: {}});
   });
 
   it('splits a mixed handoff when only a chat is live, and accepts it without naming a session', async () => {
