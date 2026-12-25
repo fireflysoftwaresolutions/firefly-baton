@@ -3537,8 +3537,9 @@ reads `live_events` under the tenant policy, so each read sets `baton.org_id` to
 notification, keeps its last seen id per organization, and the 1-second poll that covers lost notifications iterates
 `baton_organizations()`.
 
-A replica holds two dedicated LISTEN connections. The live stream's carries `baton_live`, `baton_token_revoked` and
-`baton_console_session_ended`; its loss fails readiness after 5 seconds (ADR 0037). The lesson cache's carries
+Each worker of a replica holds two dedicated LISTEN connections, 8 for a replica of 4 workers. The live stream's
+carries `baton_live`, `baton_token_revoked` and `baton_console_session_ended`; its loss fails readiness after 5
+seconds (ADR 0037). The lesson cache's carries
 `baton_lessons_changed` alone: on a notification it empties that organization's cached lessons, and after a lost
 connection, when notifications may have been missed, every organization's (D798). Its loss does not fail readiness: a
 missed change lasts at most the cache's 60-second lifetime. No replica caches project policies, so no channel carries
@@ -3715,8 +3716,8 @@ of other principals expire within 24 hours, well inside the erasure window of AD
 ## Connections, timeouts and pooling
 
 - A replica runs 4 Uvicorn workers (`PYFLY_SERVER_WORKERS=4`, the image's default; ADR 0057), each with its own
-  SQLAlchemy async engine with asyncpg: `pool_size = 10`, `max_overflow = 5`, `pool_timeout = 2 s`,
-  `pool_recycle = 1800 s`, `pool_pre_ping = true`; `connect_timeout = 2 s`; and two more dedicated connections per
+  SQLAlchemy async engine with asyncpg: `pool_size = 10`, `max_overflow = 5`, `pool_timeout = 5 s`,
+  `pool_recycle = 1800 s`, `pool_pre_ping = true`; `connect_timeout = 5 s`; and two more dedicated connections per
   worker for `LISTEN`, the live stream's and the lesson cache's ([LISTEN and NOTIFY](#listen-and-notify)), outside the
   pool and never through a transaction pooler. A replica holds at most 4 x (10 + 5 + 2) = 68 connections.
 - Optional PgBouncer in **transaction** mode in front of PostgreSQL: allowed because the design uses only
@@ -3929,6 +3930,12 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: each server worker listens on its own connections
+
+- **Changed, no revision:** each worker of a replica holds the two LISTEN connections, so two replicas of 4 workers
+  take at most 2 × 4 × (10 + 5 + 2) = 136 connections of `max_connections = 200`; a request waits at most 5 seconds
+  for a pooled connection and a connect 5 seconds, as `pyfly.yaml` sets them, not 2.
 
 ### 2026-12-25: a run's calibration counts a complete block
 

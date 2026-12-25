@@ -90,8 +90,8 @@ hand: change the sentences in tools/docs_configuration.py, then run `uv run pyth
 | `pyfly.management.server.port` | integer | `9090` | — | `PYFLY_MANAGEMENT_SERVER_PORT` | The internal port of health, readiness, metrics and service information; keep it off the public network |
 | `pyfly.admin.enabled` | boolean | `false` | — | `PYFLY_ADMIN_ENABLED` | pyfly's administration page; it has no sign-in, so leave it `false` |
 | `pyfly.data.relational.url` | string | unset | — | `PYFLY_DATA_RELATIONAL_URL` | The database, as `baton_app`: `postgresql+asyncpg://baton_app:…@db.example.internal:5432/baton` |
-| `pyfly.data.relational.pool.size` | integer | `20` | — | `PYFLY_DATA_RELATIONAL_POOL_SIZE` | Database connections a replica keeps open |
-| `pyfly.data.relational.pool.max-overflow` | integer | `10` | — | `PYFLY_DATA_RELATIONAL_POOL_MAX_OVERFLOW` | Database connections a replica may open beyond the pool |
+| `pyfly.data.relational.pool.size` | integer | `10` | — | `PYFLY_DATA_RELATIONAL_POOL_SIZE` | Database connections each server worker keeps open; a replica runs 4 workers |
+| `pyfly.data.relational.pool.max-overflow` | integer | `5` | — | `PYFLY_DATA_RELATIONAL_POOL_MAX_OVERFLOW` | Database connections each server worker may open beyond its pool |
 | `pyfly.data.relational.pool.timeout` | integer | `5` | — | `PYFLY_DATA_RELATIONAL_POOL_TIMEOUT` | Seconds a request waits for a free database connection |
 | `pyfly.data.relational.connect-args.command_timeout` | integer | `30` | — | `PYFLY_DATA_RELATIONAL_CONNECT_ARGS_COMMAND_TIMEOUT` | Seconds one database statement may run |
 | `pyfly.data.relational.health.timeout` | integer | `1` | — | `PYFLY_DATA_RELATIONAL_HEALTH_TIMEOUT` | Seconds PostgreSQL has to answer before readiness fails |

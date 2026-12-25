@@ -123,8 +123,8 @@ PYFLY_KEYS: Mapping[str, str] = {
     "pyfly.admin.enabled": "pyfly's administration page; it has no sign-in, so leave it `false`",
     "pyfly.data.relational.url": "The database, as `baton_app`: "
     "`postgresql+asyncpg://baton_app:…@db.example.internal:5432/baton`",
-    "pyfly.data.relational.pool.size": "Database connections a replica keeps open",
-    "pyfly.data.relational.pool.max-overflow": "Database connections a replica may open beyond the pool",
+    "pyfly.data.relational.pool.size": "Database connections each server worker keeps open; a replica runs 4 workers",
+    "pyfly.data.relational.pool.max-overflow": "Database connections each server worker may open beyond its pool",
     "pyfly.data.relational.pool.timeout": "Seconds a request waits for a free database connection",
     "pyfly.data.relational.connect-args.command_timeout": "Seconds one database statement may run",
     "pyfly.data.relational.health.timeout": "Seconds PostgreSQL has to answer before readiness fails",

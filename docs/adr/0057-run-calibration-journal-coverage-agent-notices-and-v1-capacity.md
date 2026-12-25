@@ -51,8 +51,9 @@
    queued, so nothing is delivered twice and nothing reaches the person's inbox for the agent.
 4. **A v1 deployment is two replicas of four workers.** The reference deployment runs 2 replicas, each with 4 Uvicorn
    workers (`PYFLY_SERVER_WORKERS=4`, the image's production default) on 4 vCPUs, with a pool of 10 and an overflow of
-   5 per worker: 2 × 4 × (10 + 5 + 1 listener) = 128 connections, inside `max_connections = 200` with jobs and
-   administration. NFR-6's 100 checks a second must hold on one replica, so it holds while the other restarts in an
+   5 per worker, and each worker's two LISTEN connections, the live stream's and the lesson cache's: 2 × 4 × (10 + 5 +
+   2) = 136 connections, inside `max_connections = 200` with migrations, backups and administration
+   (`deploy/postgres/postgresql.baton.conf`, `pyfly.yaml`, the data model's connections). NFR-6's 100 checks a second must hold on one replica, so it holds while the other restarts in an
    upgrade; its burst of 500 a second for a minute holds on both, 250 a second each. The release check stays on the
    free 4-vCPU runner (D987) and measures one replica of 4 workers there, sharing the host with PostgreSQL and the
    load generator, which makes it a pessimistic measure: 100 a second sustained with NFR-1's latencies and no failure
@@ -85,7 +86,7 @@
 - The Backend engineer's work on the per-check CPU has a budget: at most 12 ms of CPU per one-path check on the
   release check's host, so the burst share can be gated once a runner can measure it.
 - `deploy/postgres/postgresql.baton.conf`'s connection arithmetic counts workers: replicas × workers × (pool +
-  overflow + 1).
+  overflow + 2 LISTEN connections).
 - Journal coverage counts commit results, so a commit nobody's hook reported (no `commit.done`, no `pre-push` of it)
   is in no count; the metric measures what baton saw.
 - An agent's two sessions that start close together show the same notices; a change that happens during an agent's
