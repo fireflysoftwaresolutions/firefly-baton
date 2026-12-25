@@ -301,6 +301,12 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-25: a decision asked in an initiative
+
+- **Added:** `$defs` follow openapi.yaml: `Decision.initiative`, and `InboxItem.initiative` (`id`, `slug`, `name`),
+  set with `project` null when the item is about a decision asked in an initiative (AC-135); `baton_inbox`'s text
+  part names the initiative where it names a project, its name through `sanitize_inline()`.
+
 ### 2026-12-25: every session start counts active time
 
 - **Changed:** the liveness line says `baton_session`'s start counts as every session start does, a hook's

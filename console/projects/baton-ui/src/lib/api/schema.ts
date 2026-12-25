@@ -3379,7 +3379,10 @@ export interface paths {
         /** List decisions */
         get: operations["listDecisions"];
         put?: never;
-        /** Open a decision; auto mode takes the recommendation at once (R28.7) */
+        /**
+         * Open a decision; auto mode takes the recommendation at once (R28.7)
+         * @description A decision is asked in a run, a project or an initiative (R37.5, AC-135). initiative excludes run and project: naming it with either answers 422 validation at /initiative, "A decision is asked in a run, a project or an initiative." Asking in an initiative needs a contributor or maintainer role in one of its member projects: an initiative the caller cannot see answers 404 not-found, as an unknown one does, and one the caller sees without that role 403 forbidden. The addressee of a decision of an initiative is a member who may read one of its member projects, else 422 validation at /addressee, so the inbox never marks an item with an initiative its reader cannot open. A decision of an initiative is read by its addressee and by anyone who may read one of the initiative's member projects now (getDecision, listDecisions, listInbox), and its journal entries go to the initiative's chain
+         */
         post: operations["createDecision"];
         delete?: never;
         options?: never;
@@ -6314,6 +6317,11 @@ export interface components {
             run?: string | null;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string | null;
+            /**
+             * @description The initiative the decision was asked in (DecisionCreate.initiative); run and project are null when it is set, and it is null for a decision of a run or a project
+             * @example ini_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            initiative?: string | null;
             question: components["schemas"]["AuthoredText"];
             options: {
                 /** @enum {string} */
@@ -6353,6 +6361,11 @@ export interface components {
             run?: string;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string;
+            /**
+             * @description Asks the decision in this initiative, with neither run nor project (422 validation at /initiative otherwise); createDecision says who may ask and read it
+             * @example ini_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            initiative?: string;
             question: string;
             options: {
                 /** @enum {string} */
@@ -7417,6 +7430,15 @@ export interface components {
                 id: string;
                 /** @example acme/payments */
                 key: string;
+            } | null;
+            /** @description The initiative the item is about when it is about a record of an initiative (today a decision asked in one, AC-135), with project null; null otherwise. Clients show it where they show project. Read as the initiative stands at the read's moment */
+            initiative?: {
+                /** @example ini_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @example refunds */
+                slug: string;
+                /** @description As people named the initiative; a text form shows it through sanitize_inline(), like every title */
+                name: string;
             } | null;
             /** @description baton's own words for the item; never a person's or agent's free text */
             summary: string;

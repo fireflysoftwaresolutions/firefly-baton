@@ -1693,6 +1693,7 @@ CREATE TABLE decisions (
   id                  uuid NOT NULL,
   run_id              uuid,
   project_id          uuid,
+  initiative_id       uuid,                      -- asked in an initiative: run and project null (AC-135)
   question_text_id    uuid NOT NULL,             -- up to 300 characters
   options             jsonb NOT NULL,            -- [{"letter": "A", "text": "..."}], 2 to 4
   recommended         char(1) NOT NULL CHECK (recommended IN ('A', 'B', 'C', 'D')),
@@ -1712,6 +1713,8 @@ CREATE TABLE decisions (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, run_id) REFERENCES progress_runs (org_id, id),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
+  FOREIGN KEY (org_id, initiative_id) REFERENCES initiatives (org_id, id),
+  CHECK (initiative_id IS NULL OR (run_id IS NULL AND project_id IS NULL)),
   CHECK (jsonb_array_length(options) BETWEEN 2 AND 4),
   CHECK ((state = 'taken') = (chosen IS NOT NULL)),
   CHECK (mode = 'auto' OR addressee_member_id IS NOT NULL)
@@ -1721,6 +1724,8 @@ CREATE INDEX decisions_addressee_ix ON decisions (org_id, addressee_member_id) W
                                              -- a member's export: every state, as decisions_open_ix holds only the
                                              -- open ones (0070)
 CREATE INDEX decisions_project_ix ON decisions (org_id, project_id, decided_at DESC);
+CREATE INDEX decisions_initiative_ix ON decisions (org_id, initiative_id, created_at DESC, id)
+  WHERE initiative_id IS NOT NULL;              -- listDecisions: a reader's initiatives' decisions
 
 CREATE TABLE run_messages (
   org_id           uuid NOT NULL,
@@ -2246,13 +2251,16 @@ CREATE TABLE inbox_items (
   ref_type    text NOT NULL,
   ref_id      text NOT NULL,               -- InboxItem.ref as sent; a mention in a comment holds <item id>#<cmt_ id>
   project_id  uuid,
+  initiative_id uuid,                      -- the item is about a record of an initiative; project_id null then
   group_key   text,                        -- team fan-out: one taker closes the others (R37.1)
   summary     text NOT NULL CHECK (char_length(summary) <= 300),   -- the words baton wrote, names included; an erasure rewrites hers (D993)
   created_at  timestamptz NOT NULL DEFAULT now(),
   taken_by_member_id uuid,
   done_at     timestamptz,
   PRIMARY KEY (org_id, id),
-  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, initiative_id) REFERENCES initiatives (org_id, id),
+  CHECK (project_id IS NULL OR initiative_id IS NULL)
 );
 CREATE INDEX inbox_items_open_ix ON inbox_items (org_id, member_id, created_at DESC) WHERE done_at IS NULL;
 CREATE INDEX inbox_items_group_ix ON inbox_items (org_id, group_key) WHERE group_key IS NOT NULL AND done_at IS NULL;
@@ -4016,6 +4024,18 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: a decision asked in an initiative
+
+- **Added:** `decisions.initiative_id` (nullable, in `decisions_history` too), with a foreign key
+  `(org_id, initiative_id)` to `initiatives` and the check `initiative_id IS NULL OR (run_id IS NULL AND project_id IS
+  NULL)`, from `DecisionCreate.initiative` (AC-135). `decisions_initiative_ix` (partial, `initiative_id IS NOT NULL`)
+  serves `listDecisions` over the initiatives a reader sees, as `decisions_project_ix` serves their projects.
+- **Added:** `inbox_items.initiative_id` (nullable), with a foreign key to `initiatives` and the check `project_id IS
+  NULL OR initiative_id IS NULL`: the initiative an item is about, which `listInbox` answers as `InboxItem.initiative`
+  through the portfolio's initiative summaries in the read's own unit. No index: an item is read with its member.
+  Both columns are nullable and every existing row names none, so the revision is forward-only with no backfill;
+  the foreign keys and checks are added `NOT VALID` and validated after the commit, as on other large tables.
 
 ### 2026-12-25: every session start counts to `active_intervals`
 

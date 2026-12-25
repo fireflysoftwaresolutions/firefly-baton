@@ -1148,6 +1148,7 @@ class Decision(TypedDict):
     id: str
     run: NotRequired[str | None]
     project: NotRequired[str | None]
+    initiative: NotRequired[str | None]
     question: AuthoredText
     options: list[DecisionOptionsItem]
     recommended: Literal["A", "B", "C", "D"]
@@ -1174,6 +1175,7 @@ class DecisionCreate(TypedDict):
 
     run: NotRequired[str]
     project: NotRequired[str]
+    initiative: NotRequired[str]
     question: str
     options: list[DecisionCreateOptionsItem]
     recommended: Literal["A", "B", "C", "D"]
@@ -2060,6 +2062,14 @@ class InboxItemProject(TypedDict):
     key: str
 
 
+class InboxItemInitiative(TypedDict):
+    """The initiative the item is about when it is about a record of an initiative (today a decision asked in one, A..."""
+
+    id: str
+    slug: str
+    name: str
+
+
 class InboxItem(TypedDict):
     id: str
     kind: Literal[
@@ -2082,6 +2092,7 @@ class InboxItem(TypedDict):
     ]
     ref: str
     project: NotRequired[InboxItemProject | None]
+    initiative: NotRequired[InboxItemInitiative | None]
     summary: str
     reason: NotRequired[AuthoredText | None]
     created_at: str

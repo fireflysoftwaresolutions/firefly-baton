@@ -5819,6 +5819,17 @@
       "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
      ]
     },
+    "initiative": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The initiative the decision was asked in; run and project are null when it is set, and it is null for a decision of a run or a project"
+    },
     "question": {
      "$ref": "#/$defs/AuthoredText"
     },
@@ -6528,6 +6539,38 @@
       "key"
      ],
      "additionalProperties": false
+    },
+    "initiative": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "slug": {
+       "type": "string",
+       "examples": [
+        "refunds"
+       ]
+      },
+      "name": {
+       "type": "string",
+       "description": "As people named the initiative; the text part shows it through sanitize_inline(), like every title"
+      }
+     },
+     "required": [
+      "id",
+      "slug",
+      "name"
+     ],
+     "additionalProperties": false,
+     "description": "The initiative the item is about when it is about a record of an initiative (today a decision asked in one), with project null; null otherwise. The text part names it where it names a project"
     },
     "summary": {
      "type": "string",

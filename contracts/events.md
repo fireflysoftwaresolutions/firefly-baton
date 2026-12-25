@@ -385,7 +385,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `step.unverified` | step | `session: uuid` (the session that ended), `checkpoint: uuid`, `after` | `system` (session end, ADR 0037) |
 | `step.resumed` | step | `session: uuid`, `checkpoint: uuid`, `after` | `resumeStep` |
 | `step.reassigned` | step | `from_member?: uuid`, `from_agent?: uuid`, `to_member?: uuid`, `to_agent?: uuid`, `to_team?: uuid`, `checkpoint?: uuid`, `after` (the reason in `texts`) | `reassignStep` |
-| `decision.opened` | decision | `run?: uuid`, `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid`, `due_at?: time` (the deadline given, shown and never enforced) | `createDecision` |
+| `decision.opened` | decision | `run?: uuid`, `initiative?: uuid` (set for a decision asked in an initiative, whose chain holds the entry, with `project` null), `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid`, `due_at?: time` (the deadline given, shown and never enforced) | `createDecision` |
 | `decision.taken` | decision | `chosen: A-D`, `automatic: bool`, `by?: uuid` | `createDecision` (auto), `decide` |
 | `decision.changed` | decision | `from: A-D`, `to: A-D` | `decide` |
 | `decision.withdrawn` | decision | — | `withdrawDecision` |
@@ -534,6 +534,13 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-25: a decision asked in an initiative
+
+- **Added:** `decision.opened.initiative`, the initiative a decision was asked in (`DecisionCreate.initiative`,
+  AC-135). The entry goes to the initiative's chain with `project` null, as the initiative's items and plans do, and
+  the field names it in the payload so a fold of `decisions` reads it without resolving the chain. No release has
+  written the entry, so `type_version` stays 1.
 
 ### 2026-12-24: a merge's changelog line names its pull request and commit
 
