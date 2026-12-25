@@ -24,8 +24,8 @@ const board = {
 interface Fake {
   writes: {method: string; url: string; body: unknown}[];
   archive: 'refused' | 'ok';
-  /** Whether saving the board limits fails: someone changed them since the page read them. */
-  limits?: 'stale';
+  /** Whether saving the board limits fails: someone changed them since the page read them; `stale-empty` says so with no body. */
+  limits?: 'stale' | 'stale-empty';
 }
 
 async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
@@ -39,6 +39,7 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake) {
           request.flush({type: 'https://baton.firefly.dev/problems/work-in-flight', title: 'work in flight', status: 409, blocking: {claims: ['clm_1'], locks: [], runs: []}}, {status: 409, statusText: 'Conflict'});
         else if (url === '/v1/board/limits' && fake.limits === 'stale')
           request.flush({type: 'https://baton.firefly.dev/problems/stale-version', title: 'stale version', status: 412}, {status: 412, statusText: 'Precondition Failed'});
+        else if (url === '/v1/board/limits' && fake.limits === 'stale-empty') request.flush(null, {status: 412, statusText: 'Precondition Failed'});
         else request.flush({});
         continue;
       }
@@ -184,6 +185,19 @@ describe('Project settings', () => {
     expect(fake.writes.map((write) => `${write.method} ${write.url}`)).toEqual(['PUT /v1/board/limits']);
     expect(visibleText(element.querySelector('.savebar .error') as HTMLElement)).not.toBe('');
     expect([document.activeElement === save, visibleText(save), save.getAttribute('aria-disabled')]).toEqual([true, 'Save changes', null]);
+  });
+
+  it('says someone changed the limits and offers a reload when baton refuses the stale version with no problem detail', async () => {
+    const fake: Fake = {writes: [], archive: 'ok', limits: 'stale-empty'};
+    const {element, again} = await render(ProjectSettingsPage, 'maintainer', fake);
+    const inProgress = [...element.querySelectorAll<HTMLInputElement>('.limits input')][1];
+    inProgress.value = '4';
+    inProgress.dispatchEvent(new Event('input'));
+    await again();
+    [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.textContent?.includes('Save changes'))!.click();
+    await again();
+    expect(fake.writes.map((write) => `${write.method} ${write.url}`)).toEqual(['PUT /v1/board/limits']);
+    expect(visibleText(element.querySelector('.savebar .error') as HTMLElement)).toBe('Someone changed this while you were reading. Reload the page to see the current version.');
   });
 
   it('groups the board limits under their own legend, the hint under it, four fields in one row with each label above', async () => {

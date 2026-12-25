@@ -1,5 +1,5 @@
 import type {FailureDetails} from './copy-details';
-import {problemSentence, type ProblemContext} from './problems';
+import {problemSentence, statusSentence, type ProblemContext} from './problems';
 
 /**
  * A failure as a screen says it: the sentence, and baton's failure behind it, so the screen can offer Copy details
@@ -17,11 +17,13 @@ export function said(text: string, failure: FailureDetails | null = null): Said 
 }
 
 /**
- * The sentence for an action that failed: the console's own for the problem baton answered with, or the screen's
- * `fallback` when baton did not answer. It keeps the failure, so Copy details can show beside the generic sentence.
+ * The sentence for an action that failed: the console's own for the problem baton answered with, or for what the
+ * status means when the answer has no problem detail, or the screen's `fallback` when baton did not answer. It keeps
+ * the failure, so Copy details can show beside the generic sentence.
  */
 export function saidFor(failure: FailureDetails, fallback: string, context: ProblemContext = {}): Said {
-  return said(failure.problem ? problemSentence(failure.problem, context) : fallback, failure);
+  const text = failure.problem ? problemSentence(failure.problem, context) : (statusSentence(failure.status ?? 0, context) ?? fallback);
+  return said(text, failure);
 }
 
 /** A failure line as a shared part takes it: a plain sentence has no failure behind it; an empty one shows nothing. */

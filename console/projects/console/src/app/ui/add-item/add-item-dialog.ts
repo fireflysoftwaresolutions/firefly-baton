@@ -489,8 +489,8 @@ export class AddItemDialog {
     } catch (error) {
       this.busy.set(false);
       const failure = toApiError(error);
-      if (failure.unreachable || !failure.problem) {
-        this.failure.set('baton did not answer, so nothing was added. What you wrote is kept; try again.');
+      if (!failure.problem) {
+        this.failure.set(saidFor(failure, 'baton did not answer, so nothing was added. What you wrote is kept; try again.', {project: project.name}));
         return;
       }
       const problem = failure.problem;

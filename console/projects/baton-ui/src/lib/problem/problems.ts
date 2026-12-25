@@ -111,6 +111,29 @@ export function problemSentence(problem: Problem, context: ProblemContext = {}):
   }
 }
 
+/** The problem type each status means by itself in baton's contract: a status with several, such as 409, has none. */
+const STATUS_MEANS: Readonly<Partial<Record<number, ProblemType>>> = {401: 'unauthorized', 403: 'forbidden', 404: 'not-found', 412: 'stale-version', 428: 'precondition-required', 429: 'rate-limited'};
+
+/**
+ * The sentence for an answer with no problem detail (an empty body, or a proxy's own page) whose status has one
+ * meaning; null for any other status, where the screen's own sentence stands. A version refusal brings no current
+ * version to show, so it offers a reload; a rate limit names no wait it does not know.
+ */
+export function statusSentence(status: number, context: ProblemContext = {}): string | null {
+  const slug = STATUS_MEANS[status];
+  switch (slug) {
+    case undefined:
+      return null;
+    case 'stale-version':
+    case 'precondition-required':
+      return 'Someone changed this while you were reading. Reload the page to see the current version.';
+    case 'rate-limited':
+      return 'Too many requests. Try again in a moment.';
+    default:
+      return problemSentence({type: slug, title: slug, status}, context);
+  }
+}
+
 function genericSentence(problem: Problem): string {
   return `baton could not do this (${problemSlug(problem)}). Try again; if it keeps failing, copy the details for your admin.`;
 }

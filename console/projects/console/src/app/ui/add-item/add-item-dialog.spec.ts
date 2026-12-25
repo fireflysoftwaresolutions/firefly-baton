@@ -426,6 +426,17 @@ describe('AddItemDialog', () => {
     expect(server.creates[1].request.headers.get('Idempotency-Key')).toBe(server.creates[0].request.headers.get('Idempotency-Key'));
   });
 
+  it('says what the status means when baton answers with no problem detail, rather than that it did not answer', async () => {
+    const {fixture, dialog, type, add, server} = await render();
+    await type('Title', 'IT fees');
+    await type('Question', 'What do card fees cost in Italy?');
+    add().click();
+    await serve(fixture, server);
+    server.creates[0].flush(null, {status: 404, statusText: 'Not Found'});
+    await serve(fixture, server);
+    expect(visibleText(dialog.querySelector('[role=alert]'))).toBe('This no longer exists, or you cannot see it.');
+  });
+
   it('asks before leaving with anything typed: Keep writing stays, Discard closes', async () => {
     const {fixture, dialog, type, button} = await render();
     await type('Title', 'IT fees');

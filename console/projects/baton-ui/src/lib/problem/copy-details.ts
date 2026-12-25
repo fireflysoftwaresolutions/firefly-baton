@@ -8,6 +8,8 @@ export interface FailureDetails {
   readonly problem: Problem | null;
   readonly requestId: string | null;
   readonly at: Date;
+  /** The HTTP status of the answer, 0 when there was none; what it means when the answer has no problem detail. */
+  readonly status?: number;
 }
 
 /**
