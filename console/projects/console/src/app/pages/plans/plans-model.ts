@@ -58,6 +58,43 @@ export function coverageWords(plan: Pick<Plan, 'kind' | 'state' | 'superseded_by
   return {text: coverage.units ? 'Everyone has their part' : 'No work in it yet', warn: false};
 }
 
+/**
+ * What a live change names that can tell which plan's work it changed (contracts/events.md). The stream names its
+ * subject "plan:pln_…", "run:run_…", "step:stp_…" or "item:itm_…", and puts the payload under data, its ids as
+ * TypeIDs. A plan's change or a distribution names the plan, and a move of work the plans the work left; a run started
+ * in a plan names that plan; a step names itself, and its run when it is new; an item names only itself, and
+ * its human id when the change created it.
+ */
+export interface LiveMention {
+  /** Plans by their pln_ id. */
+  readonly plans: readonly string[];
+  /** Units as a plan's work names them: "step:stp_…". */
+  readonly units: readonly string[];
+  readonly runs: readonly string[];
+  readonly item: {readonly id: string; readonly humanId: string | null; readonly created: boolean} | null;
+}
+
+export function liveMention(type: string, subject: string | undefined, data: unknown): LiveMention {
+  const at = subject?.indexOf(':') ?? -1;
+  const kind = subject && at > 0 ? subject.slice(0, at) : '';
+  const id = subject && at > 0 ? subject.slice(at + 1) : '';
+  const payload: Record<string, unknown> = (data as {payload?: Record<string, unknown>} | null)?.payload ?? {};
+  const ids = (...values: unknown[]) => values.filter((value): value is string => typeof value === 'string' && value.length > 0);
+  const none = {plans: [], units: [], runs: [], item: null};
+  if (!id) return none;
+  if (kind === 'plan') {
+    const movedFrom = Array.isArray(payload['moved_from']) ? (payload['moved_from'] as {plan?: unknown}[]) : [];
+    return {...none, plans: [id, ...ids(...movedFrom.map((move) => move?.plan))]};
+  }
+  if (kind === 'run') return {...none, plans: ids(payload['plan'])};
+  if (kind === 'step') return {...none, units: [`step:${id}`], runs: ids(payload['run'])};
+  if (kind === 'item') {
+    const created = type === 'item.created';
+    return {...none, item: {id, humanId: created ? (ids(payload['human_id'])[0] ?? null) : null, created}};
+  }
+  return none;
+}
+
 export interface OutlineEntry {
   readonly id: string;
   readonly text: string;

@@ -1,15 +1,26 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
-import {debounceTime, firstValueFrom} from 'rxjs';
+import {buffer, debounceTime, firstValueFrom} from 'rxjs';
 import {Avatar, Banner, Command, Icon, PageHeader, Rows, Skeleton, StateChip, Time, type Plan, type Trail} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
-import {LiveStream} from '../../core/live-stream';
+import {LiveStream, type LiveEvent} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
 import {WorkTabs} from '../work/work-tabs';
 import {nobodyCount} from '../plan/plan-model';
-import {approvalReset, coverageWords, planChipState, plansContext, type Coverage} from './plans-model';
+import {approvalReset, coverageWords, liveMention, planChipState, plansContext, type Coverage} from './plans-model';
 
 const RETRY_MS = 10_000;
+
+/** What a plan's work listed when it was last read: its units ("item:T-…", "step:stp_…") and its runs. */
+interface Holds {
+  readonly units: ReadonlySet<string>;
+  readonly runs: ReadonlySet<string>;
+}
+
+/** A plan whose work is counted: not a document, and not superseded, whose work moved to the plan after it. */
+function holdsWork(plan: Plan): boolean {
+  return plan.state !== 'superseded' && plan.kind !== 'doc' && plan.kind !== 'adr' && !!plan.state;
+}
 
 /**
  * Plans (console.md, Plans and Who does what): which plans the project follows and whether each is covered. One row
@@ -96,6 +107,15 @@ export class PlansPage {
   /** What each draft's revisions said, by plan, and the version they were read at. */
   private readonly resetRead = new Map<string, {readonly version: number; readonly reset: boolean}>();
   private readonly titles = computed(() => new Map((this.list() ?? []).map((plan) => [plan.id, plan.title])));
+  /** What each plan's work listed, by plan, to tell which plan a live change concerns. */
+  private readonly holds = new Map<string, Holds>();
+  /** Items' human ids by their itm_ ids: an item's live change names its itm_ id, a plan's work its human id. */
+  private readonly humanIds = new Map<string, string>();
+  /** The newest read of each plan's work still waiting for its answer; an answer a newer read overtook is not shown. */
+  private readonly workReads = new Map<string, number>();
+  private workRead = 0;
+  /** The live changes since the list was last read, for the next read to place. */
+  private changes: LiveEvent[] = [];
   private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -125,13 +145,13 @@ export class PlansPage {
       const project = this.record();
       if (project) untracked(() => void this.load(project.id));
     });
-    const subscription = this.live
-      .on('plan.', 'item.', 'step.', 'distribution.')
-      .pipe(debounceTime(400))
-      .subscribe(() => {
-        const project = this.record();
-        if (project) void this.load(project.id, true);
-      });
+    // Every change of a burst, once it pauses for 400 ms: each names the plans whose work to read again.
+    const changes = this.live.on('plan.', 'item.', 'step.', 'distribution.', 'run.started');
+    const subscription = changes.pipe(buffer(changes.pipe(debounceTime(400)))).subscribe((burst) => {
+      this.changes.push(...burst);
+      const project = this.record();
+      if (project) void this.load(project.id, true);
+    });
     inject(DestroyRef).onDestroy(() => {
       subscription.unsubscribe();
       if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -161,7 +181,8 @@ export class PlansPage {
       if (generation !== this.generation) return;
       this.list.set(page.items);
       this.failure.set(null);
-      void this.count(page.items, generation);
+      const changes = this.changes.splice(0);
+      void this.count(page.items, quiet ? changes : null);
       void this.resets(page.items, generation);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -196,17 +217,80 @@ export class PlansPage {
     this.reset.set(new Set(found.filter((id): id is string => !!id)));
   }
 
-  /** Who does what for each plan that holds work, read beside the list; a plan that does not answer stays uncounted. */
-  private async count(plans: readonly Plan[], generation: number): Promise<void> {
-    const holding = plans.filter((plan) => plan.state !== 'superseded' && plan.kind !== 'doc' && plan.kind !== 'adr' && !!plan.state);
-    const counts = await Promise.all(
-      holding.map((plan) =>
-        firstValueFrom(this.api.get('/v1/plans/{planId}/work', {path: {planId: plan.id}, query: {limit: 500}}))
-          .then((work): [string, Coverage] => [plan.id, {units: work.units.length, nobody: nobodyCount(work)}])
-          .catch(() => null),
-      ),
+  /**
+   * Who does what for each plan that holds work, read beside the list. After live changes, only the plans they concern
+   * read their work again, with any plan not counted yet; the others keep their answers. A plan that does not answer
+   * stays uncounted, and is asked again at the next read of the list.
+   */
+  private async count(plans: readonly Plan[], changes: readonly LiveEvent[] | null): Promise<void> {
+    const holding = plans.filter(holdsWork);
+    const listed = new Set(holding.map((plan) => plan.id));
+    const counted = this.counted();
+    if ([...counted.keys()].some((id) => !listed.has(id))) this.counted.set(new Map([...counted].filter(([id]) => listed.has(id))));
+    for (const id of [...this.holds.keys()]) if (!listed.has(id)) this.holds.delete(id);
+    const named = changes ? await this.concerned(changes, plans, holding.length) : 'all';
+    const due = named === 'all' ? holding : holding.filter((plan) => named.has(plan.id) || (!this.counted().has(plan.id) && !this.workReads.has(plan.id)));
+    await Promise.all(due.map((plan) => this.readWork(plan.id)));
+  }
+
+  private async readWork(planId: string): Promise<void> {
+    const read = ++this.workRead;
+    this.workReads.set(planId, read);
+    const work = await firstValueFrom(this.api.get('/v1/plans/{planId}/work', {path: {planId}, query: {limit: 500}})).catch(() => null);
+    if (this.workReads.get(planId) !== read) return;
+    this.workReads.delete(planId);
+    const counted = new Map(this.counted());
+    // A plan superseded while its work was read holds none now.
+    if (work && this.list()?.some((plan) => plan.id === planId && holdsWork(plan))) {
+      counted.set(planId, {units: work.units.length, nobody: nobodyCount(work)});
+      this.holds.set(planId, {units: new Set(work.units.map((unit) => unit.unit)), runs: new Set(work.runs)});
+    } else {
+      counted.delete(planId);
+      this.holds.delete(planId);
+    }
+    this.counted.set(counted);
+  }
+
+  /**
+   * The plans live changes concern, by id: the plans they name, the plan a superseded one moved its work to, and the
+   * plans whose work lists the step, run or item they name. An item's change names its itm_ id and a plan's work its
+   * human id, so an item this page has not met, or a new one, is read once for its human id and its plan; when more
+   * items need that read than plans hold work, every plan reads its work again instead, which asks less.
+   */
+  private async concerned(changes: readonly LiveEvent[], plans: readonly Plan[], holding: number): Promise<ReadonlySet<string> | 'all'> {
+    const named = new Set<string>();
+    const holders = (holds: (one: Holds) => boolean) => {
+      for (const [id, one] of this.holds) if (holds(one)) named.add(id);
+    };
+    const unplaced = new Set<string>();
+    for (const change of changes) {
+      const mention = liveMention(change.type, change.event.subject, change.event.data);
+      for (const ref of mention.plans) {
+        const plan = plans.find((one) => one.uuid === ref || one.id === ref);
+        if (!plan) continue;
+        named.add(plan.id);
+        if (plan.superseded_by) named.add(plan.superseded_by);
+      }
+      for (const unit of mention.units) holders((one) => one.units.has(unit));
+      for (const run of mention.runs) holders((one) => one.runs.has(run));
+      if (mention.item) {
+        if (mention.item.humanId) this.humanIds.set(mention.item.id, mention.item.humanId);
+        const humanId = this.humanIds.get(mention.item.id);
+        // A new item is in no work read yet: the item names its plan.
+        if (humanId && !mention.item.created) holders((one) => one.units.has(`item:${humanId}`));
+        else unplaced.add(mention.item.id);
+      }
+    }
+    if (unplaced.size && unplaced.size >= holding) return 'all';
+    await Promise.all(
+      [...unplaced].map(async (itemId) => {
+        const item = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId}})).catch(() => null);
+        if (!item) return;
+        this.humanIds.set(itemId, item.id);
+        holders((one) => one.units.has(`item:${item.id}`));
+        if (item.plan) named.add(item.plan.id);
+      }),
     );
-    if (generation !== this.generation) return;
-    this.counted.set(new Map(counts.filter((one): one is [string, Coverage] => !!one)));
+    return named;
   }
 }
