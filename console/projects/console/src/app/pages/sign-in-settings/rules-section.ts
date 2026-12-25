@@ -1,6 +1,6 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, listOf, type Member, type SignInPolicy, type SignInPolicyPreview, type SignInSettings} from 'baton-ui';
+import {CopyDetails, SaveBar, listOf, type Member, type SignInPolicy, type SignInPolicyPreview, type SignInSettings} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {SignInChanges} from './sign-in-changes';
@@ -19,7 +19,7 @@ const rulesOf = (policy: SignInPolicy) => ({required: policy.required, breakGlas
  */
 @Component({
   selector: 'bt-sign-in-rules',
-  imports: [CopyDetails],
+  imports: [CopyDetails, SaveBar],
   styleUrl: '../../../../../baton-ui/src/styles/screens/sign-in-settings.css',
   template: `
     <section class="signin-part" aria-labelledby="sp-rules-title">
@@ -65,7 +65,7 @@ const rulesOf = (policy: SignInPolicy) => ({required: policy.required, breakGlas
           </div>
         </fieldset>
         @if (changed()) {
-          <div class="savebar" role="region" aria-label="Unsaved sign-in rules">
+          <div class="savebar" btSaveBar role="region" aria-label="Unsaved sign-in rules">
             <span class="grow">{{ changedWords() }}</span>
             <button type="button" class="btn" (click)="discard()">Discard</button>
             <button type="submit" class="btn primary" [disabled]="!line().ready || !validDays() || (required() && !breakGlass().length)">Save the sign-in rules</button>

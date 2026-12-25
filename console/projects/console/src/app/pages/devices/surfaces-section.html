@@ -69,7 +69,7 @@
     </div>
 
     @if (changed()) {
-      <div class="savebar" role="region" aria-label="Unsaved changes">
+      <div class="savebar" btSaveBar role="region" aria-label="Unsaved changes">
         <span class="grow" role="status">Whom to ask changed: {{ cardName(chosen()) }}</span>
         <button type="button" class="btn" (click)="discard()">Discard</button>
         <button type="button" class="btn primary" (click)="ask()">Save whom to ask…</button>

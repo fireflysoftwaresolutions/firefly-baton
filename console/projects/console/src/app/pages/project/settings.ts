@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, FailureLine, Icon, PageHeader, ReasonDialog, Toasts, listOf, saidFor, type Board, type Claim, type Problem, type Project, type ReasonDialogResult, type Said} from 'baton-ui';
+import {Banner, FailureLine, Icon, PageHeader, ReasonDialog, SaveBar, Toasts, listOf, saidFor, type Board, type Claim, type Problem, type Project, type ReasonDialogResult, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -41,7 +41,7 @@ const TYPES = [
  */
 @Component({
   selector: 'bt-project-settings',
-  imports: [Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink],
+  imports: [Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink, SaveBar],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !loaded()"></header>
@@ -143,7 +143,7 @@ const TYPES = [
       </form>
 
       @if (change(); as change) {
-        <div class="savebar" role="region" aria-label="Unsaved changes">
+        <div class="savebar" btSaveBar role="region" aria-label="Unsaved changes">
           <span class="grow">{{ change }}</span>
           @if (saveError(); as error) {
             <span class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></span>

@@ -8,7 +8,6 @@ import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {PolicyPage} from './policy';
-import {POLICY_FIELDS} from './policy-model';
 
 const document: PolicyDocument = {
   kinds_needing_claims: ['named', 'item', 'path'],
@@ -125,11 +124,6 @@ describe('PolicyPage', () => {
     expect(dialog.open).toBe(false);
     expect(element.querySelector('.savebar')).toBeNull();
     expect(window.document.activeElement).toBe(control('input[name="enforcement"][value="enforce"]'));
-  });
-
-  it('marks the control of every field a save can change, so focus finds any of them after a save', async () => {
-    const element: HTMLElement = (await render('maintainer')).nativeElement;
-    expect(POLICY_FIELDS.filter((field) => !element.querySelector(`form [data-field="${field}"]`))).toEqual([]);
   });
 
   it('is read-only for a contributor, naming the maintainers to ask', async () => {

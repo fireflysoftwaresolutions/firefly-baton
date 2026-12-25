@@ -32,6 +32,21 @@ test.describe('Project policy', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('keeps focus on the choice Lea changed when she discards it by keyboard, never on the page', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/settings/claim-rules');
+    const warn = page.getByLabel('Warn, and let the work go ahead');
+    await warn.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByLabel('Stop it until the holder lets go')).toBeChecked();
+    const bar = page.getByRole('region', {name: 'Unsaved changes'});
+    await bar.getByRole('button', {name: 'Discard'}).focus();
+    await page.keyboard.press('Enter');
+    await expect(bar).toHaveCount(0);
+    await expect(warn).toBeChecked();
+    await expect(warn).toBeFocused();
+  });
+
   test('asks for a fresh sign-in before it saves, keeping the reason', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
     await world('old-sign-in', 'lea');

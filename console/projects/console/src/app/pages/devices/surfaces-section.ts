@@ -2,7 +2,7 @@ import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, 
 import {DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {ActivatedRoute, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, FailureLine, Icon, READER_TIME_ZONE, ReasonDialog, type ReasonDialogResult, Toasts, absoluteTime, possessive, problemSlug, said, saidFor, type Member, type Organization, type Said, type SurfaceContact} from 'baton-ui';
+import {Banner, Clock, Command, FailureLine, Icon, READER_TIME_ZONE, ReasonDialog, type ReasonDialogResult, SaveBar, Toasts, absoluteTime, possessive, problemSlug, said, saidFor, type Member, type Organization, type Said, type SurfaceContact} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
@@ -37,7 +37,7 @@ const DEFAULT_CONTACT: SurfaceContact = {setting: 'nobody', text: null};
  */
 @Component({
   selector: 'bt-surfaces',
-  imports: [Banner, Command, FailureLine, Icon, NgTemplateOutlet, ReasonDialog, RouterLink],
+  imports: [Banner, Command, FailureLine, Icon, NgTemplateOutlet, ReasonDialog, RouterLink, SaveBar],
   templateUrl: './surfaces-section.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/surfaces.css',
 })
@@ -208,11 +208,7 @@ export class SurfacesSection {
       this.typed.set(null);
       this.stale.set(false);
       this.saved.emit(answer);
-      const contact = answer.surface_contact ?? draft;
-      this.toasts.show(savedToast(contact, this.orgName(), this.adminNames()));
-      // The dialog hands focus back to Save whom to ask…, whose bar leaves now that nothing differs from the saved
-      // setting: focus moves to the saved card's choice once the bar is gone, never to the page.
-      afterNextRender(() => this.host.nativeElement.querySelector<HTMLInputElement>(`#whom-${contact.setting}`)?.focus(), {injector: this.injector});
+      this.toasts.show(savedToast(answer.surface_contact ?? draft, this.orgName(), this.adminNames()));
     } catch (error) {
       const failure = toApiError(error);
       const slug = failure.problem ? problemSlug(failure.problem) : null;

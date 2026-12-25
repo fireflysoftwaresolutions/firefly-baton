@@ -41,6 +41,7 @@ export {claimInSentence, claimIsKey, claimPattern, claimsInSentence, claimStyle,
 export {Command} from './lib/command/command';
 export {CopyValue} from './lib/copy-value/copy-value';
 export {ReasonDialog, type ReasonDialogResult} from './lib/dialog/reason-dialog';
+export {SaveBar} from './lib/save-bar/save-bar';
 export {PageTabs, type PageTab} from './lib/page-tabs/page-tabs';
 export {GiveDialog, type GivePerson, type GiveSubject, type GiveTeam, type Given} from './lib/give-dialog/give-dialog';
 export {RunView, type CarryBanner, type RunControlsState, type RunPlaybook, type StepAct} from './lib/run-view/run-view';
