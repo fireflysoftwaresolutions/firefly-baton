@@ -212,11 +212,15 @@ export class ReasonDialog {
   private readonly length = computed(() => this.value().reason.trim().length);
   protected readonly tooShort = computed(() => this.length() < this.reasonMin());
   protected readonly showShort = computed(() => this.touched() && this.reasonMin() > 0 && this.length() > 0 && this.tooShort());
+  /**
+   * "4 more characters" while the reason is short, counted without the spaces around it as the minimum is; then
+   * "486 left" of what the field takes, spaces included, as its limit counts.
+   */
   protected readonly counter = computed(() => {
     const length = this.length();
     const min = this.reasonMin();
     if (length < min) return `${min - length} more ${min - length === 1 ? 'character' : 'characters'}`;
-    return `${this.reasonMax() - length} left`;
+    return `${this.reasonMax() - this.value().reason.length} left`;
   });
   protected readonly ready = computed(() => this.model().valid());
 

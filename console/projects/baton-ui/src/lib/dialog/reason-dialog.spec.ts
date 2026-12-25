@@ -108,6 +108,19 @@ describe('ReasonDialog', () => {
     expect(action().disabled).toBe(false);
   });
 
+  it('counts what is left as the 500-character limit counts it, spaces included, and what is missing without them', async () => {
+    const {fixture, dialog} = await openDialog();
+    const counter = dialog.querySelector('.counter')!;
+    const field = dialog.querySelector('textarea')!;
+    await userEvent.type(field, '  Ana  ');
+    await fixture.whenStable();
+    expect(counter.textContent).toBe('7 more characters');
+    await userEvent.clear(field);
+    await userEvent.type(field, '  Ana is out  ');
+    await fixture.whenStable();
+    expect(counter.textContent).toBe('486 left');
+  });
+
   it('says how to fix a short reason after the field is left', async () => {
     const {fixture, dialog} = await openDialog();
     const field = dialog.querySelector('textarea')!;
