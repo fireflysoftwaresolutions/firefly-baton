@@ -456,6 +456,9 @@ class Planned:
     """Its first close (a step's, or a run's end): the month it belongs to, and the end of the time it counts, so work
     after a reopen never moves it or adds to it (C-SN-07)."""
     project_id: uuid.UUID | None = None
+    run_started_at: dt.datetime | None = None
+    """When its run started, the earliest of an item's runs: no time of its steps precedes it, so a row whose run
+    started before the first month the reads answer may hold time retention removes."""
 
 
 class Execution(Protocol):

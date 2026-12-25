@@ -109,6 +109,7 @@ def _planned(planned: PlannedWork) -> Planned:
         planned.calibrates,
         planned.closed_at,
         planned.project_id,
+        planned.run_started_at,
     )
 
 

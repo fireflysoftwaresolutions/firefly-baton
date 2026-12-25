@@ -237,3 +237,72 @@ async def test_the_estimates_report_reads_no_run_for_a_reader_who_sees_no_projec
 
     assert len(await read([organization.project_id])) == 1
     assert await read([]) == []
+
+
+async def test_the_estimates_reads_carry_when_each_steps_and_samples_run_started(
+    context: ApplicationContext, organization: Any, baton: Any
+) -> None:
+    """The accounting read withholds a row whose time may reach before the first month it answers, so it needs when
+    each row's run started, no step's time preceding it: the done run started on October 1 at 08:00 and its closed
+    step carry that start in the report's read, and so does each sample of the kind's block, beside 19 later runs of
+    the kind, each started an hour after the one before."""
+    services = services_for(organization)
+    principal = device_principal(organization, await started(services))
+    began = dt.datetime(2026, 10, 1, 8, tzinfo=dt.UTC)
+
+    async def finished() -> tuple[uuid.UUID, uuid.UUID]:
+        run = await services.runs.start_run(
+            principal,
+            goal="EU pricing readout",
+            mode=RunMode.AUTO,
+            kind_of_work="market-research",
+            estimate_minutes=60,
+            project_id=None,
+            session_id=None,
+            steps=[Step(uuid.uuid4(), 0, "write the readout", kind_of_work="market-research")],
+        )
+        step = run.steps[0].id
+        await services.runs.transition_step(principal, run.id, step, "start")
+        await services.runs.transition_step(principal, run.id, step, "close", glyph="✓", text="written")
+        await services.runs.end_run(principal, run.id, reason=None, base_version=None)
+        return run.id, step
+
+    run, step = await services.unit(finished)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE progress_runs SET started_at = $3 WHERE org_id = $1 AND id = $2", organization.id, run, began
+        )
+        await connection.execute(
+            "INSERT INTO progress_runs (org_id, id, session_id, owner_member_id, goal_text_id, project_id, mode, "
+            "kind_of_work, estimate_minutes, state, started_at, ended_at) "
+            "SELECT r.org_id, gen_random_uuid(), r.session_id, r.owner_member_id, r.goal_text_id, r.project_id, "
+            "r.mode, r.kind_of_work, 60, 'done', r.started_at + n * interval '1 hour', "
+            "r.ended_at + n * interval '1 minute' "
+            "FROM progress_runs r, generate_series(1, 19) AS n WHERE r.org_id = $1 AND r.id = $2",
+            organization.id,
+            run,
+        )
+        project = await connection.fetchval(
+            "SELECT project_id FROM progress_runs WHERE org_id = $1 AND id = $2", organization.id, run
+        )
+
+    found = await services.unit(
+        lambda: SqlRuns().closed_between(
+            organization.id,
+            project_ids=[project],
+            run_id=run,
+            kind_of_work=None,
+            start=dt.datetime(2000, 1, 1, tzinfo=dt.UTC),
+            end=dt.datetime(2100, 1, 1, tzinfo=dt.UTC),
+        )
+    )
+    blocks = await services.unit(
+        lambda: SqlRuns().last_blocks(
+            organization.id, [(project, "market-research")], dt.datetime(2100, 1, 1, tzinfo=dt.UTC)
+        )
+    )
+
+    assert [(work.kind, work.id, work.run_started_at) for work in found] == [("step", step, began), ("run", run, began)]
+    assert [work.run_started_at for work in blocks[project, "market-research"]] == [began, began] + [
+        began + dt.timedelta(hours=n) for n in range(1, 19)
+    ]

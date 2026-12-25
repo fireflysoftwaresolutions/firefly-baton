@@ -1161,9 +1161,9 @@ def _sampled() -> Any:
 
 def _samples(org_id: uuid.UUID, project_id: uuid.UUID, kind: str, end: dt.datetime) -> Any:
     """A project's calibration samples of ``kind`` sampled before ``end``: ``(closed, first_closed, rank, id,
-    estimate, item)``, the steps of done runs (rank 0) and the done runs (rank 1). ``closed`` numbers them: a step's is
-    ``_sampled``, a run's its end; ``first_closed`` is the step's first close, up to which its time counts, or the
-    run's end."""
+    estimate, item, started)``, the steps of done runs (rank 0) and the done runs (rank 1). ``closed`` numbers them: a
+    step's is ``_sampled``, a run's its end; ``first_closed`` is the step's first close, up to which its time counts, or
+    the run's end; ``started`` is the run's start."""
     first = func.coalesce(RunStepModel.first_closed_at, RunStepModel.closed_at)
     sampled = _sampled()
     steps = (
@@ -1174,6 +1174,7 @@ def _samples(org_id: uuid.UUID, project_id: uuid.UUID, kind: str, end: dt.dateti
             RunStepModel.id.label("id"),
             RunStepModel.estimate_minutes.label("estimate_minutes"),
             literal(None, Uuid()).label("item_id"),
+            ProgressRunModel.started_at.label("started"),
         )
         .join(ProgressRunModel, _run_of_step())
         .where(
@@ -1192,6 +1193,7 @@ def _samples(org_id: uuid.UUID, project_id: uuid.UUID, kind: str, end: dt.dateti
         ProgressRunModel.id.label("id"),
         ProgressRunModel.estimate_minutes.label("estimate_minutes"),
         ProgressRunModel.item_id.label("item_id"),
+        ProgressRunModel.started_at.label("started"),
     ).where(
         ProgressRunModel.org_id == org_id,
         ProgressRunModel.project_id == project_id,
@@ -1996,6 +1998,7 @@ class SqlRuns(
                 ProgressRunModel.state,
                 ProgressRunModel.ended_at,
                 closed,
+                ProgressRunModel.started_at,
             )
             .join(ProgressRunModel, _run_of_step())
             .where(
@@ -2026,8 +2029,9 @@ class SqlRuns(
                 calibrates=state == RunState.DONE.value and (ended is None or ended < end),
                 closed_at=at,
                 project_id=project_id,
+                run_started_at=started,
             )
-            for step_id, estimate, kind, project_id, state, ended, at in await session.execute(steps)
+            for step_id, estimate, kind, project_id, state, ended, at, started in await session.execute(steps)
         ]
         done = await session.execute(
             select(
@@ -2037,6 +2041,7 @@ class SqlRuns(
                 ProgressRunModel.item_id,
                 ProgressRunModel.ended_at,
                 ProgressRunModel.project_id,
+                ProgressRunModel.started_at,
             ).where(*runs)
         )
         found += await self._run_rows(org_id, [tuple(row) for row in done])
@@ -2058,7 +2063,12 @@ class SqlRuns(
                 continue
             rows = await session.execute(
                 select(
-                    samples.c.first_closed, samples.c.rank, samples.c.id, samples.c.estimate_minutes, samples.c.item_id
+                    samples.c.first_closed,
+                    samples.c.rank,
+                    samples.c.id,
+                    samples.c.estimate_minutes,
+                    samples.c.item_id,
+                    samples.c.started,
                 )
                 .order_by(samples.c.closed, samples.c.rank, samples.c.id)
                 .offset((complete - 1) * BLOCK)
@@ -2067,7 +2077,7 @@ class SqlRuns(
             block: list[PlannedWork] = []
             runs: list[tuple[Any, ...]] = []
             numbered: dict[uuid.UUID, int] = {}
-            for at, rank, sample_id, estimate, item_id in rows:
+            for at, rank, sample_id, estimate, item_id, started in rows:
                 numbered[sample_id] = len(numbered)
                 if rank == 0:
                     block.append(
@@ -2079,17 +2089,18 @@ class SqlRuns(
                             frozenset({sample_id}),
                             closed_at=at,
                             project_id=project_id,
+                            run_started_at=started,
                         )
                     )
                 else:
-                    runs.append((sample_id, estimate, kind, item_id, at, project_id))
+                    runs.append((sample_id, estimate, kind, item_id, at, project_id, started))
             blocks[project_id, kind] = sorted(
                 [*block, *await self._run_rows(org_id, runs)], key=lambda sample: numbered[sample.id]
             )
         return blocks
 
     async def _run_rows(self, org_id: uuid.UUID, runs: Sequence[tuple[Any, ...]]) -> list[PlannedWork]:
-        """``(id, estimate, kind of work, item, end, project)`` of done runs as their rows, with their steps."""
+        """``(id, estimate, kind of work, item, end, project, start)`` of done runs as their rows, with their steps."""
         if not runs:
             return []
         steps: dict[uuid.UUID, set[uuid.UUID]] = {}
@@ -2109,8 +2120,9 @@ class SqlRuns(
                 item_id,
                 closed_at=ended_at,
                 project_id=project_id,
+                run_started_at=started_at,
             )
-            for run_id, estimate, kind, item_id, ended_at, project_id in runs
+            for run_id, estimate, kind, item_id, ended_at, project_id, started_at in runs
         ]
 
     async def _write_steps(self, run: ProgressRun, existing: set[uuid.UUID]) -> None:

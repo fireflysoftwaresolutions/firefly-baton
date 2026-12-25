@@ -295,6 +295,9 @@ class PlannedWork:
     closed_at: dt.datetime | None = None
     """A step's first close or a run's end: the month the accounting estimates count it in (C-SN-07)."""
     project_id: uuid.UUID | None = None
+    run_started_at: dt.datetime | None = None
+    """When its run started (the run's own start for a run), set once: no time of the run's steps precedes it, so the
+    accounting read knows whether a row's time may reach before the first month it answers."""
 
 
 class RunRepository(Protocol):

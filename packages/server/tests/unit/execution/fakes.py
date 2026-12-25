@@ -418,6 +418,7 @@ class Runs:
                             calibrates=done,
                             closed_at=closed,
                             project_id=run.project_id,
+                            run_started_at=run.started_at,
                         )
                     )
             if done and run.ended_at is not None:
@@ -431,6 +432,7 @@ class Runs:
                         run.item_id,
                         closed_at=run.ended_at,
                         project_id=run.project_id,
+                        run_started_at=run.started_at,
                     )
                 )
         earliest = dt.datetime.min.replace(tzinfo=dt.UTC)
