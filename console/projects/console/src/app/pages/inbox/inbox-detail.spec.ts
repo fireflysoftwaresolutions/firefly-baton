@@ -351,6 +351,39 @@ describe('InboxDetail', () => {
     expect(posts.find((post) => post.url === '/v1/handoffs')?.body).toEqual({receiver: {kind: 'member', member: 'mbr_cara'}, project: 'prj_payments', claims: [{claim: 'clm_export', fencing_token: 80}], context: {}});
   });
 
+  it('opens a plan’s approval, which baton sends as an approval naming its request, as that request with the command that approves the plan', async () => {
+    const asks = {
+      id: 'req_plan_v5',
+      kind: 'approval',
+      project: 'prj_payments',
+      subject: 'plan:P-ii8hmdz02jjq@5',
+      run: null,
+      from: {member: ana, agent: null, device: null, session: null, trust: 'console', at: '2026-12-21T08:10:00Z'},
+      to: {member: lea, team: null, agent: null},
+      text: {text: 'Version 5 adds partial refunds. Could you approve it before Ben’s review?', author: ana},
+      due_at: '2026-12-23T16:00:00Z',
+      state: 'open',
+      created_at: '2026-12-21T08:10:00Z',
+      version: 1,
+    } as unknown as Request;
+    const {fixture} = await render(handoff([]), []);
+    fixture.componentInstance.selection.set({kind: 'item', item: {id: 'inb_plan', kind: 'approval', ref: 'req_plan_v5', project: {id: 'prj_payments', key: 'acme/payments'}, summary: 'Version 5 of Refunds redesign', created_at: '2026-12-21T08:10:00Z', actions: ['open', 'decline']}});
+    const asked: string[] = [];
+    for (let round = 0; round < 8; round++) {
+      for (const request of http().match(() => true) as TestRequest[]) {
+        asked.push(request.request.url);
+        if (request.request.url === '/v1/requests/req_plan_v5') request.flush(asks);
+        else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
+      }
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('.detail bt-banner'))).toContain('The console does not approve plans yet.');
+    expect(visibleText(element.querySelector('.detail bt-command code'))).toBe('baton plan approve P-ii8hmdz02jjq --version 5');
+    expect(asked).not.toContain('/v1/results/req_plan_v5');
+  });
+
   it('splits a mixed handoff when only a chat is live, and accepts it without naming a session', async () => {
     const record = handoff([users, section]);
     const {fixture, element, posts} = await render(record, [claudeAi]);

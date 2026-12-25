@@ -221,16 +221,8 @@ export class InboxPage {
         const titles = items.filter((title): title is string => !!title);
         return {who: sender, due: handoff.expires_at.at, dueWord: 'expires', label: 'Handoff', noun: 'handoff', title: handoffTitle(sender, titles, handoff.claims ?? [])};
       }
-      case 'request': {
-        const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: item.ref}}));
-        const noun = request.kind === 'handoff' ? 'request' : request.kind === 'take' ? 'request to take work' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
-        const label = request.kind === 'handoff' ? 'Handoff request' : request.kind === 'take' ? 'Request to take' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
-        // Someone waits for a claim of the reader's: "Ben waits for 3 Fees by country", as Needs you says it.
-        const claimId = request.kind === 'handoff' && request.subject?.startsWith('claim:') ? request.subject.slice('claim:'.length) : null;
-        const claim = claimId ? await firstValueFrom(this.api.get('/v1/claims/{claimId}', {path: {claimId}})).catch(() => null) : null;
-        const title = claim?.resource ? waitTitle(request.from.member?.display_name ?? null, claim) : null;
-        return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun, title};
-      }
+      case 'request':
+        return this.requestFacts(item.ref);
       case 'decision': {
         const decision = await firstValueFrom(this.api.get('/v1/decisions/{decisionId}', {path: {decisionId: item.ref}}));
         // When it is due comes with the item (ends_at, D196), shown once on the row's line.
@@ -242,6 +234,8 @@ export class InboxPage {
           const run = await firstValueFrom(this.api.get('/v1/runs', {query: {step: item.ref.slice('step:'.length), limit: 1}})).then((page) => page.items[0] ?? null);
           return {who: run?.owner.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Approval of a step', noun: 'step approval'};
         }
+        // An approval of anything but a step or a result, such as a plan's version, names the request it answers.
+        if (item.ref.startsWith('req_')) return this.requestFacts(item.ref);
         const result = await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}));
         return {who: result.attribution?.member?.display_name ?? null, due: item.ends_at ?? null, dueWord: 'due', label: 'Approval', noun: 'approval'};
       }
@@ -263,6 +257,18 @@ export class InboxPage {
       default:
         return fallbackFacts(item);
     }
+  }
+
+  /** A request's row: who asks, by when, and what kind of request it is; a waiting claim by its holder's words. */
+  private async requestFacts(requestId: string): Promise<RowFacts> {
+    const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId}}));
+    const noun = request.kind === 'handoff' ? 'request' : request.kind === 'take' ? 'request to take work' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
+    const label = request.kind === 'handoff' ? 'Handoff request' : request.kind === 'take' ? 'Request to take' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
+    // Someone waits for a claim of the reader's: "Ben waits for 3 Fees by country", as Needs you says it.
+    const claimId = request.kind === 'handoff' && request.subject?.startsWith('claim:') ? request.subject.slice('claim:'.length) : null;
+    const claim = claimId ? await firstValueFrom(this.api.get('/v1/claims/{claimId}', {path: {claimId}})).catch(() => null) : null;
+    const title = claim?.resource ? waitTitle(request.from.member?.display_name ?? null, claim) : null;
+    return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun, title};
   }
 
   private async loadSent(): Promise<void> {

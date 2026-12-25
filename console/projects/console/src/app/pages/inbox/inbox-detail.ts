@@ -397,8 +397,10 @@ export class InboxDetail {
       case 'decision':
         return {kind: 'decision', item, decision: await firstValueFrom(this.api.get('/v1/decisions/{decisionId}', {path: {decisionId: item.ref}}))};
       case 'approval':
-        // A run step's approval names its step (ref step:<stp_>), never a result (D115).
+        // A run step's approval names its step (ref step:<stp_>), never a result (D115); a result's, the result
+        // (res_); an approval of anything else, such as a plan's version, names the request it answers (req_).
         if (item.ref.startsWith('step:')) return this.readStepApproval(item.ref, item, null);
+        if (item.ref.startsWith('req_')) return this.readRequest(item.ref, item);
         return {kind: 'approval', item, result: await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}))};
       case 'team_assignment':
       case 'delegated_item': {

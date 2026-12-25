@@ -481,9 +481,6 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
   });
 
   test('shows the plan approval command instead of an answer', async ({page, world, isMobile}) => {
-    // A console bug the real server shows: it sends a plan's approval request as an approval item whose ref is the
-    // request, which the console reads as a result (not found). Remove this skip with its fix.
-    test.skip(realServer, 'The console reads a plan’s approval request as a result: a known console bug.');
     test.skip(isMobile, 'Covered on desktop.');
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_plan');

@@ -25,6 +25,8 @@ const request = {id: 'req_export', kind: 'handoff', from: {member: cara}, to: {k
 const feesHandoff = {...handoff, id: 'hof_fees', sender: {...handoff.sender, member: lea}, items: ['T-ihu5d1feesde'], expires_at: {at: '2026-12-21T10:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
 const germany = claim({id: 'clm_germany', resource: {kind: 'doc_part', document: 'EU fee study.docx', uri: 'https://acme.sharepoint.com/sites/pricing/EU fee study.docx', part: {scheme: 'heading', path: ['Market sizing', 'Germany'], label: 'Market sizing/Germany'}, branches: '**'}});
 const benWaits = {id: 'req_germany', kind: 'handoff', from: {member: {id: 'mbr_ben', display_name: 'Ben Okafor'}}, to: {kind: 'member', member: ana}, due_at: '2026-12-21T12:30:00Z', subject: 'claim:clm_germany'} as unknown as Request;
+/** Ana asks the reader to approve version 5 of a plan: baton sends it as an approval item naming this request. */
+const planAsk = {id: 'req_plan_v5', kind: 'approval', from: {member: ana}, to: {kind: 'member', member: lea}, due_at: '2026-12-23T16:00:00Z', subject: 'plan:P-ii8hmdz02jjq@5'} as unknown as Request;
 const decision = {id: 'dec_jpy', question: {text: 'Round JPY refunds up or down?', author: {id: 'mbr_ben', display_name: 'Ben Okafor'}}} as unknown as Decision;
 /** Lessons that wait in Payments: one by Ben's agent, one by the reader's, then the import's (listLessons). */
 const waitingLessons = [
@@ -42,6 +44,7 @@ async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 
       else if (url === '/v1/inbox') open.flush({items: inbox, next_cursor: null});
       else if (url === '/v1/handoffs/hof_refunds') open.flush(handoff);
       else if (url === '/v1/requests/req_export') open.flush(request);
+      else if (url === '/v1/requests/req_plan_v5') open.flush(planAsk);
       else if (url === '/v1/claims/clm_lea_export') open.flush(exportClaim);
       else if (url === '/v1/items/T-ihu5d1refund') open.flush({id: 'T-ihu5d1refund', title: 'Refunds API'});
       else if (url === '/v1/items/T-ihu5d1elast1') open.flush({id: 'T-ihu5d1elast1', title: 'Fee elasticity notes'});
@@ -141,6 +144,14 @@ describe('InboxPage', () => {
     const {element} = await render([step], urls);
     expect(visibleText(element.querySelector('.card.list .row-list .cell.quiet'))).toBe('Ana Ruiz, Approval of a step · Payments · due Dec 22, 17:00');
     expect(urls).toContain('/v1/runs?step=stp_01jfb0q4z6x8n2m4k6h8g0s008&limit=1');
+    expect(urls.some((url) => url.startsWith('/v1/results/'))).toBe(false);
+  });
+
+  it('names a plan’s approval by who asks and when it is due, reading the request the item names, never a result', async () => {
+    const plan = item('inb_plan', 'approval', 'req_plan_v5', 'Version 5 of Refunds redesign', '2026-12-21T08:10:00Z');
+    const urls: string[] = [];
+    const {element} = await render([plan], urls);
+    expect(visibleText(element.querySelector('.card.list .row-list .cell.quiet'))).toBe('Ana Ruiz, Plan approval · Payments · due Dec 23, 17:00');
     expect(urls.some((url) => url.startsWith('/v1/results/'))).toBe(false);
   });
 

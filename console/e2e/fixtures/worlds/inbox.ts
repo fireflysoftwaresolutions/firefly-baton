@@ -16,7 +16,8 @@ export function inboxItems(reader: Person): InboxItem[] {
     return [
       placeholderAsk,
       {id: 'inb_approval', kind: 'approval', ref: 'res_7e8f9a0', project: payments, summary: 'Commit 7e8f9a0, 2 checks passed', created_at: at(-50), actions: ['open', 'approve', 'reject']},
-      {id: 'inb_plan', kind: 'request', ref: 'req_plan_v5', project: payments, summary: 'Version 5 of Refunds redesign', created_at: at(-88), actions: ['open', 'decline']},
+      // A plan version's approval: baton sends it as an approval naming the request it answers.
+      {id: 'inb_plan', kind: 'approval', ref: 'req_plan_v5', project: payments, summary: 'Version 5 of Refunds redesign', created_at: at(-88), actions: ['open', 'approve', 'reject', 'done']},
       // Lessons to confirm (D69): one ask per project for those who may confirm them, kept current while any wait;
       // viewers and auditors get none.
       {id: 'inb_lessons', kind: 'notice', ref: 'lessons:prj_payments', project: payments, summary: 'Confirm 2,403 agent lessons for Payments', created_at: at(-30), actions: ['open']},
