@@ -106,7 +106,11 @@ export class Sheet {
   }
 
   protected onEscape(event: Event): void {
-    if (this.dialog().nativeElement.matches(':modal')) return;
+    const dialog = this.dialog().nativeElement;
+    if (dialog.matches(':modal')) return;
+    // A menu opened from the sheet sits on top of it: Esc closes the menu first, by its own light dismiss, which
+    // preventDefault here would cancel (WCAG 2.1.2).
+    if (dialog.ownerDocument.querySelector(':popover-open')) return;
     event.preventDefault();
     this.close();
   }

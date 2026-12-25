@@ -38,6 +38,24 @@ class LongSheet {
   readonly steps = Array.from({length: 14}, (_, index) => index + 1);
 }
 
+/** A sheet whose Move to… opens a menu in the page, as a work card's sheet opens the board's, the focus left on it. */
+@Component({
+  imports: [Sheet],
+  template: `
+    <div popover id="move-menu" role="group" aria-label="Move Partial refunds to"><button type="button">Ready</button></div>
+    <bt-sheet [open]="true" (closed)="closes = closes + 1">
+      <span sheet-title>Partial refunds</span>
+      <button type="button" id="move" (click)="openMenu($event)">Move to…</button>
+    </bt-sheet>
+  `,
+})
+class MenuSheet {
+  closes = 0;
+  openMenu(event: Event): void {
+    (document.getElementById('move-menu') as HTMLElement & {showPopover(options?: {source?: HTMLElement}): void}).showPopover({source: event.currentTarget as HTMLElement});
+  }
+}
+
 async function openSheet() {
   const fixture = TestBed.createComponent(Host);
   await fixture.whenStable();
@@ -70,6 +88,25 @@ describe('Sheet', () => {
     expect(fixture.componentInstance.closes).toBe(1);
     expect(fixture.componentInstance.host.besideContent()).toBe(false);
     expect(document.activeElement).toBe(row);
+  });
+
+  it('leaves Esc to a menu opened from it, closing the menu first and the sheet on the next Esc (WCAG 2.1.2)', async () => {
+    const fixture = TestBed.createComponent(MenuSheet);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const dialog = element.querySelector('dialog')!;
+    const menu = element.querySelector<HTMLElement>('#move-menu')!;
+    await userEvent.click(element.querySelector<HTMLButtonElement>('#move')!);
+    expect(menu.matches(':popover-open')).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+    expect(menu.matches(':popover-open')).toBe(false);
+    expect(dialog.open).toBe(true);
+    expect(fixture.componentInstance.closes).toBe(0);
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+    expect(dialog.open).toBe(false);
+    expect(fixture.componentInstance.closes).toBe(1);
   });
 
   it('opens as a modal over the page on narrow screens', async () => {
