@@ -16,7 +16,7 @@ from baton_server.execution.domain.procedures import (
 
 VERSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000d1")
 OLD_VERSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000d0")
-LEGAL = TemplateRequirements(checks=(RequiredCheck("legal-review", None, 1),))
+LEGAL = TemplateRequirements(checks=(RequiredCheck("legal_review", None, 1),))
 DOCUMENT = TemplateRequirements(
     checks=(RequiredCheck("peer_review", "document_version", 1),), approvals=(RequiredApproval(1, "contributor"),)
 )
@@ -31,11 +31,11 @@ def details(template: TemplateRequirements, facts: StepFacts) -> list[str]:
 
 
 def test_an_organizations_check_kind_its_template_requires_is_named_until_one_passes() -> None:
-    """AC-248 (R44.3): without a passed legal-review, done is refused naming legal-review; with one it may be done."""
+    """AC-248 (R44.3): without a passed legal_review, done is refused naming legal_review; with one it may be done."""
     results = (ResultFact(VERSION, "document_version", "recorded"),)
 
-    assert details(LEGAL, StepFacts(results=results)) == ["1 passed legal-review check by someone independent"]
-    assert details(LEGAL, StepFacts(results=results, checks=(check("legal-review"),))) == []
+    assert details(LEGAL, StepFacts(results=results)) == ["1 passed legal_review check by someone independent"]
+    assert details(LEGAL, StepFacts(results=results, checks=(check("legal_review"),))) == []
 
 
 def test_a_failed_or_self_run_check_or_one_on_a_superseded_result_does_not_count() -> None:

@@ -1,8 +1,7 @@
 """AC-248 (R44.3): an organization adds a check kind, through the running server on PostgreSQL 17. An admin publishes
-the check kind ``legal_review`` (a check kind's name is a snake_case wire key, so the criterion's ``legal-review`` is
-spelled with an underscore) and an item type whose template requires one passed on a document version; an item of
-that type is refused done naming ``legal_review`` until Cara's legal review of Ana's version
-passes, and is done after it."""
+the check kind ``legal_review`` and an item type whose template requires one passed on a document version; an item of
+that type is refused done naming ``legal_review`` until Cara's legal review of Ana's version passes, and is done after
+it."""
 
 from __future__ import annotations
 
