@@ -18344,7 +18344,9 @@ components:
             claim); v1 writes none, and clients show it when it comes'
         ref:
           type: string
-          description: 'What the item is about, such as step:<stp_ id> for a run step''s approval. A mention names
+          description: 'What the item is about: step:<stp_ id> for a run step''s approval, res_<id> for a result''s
+            approval, and the req_<id> of the request an approval answers for anything else, such as a plan''s
+            version (D1018). A mention names
             where it was written: <item id> (T-1) for a mention in a work item''s description, and <item id>#<cmt_ id>
             (T-1#cmt_01jfb0q4z6x8n2m4k6h8g0f2d4) for a mention in a comment, whose part before # is the item, so a
             client that opens only the item keeps working; each comment that mentions a member gives that member
