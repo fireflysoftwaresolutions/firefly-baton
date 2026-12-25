@@ -5,8 +5,10 @@ import {
   CopyDetails,
   AssigneePicker,
   Banner,
+  FailureLine,
   Icon,
   problemSentence,
+  said,
   teamName,
   type Agent,
   type ItemType,
@@ -15,6 +17,7 @@ import {
   type Plan,
   type Project,
   type WorkItem,
+  type Said,
 } from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
@@ -66,7 +69,7 @@ let next = 0;
  */
 @Component({
   selector: 'bt-add-item-dialog',
-  imports: [CopyDetails, AssigneePicker, Banner, Icon, NgTemplateOutlet],
+  imports: [CopyDetails, AssigneePicker, Banner, FailureLine, Icon, NgTemplateOutlet],
   templateUrl: './add-item-dialog.html',
   // Every rule is scoped by .add-item; the picker's button is styled as this form's field.
   styleUrl: './add-item-dialog.css',
@@ -106,7 +109,7 @@ export class AddItemDialog {
   protected readonly state = signal<'ready' | 'backlog'>('ready');
   protected readonly moreOpen = signal(false);
   protected readonly refusals = signal<ReadonlyMap<string, string>>(new Map());
-  protected readonly failure = signal<string | null>(null);
+  protected readonly failure = signal<string | Said | null>(null);
   protected readonly busy = signal(false);
   protected readonly confirming = signal(false);
   protected readonly templateChange = signal<{name: string; version: number} | null>(null);
@@ -510,7 +513,7 @@ export class AddItemDialog {
         this.focusFirstError();
         return;
       }
-      this.failure.set(problem.detail ?? problemSentence(problem, {project: project.name}));
+      this.failure.set(said(problem.detail ?? problemSentence(problem, {project: project.name}), failure));
     }
   }
 

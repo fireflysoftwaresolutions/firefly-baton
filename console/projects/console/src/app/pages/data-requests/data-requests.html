@@ -30,7 +30,9 @@
     <bt-banner tone="warning" [heading]="organization() + ' is under a legal hold'">Erasure waits until an admin lifts it. Copies of your data still work.</bt-banner>
   }
   @if (pageError(); as error) {
-    <bt-banner tone="danger" live="alert" [heading]="error" />
+    <bt-banner tone="danger" live="alert" [heading]="error.text">
+      <bt-copy-details actions [failure]="error.failure" />
+    </bt-banner>
   }
 
   <section class="card region" aria-labelledby="yd-t">
@@ -63,7 +65,7 @@
               }
             </span>
             @if (rowError()?.id === request.id) {
-              <p class="row-error" role="alert"><bt-icon name="circle-x" class="inherit" />{{ rowError()!.text }}</p>
+              <div class="row-error"><bt-icon name="circle-x" class="inherit" /><bt-failure-line quiet [said]="rowError()!.said" /></div>
             }
           </div>
         }

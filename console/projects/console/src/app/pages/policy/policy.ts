@@ -18,12 +18,14 @@ import {
   absoluteTime,
   count,
   problemSentence,
+  saidFor,
   problemSlug,
   type Policy,
   type PolicyDocument,
   type Session,
   type SourceBinding,
   type Trail,
+  type Said,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
@@ -104,7 +106,7 @@ export class PolicyPage {
   protected readonly repositoryNames = signal<readonly string[]>([]);
   protected readonly patternErrors = signal<Partial<Record<PatternField, string>>>({});
   protected readonly saving = signal(false);
-  protected readonly saveError = signal<string | null>(null);
+  protected readonly saveError = signal<string | Said | null>(null);
   protected readonly saveNotice = signal<string | null>(null);
   private readonly stepUp = inject(StepUp);
   /** A policy change needs a sign-in under 15 minutes old, for maintainers as for admins (ADR 0043). */
@@ -385,9 +387,7 @@ export class PolicyPage {
       this.saveError.set(
         failure.status === 403
           ? `Only maintainers of ${this.projectName()} and organization admins can change its policy.`
-          : failure.problem
-            ? problemSentence(failure.problem, {project: this.projectName(), organization: this.organization()})
-            : 'baton did not answer, so the policy is unchanged. Try again in a moment.',
+          : saidFor(failure, 'baton did not answer, so the policy is unchanged. Try again in a moment.', {project: this.projectName(), organization: this.organization()}),
       );
     } finally {
       this.saving.set(false);
@@ -417,7 +417,7 @@ export class PolicyPage {
       const lines = changedFields(mine.effective, current.effective).map((field) => conflictLine(by, field, mine.effective, current.effective));
       this.conflict.set({policy: current, lines});
     } catch (error) {
-      this.saveError.set(problemSentence(toApiError(error).problem ?? {type: 'stale-version', title: '', status: 412}));
+      this.saveError.set(saidFor(toApiError(error), problemSentence({type: 'stale-version', title: '', status: 412})));
     }
   }
 

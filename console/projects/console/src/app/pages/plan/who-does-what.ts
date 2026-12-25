@@ -7,6 +7,7 @@ import {
   Avatar,
   Banner,
   Clock,
+  CopyDetails,
   GiveDialog,
   Icon,
   READER_TIME_ZONE,
@@ -21,7 +22,7 @@ import {
   chipFor,
   firstName,
   possessive,
-  problemSentence,
+  saidFor,
   timePhrase,
   type AssigneeRef,
   type AssigneeWrite,
@@ -38,6 +39,7 @@ import {
   type Project,
   type ProjectGrant,
   type ReasonDialogResult,
+  type Said,
   type Request,
   type WorkUnit,
 } from 'baton-ui';
@@ -69,7 +71,7 @@ type Pending =
  */
 @Component({
   selector: 'bt-who-does-what',
-  imports: [AgentMark, AssigneePicker, Avatar, Banner, DistributeDialog, GiveDialog, Icon, Raci, ReasonDialog, RouterLink, Rows, Sheet, StateChip, TeamMark, Time],
+  imports: [AgentMark, AssigneePicker, Avatar, Banner, CopyDetails, DistributeDialog, GiveDialog, Icon, Raci, ReasonDialog, RouterLink, Rows, Sheet, StateChip, TeamMark, Time],
   templateUrl: './who-does-what.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
 })
@@ -106,9 +108,9 @@ export class WhoDoesWhat {
   protected readonly menuUnit = signal<WorkUnit | null>(null);
   protected readonly pending = signal<Pending | null>(null);
   protected readonly busy = signal(false);
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly dialogError = signal<Said | null>(null);
   /** A refused action, said in place (role alert). */
-  protected readonly actionError = signal<string | null>(null);
+  protected readonly actionError = signal<Said | null>(null);
   private readonly reasonDialog = viewChild<ReasonDialog>('reason');
   private readonly distribute = viewChild.required(DistributeDialog);
   private readonly menu = viewChild<ElementRef<HTMLElement>>('menu');
@@ -568,11 +570,8 @@ export class WhoDoesWhat {
   }
 
   /** A refusal in the words of its problem type; without an answer, that nothing changed. */
-  private failed(error: unknown): string {
-    const failure = toApiError(error);
-    return failure.problem
-      ? problemSentence(failure.problem, {project: this.project()?.name, now: this.clock.now(), zone: this.zone})
-      : 'baton did not answer, so nothing changed. Try again in a moment.';
+  private failed(error: unknown): Said {
+    return saidFor(toApiError(error), 'baton did not answer, so nothing changed. Try again in a moment.', {project: this.project()?.name, now: this.clock.now(), zone: this.zone});
   }
 
   protected distributed(): void {

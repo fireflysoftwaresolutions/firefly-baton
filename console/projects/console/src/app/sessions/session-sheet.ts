@@ -23,12 +23,13 @@ import {
   count,
   firstName,
   possessive,
-  problemSentence,
   problemSlug,
+  saidFor,
   shortSpan,
   trustChip,
   type Claim,
   type Handoff,
+  type Said,
   type Session,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../core/api';
@@ -85,7 +86,7 @@ export class SessionSheet {
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly busy = signal(false);
-  protected readonly endError = signal<string | null>(null);
+  protected readonly endError = signal<string | Said | null>(null);
   protected readonly alreadyEnded = signal<string | null>(null);
   private endKey = newIdempotencyKey();
 
@@ -295,11 +296,11 @@ export class SessionSheet {
     }
   }
 
-  private endFailure(failure: ApiError): string {
+  private endFailure(failure: ApiError): string | Said {
     if (failure.unreachable) return 'baton did not answer, so the session is still live. Try again in a moment.';
     if (failure.status === 403) return 'Only organization admins can end another member’s session.';
     if (failure.problem && problemSlug(failure.problem) === 'reason-required') return `Write at least 10 characters, so ${firstName(this.memberName())} knows why.`;
-    return failure.problem ? problemSentence(failure.problem) : 'baton could not end the session. Try again in a moment.';
+    return saidFor(failure, 'baton could not end the session. Try again in a moment.');
   }
 
   /** Its sub-agents, live then ended, each named by its label and its step's words, never an id (D932). */

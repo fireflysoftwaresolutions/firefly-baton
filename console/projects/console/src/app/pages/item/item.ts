@@ -24,14 +24,16 @@ import {
   chipFor,
   count,
   listOf,
-  problemSentence,
   problemSlug,
+  said,
+  saidFor,
   resultTitle,
   type Activity,
   type ChangelogEntry,
   type Comment,
   type Dependency,
   type Result,
+  type Said,
   type Session,
   type PageTab,
   type MemberRef,
@@ -133,13 +135,13 @@ export class ItemPage {
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly loading = signal(true);
   protected readonly posting = signal(false);
-  protected readonly postError = signal<string | null>(null);
+  protected readonly postError = signal<string | Said | null>(null);
   protected readonly editing = signal<string | null>(null);
-  protected readonly editError = signal<string | null>(null);
+  protected readonly editError = signal<string | Said | null>(null);
   protected readonly deleting = signal<Comment | null>(null);
-  protected readonly deleteError = signal<string | null>(null);
+  protected readonly deleteError = signal<string | Said | null>(null);
   protected readonly watchBusy = signal(false);
-  protected readonly watchError = signal<string | null>(null);
+  protected readonly watchError = signal<Said | null>(null);
   private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private postKey = newIdempotencyKey();
@@ -448,7 +450,8 @@ export class ItemPage {
       this.announcer.announce('Comment posted.');
       await this.loadComments(this.id());
     } catch (error) {
-      this.postError.set(`Your comment was not posted: ${this.problemText(toApiError(error))} Your text is kept below.`);
+      const why = this.problemText(toApiError(error));
+      this.postError.set(said(`Your comment was not posted: ${why.text} Your text is kept below.`, why.failure));
     } finally {
       this.posting.set(false);
     }
@@ -476,10 +479,11 @@ export class ItemPage {
       await this.loadComments(this.id());
     } catch (error) {
       const failure = toApiError(error);
+      const why = this.problemText(failure);
       this.editError.set(
         failure.problem && problemSlug(failure.problem) === 'stale-version'
           ? 'This comment changed while you were editing it. Your text is kept; reload the comments to see the current version.'
-          : `Your change was not saved: ${this.problemText(failure)} Your text is kept.`,
+          : said(`Your change was not saved: ${why.text} Your text is kept.`, why.failure),
       );
     } finally {
       this.posting.set(false);
@@ -503,7 +507,8 @@ export class ItemPage {
       this.toasts.show('Comment deleted. The journal keeps that it was deleted.');
       await this.loadComments(this.id());
     } catch (error) {
-      this.deleteError.set(`Your comment was not deleted: ${this.problemText(toApiError(error))}`);
+      const why = this.problemText(toApiError(error));
+      this.deleteError.set(said(`Your comment was not deleted: ${why.text}`, why.failure));
     } finally {
       this.posting.set(false);
     }
@@ -527,10 +532,10 @@ export class ItemPage {
     }
   }
 
-  private problemText(failure: ApiError): string {
-    if (failure.unreachable) return 'baton did not answer. Try again in a moment.';
-    if (failure.problem) return problemSentence(failure.problem, {project: this.projectName(), now: this.clock.now(), zone: this.zone});
-    return 'baton could not do this. Try again in a moment.';
+  /** The sentence for a failed action, with the failure behind it for Copy details. */
+  private problemText(failure: ApiError): Said {
+    if (failure.unreachable) return said('baton did not answer. Try again in a moment.');
+    return saidFor(failure, 'baton could not do this. Try again in a moment.', {project: this.projectName(), now: this.clock.now(), zone: this.zone});
   }
 
   protected countOf(amount: number | undefined | null, word: string): string {

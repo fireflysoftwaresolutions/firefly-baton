@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, Banner, Command, Icon, Meter, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, StateChip, Toasts, count, problemSentence, type Milestone, type ReasonDialogResult} from 'baton-ui';
+import {CopyDetails, Banner, Command, FailureLine, Icon, Meter, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, StateChip, Toasts, count, saidFor, type Milestone, type ReasonDialogResult, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -17,7 +17,7 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
  */
 @Component({
   selector: 'bt-project-milestones',
-  imports: [CopyDetails, Banner, Command, Icon, Meter, PageHeader, ProjectUnavailable, WorkTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, StateChip],
+  imports: [CopyDetails, Banner, Command, FailureLine, Icon, Meter, PageHeader, ProjectUnavailable, WorkTabs, ReasonDialog, RouterLink, Rows, Sheet, Skeleton, StateChip],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !list() && !failure()">
@@ -122,7 +122,7 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
         <label class="field">Due date, optional<input #dueField type="date" /><span class="hint">Due at 00:00 the next day in {{ zoneWord(projectZone()) }}, the project’s time zone</span></label>
         <label class="field">What it is, optional<textarea #whatField></textarea></label>
         @if (addError(); as error) {
-          <p class="field"><span class="error" role="alert"><bt-icon name="circle-x" />{{ error }}</span></p>
+          <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line [said]="error" /></span></p>
         }
         <div class="actions">
           <button class="btn" type="button" (click)="addDialog().nativeElement.close()">Cancel</button>
@@ -161,8 +161,8 @@ export class ProjectMilestonesPage extends ProjectPageBase {
   protected readonly open = signal<Milestone | null>(null);
   protected readonly closing = signal<Milestone | null>(null);
   protected readonly busy = signal(false);
-  protected readonly addError = signal<string | null>(null);
-  protected readonly closeError = signal<string | null>(null);
+  protected readonly addError = signal<string | Said | null>(null);
+  protected readonly closeError = signal<Said | null>(null);
   protected readonly addDialog = viewChild.required<ElementRef<HTMLDialogElement>>('add');
   private readonly nameField = viewChild.required<ElementRef<HTMLInputElement>>('nameField');
   private readonly dueField = viewChild.required<ElementRef<HTMLInputElement>>('dueField');
@@ -278,8 +278,7 @@ export class ProjectMilestonesPage extends ProjectPageBase {
     }
   }
 
-  private failed(error: unknown): string {
-    const failure = toApiError(error);
-    return failure.problem ? problemSentence(failure.problem, {project: this.name()}) : 'baton did not answer, so nothing changed. Try again in a moment.';
+  private failed(error: unknown): Said {
+    return saidFor(toApiError(error), 'baton did not answer, so nothing changed. Try again in a moment.', {project: this.name()});
   }
 }

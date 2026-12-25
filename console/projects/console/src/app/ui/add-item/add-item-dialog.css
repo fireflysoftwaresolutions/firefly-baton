@@ -90,6 +90,9 @@ dialog.add-item::backdrop {
   background: var(--danger-bg);
   color: var(--danger-ink);
 }
+.add-item .failed bt-failure-line {
+  flex: 1;
+}
 /* The actions stay in view at the dialog's bottom edge while the form scrolls under them. */
 .add-item .actions {
   position: sticky;

@@ -196,7 +196,7 @@
     }
 
     @if (failure(); as failure) {
-      <p class="failed" role="alert"><bt-icon name="circle-x" [size]="14" /><span>{{ failure }}</span></p>
+      <div class="failed"><bt-icon name="circle-x" [size]="14" /><bt-failure-line [said]="failure" /></div>
     }
 
     <div class="actions">

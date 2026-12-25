@@ -1,7 +1,7 @@
 import {Component, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, StateChip, Tip, Toasts, absoluteTime, possessive, problemSentence, problemSlug, type ItemType, type Playbook, type SchemaVersion, type Trail} from 'baton-ui';
+import {Banner, Clock, Command, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, StateChip, Tip, Toasts, absoluteTime, possessive, problemSlug, saidFor, type ItemType, type Playbook, type Said, type SchemaVersion, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -210,7 +210,7 @@ export class DefinitionPage {
   protected readonly fixedBy = signal<number | null>(null);
   private readonly staying = signal<{readonly ids: readonly string[]; readonly total: number | null} | null>(null);
   protected readonly withdrawBusy = signal(false);
-  protected readonly withdrawError = signal<string | null>(null);
+  protected readonly withdrawError = signal<string | Said | null>(null);
   private readonly withdrawDialog = viewChild(ReasonDialog);
   private withdrawKey = '';
   private readonly stepUp = inject(StepUp);
@@ -339,7 +339,7 @@ export class DefinitionPage {
         this.withdrawDialog()?.showStepUp();
         return;
       }
-      this.withdrawError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not withdraw it. Your reason is kept; try again in a moment.');
+      this.withdrawError.set(saidFor(failure, 'baton could not withdraw it. Your reason is kept; try again in a moment.', {organization: this.organization()}));
       return;
     } finally {
       this.withdrawBusy.set(false);

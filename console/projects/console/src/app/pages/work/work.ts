@@ -16,6 +16,7 @@ import {
   chipFor,
   moveMessage,
   problemSentence,
+  said,
   type AssigneeWrite,
   type Board,
   type GivePerson,
@@ -26,6 +27,7 @@ import {
   type Trail,
   type BoardMove as MoveRequest,
   type ReasonDialogResult,
+  type Said,
   type WorkCard,
   type WorkMove,
 } from 'baton-ui';
@@ -132,7 +134,7 @@ export class WorkPage {
   protected readonly board = signal<Board | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly loading = signal(true);
-  protected readonly refusals = signal<ReadonlyMap<string, string>>(new Map());
+  protected readonly refusals = signal<ReadonlyMap<string, string | Said>>(new Map());
   protected readonly pending = signal<PendingMove | null>(null);
   protected readonly busy = signal(false);
   private generation = 0;
@@ -641,8 +643,8 @@ export class WorkPage {
     } catch (error) {
       this.board.set(before);
       const failure = toApiError(error);
-      const said = failure.problem ? (failure.problem.detail ?? problemSentence(failure.problem, {})) : 'baton did not answer, so the card did not move. Try again in a moment.';
-      this.refusals.update((now) => new Map(now).set(move.card.id, said));
+      const why = failure.problem ? said(failure.problem.detail ?? problemSentence(failure.problem, {}), failure) : 'baton did not answer, so the card did not move. Try again in a moment.';
+      this.refusals.update((now) => new Map(now).set(move.card.id, why));
     }
   }
 

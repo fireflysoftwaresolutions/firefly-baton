@@ -72,7 +72,7 @@
           }
           <p class="outcome" aria-live="polite">{{ outcome() }}</p>
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions">
             <button type="button" class="btn" (click)="openDecline()">Decline…</button>
@@ -80,7 +80,7 @@
           </div>
         } @else if (!loaded.mine && handoffOpen()) {
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions"><button type="button" class="btn" (click)="openWithdraw()">Withdraw…</button></div>
         }
@@ -145,7 +145,7 @@
             <bt-command [command]="planCommand(plan)" />
           }
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           @if (answering()) {
             <form class="answer-form" (submit)="$event.preventDefault(); sendAnswer()">
@@ -175,7 +175,7 @@
           }
         } @else {
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions"><button type="button" class="btn" (click)="openWithdraw()">Withdraw…</button></div>
         }
@@ -270,7 +270,7 @@
           <bt-banner tone="info">This request was {{ loaded.request.state }}.</bt-banner>
         } @else {
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           @if (loaded.mine) {
             <div class="actions">
@@ -341,7 +341,7 @@
               }
             </fieldset>
             @if (actionError(); as error) {
-              <p class="error-line" role="alert">{{ error }}</p>
+              <bt-failure-line class="error-line" quiet [said]="error" />
             }
             <div class="actions"><button type="submit" class="btn primary" [disabled]="busy() || !chosenOption()">Decide</button></div>
           </form>
@@ -369,7 +369,7 @@
               }
             </fieldset>
             @if (actionError(); as error) {
-              <p class="error-line" role="alert">{{ error }}</p>
+              <bt-failure-line class="error-line" quiet [said]="error" />
             }
             <div class="actions">
               <button type="button" class="btn" (click)="openReject()">Reject…</button>
@@ -444,7 +444,7 @@
           <bt-banner tone="info">{{ taker.id === readerId() ? 'You took it.' : taker.display_name + ' took it.' }}</bt-banner>
         } @else if (!loaded.item.done_at) {
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions">
             @if (!loaded.work) {
@@ -471,7 +471,7 @@
           <p class="lock-why">{{ lockWhy(loaded) }}</p>
           <p class="lock-also muted">A comment, a save in its source, or any change of yours on it renews it too.</p>
           @if (actionError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions">
             @if (loaded.work.allowed_transitions.includes('release')) {
@@ -489,7 +489,7 @@
         <p dir="auto">{{ loaded.item.summary }}</p>
         <p class="sub"><bt-time [at]="loaded.item.created_at" [relative]="true" /></p>
         @if (actionError(); as error) {
-          <p class="error-line" role="alert">{{ error }}</p>
+          <bt-failure-line class="error-line" quiet [said]="error" />
         }
         <div class="actions">
           @let link = noticeLink(loaded.item);

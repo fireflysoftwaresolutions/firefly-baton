@@ -2,6 +2,7 @@ import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {userEvent} from 'vitest/browser';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
+import {saidFor, type Said} from '../problem/said';
 import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
 
 @Component({
@@ -35,7 +36,7 @@ import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
 class Host {
   readonly dialog = viewChild.required(ReasonDialog);
   readonly confirmLabel = signal<string | undefined>('Break it even though Ana’s session is active');
-  readonly error = signal<string | null>(null);
+  readonly error = signal<string | Said | null>(null);
   readonly needsStepUp = signal(false);
   readonly notice = signal<string | null>(null);
   readonly reasonHint = signal<string | undefined>(undefined);
@@ -147,7 +148,40 @@ describe('ReasonDialog', () => {
     await fixture.whenStable();
     const alert = dialog.querySelector('[role=alert]')!;
     expect(visibleText(alert)).toBe('Only maintainers of Payments and organization admins can break claims.');
-    expect(alert.nextElementSibling?.classList.contains('actions')).toBe(true);
+    expect(alert.closest('.error-line')?.nextElementSibling?.classList.contains('actions')).toBe(true);
+  });
+
+  it('offers Copy details beside a refusal the console has no sentence for, outside its alert, above the actions', async () => {
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    const {fixture, dialog} = await openDialog();
+    const at = new Date('2026-12-21T09:42:07Z');
+    fixture.componentInstance.error.set(saidFor({problem: {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500}, requestId: 'req-7c2e91d04a5b3f86', at}, 'fallback'));
+    await fixture.whenStable();
+    const alert = dialog.querySelector<HTMLElement>('[role=alert]')!;
+    expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    const copy = [...dialog.querySelectorAll('button')].find((button) => visibleText(button) === 'Copy details')!;
+    expect(copy).toBeDefined();
+    expect(copy.classList.contains('quiet')).toBe(false);
+    expect(alert.contains(copy)).toBe(false);
+    expect(alert.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(copy.compareDocumentPosition(dialog.querySelector('.actions')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    copy.click();
+    await fixture.whenStable();
+    expect(writes).toEqual(['type: unavailable\nstatus: 500\ntime: 2026-12-21T09:42:07.000Z\nrequest: req-7c2e91d04a5b3f86']);
+    await expectNoAxeViolations(dialog);
+  });
+
+  it('offers no Copy details beside a sentence of the console’s own or of the page’s', async () => {
+    const {fixture, dialog} = await openDialog();
+    const at = new Date('2026-12-21T09:42:07Z');
+    fixture.componentInstance.error.set(saidFor({problem: {type: 'https://baton.firefly.dev/problems/forbidden', title: 'Forbidden', status: 403}, requestId: 'req-1', at}, 'fallback', {project: 'Payments'}));
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('[role=alert]'))).toBe('You cannot do this in Payments. Ask a maintainer of Payments.');
+    expect([...dialog.querySelectorAll('button')].map((button) => visibleText(button))).not.toContain('Copy details');
+    fixture.componentInstance.error.set('Write at least 10 characters, so Ana knows why.');
+    await fixture.whenStable();
+    expect([...dialog.querySelectorAll('button')].map((button) => visibleText(button))).not.toContain('Copy details');
   });
 
   it('closes with the safe button and gives focus back to the opener', async () => {

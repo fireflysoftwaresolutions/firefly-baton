@@ -6,6 +6,7 @@ import {
   AgentMark,
   Avatar,
   Banner,
+  FailureLine,
   Clock,
   Command,
   Icon,
@@ -24,8 +25,8 @@ import {
   deviceIcon,
   firstName,
   possessive,
-  problemSentence,
   problemSlug,
+  saidFor,
   relativeTime,
   type Claim,
   type Agent,
@@ -33,6 +34,7 @@ import {
   type Handoff,
   type Member,
   type Organization,
+  type Said,
   type Session,
   type Token,
   type Trail,
@@ -83,7 +85,7 @@ interface RevokingToken {
  */
 @Component({
   selector: 'bt-devices-page',
-  imports: [CopyDetails, AgentMark, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Command, FailureLine, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton, SurfacesSection],
   templateUrl: './devices.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/devices.css',
 })
@@ -138,17 +140,17 @@ export class DevicesPage {
   protected readonly tokenName = signal('Claude');
   protected readonly tokenScopes = signal<ReadonlySet<ConnectorScope>>(new Set(CONNECTOR_SCOPES.filter((one) => one.on).map((one) => one.scope)));
   protected readonly secret = signal<{token: string; ends: string} | null>(null);
-  protected readonly tokenError = signal<string | null>(null);
+  protected readonly tokenError = signal<string | Said | null>(null);
   protected readonly busy = signal<string | null>(null);
   protected readonly renaming = signal(false);
   protected readonly newName = signal('');
-  protected readonly renameError = signal<string | null>(null);
+  protected readonly renameError = signal<string | Said | null>(null);
   protected readonly revoking = signal<Revoking | null>(null);
   protected readonly revokingToken = signal<RevokingToken | null>(null);
   protected readonly lost = signal(true);
   protected readonly compromised = signal(false);
   protected readonly usableFrom = signal('');
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly dialogNotice = signal<string | null>(null);
   private makeKey = newIdempotencyKey();
   private revokeKey = newIdempotencyKey();
@@ -422,9 +424,7 @@ export class DevicesPage {
       this.tokenError.set(
         failure.problem && problemSlug(failure.problem) === 'surface-disabled'
           ? `Claude connectors are off for ${this.orgName()}. Ask ${this.adminNames()} to turn on Claude connectors.`
-          : failure.problem
-            ? problemSentence(failure.problem, {organization: this.orgName()})
-            : 'baton did not answer, so no token was made. Try again in a moment.',
+          : saidFor(failure, 'baton did not answer, so no token was made. Try again in a moment.', {organization: this.orgName()}),
       );
     } finally {
       this.busy.set(null);
@@ -472,7 +472,7 @@ export class DevicesPage {
       await this.load();
     } catch (error) {
       const failure = toApiError(error);
-      this.renameError.set(failure.problem ? problemSentence(failure.problem) : 'baton did not answer, so the name is unchanged. Try again in a moment.');
+      this.renameError.set(saidFor(failure, 'baton did not answer, so the name is unchanged. Try again in a moment.'));
     } finally {
       this.busy.set(null);
     }
@@ -594,7 +594,7 @@ export class DevicesPage {
       dialog.showStepUp();
       return;
     }
-    this.dialogError.set(failure.unreachable || !failure.problem ? fallback : problemSentence(failure.problem, {organization: this.orgName()}));
+    this.dialogError.set(saidFor(failure, fallback, {organization: this.orgName()}));
   }
 
   /** Step-up for revoking another member's device or token (ADR 0024), keeping the dialog as typed. */

@@ -6,6 +6,7 @@ import {
   AuthoredTextBlock,
   Banner,
   Clock,
+  FailureLine,
   Icon,
   LiveAnnouncer,
   READER_TIME_ZONE,
@@ -23,11 +24,14 @@ import {
   firstName,
   problemSentence,
   problemSlug,
+  said,
+  saidFor,
   relativeTime,
   shortSpan,
   type Claim,
   type Handoff,
   type Project,
+  type Said,
   type Session,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../core/api';
@@ -52,7 +56,7 @@ interface Loaded {
  */
 @Component({
   selector: 'bt-claim-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, Icon, ReasonDialog, RouterLink, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, FailureLine, Icon, ReasonDialog, RouterLink, Time],
   templateUrl: './claim-detail.html',
   styleUrl: './claim-detail.css',
 })
@@ -85,12 +89,12 @@ export class ClaimDetail {
   readonly loaded = signal<Loaded | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly busy = signal(false);
-  protected readonly breakError = signal<string | null>(null);
+  protected readonly breakError = signal<string | Said | null>(null);
   protected readonly needsConfirmation = signal(false);
-  protected readonly actionError = signal<string | null>(null);
+  protected readonly actionError = signal<string | Said | null>(null);
   protected readonly asking = signal(false);
   protected readonly askText = signal('');
-  protected readonly askError = signal<string | null>(null);
+  protected readonly askError = signal<string | Said | null>(null);
   private breakKey = newIdempotencyKey();
   private askKey = newIdempotencyKey();
 
@@ -342,7 +346,7 @@ export class ClaimDetail {
     }
   }
 
-  private async breakFailure(failure: ApiError, claim: Claim): Promise<string> {
+  private async breakFailure(failure: ApiError, claim: Claim): Promise<string | Said> {
     const first = holderFirst(claim);
     if (failure.unreachable) return 'baton did not answer, so the claim is still held. Try again in a moment.';
     if (failure.status === 403) return `Only maintainers of ${this.projectName()} and organization admins can break claims.`;
@@ -355,7 +359,7 @@ export class ClaimDetail {
       case 'reason-required':
         return `Write at least 10 characters, so ${first} knows why.`;
       default:
-        return problemSentence(failure.problem, {project: this.projectName(), now: this.clock.now(), zone: this.zone});
+        return said(problemSentence(failure.problem, {project: this.projectName(), now: this.clock.now(), zone: this.zone}), failure);
     }
   }
 
@@ -404,9 +408,7 @@ export class ClaimDetail {
       this.actionError.set(
         failure.unreachable
           ? 'baton did not answer, so the claim is still held. Try again in a moment.'
-          : failure.problem
-            ? problemSentence(failure.problem, {project: this.projectName(), now: this.clock.now(), zone: this.zone})
-            : 'baton could not release the claim. Try again in a moment.',
+          : saidFor(failure, 'baton could not release the claim. Try again in a moment.', {project: this.projectName(), now: this.clock.now(), zone: this.zone}),
       );
     } finally {
       this.busy.set(false);
@@ -444,9 +446,7 @@ export class ClaimDetail {
       this.askError.set(
         failure.unreachable
           ? 'baton did not answer, so the request was not sent. Your text is kept; try again in a moment.'
-          : failure.problem
-            ? problemSentence(failure.problem, {project: this.projectName()})
-            : 'baton could not send the request. Your text is kept; try again.',
+          : saidFor(failure, 'baton could not send the request. Your text is kept; try again.', {project: this.projectName()}),
       );
     } finally {
       this.busy.set(false);

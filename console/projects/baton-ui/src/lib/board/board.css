@@ -30,6 +30,7 @@
 .wcard > footer .chips{flex:1;justify-content:flex-end}
 .wcard .grab{position:absolute;top:var(--space-2);right:var(--space-2)}
 .wcard .refused{font:var(--type-caption);color:var(--danger-ink);display:flex;gap:var(--space-1);align-items:flex-start}
+.wcard .refused bt-failure-line{flex:1}
 @media (prefers-reduced-motion:no-preference){.wcard.settled{animation:settle var(--motion-slow) var(--motion-easing)}@keyframes settle{from{transform:translateY(calc(-1 * var(--space-1)));box-shadow:var(--shadow-1)}}}
 
 

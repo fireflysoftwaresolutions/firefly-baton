@@ -6,6 +6,7 @@ import {
   AttributionLine,
   AuthoredTextBlock,
   Banner,
+  FailureLine,
   ClaimBar,
   Clock,
   Command,
@@ -23,8 +24,8 @@ import {
   firstName,
   teamName,
   possessive,
-  problemSentence,
   problemSlug,
+  saidFor,
   type AuthoredText,
   type Claim,
   type Decision,
@@ -34,6 +35,7 @@ import {
   type Request,
   type Result,
   type Run,
+  type Said,
   type Session,
   type Step,
   type WorkItem,
@@ -100,7 +102,7 @@ function selectionKey(selection: InboxSelection): string {
 
 @Component({
   selector: 'bt-inbox-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, Skeleton, StepApproval, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, FailureLine, ReasonDialog, RouterLink, SessionPick, Skeleton, StepApproval, Time],
   templateUrl: './inbox-detail.html',
   styleUrl: './inbox-detail.css',
 })
@@ -127,8 +129,8 @@ export class InboxDetail {
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly busy = signal(false);
-  protected readonly actionError = signal<string | null>(null);
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly actionError = signal<string | Said | null>(null);
+  protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly outcomeNotice = signal<string | null>(null);
   protected readonly target = signal<ClaimTarget | null>(null);
   protected readonly released = releasedLine;
@@ -526,9 +528,9 @@ export class InboxDetail {
     }
   }
 
-  private sentence(failure: ApiError, fallback: string): string {
+  private sentence(failure: ApiError, fallback: string): string | Said {
     if (failure.unreachable) return fallback;
-    return failure.problem ? problemSentence(failure.problem, {project: this.projectName(), organization: this.reader.me()?.organization.name, now: this.clock.now(), zone: this.zone}) : fallback;
+    return saidFor(failure, fallback, {project: this.projectName(), organization: this.reader.me()?.organization.name, now: this.clock.now(), zone: this.zone});
   }
 
   /**

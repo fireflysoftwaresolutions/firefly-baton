@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, Toasts, absoluteTime, count, possessive, problemSentence, problemSlug, type ItemType, type Trail} from 'baton-ui';
+import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, Toasts, absoluteTime, count, possessive, problemSlug, saidFor, type ItemType, type Said, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -82,7 +82,7 @@ export class DefinitionEditor {
   /** The items or runs that stay on the version it starts from, as listItems or listRuns total them; null until then or when a read failed. */
   protected readonly stays = signal<number | null>(null);
   protected readonly publishing = signal(false);
-  protected readonly publishError = signal<string | null>(null);
+  protected readonly publishError = signal<string | Said | null>(null);
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Each check: only the last one's answer counts. */
   private checkRequest = 0;
@@ -300,7 +300,7 @@ export class DefinitionEditor {
           `Version ${this.next()} of ${base.title} was not published: baton no longer finds ${base.title}, or you can no longer change it. Your document and reason are kept; copy the document, then reload Work types.`,
         );
       } else {
-        this.publishError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not publish it. Your document is kept; try again in a moment.');
+        this.publishError.set(saidFor(failure, 'baton could not publish it. Your document is kept; try again in a moment.', {organization: this.organization()}));
       }
       return;
     } finally {

@@ -1,5 +1,5 @@
 import {Component, ElementRef, computed, input, output, signal, viewChild} from '@angular/core';
-import {Icon} from 'baton-ui';
+import {FailureLine, Icon, type Said} from 'baton-ui';
 import {activeMention, insertMention, memberHandle} from '../pages/item/mentions';
 
 export interface MentionCandidate {
@@ -18,7 +18,7 @@ const LIMIT = 8;
  */
 @Component({
   selector: 'bt-mention-composer',
-  imports: [Icon],
+  imports: [FailureLine, Icon],
   template: `
     <form class="composer" (submit)="submit($event)">
       <label class="field" [for]="id">
@@ -62,7 +62,7 @@ const LIMIT = 8;
       </div>
       <p class="vh" [id]="id + '-status'" role="status">{{ status() }}</p>
       @if (error(); as error) {
-        <p class="error-line" role="alert"><bt-icon name="circle-x" /> {{ error }}</p>
+        <div class="error-line"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></div>
       }
       <div class="actions">
         <button type="submit" class="btn primary" [disabled]="busy()">{{ busy() ? busyLabel() : actionLabel() }}</button>
@@ -80,7 +80,8 @@ export class MentionComposer {
   readonly busyLabel = input('Posting…');
   readonly busy = input(false);
   /** The refusal of the last send, shown in place; the draft is kept. */
-  readonly error = input<string | null>(null);
+  /** Why the last send failed: a plain sentence, or one with baton's failure behind it for Copy details. */
+  readonly error = input<string | Said | null>(null);
   readonly send = output<string>();
 
   protected readonly id = `bt-composer-${MentionComposer.next++}`;

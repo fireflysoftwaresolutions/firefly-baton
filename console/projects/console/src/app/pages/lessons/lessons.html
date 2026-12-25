@@ -112,7 +112,7 @@
                 }
               </span>
               @if (rowError()?.id === row.lesson.id) {
-                <span class="row-error" role="alert">{{ rowError()!.text }}</span>
+                <bt-failure-line class="row-error" quiet [said]="rowError()!.said" />
               }
             </span>
             <span class="cell when" data-label="When">

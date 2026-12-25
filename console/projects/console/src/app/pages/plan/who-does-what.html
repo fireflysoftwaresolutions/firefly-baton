@@ -1,5 +1,7 @@
 @if (actionError(); as error) {
-  <bt-banner tone="danger" live="alert" [heading]="error" />
+  <bt-banner tone="danger" live="alert" [heading]="error.text">
+    <bt-copy-details actions [failure]="error.failure" />
+  </bt-banner>
 }
 
 

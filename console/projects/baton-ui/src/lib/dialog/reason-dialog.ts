@@ -1,6 +1,8 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {FormField, form, maxLength, validate} from '@angular/forms/signals';
 import {Icon} from '../icon/icon';
+import {FailureLine} from '../problem/failure-line';
+import type {Said} from '../problem/said';
 
 export interface ReasonDialogResult {
   readonly reason: string;
@@ -15,7 +17,7 @@ export interface ReasonDialogResult {
  */
 @Component({
   selector: 'bt-reason-dialog',
-  imports: [FormField, Icon],
+  imports: [FailureLine, FormField, Icon],
   template: `
     <dialog #dialog [attr.aria-labelledby]="headingId" (close)="onClose()" (cancel)="onCancel($event)">
       <form class="dlg" novalidate (submit)="submit($event)">
@@ -57,8 +59,11 @@ export interface ReasonDialogResult {
             <span>{{ label }}</span>
           </label>
         }
-        @if (error(); as error) {
-          <p class="error-line" role="alert"><bt-icon name="circle-x" /> <span>{{ error }}</span></p>
+        @if (error()) {
+          <div class="error-line">
+            <bt-icon name="circle-x" />
+            <bt-failure-line [said]="error()" />
+          </div>
         }
         @if (notice(); as notice) {
           <p class="notice" role="status"><bt-icon name="circle-check" /> <span>{{ notice }}</span></p>
@@ -139,6 +144,9 @@ export interface ReasonDialogResult {
       border-radius: var(--radius-sm);
       padding: var(--space-2) var(--space-3);
     }
+    .error-line bt-failure-line {
+      flex: 1;
+    }
     @media (max-width: 759.98px) {
       .dlg {
         padding: var(--space-6) var(--space-4);
@@ -166,7 +174,8 @@ export class ReasonDialog {
   readonly busyLabel = input('Working…');
   readonly tone = input<'danger' | 'primary'>('danger');
   readonly busy = input(false);
-  readonly error = input<string | null>(null);
+  /** The refusal of the last try: a plain sentence, or one with baton's failure behind it for Copy details. */
+  readonly error = input<string | Said | null>(null);
   /** A line above the actions, such as "Signed in again at 10:44. Your reason is kept; …". */
   readonly notice = input<string | null>(null);
   /** The action needs a sign-in under 15 minutes old (ADR 0024): pressing it shows the step-up panel instead. */

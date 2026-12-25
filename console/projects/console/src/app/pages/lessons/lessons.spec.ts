@@ -39,6 +39,8 @@ interface World {
   /** The next bulk confirmation answers 409 selection-changed with this count. */
   changedTo?: number;
   confirmRefusal?: {status: number; current: Lesson};
+  /** The next confirmation of one lesson fails with this problem. */
+  confirmFails?: {type: string; title: string; status: number; instance?: string};
   posts: {url: string; body: unknown}[];
 }
 
@@ -72,7 +74,9 @@ async function serve(fixture: ComponentFixture<LessonsPage>, world: World): Prom
         }
       } else if (/^\/v1\/lessons\/[^/]+:confirm$/.test(url)) {
         const id = url.split('/')[3].replace(':confirm', '');
-        if (world.confirmRefusal) {
+        if (world.confirmFails) {
+          request.flush(world.confirmFails, {status: world.confirmFails.status, statusText: 'Error'});
+        } else if (world.confirmRefusal) {
           request.flush({type: 'https://baton.firefly.dev/problems/stale-version', title: 'stale', status: world.confirmRefusal.status}, {status: world.confirmRefusal.status, statusText: 'Precondition Failed'});
         } else {
           world.agents = world.agents.filter((one) => one.id !== id);
@@ -205,6 +209,25 @@ describe('LessonsPage', () => {
     await serve(fixture, world);
     expect(TestBed.inject(Toasts).message()?.text).toBe('Ben Okafor confirmed this at 10:40.');
     expect(article('Cara Lind’s agent wrote · Dec 19')).toBeNull();
+  });
+
+  it('offers Copy details in the row when a confirmation fails with an error the console has no sentence for', async () => {
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    const world: World = {agents: [ben], imported: 0, posts: [], confirmFails: {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-3f1a9c7e20d4b856'}};
+    const {fixture, article} = await render(world);
+    const row = article('Ben Okafor’s agent wrote · Dec 20')!;
+    await userEvent.click(row.querySelector('button')!);
+    await serve(fixture, world);
+    const alert = row.querySelector<HTMLElement>('[role=alert]')!;
+    expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    const copy = [...row.querySelectorAll('button')].find((button) => visibleText(button) === 'Copy details')!;
+    expect(copy.classList.contains('quiet')).toBe(true);
+    expect(alert.contains(copy)).toBe(false);
+    copy.click();
+    await fixture.whenStable();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatch(/^type: unavailable\nstatus: 500\ntime: \S+\nrequest: req-3f1a9c7e20d4b856$/);
   });
 
   // AC-185: the confirm dialog states the count before it runs; the confirmer, the rest's ask and the auditor's refusal

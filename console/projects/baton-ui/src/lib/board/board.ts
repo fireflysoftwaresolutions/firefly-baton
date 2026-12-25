@@ -1,6 +1,8 @@
 import {ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, ViewEncapsulation, afterNextRender, computed, inject, input, output, signal} from '@angular/core';
 import {Icon} from '../icon/icon';
 import {AgentMark, Avatar, TeamMark} from '../identity/identity';
+import {FailureLine} from '../problem/failure-line';
+import type {Said} from '../problem/said';
 import {StateChip} from '../state-chip/state-chip';
 import {Tips} from '../tooltip/tooltip';
 import {
@@ -32,7 +34,7 @@ interface Held {
  */
 @Component({
   selector: 'bt-work-board',
-  imports: [AgentMark, Avatar, Icon, StateChip, TeamMark],
+  imports: [AgentMark, Avatar, FailureLine, Icon, StateChip, TeamMark],
   changeDetection: ChangeDetectionStrategy.OnPush,
   // The board's classes are the design system's (.wb, .wcard), loaded with the first board rather than with every page.
   encapsulation: ViewEncapsulation.None,
@@ -129,7 +131,7 @@ interface Held {
                     <p class="note" [class.warn-text]="note.warn" [class.muted]="!note.warn"><bt-icon [name]="note.icon" [size]="14" /><span>{{ note.text }}</span></p>
                   }
                   @if (refusalOf(card); as why) {
-                    <p class="refused" role="alert"><bt-icon name="circle-x" [size]="14" /><span>{{ why }}</span></p>
+                    <p class="refused"><bt-icon name="circle-x" [size]="14" /><bt-failure-line quiet [said]="why" /></p>
                   }
                   @if (card.chips?.length) {
                     <p class="chips">
@@ -220,8 +222,8 @@ export class WorkBoard {
   readonly readOnly = input(false);
   /** The page's own rules on top of the state machine and the lock; null allows the move. */
   readonly rule = input<MoveRule | null>(null);
-  /** Refusals the server gave, by card id, shown in the card in danger ink. */
-  readonly refusals = input<ReadonlyMap<string, string>>(new Map());
+  /** Refusals the server gave, by card id, shown in the card in danger ink; Copy details beside one the console has no sentence for. */
+  readonly refusals = input<ReadonlyMap<string, string | Said>>(new Map());
 
   readonly moved = output<WorkMove>();
   readonly opened = output<WorkCard>();
@@ -283,7 +285,7 @@ export class WorkBoard {
     });
   }
 
-  protected refusalOf(card: WorkCard): string | null {
+  protected refusalOf(card: WorkCard): string | Said | null {
     return this.refused().get(card.id) ?? this.refusals().get(card.id) ?? null;
   }
 

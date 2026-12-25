@@ -373,6 +373,26 @@ describe('AddItemDialog', () => {
     expect(document.activeElement).toBe(control('Plan'));
   });
 
+  it('offers Copy details beside the sentence when baton fails to add it with an error the console has no sentence for', async () => {
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    const {fixture, dialog, type, add, server} = await render();
+    await type('Title', 'IT fees');
+    await type('Question', 'What do card fees cost in Italy?');
+    add().click();
+    await serve(fixture, server);
+    server.creates[0].flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-8d2c4e6a0b1f3957'}, {status: 500, statusText: 'Internal Server Error'});
+    await serve(fixture, server);
+    const alert = dialog.querySelector<HTMLElement>('[role=alert]')!;
+    expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    const copy = [...dialog.querySelectorAll('button')].find((one) => visibleText(one) === 'Copy details')!;
+    expect(copy.classList.contains('quiet')).toBe(false);
+    expect(alert.contains(copy)).toBe(false);
+    copy.click();
+    await fixture.whenStable();
+    expect(writes[0]).toMatch(/^type: unavailable\nstatus: 500\ntime: \S+\nrequest: req-8d2c4e6a0b1f3957$/);
+  });
+
   it('keeps what was typed when baton does not answer, and retries with the same key', async () => {
     const {fixture, dialog, type, add, server} = await render();
     await type('Title', 'IT fees');

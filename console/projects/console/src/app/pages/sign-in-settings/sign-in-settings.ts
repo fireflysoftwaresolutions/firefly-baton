@@ -16,9 +16,11 @@ import {
   absoluteTime,
   problemSentence,
   problemSlug,
+  said,
   type IdentityProvider,
   type IdentityProviderTest,
   type Member,
+  type Said,
   type SignInSettings,
   type Trail,
 } from 'baton-ui';
@@ -121,7 +123,7 @@ export class SignInSettingsPage {
   private testWindow: Window | null = null;
 
   protected readonly dialogBusy = signal(false);
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly dialogNotice = signal<string | null>(null);
   private dialogKey = newIdempotencyKey();
 
@@ -570,7 +572,7 @@ export class SignInSettingsPage {
           (failure.unreachable
             ? 'baton did not answer, so nothing changed. Try again in a moment.'
             : failure.problem
-              ? `${problemSentence(failure.problem, {organization: this.organization()})} Nothing changed.`
+              ? said(`${problemSentence(failure.problem, {organization: this.organization()})} Nothing changed.`, failure)
               : `baton refused it (${failure.status}). Nothing changed.`),
       );
     } finally {

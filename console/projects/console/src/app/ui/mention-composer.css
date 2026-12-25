@@ -57,6 +57,9 @@ textarea {
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
 }
+.error-line bt-failure-line {
+  flex: 1;
+}
 .actions {
   justify-content: flex-end;
 }

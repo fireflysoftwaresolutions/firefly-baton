@@ -1,6 +1,6 @@
 import {Component, ElementRef, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {Icon, Toasts, problemSentence, type Milestone, type Plan, type PlanWork} from 'baton-ui';
+import {FailureLine, Icon, Toasts, saidFor, type Milestone, type Plan, type PlanWork, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {shortDate} from '../work/work-model';
 
@@ -10,7 +10,7 @@ import {shortDate} from '../work/work-model';
  */
 @Component({
   selector: 'bt-plan-settings',
-  imports: [Icon],
+  imports: [FailureLine, Icon],
   template: `
     <button class="btn" type="button" popovertarget="plan-settings" (click)="reset()"><bt-icon name="settings" />Plan settings</button>
     <div #pop id="plan-settings" class="pop" popover role="dialog" aria-labelledby="plan-settings-t">
@@ -35,7 +35,7 @@ import {shortDate} from '../work/work-model';
         </select>
       </label>
       @if (error(); as error) {
-        <p class="field"><span class="error" role="alert"><bt-icon name="circle-x" />{{ error }}</span></p>
+        <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></p>
       }
       <footer><button class="btn" type="button" [disabled]="busy()" (click)="save()">{{ busy() ? 'Saving…' : 'Save settings' }}</button></footer>
     </div>
@@ -54,7 +54,7 @@ export class PlanSettings {
   protected readonly accountable = signal('');
   protected readonly milestone = signal('');
   protected readonly busy = signal(false);
-  protected readonly error = signal<string | null>(null);
+  protected readonly error = signal<Said | null>(null);
 
   /** The owner first, then the people on the plan, in name order. */
   protected readonly people = computed(() => {
@@ -98,7 +98,7 @@ export class PlanSettings {
       this.saved.emit();
     } catch (error) {
       const failure = toApiError(error);
-      this.error.set(failure.problem ? problemSentence(failure.problem) : 'baton did not answer, so nothing changed. Try again in a moment.');
+      this.error.set(saidFor(failure, 'baton did not answer, so nothing changed. Try again in a moment.'));
     } finally {
       this.busy.set(false);
     }

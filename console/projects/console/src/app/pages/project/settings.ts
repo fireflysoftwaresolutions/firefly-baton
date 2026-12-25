@@ -1,7 +1,7 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Icon, PageHeader, ReasonDialog, Toasts, listOf, problemSentence, type Board, type Claim, type Problem, type Project, type ReasonDialogResult} from 'baton-ui';
+import {Banner, FailureLine, Icon, PageHeader, ReasonDialog, Toasts, listOf, saidFor, type Board, type Claim, type Problem, type Project, type ReasonDialogResult, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -41,7 +41,7 @@ const TYPES = [
  */
 @Component({
   selector: 'bt-project-settings',
-  imports: [Banner, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink],
+  imports: [Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, RouterLink],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !loaded()"></header>
@@ -146,7 +146,7 @@ const TYPES = [
         <div class="savebar" role="region" aria-label="Unsaved changes">
           <span class="grow">{{ change }}</span>
           @if (saveError(); as error) {
-            <span class="field"><span class="error" role="alert"><bt-icon name="circle-x" />{{ error }}</span></span>
+            <span class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line quiet [said]="error" /></span></span>
           }
           <button class="btn" type="button" (click)="discard()">Discard</button>
           <button class="btn primary" type="button" [disabled]="busy() || (form().visibility === 'team' && saved()?.visibility !== 'team' && visibilityReason().trim().length < 10)" (click)="save()">{{ busy() ? 'Saving…' : 'Save changes' }}</button>
@@ -176,7 +176,7 @@ const TYPES = [
           </ul>
           <label class="field">Why<textarea autofocus (input)="archiveReason.set($any($event.target).value)"></textarea><span class="counter" [attr.data-short]="archiveReason().trim().length < 10">{{ archiveReason().trim().length < 10 ? 10 - archiveReason().trim().length + ' more characters' : 500 - archiveReason().trim().length + ' left' }}</span></label>
           @if (archiveError(); as error) {
-            <p class="field"><span class="error" role="alert"><bt-icon name="circle-x" />{{ error }}</span></p>
+            <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line [said]="error" /></span></p>
           }
           <div class="actions">
             <button class="btn" type="button" (click)="archiveDialog().nativeElement.close()">Keep it active</button>
@@ -215,10 +215,10 @@ export class ProjectSettingsPage extends ProjectPageBase {
   private readonly limitsVersion = signal<number | null>(null);
   protected readonly loaded = computed(() => !!this.saved());
   protected readonly busy = signal(false);
-  protected readonly saveError = signal<string | null>(null);
+  protected readonly saveError = signal<string | Said | null>(null);
   protected readonly visibilityReason = signal('');
   protected readonly archiveReason = signal('');
-  protected readonly archiveError = signal<string | null>(null);
+  protected readonly archiveError = signal<string | Said | null>(null);
   protected readonly archiveRefusal = signal<string[] | null>(null);
   protected readonly unarchiving = signal(false);
   protected readonly archiveDialog = viewChild.required<ElementRef<HTMLDialogElement>>('archive');
@@ -406,8 +406,7 @@ export class ProjectSettingsPage extends ProjectPageBase {
     }
   }
 
-  private failed(error: unknown): string {
-    const failure = toApiError(error);
-    return failure.problem ? problemSentence(failure.problem, {project: this.name()}) : 'baton did not answer, so nothing changed. Try again in a moment.';
+  private failed(error: unknown): Said {
+    return saidFor(toApiError(error), 'baton did not answer, so nothing changed. Try again in a moment.', {project: this.name()});
   }
 }

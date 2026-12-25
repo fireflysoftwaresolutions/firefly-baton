@@ -11,4 +11,5 @@
 @media (max-width:759px){.data-list .row-item > .cell:first-child > .trunc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;text-wrap:pretty}}
 .actions-cell{gap:var(--space-2)}
 .row-error{grid-column:1/-1;display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink);font:var(--type-caption)}
+.row-error bt-failure-line{flex:1}
 .card > footer .meta{min-width:0}

@@ -5,18 +5,20 @@ import {
   AssigneePicker,
   Avatar,
   Banner,
+  CopyDetails,
   Icon,
   TeamMark,
   Toasts,
   count,
   listOf,
-  problemSentence,
+  saidFor,
   type DistributionPreview,
   type DistributionUnit,
   type PickOption,
   type Plan,
   type Problem,
   type Project,
+  type Said,
 } from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
@@ -33,7 +35,7 @@ const MAX = 500;
  */
 @Component({
   selector: 'bt-distribute-dialog',
-  imports: [AgentMark, AssigneePicker, Avatar, Banner, Icon, TeamMark],
+  imports: [AgentMark, AssigneePicker, Avatar, Banner, CopyDetails, Icon, TeamMark],
   styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
   template: `
     <dialog #dialog class="wide" aria-labelledby="dd-title" (close)="onClose()">
@@ -52,7 +54,9 @@ const MAX = 500;
           </bt-banner>
         }
         @if (error(); as error) {
-          <bt-banner tone="danger" live="alert" [heading]="error" />
+          <bt-banner tone="danger" live="alert" [heading]="error.text">
+            <bt-copy-details actions [failure]="error.failure" />
+          </bt-banner>
         }
 
         @if (preview(); as preview) {
@@ -142,7 +146,7 @@ export class DistributeDialog {
   protected readonly busy = signal(false);
   /** What changed since the preview the reader saw, after a stale apply. */
   protected readonly stale = signal<string | null>(null);
-  protected readonly error = signal<string | null>(null);
+  protected readonly error = signal<Said | null>(null);
   private generation = 0;
 
   protected readonly offered = computed(() => this.preview()?.units.filter((one) => one.offered) ?? []);
@@ -263,8 +267,7 @@ export class DistributeDialog {
     }
   }
 
-  private failed(error: unknown): string {
-    const failure = toApiError(error);
-    return failure.problem ? problemSentence(failure.problem, {project: this.project()?.name}) : 'baton did not answer, so nothing changed. Try again in a moment.';
+  private failed(error: unknown): Said {
+    return saidFor(toApiError(error), 'baton did not answer, so nothing changed. Try again in a moment.', {project: this.project()?.name});
   }
 }

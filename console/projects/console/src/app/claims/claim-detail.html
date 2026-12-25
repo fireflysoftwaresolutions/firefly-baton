@@ -91,7 +91,7 @@
   @if (loaded(); as loaded) {
     <div class="detail-actions">
       @if (actionError(); as error) {
-        <p class="error-line" role="alert">{{ error }}</p>
+        <bt-failure-line class="error-line" quiet [said]="error" />
       }
       @if (asking()) {
         <form class="ask" (submit)="$event.preventDefault(); sendAsk()">
@@ -99,7 +99,7 @@
             <textarea id="ask-text" maxlength="2000" [value]="askText()" (input)="askText.set($any($event.target).value)"></textarea>
           </label>
           @if (askError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
+            <bt-failure-line class="error-line" quiet [said]="error" />
           }
           <div class="actions">
             <button type="button" class="btn" (click)="asking.set(false)">Cancel</button>

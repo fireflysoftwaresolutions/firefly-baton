@@ -1,7 +1,7 @@
 import {Component, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, Banner, ClaimPill, Command, Icon, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, Time, Toasts, problemSentence, type Claim, type IconName, type SourceBinding} from 'baton-ui';
+import {CopyDetails, Banner, ClaimPill, Command, Icon, PageHeader, ReasonDialog, Rows, Sheet, Skeleton, Time, Toasts, saidFor, type Claim, type IconName, type Said, type SourceBinding} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ProjectPageBase} from './project-tabs';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
@@ -174,7 +174,7 @@ export class ProjectSourcesPage extends ProjectPageBase {
   protected readonly chosen = signal<(typeof KINDS)[number]['kind']>('documents');
   protected readonly removing = signal<SourceBinding | null>(null);
   protected readonly busy = signal(false);
-  protected readonly removeError = signal<string | null>(null);
+  protected readonly removeError = signal<Said | null>(null);
   private readonly removeDialog = viewChild<ReasonDialog>('remove');
   protected readonly kinds = KINDS;
 
@@ -258,7 +258,7 @@ export class ProjectSourcesPage extends ProjectPageBase {
       this.reload();
     } catch (error) {
       const failure = toApiError(error);
-      this.removeError.set(failure.problem ? problemSentence(failure.problem, {project: this.name()}) : 'baton did not answer, so nothing changed. Try again in a moment.');
+      this.removeError.set(saidFor(failure, 'baton did not answer, so nothing changed. Try again in a moment.', {project: this.name()}));
     } finally {
       this.busy.set(false);
     }

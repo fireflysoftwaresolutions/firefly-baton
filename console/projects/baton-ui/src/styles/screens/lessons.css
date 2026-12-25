@@ -15,7 +15,7 @@
 /* The one line above the list while the import's placeholder holds its lessons back: the sentence, then its two ways out. */
 .import-line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2);margin-bottom:var(--space-4)}
 .import-line p{font:var(--type-body);color:var(--text);margin-right:var(--space-2);text-wrap:pretty}
-.row-error{padding:var(--space-1) var(--space-2);border-radius:var(--radius-xs);background:var(--danger-bg);color:var(--danger-ink);font:var(--type-caption)}
+.row-error{margin-top:var(--space-1);padding:var(--space-1) var(--space-2);border-radius:var(--radius-xs);background:var(--danger-bg);color:var(--danger-ink);font:var(--type-caption)}
 .author-filter select{max-width:18rem}
 .toolbar .note{font:var(--type-caption);color:var(--muted);max-width:32rem}
 @media (max-width:759px){

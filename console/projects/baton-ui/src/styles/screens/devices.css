@@ -39,6 +39,7 @@ p.context[sheet-context]{white-space:normal}
 .commands{display:grid;gap:var(--space-2);margin-top:var(--space-2)}
 .then{margin-top:var(--space-3)}
 .error-line{display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink)}
+.error-line bt-failure-line{flex:1}
 .kind-tile{display:inline-grid;place-items:center;flex:none;width:var(--layout-avatar-sm);height:var(--layout-avatar-sm);border-radius:var(--radius-sm);background:var(--sunken);color:var(--text)}
 .facts dd .btn{margin-left:var(--space-2)}
 .form-sm .choice{gap:var(--space-2)}

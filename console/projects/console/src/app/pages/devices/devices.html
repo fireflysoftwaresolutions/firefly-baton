@@ -246,7 +246,7 @@
       </fieldset>
       <p class="meta">A connector token never gets admin rights, and works only while Claude connectors are on for {{ orgName() }}.</p>
       @if (tokenError(); as error) {
-        <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
+        <div class="error-line"><bt-icon name="circle-x" class="inherit" /><bt-failure-line quiet [said]="error" /></div>
       }
       <div class="actions">
         <button type="button" class="btn quiet" (click)="tokenForm.set(false)">Cancel</button>
@@ -336,7 +336,7 @@
           <input id="rename-field" type="text" maxlength="120" [value]="newName()" (input)="newName.set($any($event.target).value)" />
         </label>
         @if (renameError(); as error) {
-          <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
+          <div class="error-line"><bt-icon name="circle-x" class="inherit" /><bt-failure-line quiet [said]="error" /></div>
         }
         <div class="actions">
           <button type="button" class="btn quiet" (click)="renaming.set(false)">Cancel</button>

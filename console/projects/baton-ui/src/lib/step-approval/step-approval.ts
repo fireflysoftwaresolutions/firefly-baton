@@ -3,6 +3,8 @@ import {RouterLink} from '@angular/router';
 import type {Attribution, Request, Result, ResultMark, Run, Step} from '../api';
 import {Banner} from '../banner/banner';
 import {Icon} from '../icon/icon';
+import {FailureLine} from '../problem/failure-line';
+import type {Said} from '../problem/said';
 import {resultTitle} from '../run-view/run-view-model';
 import {count, listOf} from '../text/words';
 import {Clock, READER_TIME_ZONE} from '../time/clock';
@@ -95,7 +97,7 @@ export function approverInputsLine(inputs: Request['approver_inputs'] | null | u
  */
 @Component({
   selector: 'bt-step-approval',
-  imports: [Banner, Icon, RouterLink],
+  imports: [Banner, FailureLine, Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p class="sub">
@@ -141,7 +143,7 @@ export function approverInputsLine(inputs: Request['approver_inputs'] | null | u
         }
       }
       @if (error(); as error) {
-        <p class="error-line" role="alert">{{ error }}</p>
+        <bt-failure-line class="error-line" quiet [said]="error" />
       }
       <div class="actions">
         <button type="button" class="btn" (click)="reject.emit()">Reject…</button>
@@ -240,7 +242,8 @@ export class StepApproval {
   /** The project's History, where each input the approver wrote links to its record (D873); null shows names only. */
   readonly historyLink = input<readonly string[] | null>(null);
   readonly busy = input(false);
-  readonly error = input<string | null>(null);
+  /** The refusal of the reader's last decision: a plain sentence, or one with baton's failure behind it. */
+  readonly error = input<string | Said | null>(null);
   readonly approve = output<readonly string[]>();
   readonly reject = output<void>();
 

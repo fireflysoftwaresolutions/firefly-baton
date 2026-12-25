@@ -85,6 +85,46 @@ describe('ClaimDetail', () => {
     expect(visibleText(element.querySelector('.detail-actions'))).toBe('Release');
   });
 
+  it('offers a quiet Copy details under the sentence when Release fails with an error the console has no sentence for', async () => {
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    const parked = claim({id: 'clm_parked', lease_class: 'parked', holder: holder({id: 'mbr_lea', display_name: 'Lea Park'}, {session: null}), queue_length: 0, parked_from_handoff: null});
+    const {fixture, element, button} = await render(parked);
+    button('Release')!.click();
+    await settle(fixture);
+    http()
+      .expectOne('/v1/claims/clm_parked:release')
+      .flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-5b0e2d9f7a13c468'}, {status: 500, statusText: 'Internal Server Error'});
+    await settle(fixture);
+    const actions = element.querySelector('.detail-actions') as HTMLElement;
+    const alert = actions.querySelector<HTMLElement>('[role=alert]')!;
+    expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    const copy = [...actions.querySelectorAll('button')].find((one) => visibleText(one) === 'Copy details')!;
+    expect(copy.classList.contains('quiet')).toBe(true);
+    expect(alert.contains(copy)).toBe(false);
+    copy.click();
+    await settle(fixture);
+    expect(writes[0]).toMatch(/^type: unavailable\nstatus: 500\ntime: \S+\nrequest: req-5b0e2d9f7a13c468$/);
+    await expectNoAxeViolations(actions);
+  });
+
+  it('offers Copy details in the break dialog when the break fails with an error the console has no sentence for', async () => {
+    const {fixture, element, button} = await render(anaApi, {holderState: 'stale'});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it');
+    await settle(fixture);
+    (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+    await settle(fixture);
+    http()
+      .expectOne('/v1/claims/clm_api:break')
+      .flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-5b0e2d9f7a13c468'}, {status: 500, statusText: 'Internal Server Error'});
+    await settle(fixture);
+    expect(visibleText(dialog.querySelector('[role=alert]'))).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    expect([...dialog.querySelectorAll('button')].map((one) => visibleText(one))).toEqual(['Copy details', 'Keep claim', 'Break claim']);
+  });
+
   it('lists what a break does in an advise project: the token, the files, the waiter’s own request, the handoff', async () => {
     const {fixture, element, button} = await render({...anaApi, carried_by: 'hof_refunds'}, {handoff: handoffTo({id: 'mbr_lea', display_name: 'Lea Park'})});
     button('Break claim…')!.click();

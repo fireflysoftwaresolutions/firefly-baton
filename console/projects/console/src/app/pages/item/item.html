@@ -41,7 +41,10 @@
 }
 
 @if (watchError(); as error) {
-  <bt-banner tone="danger" live="alert">{{ error }}</bt-banner>
+  <bt-banner tone="danger" live="alert">
+    {{ error.text }}
+    <bt-copy-details actions [failure]="error.failure" />
+  </bt-banner>
 }
 
 @if (notFound()) {

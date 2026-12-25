@@ -1,6 +1,6 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {CopyDetails, AgentMark, Avatar, Banner, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, problemSentence, type ProjectGrant, type ReasonDialogResult, type Team} from 'baton-ui';
+import {CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ReasonDialog, Rows, Skeleton, Toasts, possessive, saidFor, type ProjectGrant, type ReasonDialogResult, type Said, type Team} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {Directory} from '../../core/directory';
 import {ProjectPageBase} from './project-tabs';
@@ -15,7 +15,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
  */
 @Component({
   selector: 'bt-project-members',
-  imports: [CopyDetails, AgentMark, Avatar, Banner, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, FailureLine, Icon, PageHeader, ProjectUnavailable, SettingsTabs, ReasonDialog, Rows, Skeleton],
   styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   template: `
     <header bt-page-header heading="Project settings" [trail]="trail()" [context]="context()" [busy]="!unavailable() && !rows() && !failure()">
@@ -93,7 +93,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
         </label>
         <label class="field">Why, shown to them and in the journal<textarea #why minlength="10" maxlength="500" (input)="grantReason.set(why.value)"></textarea><span class="counter" [attr.data-short]="grantReason().trim().length < 10">{{ grantReason().trim().length < 10 ? (10 - grantReason().trim().length) + ' more characters' : (500 - grantReason().trim().length) + ' left' }}</span></label>
         @if (grantError(); as error) {
-          <p class="field"><span class="error" role="alert"><bt-icon name="circle-x" />{{ error }}</span></p>
+          <p class="field"><span class="error"><bt-icon name="circle-x" /><bt-failure-line [said]="error" /></span></p>
         }
         <div class="actions">
           <button class="btn" type="button" (click)="grantDialog().nativeElement.close()">Cancel</button>
@@ -145,8 +145,8 @@ export class ProjectMembersPage extends ProjectPageBase {
   protected readonly revoking = signal<MemberRow | null>(null);
   protected readonly busy = signal(false);
   protected readonly grantReason = signal('');
-  protected readonly grantError = signal<string | null>(null);
-  protected readonly revokeError = signal<string | null>(null);
+  protected readonly grantError = signal<string | Said | null>(null);
+  protected readonly revokeError = signal<string | Said | null>(null);
   protected readonly grantDialog = viewChild.required<ElementRef<HTMLDialogElement>>('grant');
   private readonly person = viewChild.required<ElementRef<HTMLSelectElement>>('person');
   private readonly role = viewChild.required<ElementRef<HTMLSelectElement>>('role');
@@ -289,8 +289,7 @@ export class ProjectMembersPage extends ProjectPageBase {
     }
   }
 
-  private failed(error: unknown): string {
-    const failure = toApiError(error);
-    return failure.problem ? problemSentence(failure.problem, {project: this.name()}) : 'baton did not answer, so nothing changed. Try again in a moment.';
+  private failed(error: unknown): Said {
+    return saidFor(toApiError(error), 'baton did not answer, so nothing changed. Try again in a moment.', {project: this.name()});
   }
 }

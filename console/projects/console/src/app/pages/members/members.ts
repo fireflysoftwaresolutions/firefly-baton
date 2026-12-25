@@ -20,8 +20,10 @@ import {Avatar,
   firstName,
   problemSentence,
   problemSlug,
+  saidFor,
   type Member,
   type MemberMergePreview,
+  type Said,
   type Session,
   type Team, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
@@ -96,7 +98,7 @@ export class MembersPage {
   protected readonly menuMember = signal<Member | null>(null);
   /** Imported records per placeholder, from its merge preview. */
   protected readonly records = signal<ReadonlyMap<string, number>>(new Map());
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly dialogNotice = signal<string | null>(null);
   private actionKey = newIdempotencyKey();
 
@@ -407,7 +409,7 @@ export class MembersPage {
       this.preview.set(await firstValueFrom(this.api.get('/v1/members/{memberId}:merge-preview', {path: {memberId: member.id}, query: {into: this.intoId()}})));
     } catch (error) {
       this.preview.set(null);
-      this.dialogError.set(problemSentence(toApiError(error).problem ?? {type: 'unavailable', title: '', status: 503}));
+      this.dialogError.set(saidFor(toApiError(error), problemSentence({type: 'unavailable', title: '', status: 503})));
     }
   }
 
@@ -434,7 +436,7 @@ export class MembersPage {
       dialog.showStepUp();
       return;
     }
-    this.dialogError.set(failure.unreachable || !failure.problem ? fallback : problemSentence(failure.problem, {organization: this.organization()}));
+    this.dialogError.set(saidFor(failure, fallback, {organization: this.organization()}));
   }
 
   protected async signInAgain(which: 'remove' | 'merge'): Promise<void> {

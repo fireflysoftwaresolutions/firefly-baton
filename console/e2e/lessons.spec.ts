@@ -48,6 +48,36 @@ test.describe('Lessons to confirm', () => {
     await expect(page.locator('.answer')).toHaveText('2 lessons written by agents match these filters.');
   });
 
+  test('offers Copy details in the row when confirming fails with an error the console has no sentence for, and copies only what an admin needs', async ({page, world, context}) => {
+    await world('full', 'lea');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const errors: string[] = [];
+    page.on('console', (message) => void (message.type() === 'error' && errors.push(message.text())));
+    page.on('pageerror', (error) => errors.push(error.message));
+    // As baton's server answers an unexpected error: unavailable with status 500, the request id in instance.
+    await page.route(
+      (url) => /^\/v1\/lessons\/[^/]+:confirm$/.test(url.pathname),
+      (route) =>
+        route.fulfill({
+          status: 500,
+          contentType: 'application/problem+json',
+          body: JSON.stringify({type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-4e7a1c9b3d0f2865', slug: 'unavailable'}),
+        }),
+    );
+    await signIn(page, PAGE);
+    const ben = page.getByRole('article', {name: 'Ben Okafor’s agent wrote · Dec 20'});
+    await ben.getByRole('button', {name: 'Confirm lesson'}).click();
+    await expect(ben.getByRole('alert')).toHaveText('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    await ben.getByRole('button', {name: 'Copy details'}).click();
+    await expect(ben.getByRole('button', {name: 'Copied'})).toBeVisible();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toMatch(/^type: unavailable\nstatus: 500\ntime: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\nrequest: req-4e7a1c9b3d0f2865$/);
+    await expect(ben).toHaveCount(1);
+    await expectAccessible(page);
+    // The browser logs the failed request itself; the console adds no error of its own.
+    expect(errors.filter((text) => !/status of 500/.test(text))).toEqual([]);
+  });
+
   test('confirms a whole import, recounting when lessons arrive', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, PAGE);

@@ -4,6 +4,7 @@ import {firstValueFrom} from 'rxjs';
 import {Avatar,
   CopyDetails,
   Banner,
+  FailureLine,
   Clock,
   Icon,
   PageHeader,
@@ -17,9 +18,10 @@ import {Avatar,
   chipFor,
   count,
   firstName,
-  problemSentence,
   problemSlug,
-  type DataRequest, type Trail} from 'baton-ui';
+  said,
+  saidFor,
+  type DataRequest, type Said, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
@@ -35,7 +37,7 @@ const RETRY_MS = 10_000;
  */
 @Component({
   selector: 'bt-data-requests-page',
-  imports: [CopyDetails, Avatar, Banner, Icon, PageHeader, ReasonDialog, Skeleton, StateChip],
+  imports: [CopyDetails, Avatar, Banner, FailureLine, Icon, PageHeader, ReasonDialog, Skeleton, StateChip],
   templateUrl: './data-requests.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/data-requests.css',
 })
@@ -58,9 +60,9 @@ export class DataRequestsPage {
   protected readonly requests = signal<readonly DataRequest[] | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly busy = signal<string | null>(null);
-  protected readonly rowError = signal<{id: string; text: string} | null>(null);
-  protected readonly pageError = signal<string | null>(null);
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly rowError = signal<{id: string; said: string | Said} | null>(null);
+  protected readonly pageError = signal<Said | null>(null);
+  protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly dialogNotice = signal<string | null>(null);
   protected readonly deciding = signal<{request: DataRequest; approve: boolean} | null>(null);
   private decisionKey = newIdempotencyKey();
@@ -150,7 +152,7 @@ export class DataRequestsPage {
       const failure = toApiError(error);
       this.rowError.set({
         id: request.id,
-        text:
+        said:
           failure.status === 404
             ? 'This copy is no longer available: it was downloaded or its 24 hours passed. Ask for a new one.'
             : this.sentence(failure, 'baton could not start the download. Try again in a moment.'),
@@ -231,10 +233,10 @@ export class DataRequestsPage {
     this.approveDialog().hideStepUp();
   }
 
-  private sentence(failure: ApiError, fallback: string): string {
-    if (failure.unreachable) return fallback;
-    if (failure.problem && problemSlug(failure.problem) === 'legal-hold') return `${this.organization()} is under a legal hold, so erasure waits until an admin lifts it. Exports still work.`;
-    return failure.problem ? problemSentence(failure.problem, {organization: this.organization(), now: this.clock.now(), zone: this.zone}) : fallback;
+  private sentence(failure: ApiError, fallback: string): Said {
+    if (failure.unreachable) return said(fallback);
+    if (failure.problem && problemSlug(failure.problem) === 'legal-hold') return said(`${this.organization()} is under a legal hold, so erasure waits until an admin lifts it. Exports still work.`);
+    return saidFor(failure, fallback, {organization: this.organization(), now: this.clock.now(), zone: this.zone});
   }
 
   protected readonly count = count;

@@ -8,18 +8,20 @@ import {
   Banner,
   Clock,
   Empty,
+  FailureLine,
   READER_TIME_ZONE,
   ReasonDialog,
   Toasts,
   absoluteTime,
   count,
   possessive,
-  problemSentence,
+  saidFor,
   problemSlug,
   type Lesson,
   type Member,
   type Project,
   type Trail,
+  type Said,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
@@ -67,7 +69,7 @@ function authorFrom(member: Member): Author {
  */
 @Component({
   selector: 'bt-lessons-page',
-  imports: [CopyDetails, AgentMark, Avatar, Banner, Empty, PageHead, ReasonDialog, RouterLink, SettingsTabs],
+  imports: [CopyDetails, AgentMark, Avatar, Banner, Empty, FailureLine, PageHead, ReasonDialog, RouterLink, SettingsTabs],
   templateUrl: './lessons.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/lessons.css',
 })
@@ -98,9 +100,9 @@ export class LessonsPage {
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly moreFailed = signal(false);
   protected readonly busy = signal<string | null>(null);
-  protected readonly rowError = signal<{id: string; text: string} | null>(null);
+  protected readonly rowError = signal<{id: string; said: string | Said} | null>(null);
   protected readonly setNotice = signal<string | null>(null);
-  protected readonly setError = signal<string | null>(null);
+  protected readonly setError = signal<string | Said | null>(null);
   /** The count the open dialog confirms; the server refuses when the filter no longer matches it. */
   protected readonly setCount = signal(0);
   protected readonly teamSize = signal<number | null>(null);
@@ -442,7 +444,7 @@ export class LessonsPage {
       } else {
         this.rowError.set({
           id: lesson.id,
-          text: failure.problem ? problemSentence(failure.problem, {project: this.projectName()}) : 'baton did not answer, so the lesson still waits. Try again in a moment.',
+          said: saidFor(failure, 'baton did not answer, so the lesson still waits. Try again in a moment.', {project: this.projectName()}),
         });
       }
     } finally {
@@ -515,7 +517,7 @@ export class LessonsPage {
         this.matching.set(now);
         this.setKey = newIdempotencyKey();
       } else {
-        this.setError.set(failure.problem ? problemSentence(failure.problem, {project: this.projectName()}) : 'baton did not answer, so nothing was confirmed. Try again in a moment.');
+        this.setError.set(saidFor(failure, 'baton did not answer, so nothing was confirmed. Try again in a moment.', {project: this.projectName()}));
       }
     } finally {
       this.busy.set(null);

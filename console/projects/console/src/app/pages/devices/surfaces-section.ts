@@ -2,7 +2,7 @@ import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, 
 import {DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {ActivatedRoute, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, READER_TIME_ZONE, ReasonDialog, type ReasonDialogResult, Toasts, absoluteTime, possessive, problemSentence, problemSlug, type Member, type Organization, type SurfaceContact} from 'baton-ui';
+import {Banner, Clock, Command, Icon, READER_TIME_ZONE, ReasonDialog, type ReasonDialogResult, Toasts, absoluteTime, possessive, problemSentence, problemSlug, said, type Member, type Organization, type Said, type SurfaceContact} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
@@ -70,7 +70,7 @@ export class SurfacesSection {
   private readonly typed = signal<string | null>(null);
   protected readonly fieldError = signal<string | null>(null);
   protected readonly busy = signal(false);
-  protected readonly dialogError = signal<string | null>(null);
+  protected readonly dialogError = signal<string | Said | null>(null);
   protected readonly dialogNotice = signal<string | null>(null);
   /** baton refused the contact (422): its words, with Edit the contact. */
   protected readonly refused = signal<string | null>(null);
@@ -231,7 +231,7 @@ export class SurfacesSection {
       this.dialogError.set(
         failure.unreachable || !failure.problem
           ? 'baton did not answer, so whom to ask did not change. Try again in a moment.'
-          : `${problemSentence(failure.problem, {organization: this.orgName()})} Whom to ask did not change.`,
+          : said(`${problemSentence(failure.problem, {organization: this.orgName()})} Whom to ask did not change.`, failure),
       );
     } finally {
       this.busy.set(false);
