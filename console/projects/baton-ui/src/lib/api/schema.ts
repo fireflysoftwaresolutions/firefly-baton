@@ -3114,7 +3114,7 @@ export interface paths {
         put?: never;
         /**
          * Start a run (one live run per session) with its calibration (R28.1, R28.9)
-         * @description From a session (a token that names one), a run of another project than the session's, named with project, answers 409 run-in-another-project naming that project by name and key, and nothing is stored: a session runs only its own project's runs, as startPlaybookRun says (R54.12, D646). A call in no session and the console's own sign-in session, which works in no project, start a run in any project they may see (D654).
+         * @description From a session (a token that names one), a run of another project than the session's, named with project, answers 409 run-in-another-project naming that project by name and key, and nothing is stored: a session runs only its own project's runs, as startPlaybookRun says (R54.12, D646). A call in no session and the console's own sign-in session, which works in no project, start a run in any project they may see (D654). The answer carries the run's calibration (Run.calibration); a replay of the same key answers it as first computed.
          */
         post: operations["startRun"];
         delete?: never;
@@ -9737,6 +9737,8 @@ export interface components {
             mode: "auto" | "guided";
             kind_of_work?: string | null;
             estimate_minutes?: number | null;
+            /** @description Only in the answer of startRun and startPlaybookRun (R28.9, OQ-171): the median ratio of actual to estimated time of the last complete block of 20 finished runs of the run's project and kind of work when it started, blocks fixed by each run's first close as the accounting estimates count them (C-SN-07, never a sliding last 20), and the estimate it suggests for the run's estimate_minutes (null without one), under the 3-person minimum of D21. runs_counted is 20, or 0 before the first block completes. Every read of a run (getRun, listRuns, baton_run, as_of) leaves it out */
+            calibration?: components["schemas"]["Calibration"] | null;
             /**
              * @description done: ended with no step pending, running or blocked, no decision waiting and no approval missing; ended: ended with a reason while one was (R28.4, D423); done and ended are final
              * @enum {string}

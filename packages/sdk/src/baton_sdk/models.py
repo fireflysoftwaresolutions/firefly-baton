@@ -4208,6 +4208,7 @@ class Run(TypedDict):
     mode: Literal["auto", "guided"]
     kind_of_work: NotRequired[str | None]
     estimate_minutes: NotRequired[int | None]
+    calibration: NotRequired[Calibration | None]
     state: Literal["running", "blocked", "done", "ended", "orphaned"]
     steps: list[Step]
     decisions_waiting: NotRequired[int]

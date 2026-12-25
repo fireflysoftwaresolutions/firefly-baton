@@ -547,6 +547,11 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
 | `baton agent set [--agent <agt_ id>] [--capabilities a,b] [--surfaces x,y] [--label "…"]` | `updateAgent` (the current session's agent; outside a session `--agent` is required; a list replaces the agent's whole list) |
 | `--as-of <position or time>` on every read command, except the reads of the present: `baton inbox`, `baton project overview` and `baton team show` take none (D832, D833), and argparse refuses it with exit 2 | `as_of` |
 
+`baton run start` and `baton playbook start` print the run's `calibration` (R28.9) on the line after the run: "Runs
+like this took 1.4 times their estimates (last 20); suggested estimate: 84 min." with the suggestion only when the run
+has an estimate, "Calibration hidden: fewer than 3 people ran this kind of work." when it is suppressed, and nothing
+when no run was counted. `--json` prints the answer as it is.
+
 ## CLI commands of plans, the board, projects and teams
 
 Each command is a thin call of one operation ([ADR 0044](../docs/adr/0044-plans-decide-who-does-what.md),
@@ -638,6 +643,11 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-24: a new run's calibration on the command line
+
+- **Added:** `baton run start` and `baton playbook start` print the run's calibration, which the start's answer now
+  carries (`Run.calibration`, R28.9, AC-109, [ADR 0057](../docs/adr/0057-run-calibration-journal-coverage-agent-notices-and-v1-capacity.md)).
 
 ### 2026-12-24: a prefix-bound repository's commits
 
