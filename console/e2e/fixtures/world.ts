@@ -307,10 +307,25 @@ function laneOf(seed: SessionSeed, lane: string | LaneSeed, index: number): Lane
 }
 
 /**
- * The surface a session runs on, as the server names it from the session's host (R46.5): every chat through the Claude
- * connector is claude.ai, in a browser, Claude Desktop's chat or Cowork alike (D791, D1039).
+ * The surface a session runs on, by its host kind, as the server's surface_of names it (R46.5,
+ * packages/server/src/baton_server/shared/kernel/surfaces.py): every chat through the Claude connector is claude.ai, in a
+ * browser, Claude Desktop's chat or Cowork alike (D791, D1039); an MCP client baton cannot tell is an MCP client, and
+ * any other host Other.
  */
-const SURFACES: Record<string, string> = {claude_code: 'Claude Code', codex: 'Codex', claude: 'claude.ai', chatgpt: 'ChatGPT', direct: 'API'};
+const SURFACES: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  'claude-agent-sdk': 'Claude Agent SDK',
+  'openai-agents-sdk': 'OpenAI Agents SDK',
+  direct: 'API',
+  'mcp:claude-ai': 'claude.ai',
+  'mcp:claude-desktop': 'Claude Desktop',
+  'mcp:chatgpt': 'ChatGPT',
+  'mcp:vscode': 'VS Code',
+  'mcp:claude-code': 'Claude Code',
+  'mcp:codex': 'Codex',
+};
+const surfaceOf = (host_kind: string): string => SURFACES[host_kind] ?? (host_kind.startsWith('mcp:') ? 'MCP client' : 'Other');
 
 function sessionOf(seed: SessionSeed, claims: number): Session {
   const agent = AGENTS[seed.agent];
@@ -346,7 +361,7 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
     place: seed.place ?? null,
     // As the server records them: how it detected the host, never an app, and the surface the host runs on.
     host_detected: chat ? 'declared' : 'payload',
-    surface: SURFACES[agent.host_kind],
+    surface: surfaceOf(agent.host_kind),
   };
 }
 

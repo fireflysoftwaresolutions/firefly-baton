@@ -286,10 +286,19 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     // The sheet names the carried run by its goal, and after the answer it opens the next item that waits, Ben's
     // commit to approve.
     await world('full', 'lea', ['inb_handoff']);
+    const live = page.waitForResponse((response) => new URL(response.url()).pathname === '/v1/sessions' && new URL(response.url()).searchParams.get('live') === 'true');
     await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Handoff from Ana Ruiz'})).toBeVisible();
     await expect(detail.getByText('Seen', {exact: true})).toBeVisible();
+    // Each live session names the surface it runs on, as the server's surface_of does: the sentence below names the chat by it.
+    const sessions = ((await (await live).json()) as {items: {host_kind: string; agent: {label: string}; surface?: string}[]}).items;
+    expect(sessions.map((session) => [session.agent.label, session.host_kind, session.surface])).toEqual(
+      expect.arrayContaining([
+        ['Claude Code', 'claude-code', 'Claude Code'],
+        ['Claude Cowork', 'mcp:claude-ai', 'claude.ai'],
+      ]),
+    );
     // What it carries: the run by its goal, and the claims as riding in the handoff rather than on a lease.
     const carries = detail.locator('.carries');
     await expect(carries).toContainText('Run “Refunds split”');
