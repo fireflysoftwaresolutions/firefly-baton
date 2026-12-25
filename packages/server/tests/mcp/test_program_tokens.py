@@ -15,7 +15,8 @@ import asyncio
 import io
 import json
 import re
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,10 +28,12 @@ from baton_cli.cli import run
 from baton_cli.context import Context
 from baton_cli.hook.origin import Login, remember_login
 from baton_cli.hook.secrets import admin_item
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
+from baton_server.identity.application.confirmations import PersonConfirmationService
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.integration.test_confirmation_page_and_limit import console_of
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import MODERN, connected, http, path_claim, text_of
 
@@ -77,10 +80,26 @@ def machine(root: Path, **variables: str) -> dict[str, str]:
     return {"HOME": str(root / "home"), "BATON_DATA_DIR": str(root / "baton-data"), **variables}
 
 
-async def cli(environment: dict[str, str], *arguments: str) -> tuple[int, str, str]:
-    """``baton …`` as a person or a program runs it, in a thread, so this loop goes on serving its calls."""
+Approver = Callable[[str], Coroutine[Any, Any, None]]
+
+
+async def cli(environment: dict[str, str], *arguments: str, person: Approver | None = None) -> tuple[int, str, str]:
+    """``baton …`` as a person or a program runs it, in a thread, so this loop goes on serving its calls. A write the
+    device token makes only with its person's confirmation (ADR 0047) waits for it: the first time the CLI waits,
+    ``person`` approves the confirmation the CLI printed, as the person does in her console, and the CLI's next read
+    finds it approved and sends the write again."""
     out, err = io.StringIO(), io.StringIO()
-    context = Context(environment, out=out, err=err, cwd=environment["HOME"])
+    loop, approved = asyncio.get_running_loop(), set[str]()
+
+    def wait(seconds: float) -> None:
+        printed = re.findall(r"/confirm/(pcf_[0-9a-hjkmnp-tv-z]{26})", err.getvalue())
+        if person is None or not printed or printed[-1] in approved:
+            time.sleep(seconds)
+            return
+        approved.add(printed[-1])
+        asyncio.run_coroutine_threadsafe(person(printed[-1]), loop).result(timeout=30)
+
+    context = Context(environment, out=out, err=err, cwd=environment["HOME"], sleep=wait)
     code = await asyncio.to_thread(run, list(arguments), context)
     return code, out.getvalue(), err.getvalue()
 
@@ -124,6 +143,15 @@ async def test_an_sdk_programs_token_comes_from_the_baton_commands_and_acts_for_
     item = admin_item(application.url)
     kept.set_password(item.service, item.username, await issue(organization, kind=TokenKind.ADMIN, scopes=ADMIN))
     ana_token = await issue(organization, member=ana)
+    confirmations = application.bean(PersonConfirmationService)
+
+    async def ana_approves(pcf: str) -> None:
+        """Ana approves, in her console, what her device CLI asked her to confirm."""
+        console = console_of(organization, ana.member_id)
+        await application.in_unit(
+            organization.id, ana.member_id, lambda: confirmations.approve(console, decode(pcf, "pcf"))
+        )
+
     ana_laptop = machine(tmp_path / "ana", BATON_URL=application.url, BATON_TOKEN=ana_token)
 
     created = await cli(omar, "service-account", "create", "forge", "--json")
@@ -131,7 +159,17 @@ async def test_an_sdk_programs_token_comes_from_the_baton_commands_and_acts_for_
     issued = await cli(omar, "service-account", "token", forge, *SCOPES, "--project", project, "--days", "30")
     service_token = issued[1].strip()
     granted = await cli(
-        ana_laptop, "delegation", "grant", forge, *SCOPES, "--project", project, "--days", "7", "--json"
+        ana_laptop,
+        "delegation",
+        "grant",
+        forge,
+        *SCOPES,
+        "--project",
+        project,
+        "--days",
+        "7",
+        "--json",
+        person=ana_approves,
     )
     delegation = json.loads(granted[1])["id"]
     program = machine(tmp_path / "forge", BATON_URL=application.url, BATON_TOKEN=service_token)
@@ -155,7 +193,7 @@ async def test_an_sdk_programs_token_comes_from_the_baton_commands_and_acts_for_
                 f"{application.url}/v1/journal/entries", params={"project": project, "type": "claim.granted"}
             )
         ).json()["items"]
-    revoked = await cli(ana_laptop, "delegation", "revoke", delegation)
+    revoked = await cli(ana_laptop, "delegation", "revoke", delegation, person=ana_approves)
     after_revocation = await cli(program, "delegation", "token", delegation, "--json")
     await switch_api_tokens(baton, organization, on=False)
     surface_off = await cli(omar, "service-account", "token", forge, *SCOPES, "--days", "30", "--json")
