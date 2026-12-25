@@ -1,11 +1,11 @@
 """A replica stopped with 50 requests in flight (R52.2; ADR 0037, graceful shutdown): ``baton-server`` runs as its own
 process, started the way an operator starts it, on a database of its own in the integration suite's PostgreSQL 17.
 
-Fifty item creations are in flight: 25 wait inside their units for the organization's journal heads, which the test
-holds locked, as writes wait behind a slow one, and 25 are still sending their bodies. Only 25 hold a database
-connection, so the pool keeps some for readiness's own check. On ``SIGTERM`` readiness fails at once; after the drain
-delay the replica takes no new connection; 3 seconds later the test lets the writes go and sends the rest of the
-bodies, and each of the fifty ends committed, its item with its one journal entry, or rolled back with neither,
+Fifty item creations are in flight: 12 wait inside their units for the organization's journal heads, which the test
+holds locked, as writes wait behind a slow one, and 38 are still sending their bodies. Only 12 hold a database
+connection, so the worker's pool keeps some for readiness's own check. On ``SIGTERM`` readiness fails at once; after
+the drain delay the replica takes no new connection; 3 seconds later the test lets the writes go and sends the rest of
+the bodies, and each of the fifty ends committed, its item with its one journal entry, or rolled back with neither,
 within the server's 30-second grace, and the process exits 0.
 """
 
@@ -37,8 +37,9 @@ from packages.server.tests.integration.test_shutdown import (
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is a POSIX signal")
 
 IN_FLIGHT = 50
-WAITING_IN_UNITS = 25
-"""The requests that wait inside their units, each holding one of the pool's 30 connections (20 and 10 overflow)."""
+WAITING_IN_UNITS = 12
+"""The requests that wait inside their units, each holding one of the worker's 15 pooled connections (10 and an
+overflow of 5, ADR 0057), so 3 stay free for readiness's own read of the revision."""
 DRAIN_SECONDS = 1.0
 GRACE_SECONDS = 30.0
 """``pyfly.server.graceful-timeout``: how long requests in flight have to end once the replica stops taking new ones."""
