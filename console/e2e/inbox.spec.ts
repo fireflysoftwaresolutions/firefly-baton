@@ -1,10 +1,9 @@
-import {expect, expectAccessible, realServer, signIn, signInTo, test} from './support.ts';
+import {expect, expectAccessible, realId, realServer, signIn, signInTo, test} from './support.ts';
 
 test.describe('Inbox', () => {
 /** Why a flow runs on the fixture world only: the real server's demo world does not hold what it reads yet. */
 const unseeded = (what: string) => `The real server's demo world has no ${what} yet.`;
 const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
-const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py');
 
   // AC-351: the console opens on the Inbox with the reader's zone, her first project's place block and the organization's foot
   test('opens on the Inbox after sign-in, with the seven modules, and Live and the plan show no Needs you list', async ({page, world, isMobile, consoleErrors}) => {
@@ -403,10 +402,17 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('decides with the recommended option preselected', async ({page, world}) => {
-    test.skip(realServer, EXPORT_REQUEST);
     await world('full', 'lea', ['inb_decision']);
-    await signInTo(page, '/inbox/inb_decision');
+    const opened = await signInTo(page, '/inbox/inb_decision');
     const detail = page.locator('dialog.sheet');
+    // The item after the decision in Waiting for you, in the server's order (the list wraps to its start): the sheet
+    // opens it next (D167). In the fixture world that is Cara Lind's request.
+    await expect(page.getByRole('region', {name: 'Waiting for you'}).locator(`a.row-link[href="${opened}"]`)).toHaveCount(1);
+    const waiting = await page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link').evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
+    const at = waiting.indexOf(opened);
+    expect(at, `${opened} waits for Lea`).toBeGreaterThanOrEqual(0);
+    const next = [...waiting.slice(at + 1), ...waiting.slice(0, at)][0];
+    const nextName = await page.locator(`a.row-link[href="${next}"]`).first().textContent();
     const options = detail.getByRole('group', {name: 'Round JPY refunds up or down?'});
     await expect(options.getByRole('radio', {name: /Round half to even/})).toBeChecked();
     await expect(options).toContainText('Recommended');
@@ -415,8 +421,13 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
     await options.getByRole('radio', {name: /Round half up/}).check();
     await detail.getByRole('button', {name: 'Decide'}).click();
     await expect(page.locator('bt-toasts').getByRole('status')).toHaveText('Decided: A.');
-    await expect(page).toHaveURL(/\/inbox\/inb_request$/);
-    await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeFocused();
+    await expect(page).toHaveURL((url) => url.pathname === next);
+    await expect(detail.locator('.sheet-head h2')).toBeFocused();
+    if (!realServer) {
+      expect(next).toBe('/inbox/inb_request');
+      await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeFocused();
+    }
+    expect(nextName, 'the next item is another row than the decision').not.toMatch(/Round JPY refunds/);
   });
 
   test('answers a request to take work from its row, then opens the next ask', async ({page, world, consoleErrors}) => {
@@ -459,10 +470,12 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('hands a claim over to the member who asked for it', async ({page, world, isMobile}) => {
-    test.skip(realServer, EXPORT_REQUEST);
     test.skip(isMobile, 'The hand-over dialog is the same on a phone; it runs once, on desktop.');
-    await world('full', 'lea');
-    await signIn(page, '/inbox/inb_request');
+    // A console bug the real server shows: the hand-over names the claim holder's session, which the server refuses
+    // from a console sign-in (No such session). Remove this skip with its fix.
+    test.skip(realServer, 'The console names its member’s session when it hands a claim over: a known console bug.');
+    await world('full', 'lea', ['inb_request']);
+    await signInTo(page, '/inbox/inb_request');
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeVisible();
     await detail.getByRole('button', {name: 'Hand it over…'}).click();
@@ -474,13 +487,15 @@ const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py
   });
 
   test('shows the plan approval command instead of an answer', async ({page, world, isMobile}) => {
-    test.skip(realServer, unseeded('request to approve version 5 of Refunds redesign'));
+    // A console bug the real server shows: it sends a plan's approval request as an approval item whose ref is the
+    // request, which the console reads as a result (not found). Remove this skip with its fix.
+    test.skip(realServer, 'The console reads a plan’s approval request as a result: a known console bug.');
     test.skip(isMobile, 'Covered on desktop.');
     await world('full', 'lea');
-    await signIn(page, '/inbox/inb_plan');
+    await signInTo(page, '/inbox/inb_plan');
     const detail = page.locator('dialog.sheet');
     await expect(detail).toContainText('The console does not approve plans yet.');
-    await expect(detail.locator('bt-command code')).toHaveText('baton plan approve P-ii8hmdz02jjq --version 5');
+    await expect(detail.locator('bt-command code')).toHaveText(`baton plan approve ${await realId(page, 'P-ii8hmdz02jjq')} --version 5`);
     await expect(detail.getByRole('button', {name: 'Answer'})).toHaveCount(0);
   });
 

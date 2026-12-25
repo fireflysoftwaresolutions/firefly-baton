@@ -185,6 +185,12 @@ const LOOKUPS: Record<string, Lookup> = {
   inb_handoff: {list: '/v1/inbox', name: 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
   inb_study: {list: '/v1/inbox', name: 'Lea Park’s handoff of the study in Ben’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/fee-pricing'},
   inb_approval: {list: '/v1/inbox', name: 'Ben’s request that Lea approve commit 7e8f9a0', match: (item) => item['kind'] === 'approval' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
+  inb_plan: {list: '/v1/inbox', name: 'Ana’s request that Lea approve version 5 of Refunds redesign', match: (item) => item['kind'] === 'approval' && String(item['ref']).startsWith('req_') && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
+  'P-ii8hmdz02jjq': {
+    list: async (page) => `/v1/plans?project=${await realId(page, 'prj_payments')}`,
+    name: 'the plan Refunds redesign of Payments',
+    match: (plan) => plan['title'] === 'Refunds redesign',
+  },
   inb_eu_take: {list: '/v1/inbox', name: 'Ana’s request to take Source review for FR fees', match: (item) => item['kind'] === 'request' && item['summary'] === 'Asked to take Source review for FR fees'},
 };
 
@@ -342,10 +348,57 @@ function seededHandoff(receiver: Person, sender: Person, fixtureProject: string,
   };
 }
 
+/**
+ * A request for one of the reader's claims that a member of the demo world sent once, by the people at either end,
+ * its project, its words and the name an error gives. A flow hands the claim over, which sends the asker a handoff
+ * from the reader's session; its undo withdraws that handoff, so the claim goes back to the session, and, when the
+ * request no longer waits for the reader, the asker withdraws it and asks again for the claim as the seed did.
+ */
+function seededClaimRequest(receiver: Person, sender: Person, fixtureProject: string, words: string, name: string) {
+  return async (browser: Browser): Promise<Lookup> => {
+    const [to, from] = [await apiAs(browser, receiver), await apiAs(browser, sender)];
+    const project = await idAs(to, fixtureProject);
+    const asked = async () => (await rowsOf(await from.get('/v1/requests?direction=sent&limit=200'), 'GET /v1/requests')).find((one) => text(one['text']) === words && one['state'] === 'open');
+    const seeded = await asked();
+    if (!seeded) throw new Error(`the real server holds no ${name}`);
+    const claimId = String(seeded['subject']).replace(/^claim:/, '');
+    const claim = (await rowsOf(await to.get(`/v1/claims?project=${project}&live=true&limit=200`), 'GET /v1/claims')).find((one) => one['id'] === claimId);
+    if (!claim) throw new Error(`no live claim ${claimId} for the ${name}`);
+    const resource = holds(claim);
+    const [asker, reader] = (['from', 'to'] as const).map((side) => String(((seeded[side] as Row)['member'] as Row)['display_name']));
+    const waiting = async (id: string) =>
+      (await rowsOf(await to.get('/v1/inbox?limit=200'), 'GET /v1/inbox')).some((item) => String(item['ref']).endsWith(id) && !item['done_at']);
+    return {
+      list: '/v1/inbox',
+      name,
+      match: (item) => item['kind'] === 'request' && String(item['ref']).endsWith(String(seeded['id'])),
+      undo: async () => {
+        const sent = await rowsOf(await to.get(`/v1/handoffs?project=${project}&direction=sent&pending=true&limit=200`), 'GET /v1/handoffs');
+        for (const handoff of sent.filter((one) => party(one, 'receiver') === asker)) {
+          const withdrawn = await to.post(`/v1/handoffs/${String(handoff['id'])}:withdraw`);
+          expect(withdrawn.ok(), `${receiver} withdraws the hand-over: ${await withdrawn.text()}`).toBe(true);
+        }
+        const held = (await rowsOf(await to.get(`/v1/claims?project=${project}&live=true&limit=200`), 'GET /v1/claims')).find((one) => one['state'] === 'granted' && holds(one) === resource);
+        expect(held, `the claim the ${name} asks for is the reader's again`).toBeTruthy();
+        const open = await asked();
+        if (open && (await waiting(String(open['id'])))) return;
+        if (open) {
+          const withdrawn = await from.post(`/v1/requests/${String(open['id'])}:withdraw`);
+          expect(withdrawn.ok(), `${sender} withdraws the answered request: ${await withdrawn.text()}`).toBe(true);
+        }
+        const again = await from.post('/v1/requests', {kind: seeded['kind'], to_member: await memberId(from, reader!), project, text: words, due_hours: 24, subject: `claim:${String(held!['id'])}`});
+        expect(again.status(), `${sender} asks again: ${await again.text()}`).toBe(201);
+        expect(await waiting(String(((await again.json()) as Row)['id'])), `the ${name} waits again`).toBe(true);
+      },
+    };
+  };
+}
+
 /** The records a test that changes them creates for itself on the real server, by the fixture world's id. */
 const OWN: Record<string, (browser: Browser) => Promise<Lookup>> = {
   inb_handoff: seededHandoff('lea', 'ana', 'prj_payments', 'ana-refunds', 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox'),
   inb_study: seededHandoff('ben', 'lea', 'prj_fee_study', 'lea-study', 'Lea Park’s handoff of the study in Ben’s inbox'),
+  inb_request: seededClaimRequest('lea', 'cara', 'prj_payments', 'Could you hand src/ledger/export.py to me when you reach a stopping point?', 'Cara Lind’s request for src/ledger/export.py in Lea’s inbox'),
   inb_decision: decision('ben', 'prj_payments', 'Round JPY refunds up or down?', ['Round half up', 'Round half to even'], 'B', tomorrowAt(16), 'Ben Okafor’s decision on JPY refunds'),
   inb_eu_decision: decision('ana', 'prj_eu_fee_launch', 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', ['Include NL with a note on the source', 'Leave NL out until the 2026 source is in'], 'A', null, 'Ana Ruiz’s decision on NL'),
 };
