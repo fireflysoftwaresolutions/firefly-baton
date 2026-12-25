@@ -185,6 +185,22 @@ describe('ClaimPill', () => {
     pop.hidePopover();
   });
 
+  it('draws its mode icon in the pill’s own ink inside a row cell, in light and in dark', async () => {
+    const {fixture, pill} = await render();
+    (fixture.nativeElement.querySelector('.chips') as HTMLElement).classList.add('cell');
+    const icon = pill.querySelector('bt-icon') as HTMLElement;
+    try {
+      for (const theme of ['light', 'dark']) {
+        document.documentElement.setAttribute('data-theme', theme);
+        // The amber fill's ink is near black in both themes; the row's muted grey would fade the lock into the fill.
+        expect(getComputedStyle(icon).color, theme).toBe('rgb(16, 17, 15)');
+        expect(getComputedStyle(icon).color, theme).toBe(getComputedStyle(pill).color);
+      }
+    } finally {
+      document.documentElement.removeAttribute('data-theme');
+    }
+  });
+
   it('says since when a claim was held at a past moment, with no lease countdown', async () => {
     const {fixture, pill, pop} = await render();
     fixture.componentInstance.past.set(true);

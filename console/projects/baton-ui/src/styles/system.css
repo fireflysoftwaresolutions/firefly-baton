@@ -754,7 +754,7 @@ details > :not(summary){margin-top:var(--space-2)}
 .inbox-list .ask > .row-mark{flex:none}
 .kind-tile.asks{background:var(--request-open-bg);color:var(--request-open-ink);border:1px dashed var(--request-open-edge)}
 .kind-tile.warn-tile{background:var(--warning-bg);color:var(--warning-ink);border:1px dashed var(--session-stale-edge)}
-.cell .kind-tile bt-icon{color:inherit}
+.cell :is(.kind-tile,.pill) bt-icon{color:inherit}
 .card > header + .reading,.card > header + .comments{margin-top:0}
 aside .raci-row{grid-template-columns:7.5rem minmax(0,1fr)}
 aside .raci-row > span:empty{display:none}
