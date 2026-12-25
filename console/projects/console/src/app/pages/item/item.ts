@@ -303,8 +303,8 @@ export class ItemPage {
           .catch(() => [] as Dependency[]),
         firstValueFrom(this.api.get('/v1/activities', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Activity[]),
         firstValueFrom(this.api.get('/v1/results', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Result[]),
-        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'item', id}})).catch(() => null),
-        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'member', id: 'me', group_by: 'item'}}))
+        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'item', id, month: new Date().toISOString().slice(0, 7)}})).catch(() => null),
+        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'member', id: 'me', group_by: 'item', month: new Date().toISOString().slice(0, 7)}}))
           .then((time) => time.groups?.find((group) => group.key === id)?.wall_minutes ?? null)
           .catch(() => null),
       ]);

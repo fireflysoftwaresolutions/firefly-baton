@@ -9906,7 +9906,16 @@ paths:
     get:
       operationId: accountingTime
       tags: [accounting]
-      summary: Active time of a scope, grouped
+      summary: Active time of a scope in one calendar month, grouped
+      description: 'One month of the organization''s calendar (month), through its last ended day: the current
+        month''s figures cover its days that have ended, a past month all of them (D986, C-SN-08). The total and each
+        group carry a number only when the time they cover is the reader''s alone or covers at least 3 people (R36.2,
+        D21); a withheld one has suppressed "fewer than 3 people" and the reader''s own share. The total carries a
+        number only when the groups this answer withholds together are none, the reader''s own, or cover at least 3
+        people, and, in the current month, when each ended day''s part of it is empty, the reader''s own, or covers at
+        least 3 people, so neither the total minus the shown groups nor one day''s read minus the day before shows
+        the time of fewer than 3 other people. group_by week answers 422 validation: weeks do not nest in months.
+        Breaking change from from, to and tz (ADR 0058).'
       parameters:
       - name: scope
         in: query
@@ -9924,24 +9933,9 @@ paths:
         required: false
         schema:
           type: string
-          enum: [day, week, item, project, kind_of_work]
-      - name: from
-        in: query
-        required: false
-        schema: {type: string, format: date-time}
-        description: Start of the period (inclusive)
-      - name: to
-        in: query
-        required: false
-        schema: {type: string, format: date-time}
-        description: End of the period (exclusive)
-      - name: tz
-        in: query
-        required: false
-        schema:
-          type: string
-          examples: [Europe/Madrid]
-        description: IANA time zone for day boundaries (EC-33)
+          enum: [day, item, project, kind_of_work]
+        description: day is a day of the organization's time zone (EC-33)
+      - {$ref: '#/components/parameters/AccountingMonth'}
       responses:
         '200':
           description: Success
@@ -9954,7 +9948,7 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
-      x-baton-as-of: {supported: false, why: 'Computed from closed active intervals; from and to select them'}
+      x-baton-as-of: {supported: false, why: 'Computed from closed active intervals; month selects them'}
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
@@ -9963,7 +9957,19 @@ paths:
     get:
       operationId: accountingEstimates
       tags: [accounting]
-      summary: Estimates against actuals per step, run, item and kind of work
+      summary: Estimates against actuals per step, run, item and kind of work, for one calendar month
+      description: 'One month of the organization''s calendar (month, D986, C-SN-07). Its rows are those of each
+        project''s canonical month set: the steps and runs whose first close falls in the month, the items of those
+        runs, and one row per kind of work, built once per project and month; project, run and kind_of_work select
+        rows of that set and never rebuild a row from fewer runs. A kind of work''s row covers its last complete block
+        of 20 steps and runs by first close at the month''s end, blocks fixed from the kind''s first close in the
+        project, never a sliding last 20. A row carries numbers only once its month is final: the month has ended and
+        the longest replay the server accepts for activity, 7 days (the outage buffer''s limit, R8.12, D643, OQ-172),
+        has passed after it, so the figures of a month never change between two reads. Before then every row has
+        actual_minutes and ratio null and suppressed "the month is not final", and final_from says when it will be. A
+        row whose work spans months (an item''s runs, a kind''s block) carries numbers only when its time in each
+        month is empty, the reader''s own, or covers at least 3 people. Breaking change from from and to (contracts
+        changelog 2026-12-25).'
       parameters:
       - name: project
         in: query
@@ -9984,16 +9990,7 @@ paths:
         in: query
         required: false
         schema: {type: string, minLength: 1, maxLength: 60}
-      - name: from
-        in: query
-        required: false
-        schema: {type: string, format: date-time}
-        description: Start of the period (inclusive)
-      - name: to
-        in: query
-        required: false
-        schema: {type: string, format: date-time}
-        description: End of the period (exclusive)
+      - {$ref: '#/components/parameters/AccountingMonth'}
       responses:
         '200':
           description: Success
@@ -10006,7 +10003,7 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
-      x-baton-as-of: {supported: false, why: 'Computed from ended runs; from and to select them'}
+      x-baton-as-of: {supported: false, why: 'Computed from ended runs; month selects them'}
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
@@ -10015,7 +10012,11 @@ paths:
     get:
       operationId: accountingExport
       tags: [accounting]
-      summary: Export time and estimates as JSON for a period and scope (R36.6; CSV next release)
+      summary: Export time and estimates as JSON for one calendar month and a scope (R36.6; CSV next release)
+      description: 'The month''s time as accountingTime answers it and its estimates as accountingEstimates answers
+        them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month''s last ended day with the
+        total''s complement rule, the estimates only once the month is final. Breaking change from from and to
+        (ADR 0058).'
       parameters:
       - name: scope
         in: query
@@ -10027,16 +10028,7 @@ paths:
         in: query
         required: true
         schema: {type: string}
-      - name: from
-        in: query
-        required: false
-        schema: {type: string, format: date-time}
-        description: Start of the period (inclusive)
-      - name: to
-        in: query
-        required: false
-        schema: {type: string, format: date-time}
-        description: End of the period (exclusive)
+      - {$ref: '#/components/parameters/AccountingMonth'}
       responses:
         '200':
           description: Success
@@ -10058,7 +10050,7 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
-      x-baton-as-of: {supported: false, why: 'Computed from closed active intervals; from and to select them'}
+      x-baton-as-of: {supported: false, why: 'Computed from closed active intervals; month selects them'}
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
@@ -13717,6 +13709,16 @@ components:
         type: string
         enum: [open, used, revoked, expired]
       description: Only links in this state
+    AccountingMonth:
+      name: month
+      in: query
+      required: true
+      schema: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', examples: ['2026-11']}
+      description: 'The one calendar month the figures cover, in the organization''s time zone (Organization.time_zone,
+        UTC without one): the only partition of time the accounting reads take (D986, C-SN-07, C-SN-08), so no two
+        reads cover periods that overlap without nesting. from, to and tz are not parameters of these reads: a
+        request that sends any of them answers 422 validation naming it. A month that has not started answers 422
+        validation at /month'
     AccessReason:
       name: X-Baton-Access-Reason
       in: header
@@ -14266,7 +14268,9 @@ components:
           required: [kind, id]
           additionalProperties: false
         from: {type: string, format: date-time}
-        to: {type: string, format: date-time}
+        to: {type: string, format: date-time, description: 'The end of the month''s last ended day: the month''s end
+            for a past month'}
+        month: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: The month read (D986)}
         wall_minutes:
           type: [number, 'null']
         agent_minutes:
@@ -16911,6 +16915,12 @@ components:
                 type: [string, 'null']
             required: [ref]
             additionalProperties: false
+        month: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: The month read (D986)}
+        final_from:
+          type: string
+          format: date-time
+          description: 'When the month''s figures become final and its rows carry numbers: its end plus the 7-day replay
+            bound (OQ-172)'
       required: [scope, rows]
       additionalProperties: false
     Finding:

@@ -3726,7 +3726,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Active time of a scope, grouped */
+        /**
+         * Active time of a scope in one calendar month, grouped
+         * @description One month of the organization's calendar (month), through its last ended day: the current month's figures cover its days that have ended, a past month all of them (D986, C-SN-08). The total and each group carry a number only when the time they cover is the reader's alone or covers at least 3 people (R36.2, D21); a withheld one has suppressed "fewer than 3 people" and the reader's own share. The total carries a number only when the groups this answer withholds together are none, the reader's own, or cover at least 3 people, and, in the current month, when each ended day's part of it is empty, the reader's own, or covers at least 3 people, so neither the total minus the shown groups nor one day's read minus the day before shows the time of fewer than 3 other people. group_by week answers 422 validation: weeks do not nest in months. Breaking change from from, to and tz (ADR 0058).
+         */
         get: operations["accountingTime"];
         put?: never;
         post?: never;
@@ -3743,7 +3746,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Estimates against actuals per step, run, item and kind of work */
+        /**
+         * Estimates against actuals per step, run, item and kind of work, for one calendar month
+         * @description One month of the organization's calendar (month, D986, C-SN-07). Its rows are those of each project's canonical month set: the steps and runs whose first close falls in the month, the items of those runs, and one row per kind of work, built once per project and month; project, run and kind_of_work select rows of that set and never rebuild a row from fewer runs. A kind of work's row covers its last complete block of 20 steps and runs by first close at the month's end, blocks fixed from the kind's first close in the project, never a sliding last 20. A row carries numbers only once its month is final: the month has ended and the longest replay the server accepts for activity, 7 days (the outage buffer's limit, R8.12, D643, OQ-172), has passed after it, so the figures of a month never change between two reads. Before then every row has actual_minutes and ratio null and suppressed "the month is not final", and final_from says when it will be. A row whose work spans months (an item's runs, a kind's block) carries numbers only when its time in each month is empty, the reader's own, or covers at least 3 people. Breaking change from from and to (contracts changelog 2026-12-25).
+         */
         get: operations["accountingEstimates"];
         put?: never;
         post?: never;
@@ -3760,7 +3766,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export time and estimates as JSON for a period and scope (R36.6; CSV next release) */
+        /**
+         * Export time and estimates as JSON for one calendar month and a scope (R36.6; CSV next release)
+         * @description The month's time as accountingTime answers it and its estimates as accountingEstimates answers them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day with the total's complement rule, the estimates only once the month is final. Breaking change from from and to (ADR 0058).
+         */
         get: operations["accountingExport"];
         put?: never;
         post?: never;
@@ -5117,8 +5126,13 @@ export interface components {
             };
             /** Format: date-time */
             from: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The end of the month's last ended day: the month's end for a past month
+             */
             to: string;
+            /** @description The month read (D986) */
+            month?: string;
             wall_minutes?: number | null;
             agent_minutes?: number | null;
             contributors?: number | null;
@@ -6607,6 +6621,13 @@ export interface components {
                 ratio?: number | null;
                 suppressed?: string | null;
             }[];
+            /** @description The month read (D986) */
+            month?: string;
+            /**
+             * Format: date-time
+             * @description When the month's figures become final and its rows carry numbers: its end plus the 7-day replay bound (OQ-172)
+             */
+            final_from?: string;
         };
         Finding: {
             result: components["schemas"]["Result"];
@@ -11542,6 +11563,8 @@ export interface components {
         Q_includeRemoved: boolean;
         /** @description Only links in this state */
         Q_linkState: "open" | "used" | "revoked" | "expired";
+        /** @description The one calendar month the figures cover, in the organization's time zone (Organization.time_zone, UTC without one): the only partition of time the accounting reads take (D986, C-SN-07, C-SN-08), so no two reads cover periods that overlap without nesting. from, to and tz are not parameters of these reads: a request that sends any of them answers 422 validation naming it. A month that has not started answers 422 validation at /month */
+        AccountingMonth: string;
         /** @description Why an admin or auditor reads another member's history (D51): required with a filter that names another member; stored as a text of the access.member_history_read entry; removed from logs. Percent-encode non-ASCII text (RFC 3986) */
         AccessReason: string;
         /** @description Opaque cursor from next_cursor */
@@ -12056,6 +12079,7 @@ export type ParameterPLinkId = components['parameters']['P_linkId'];
 export type ParameterPIdentityId = components['parameters']['P_identityId'];
 export type ParameterQIncludeRemoved = components['parameters']['Q_includeRemoved'];
 export type ParameterQLinkState = components['parameters']['Q_linkState'];
+export type ParameterAccountingMonth = components['parameters']['AccountingMonth'];
 export type ParameterAccessReason = components['parameters']['AccessReason'];
 export type ParameterCursor = components['parameters']['Cursor'];
 export type ParameterLimit = components['parameters']['Limit'];
@@ -21110,13 +21134,10 @@ export interface operations {
                 scope: "session" | "activity" | "step" | "item" | "run" | "member" | "agent" | "team" | "project";
                 /** @description The scope's id; member 'me' */
                 id: string;
-                group_by?: "day" | "week" | "item" | "project" | "kind_of_work";
-                /** @description Start of the period (inclusive) */
-                from?: string;
-                /** @description End of the period (exclusive) */
-                to?: string;
-                /** @description IANA time zone for day boundaries (EC-33) */
-                tz?: string;
+                /** @description day is a day of the organization's time zone (EC-33) */
+                group_by?: "day" | "item" | "project" | "kind_of_work";
+                /** @description The one calendar month the figures cover, in the organization's time zone (Organization.time_zone, UTC without one): the only partition of time the accounting reads take (D986, C-SN-07, C-SN-08), so no two reads cover periods that overlap without nesting. from, to and tz are not parameters of these reads: a request that sends any of them answers 422 validation naming it. A month that has not started answers 422 validation at /month */
+                month: components["parameters"]["AccountingMonth"];
             };
             header?: never;
             path?: never;
@@ -21143,15 +21164,13 @@ export interface operations {
     };
     accountingEstimates: {
         parameters: {
-            query?: {
+            query: {
                 /** @description Filter by project */
                 project?: string;
                 run?: string;
                 kind_of_work?: string;
-                /** @description Start of the period (inclusive) */
-                from?: string;
-                /** @description End of the period (exclusive) */
-                to?: string;
+                /** @description The one calendar month the figures cover, in the organization's time zone (Organization.time_zone, UTC without one): the only partition of time the accounting reads take (D986, C-SN-07, C-SN-08), so no two reads cover periods that overlap without nesting. from, to and tz are not parameters of these reads: a request that sends any of them answers 422 validation naming it. A month that has not started answers 422 validation at /month */
+                month: components["parameters"]["AccountingMonth"];
             };
             header?: never;
             path?: never;
@@ -21181,10 +21200,8 @@ export interface operations {
             query: {
                 scope: "member" | "team" | "project";
                 id: string;
-                /** @description Start of the period (inclusive) */
-                from?: string;
-                /** @description End of the period (exclusive) */
-                to?: string;
+                /** @description The one calendar month the figures cover, in the organization's time zone (Organization.time_zone, UTC without one): the only partition of time the accounting reads take (D986, C-SN-07, C-SN-08), so no two reads cover periods that overlap without nesting. from, to and tz are not parameters of these reads: a request that sends any of them answers 422 validation naming it. A month that has not started answers 422 validation at /month */
+                month: components["parameters"]["AccountingMonth"];
             };
             header?: never;
             path?: never;

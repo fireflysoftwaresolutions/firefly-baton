@@ -155,6 +155,7 @@ AccountingTime = TypedDict(
         "scope": "AccountingTimeScope",
         "from": "str",
         "to": "str",
+        "month": NotRequired["str"],
         "wall_minutes": NotRequired["float | None"],
         "agent_minutes": NotRequired["float | None"],
         "contributors": NotRequired["int | None"],
@@ -1418,6 +1419,8 @@ class EstimatesReport(TypedDict):
 
     scope: str
     rows: list[EstimatesReportRowsItem]
+    month: NotRequired[str]
+    final_from: NotRequired[str]
 
 
 class Finding(TypedDict):

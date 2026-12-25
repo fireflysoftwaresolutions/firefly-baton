@@ -3426,46 +3426,25 @@ class Operations(Transport):
             idempotency_key=idempotency_key,
         ).json()
 
-    def accounting_time(
-        self,
-        *,
-        scope: str,
-        id: str,
-        group_by: str | None = None,
-        from_: str | None = None,
-        to: str | None = None,
-        tz: str | None = None,
-    ) -> AccountingTime:
-        """Active time of a scope, grouped (``GET /v1/accounting/time``)."""
+    def accounting_time(self, *, scope: str, id: str, month: str, group_by: str | None = None) -> AccountingTime:
+        """Active time of a scope in one calendar month, grouped (``GET /v1/accounting/time``)."""
         return self.request(
-            "GET",
-            "/v1/accounting/time",
-            params={"scope": scope, "id": id, "group_by": group_by, "from": from_, "to": to, "tz": tz},
+            "GET", "/v1/accounting/time", params={"scope": scope, "id": id, "group_by": group_by, "month": month}
         ).json()
 
     def accounting_estimates(
-        self,
-        *,
-        project: str | None = None,
-        run: str | None = None,
-        kind_of_work: str | None = None,
-        from_: str | None = None,
-        to: str | None = None,
+        self, *, month: str, project: str | None = None, run: str | None = None, kind_of_work: str | None = None
     ) -> EstimatesReport:
-        """Estimates against actuals per step, run, item and kind of work (``GET /v1/accounting/estimates``)."""
+        """Estimates against actuals per step, run, item and kind of work, for one calendar month (``GET /v1/accounting/estimates``)."""
         return self.request(
             "GET",
             "/v1/accounting/estimates",
-            params={"project": project, "run": run, "kind_of_work": kind_of_work, "from": from_, "to": to},
+            params={"project": project, "run": run, "kind_of_work": kind_of_work, "month": month},
         ).json()
 
-    def accounting_export(
-        self, *, scope: str, id: str, from_: str | None = None, to: str | None = None
-    ) -> dict[str, object]:
-        """Export time and estimates as JSON for a period and scope (R36.6; CSV next release) (``GET /v1/accounting/export``)."""
-        return self.request(
-            "GET", "/v1/accounting/export", params={"scope": scope, "id": id, "from": from_, "to": to}
-        ).json()
+    def accounting_export(self, *, scope: str, id: str, month: str) -> dict[str, object]:
+        """Export time and estimates as JSON for one calendar month and a scope (R36.6; CSV next release) (``GET /v1/accounting/export``)."""
+        return self.request("GET", "/v1/accounting/export", params={"scope": scope, "id": id, "month": month}).json()
 
     def list_handoffs(
         self,
