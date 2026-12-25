@@ -83,7 +83,6 @@ from baton_server.identity.application.ports import (
     RunnerSubjectStore,
     ServiceAccount,
     ServiceAccountRepository,
-    SignInMembership,
     Team,
     TeamMembership,
     TeamRepository,
@@ -2158,9 +2157,9 @@ _PENDING_COLUMNS = (
 
 @repository
 class SqlPendingSignIns(Repository[ConsolePendingSignInModel, bytes], PendingSignInStore):
-    """``console_pending_sign_ins`` (no row-level security: the person has not chosen an organization yet) and
-    ``baton_sign_in_memberships``. A row lives while its ``expires_at`` is after the database's ``now()``; the
-    choice takes it with one ``DELETE … RETURNING``, so a concurrent choice waits for the first and finds nothing."""
+    """``console_pending_sign_ins`` (no row-level security: the person has not chosen an organization yet). A row
+    lives while its ``expires_at`` is after the database's ``now()``; the choice takes it with one
+    ``DELETE … RETURNING``, so a concurrent choice waits for the first and finds nothing."""
 
     async def put(self, pending: PendingSignIn) -> None:
         """Insert the row as given; the table's cap of 1,000 live rows raises ``Unavailable``."""
@@ -2203,16 +2202,6 @@ class SqlPendingSignIns(Repository[ConsolePendingSignInModel, bytes], PendingSig
             )
         ).first()
         return _pending_sign_in(row) if row is not None else None
-
-    async def memberships(self, issuer: str, subject: str) -> Sequence[SignInMembership]:
-        rows = await self._require_session().execute(
-            text(
-                "SELECT m.org_id, m.slug, m.name, m.member_id "
-                "FROM baton.baton_sign_in_memberships(:issuer, :subject) m ORDER BY m.slug, m.org_id"
-            ),
-            {"issuer": issuer, "subject": subject},
-        )
-        return [SignInMembership(row.org_id, row.slug, row.name, row.member_id) for row in rows]
 
 
 # -- connector revocations and placeholder merges -------------------------------------------------------------------

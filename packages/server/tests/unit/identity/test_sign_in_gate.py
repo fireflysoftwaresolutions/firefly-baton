@@ -35,12 +35,14 @@ from baton_server.identity.application.console_login import (
 from baton_server.identity.application.org_sign_in import SignInRefused
 from baton_server.identity.application.ports import (
     IdentityLink,
+    IdentityMembership,
     InvitationRepository,
     LinkState,
     MemberIdentity,
     SignInPolicy,
     StoredProvider,
     TeamRepository,
+    UnlinkReason,
 )
 from baton_server.identity.application.views import SignInOrganization
 from baton_server.identity.domain.console import SessionPurpose
@@ -54,9 +56,16 @@ from baton_server.identity.domain.sign_in_policy import (
     SecretField,
 )
 from baton_server.identity.domain.teams import Invitation
-from baton_server.shared.kernel.errors import Unauthorized, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Members, Organizations
+from packages.server.tests.unit.identity.fakes import (
+    ConsoleSessions,
+    Members,
+    MemoryIdentity,
+    Organizations,
+    deployment_identity,
+    identity_memberships,
+)
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG, ConsoleStarter, World
 from packages.server.tests.unit.shared.clock import START
 
@@ -94,7 +103,8 @@ class Providers:
 
 
 class Identities:
-    def __init__(self) -> None:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
         self.rows: list[MemberIdentity] = []
         self.signed_in: list[uuid.UUID] = []
 
@@ -116,6 +126,9 @@ class Identities:
 
     async def record_sign_in(self, org_id: uuid.UUID, identity_id: uuid.UUID) -> None:
         self.signed_in.append(identity_id)
+
+    async def memberships_for_identity(self, issuer: str, subject: str) -> Sequence[IdentityMembership]:
+        return identity_memberships(self.state, self.rows, issuer, subject)
 
 
 class Notices:
@@ -141,7 +154,7 @@ class Gated(World):
         self, *, required: bool, break_glass: Sequence[uuid.UUID] = (), status: ProviderStatus = ProviderStatus.ON
     ) -> None:
         super().__init__()
-        self.identities = Identities()
+        self.identities = Identities(self.state)
         self.notices = Notices()
         self.links = Links()
         policy = SignInPolicy(
@@ -313,7 +326,7 @@ async def test_a_new_identity_with_a_members_verified_email_joins_nobody() -> No
 
 async def test_a_choice_from_the_chooser_keeps_no_second_factor_and_is_refused_while_required() -> None:
     world = Gated(required=True, break_glass=[ANA])
-    world.admin()
+    world.identities.rows.append(deployment_identity(world.admin()))
     started = await world.service.start("/board")
     attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)
     pending = await world.service.hold(attempt, world.claims(attempt.nonce, amr=("otp",)))
@@ -323,6 +336,24 @@ async def test_a_choice_from_the_chooser_keeps_no_second_factor_and_is_refused_w
         await world.service.open_chosen(pending.cookie, choice)
 
     assert raised.value.reason is RefusalReason.SECOND_FACTOR_REQUIRED
+    assert world.state.console == {}
+
+
+async def test_a_choice_opens_no_session_once_its_deployment_identity_is_unlinked() -> None:
+    """The choice reads Ana's deployment provider identity, not her member's ``oidc_issuer`` and ``oidc_subject``:
+    an admin who unlinks that identity after the chooser listed Acme leaves the choice nothing to open."""
+    world = Gated(required=False)
+    linked = deployment_identity(world.admin())
+    world.identities.rows.append(dataclasses.replace(linked, unlinked_at=START, unlinked_reason=UnlinkReason.ADMIN))
+    started = await world.service.start("/board")
+    attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)
+    pending = await world.service.hold(attempt, world.claims(attempt.nonce))
+    choice = Choice(ORG, ANA, SignInOrganization("acme", "Acme"), ISSUER, "sub-ana")
+
+    with pytest.raises(Forbidden) as raised:
+        await world.service.open_chosen(pending.cookie, choice)
+
+    assert raised.value.slug is ProblemType.MEMBERSHIP_INACTIVE
     assert world.state.console == {}
 
 

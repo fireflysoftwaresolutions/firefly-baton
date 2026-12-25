@@ -20,7 +20,7 @@ from baton_server.identity.application.handlers import (
 from baton_server.identity.application.ports import ConsoleSessionStore, OrganizationRepository, PendingSignInStore
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations, deployment_identity
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG
 from packages.server.tests.unit.identity.test_console_login import World as SignInWorld
 from packages.server.tests.unit.shared.clock import START
@@ -36,8 +36,9 @@ NORTHWIND = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e82")  # Lea is no membe
 
 @pytest.fixture
 async def chooser() -> AsyncIterator[Chooser]:
-    """Lea is an active member of Acme, Firefly Studio and Harbor Studio; Northwind is another organization here."""
-    world = SignInWorld()
+    """Lea is an active member of Acme, Firefly Studio and Harbor Studio, her deployment provider identity linked in
+    each; Northwind is another organization here."""
+    world = SignInWorld(chooser=True)
     for org_id, slug, name in (
         (FIREFLY, "firefly-studio", "Firefly Studio"),
         (HARBOR, "harbor-studio", "Harbor Studio"),
@@ -62,6 +63,8 @@ async def chooser() -> AsyncIterator[Chooser]:
             oidc_subject="sub-lea",
         )
         world.state.members[member.id] = member
+        linked = deployment_identity(member)
+        world.state.identities[linked.id] = linked
     overrides = {
         ConsoleLoginService: world.service,
         OrganizationRepository: Organizations(world.state),

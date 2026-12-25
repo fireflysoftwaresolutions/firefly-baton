@@ -53,7 +53,6 @@ from baton_server.identity.application.ports import (
     PlaceholderReferences,
     ServiceAccount,
     ServiceAccountRepository,
-    SignInMembership,
     Team,
     TeamMembership,
     TeamRepository,
@@ -841,43 +840,6 @@ async def test_pending_sign_ins_past_the_cap_are_unavailable(baton: Any, identit
     finally:
         async with baton.connect("baton_app") as connection:
             await connection.execute("DELETE FROM baton.console_pending_sign_ins WHERE oidc_subject LIKE 'cap%'")
-
-
-async def test_sign_in_memberships_are_the_organizations_where_the_identity_is_an_active_person(
-    baton: Any, identity: Any, organization: Any, other_organization: Any, make_organization: Any
-) -> None:
-    third = await make_organization(baton)
-    issuer, subject = "https://id.example.test/realms/baton", f"subject-{uuid.uuid4().hex}"
-    for org, status in ((organization, "active"), (other_organization, "active"), (third, "deactivated")):
-        async with baton.transaction("baton_app", org.id) as connection:
-            await connection.execute(
-                "UPDATE baton.members SET oidc_issuer = $3, oidc_subject = $4, status = $5, "
-                "deactivated_at = CASE WHEN $5 = 'deactivated' THEN now() END WHERE org_id = $1 AND id = $2",
-                org.id,
-                org.member_id,
-                issuer,
-                subject,
-                status,
-            )
-    store = SqlPendingSignIns()
-    resolver = TransactionSettings.resolver("sign-in")
-    found = await in_unit(resolver, lambda: store.memberships(issuer, subject))
-    unknown = await in_unit(resolver, lambda: store.memberships(issuer, "nobody"))
-    names = {org.id: await _organization_name(baton, org.id) for org in (organization, other_organization)}
-    expected = sorted(
-        (
-            SignInMembership(org.id, org.slug, names[org.id], org.member_id)
-            for org in (organization, other_organization)
-        ),
-        key=lambda one: (one.slug, str(one.org_id)),
-    )
-    assert list(found) == expected
-    assert list(unknown) == []
-
-
-async def _organization_name(baton: Any, org_id: uuid.UUID) -> str:
-    async with baton.connect() as connection:
-        return await connection.fetchval("SELECT name FROM baton.organizations WHERE id = $1", org_id)
 
 
 async def test_the_agents_of_several_members_are_read_in_one_query_by_id(identity: Any, organization: Any) -> None:

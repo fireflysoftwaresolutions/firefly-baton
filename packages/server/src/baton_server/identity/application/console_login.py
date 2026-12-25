@@ -27,6 +27,7 @@ from baton_server.identity.application.outbound import ConsoleSessionStarter, Oi
 from baton_server.identity.application.ports import (
     ConsoleSessionStore,
     IdentityLinkRepository,
+    IdentityMembership,
     IdentityProviderRepository,
     InvitationRepository,
     LinkedVia,
@@ -39,7 +40,6 @@ from baton_server.identity.application.ports import (
     OrganizationRepository,
     PendingSignInStore,
     ProjectDirectory,
-    SignInMembership,
     SignInPolicyRepository,
     TeamRepository,
 )
@@ -142,8 +142,9 @@ class ConsoleLoginService:
     ) -> None:
         """``policies``, ``providers``, ``identities``, ``notices`` and ``links`` are the application's (always
         registered): a slice without them signs in as before organization providers, through ``members.oidc_*``
-        only. ``projects`` and ``facts`` tell the contexts that a person who joined a team holds a role in its
-        projects, so they are required: without them a join would skip that re-check unseen."""
+        only, and has no organization chooser, which reads ``member_identities`` (ADR 0049 decision 3). ``projects``
+        and ``facts`` tell the contexts that a person who joined a team holds a role in its projects, so they are
+        required: without them a join would skip that re-check unseen."""
         self._provider = provider
         self._attempts = attempts
         self._pending = pending
@@ -533,9 +534,17 @@ class ConsoleLoginService:
 
     # -- choosing an organization (D160) ------------------------------------------------------------------------
 
-    async def memberships(self, claims: IdTokenClaims) -> Sequence[SignInMembership]:
-        """In a resolver unit: the organizations where the verified identity is an active person."""
-        return await self._pending.memberships(claims.issuer, claims.subject)
+    async def memberships(self, claims: IdTokenClaims) -> Sequence[IdentityMembership]:
+        """In a resolver unit: the organizations where the verified identity is a linked deployment provider identity
+        of an active person (ADR 0049 decision 3)."""
+        return await self._memberships(claims.issuer, claims.subject)
+
+    async def _memberships(self, issuer: str, subject: str) -> Sequence[IdentityMembership]:
+        """``member_identities`` decides, never ``members.oidc_*``: an identity an admin unlinked reaches no
+        organization; without the identities (a slice without organization providers) there is none to choose."""
+        if self._identities is None:
+            return ()
+        return await self._identities.memberships_for_identity(issuer, subject)
 
     async def hold(self, attempt: LoginAttempt, claims: IdTokenClaims) -> PendingSignInView:
         """In a resolver unit: keep the verified identity for 5 minutes, without an organization, until the person
@@ -551,7 +560,7 @@ class ConsoleLoginService:
         )
         if pending is None:
             raise Unauthorized(_PENDING_GONE)
-        found = await self._pending.memberships(pending.issuer, pending.subject)
+        found = await self._memberships(pending.issuer, pending.subject)
         named = sorted({(membership.name, membership.slug) for membership in found})
         return SignInChoicesView(tuple(SignInOrganization(slug, name) for name, slug in named), pending.email)
 
@@ -563,22 +572,28 @@ class ConsoleLoginService:
         pending = await self._pending.find(secret_hash(cookie))
         if pending is None:
             return None
-        for membership in await self._pending.memberships(pending.issuer, pending.subject):
+        for membership in await self._memberships(pending.issuer, pending.subject):
             if membership.slug == slug:
                 organization = SignInOrganization(membership.slug, membership.name)
                 return Choice(membership.org_id, membership.member_id, organization, pending.issuer, pending.subject)
         raise Forbidden(_INACTIVE, slug=ProblemType.MEMBERSHIP_INACTIVE)
 
     async def open_chosen(self, cookie: str, choice: Choice) -> SignedIn | None:
-        """In the chosen organization's unit: the member is still that active person, then the pending sign-in is
-        taken (single use) and the console session opens with the secrets derived for this organization; None when
-        another choice took the pending sign-in first."""
+        """In the chosen organization's unit: the deployment provider identity still links that active person, then
+        the pending sign-in is taken (single use) and the console session opens with the secrets derived for this
+        organization; None when another choice took the pending sign-in first."""
         member = await self._members.get(choice.org_id, choice.member_id)
+        linked = (
+            await self._identities.find(choice.org_id, None, choice.issuer, choice.subject)
+            if self._identities is not None
+            else None
+        )
         if (
             member is None
             or not member.active
             or member.kind is not MemberKind.PERSON
-            or (member.oidc_issuer, member.oidc_subject) != (choice.issuer, choice.subject)
+            or linked is None
+            or linked.member_id != member.id
         ):
             raise Forbidden(_INACTIVE, slug=ProblemType.MEMBERSHIP_INACTIVE)
         # A choice keeps no second factor: an organization that requires its provider refuses it, break-glass

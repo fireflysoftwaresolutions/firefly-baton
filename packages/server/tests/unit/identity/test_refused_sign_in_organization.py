@@ -20,7 +20,7 @@ from baton_server.identity.domain.organization import Member, MemberKind, Member
 from baton_server.identity.domain.providers import RefusalReason
 from baton_server.identity.domain.teams import Invitation
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations, deployment_identity
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG, World
 from packages.server.tests.unit.identity.test_login_browser_binding import PROVIDER, Signs
 from packages.server.tests.unit.identity.test_sign_in_gate import Gated
@@ -131,8 +131,10 @@ async def test_the_organization_that_invited_them_is_named() -> None:
 
 
 async def test_an_organization_found_by_searching_the_deployment_is_never_named() -> None:
-    world = with_harbor(Gated(required=True))
-    member_of(world, ORG)  # her one membership, found by searching, in an organization that requires its provider
+    world = Gated(required=True)
+    with_harbor(world)
+    # her one membership, found by searching her identities, in an organization that requires its provider
+    world.identities.rows.append(deployment_identity(member_of(world, ORG)))
 
     refusal = await refused(world)
 

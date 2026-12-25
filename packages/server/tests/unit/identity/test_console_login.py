@@ -13,6 +13,7 @@ from baton_server.identity.application.console_login import ConsoleLoginService,
 from baton_server.identity.application.ports import (
     InvitationRepository,
     LoginAttemptStore,
+    MemberIdentityRepository,
     TeamProject,
     TeamRepository,
 )
@@ -33,6 +34,7 @@ from packages.server.tests.unit.identity.fakes import (
     Organizations,
     PendingSignIns,
     Projects,
+    SignInIdentities,
 )
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
@@ -124,10 +126,15 @@ class ConsoleStarter:
 
 
 class World:
-    def __init__(self, clock: FixedClock | None = None, attempts: LoginAttemptStore | None = None) -> None:
-        """``attempts`` replaces the in-memory store (``self.attempts``) with another, such as PostgreSQL's."""
+    def __init__(
+        self, clock: FixedClock | None = None, attempts: LoginAttemptStore | None = None, *, chooser: bool = False
+    ) -> None:
+        """``attempts`` replaces the in-memory store (``self.attempts``) with another, such as PostgreSQL's.
+        ``chooser`` gives the service the in-memory ``member_identities`` (``self.identities``) that the organization
+        chooser reads, so each member who may choose needs their deployment provider identity there."""
         self.clock = clock or FixedClock()
         self.state = MemoryIdentity()
+        self.identities = SignInIdentities(self.state)
         organization, _ = Organization.found(
             org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
         )
@@ -159,6 +166,8 @@ class World:
             BatonProperties(profile="test", public_url="https://baton.example.org"),
             projects=self.projects,
             facts=self.facts,
+            # the console sign-in's reads and links only
+            identities=cast("MemberIdentityRepository", self.identities) if chooser else None,
         )
 
     def claims(self, nonce: str, **changes: object) -> IdTokenClaims:

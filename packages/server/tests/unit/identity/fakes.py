@@ -12,11 +12,12 @@ from typing import Any, Protocol
 from baton_server.identity.application.ports import (
     AgentsWithMembersAndDevices,
     Delegation,
+    IdentityMembership,
+    LinkedVia,
     MemberIdentity,
     MergeCounts,
     ResolvedToken,
     ServiceAccount,
-    SignInMembership,
     TeamProject,
     UnlinkReason,
 )
@@ -26,6 +27,7 @@ from baton_server.identity.domain.device_login import DeviceAuthorization, Devic
 from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.joining import email_key
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
+from baton_server.identity.domain.providers import identity_key
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.journal.application.api import AsOf
@@ -526,9 +528,8 @@ class ConsoleSessions:
 
 
 class PendingSignIns:
-    """``console_pending_sign_ins`` and ``baton_sign_in_memberships`` in memory: rows live while ``expires_at`` is
-    after the clock's time, ``take`` removes a row once, and the memberships are the organizations where the identity
-    is an active person, by slug then id (the SQL is tested against PostgreSQL)."""
+    """``console_pending_sign_ins`` in memory: rows live while ``expires_at`` is after the clock's time, and ``take``
+    removes a row once."""
 
     def __init__(self, state: MemoryIdentity, clock: _Clock) -> None:
         self.state = state
@@ -548,16 +549,68 @@ class PendingSignIns:
             del self.rows[id_hash]
         return pending
 
-    async def memberships(self, issuer: str, subject: str) -> Sequence[SignInMembership]:
-        found = [
-            SignInMembership(member.org_id, organization.slug, organization.name, member.id)
-            for member in self.state.members.values()
-            if (member.oidc_issuer, member.oidc_subject) == (issuer, subject)
-            and member.kind is MemberKind.PERSON
-            and member.status is MemberStatus.ACTIVE
-            and (organization := self.state.organizations.get(member.org_id)) is not None
-        ]
-        return sorted(found, key=lambda one: (one.slug, str(one.org_id)))
+
+def deployment_identity(member: Member) -> MemberIdentity:
+    """The deployment provider identity the backfill of ``member_identities`` links from a member's ``oidc_*``."""
+    issuer, subject = member.oidc_issuer or "", member.oidc_subject or ""
+    return MemberIdentity(
+        org_id=member.org_id,
+        id=uuid.uuid4(),
+        member_id=member.id,
+        provider_id=None,
+        issuer=issuer,
+        subject=subject,
+        subject_hash=identity_key(issuer, subject),
+        linked_via=LinkedVia.BACKFILL,
+    )
+
+
+def identity_memberships(
+    state: MemoryIdentity, identities: Collection[MemberIdentity], issuer: str, subject: str
+) -> list[IdentityMembership]:
+    """``baton_memberships_for_identity`` in memory: the linked deployment provider identities of active people, by
+    organization name, slug, then id (the SQL is tested against PostgreSQL). No organization provider is on here."""
+    found = [
+        IdentityMembership(one.org_id, member.id, organization.slug, organization.name, None)
+        for one in identities
+        if (one.provider_id, one.issuer, one.subject) == (None, issuer, subject)
+        and one.linked
+        and (member := state.members.get(one.member_id)) is not None
+        and member.kind is MemberKind.PERSON
+        and member.status is MemberStatus.ACTIVE
+        and (organization := state.organizations.get(one.org_id)) is not None
+    ]
+    return sorted(found, key=lambda one: (one.name, one.slug, str(one.org_id)))
+
+
+class SignInIdentities:
+    """``member_identities`` in ``state.identities``, as a console sign-in reads and links them."""
+
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def find(
+        self, org_id: uuid.UUID, provider_id: uuid.UUID | None, issuer: str, subject: str
+    ) -> MemberIdentity | None:
+        return next(
+            (
+                one
+                for one in self.state.identities.values()
+                if (one.org_id, one.provider_id, one.issuer, one.subject) == (org_id, provider_id, issuer, subject)
+                and one.linked
+            ),
+            None,
+        )
+
+    async def add(self, identity: MemberIdentity) -> bool:
+        self.state.identities[identity.id] = identity
+        return True
+
+    async def record_sign_in(self, org_id: uuid.UUID, identity_id: uuid.UUID) -> None:
+        return None
+
+    async def memberships_for_identity(self, issuer: str, subject: str) -> Sequence[IdentityMembership]:
+        return identity_memberships(self.state, list(self.state.identities.values()), issuer, subject)
 
 
 class Authorizations:

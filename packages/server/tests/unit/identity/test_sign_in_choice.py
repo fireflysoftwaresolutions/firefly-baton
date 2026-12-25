@@ -25,7 +25,7 @@ from baton_server.identity.domain.console import (
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations, deployment_identity
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG, World
 from packages.server.tests.unit.shared.clock import START
 
@@ -136,6 +136,7 @@ def test_a_login_names_its_organization_by_slug_only() -> None:
 
 
 def _member_of_two(world: World) -> None:
+    """Ana in Acme and Harbor Studio, her deployment provider identity linked in both; ``world`` has the chooser."""
     harbor, _ = Organization.found(
         org_id=HARBOR, slug="harbor-studio", name="Harbor Studio", default_team_id=uuid.uuid4(), now=START
     )
@@ -153,6 +154,8 @@ def _member_of_two(world: World) -> None:
             oidc_subject="sub-ana",
         )
         world.state.members[member.id] = member
+        linked = deployment_identity(member)
+        world.state.identities[linked.id] = linked
 
 
 async def _callback(
@@ -167,7 +170,7 @@ async def _callback(
 
 
 async def test_a_step_up_of_a_person_of_several_organizations_renews_its_own_organizations_session() -> None:
-    world = World()
+    world = World(chooser=True)
     _member_of_two(world)
     assert isinstance(await _callback(world, step_up=False), PendingSignInView)
     world.pending.rows.clear()
@@ -182,7 +185,7 @@ async def test_a_step_up_of_a_person_of_several_organizations_renews_its_own_org
 
 
 async def test_a_plain_sign_in_with_a_live_session_still_asks_for_the_organization() -> None:
-    world = World()
+    world = World(chooser=True)
     _member_of_two(world)
     signed = await world.service.sign_in(HARBOR, LoginAttempt.start(return_to="/", now=START), world.claims("n"))
     assert isinstance(await _callback(world, step_up=False, replaces=signed.cookie), PendingSignInView)

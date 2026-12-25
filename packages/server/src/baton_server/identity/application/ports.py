@@ -76,7 +76,6 @@ __all__ = [
     "ResolvedToken",
     "ServiceAccount",
     "ServiceAccountRepository",
-    "SignInMembership",
     "SignInPolicy",
     "SignInPolicyRepository",
     "SignInRoute",
@@ -528,21 +527,11 @@ class LoginAttemptStore(Protocol):
         ...
 
 
-@dataclass(frozen=True, slots=True)
-class SignInMembership:
-    """An organization where a signing-in identity is an active person (``baton_sign_in_memberships``)."""
-
-    org_id: uuid.UUID
-    slug: str
-    name: str
-    member_id: uuid.UUID
-
-
 class PendingSignInStore(Protocol):
-    """``console_pending_sign_ins`` and ``baton_sign_in_memberships`` (D160): a sign-in with its identity and no
-    organization yet, outside any organization like the login attempts (no tenant policy). ``find`` and
-    ``memberships`` run in resolver units; ``take`` runs in the unit of the organization the person chose, together
-    with the console session it opens, so a choice is single use."""
+    """``console_pending_sign_ins`` (D160): a sign-in with its identity and no organization yet, outside any
+    organization like the login attempts (no tenant policy). ``find`` runs in resolver units; ``take`` runs in the
+    unit of the organization the person chose, together with the console session it opens, so a choice is single use.
+    The organizations to choose from are the identity's (``MemberIdentityRepository.memberships_for_identity``)."""
 
     async def put(self, pending: PendingSignIn) -> None:
         """Insert the row as given (``id_hash``, issuer, subject, ``auth_time``, ``return_to``, ``email``,
@@ -557,11 +546,6 @@ class PendingSignInStore(Protocol):
     async def take(self, id_hash: bytes) -> PendingSignIn | None:
         """``DELETE … WHERE id_hash = … AND expires_at > now() RETURNING …``: the row once, None when unknown, already
         taken (a concurrent choice waits for the first and then finds nothing) or expired."""
-        ...
-
-    async def memberships(self, issuer: str, subject: str) -> Sequence[SignInMembership]:
-        """``baton.baton_sign_in_memberships(issuer, subject)``: the organizations where that identity is an active
-        person, by slug then id."""
         ...
 
 

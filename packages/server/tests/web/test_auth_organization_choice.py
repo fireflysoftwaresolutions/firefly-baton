@@ -31,7 +31,7 @@ from baton_server.identity.application.ports import (
 from baton_server.identity.domain.console import secret_hash
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations, deployment_identity
 from packages.server.tests.unit.identity.test_console_login import ISSUER, ORG
 from packages.server.tests.unit.identity.test_console_login import World as SignInWorld
 from packages.server.tests.unit.shared.clock import START
@@ -51,8 +51,9 @@ class Chooser:
 
 @pytest.fixture
 async def chooser() -> AsyncIterator[Chooser]:
-    """Ana belongs to Acme and Harbor Studio, both active, and to Northwind, where her membership is deactivated."""
-    world = SignInWorld()
+    """Ana belongs to Acme and Harbor Studio, both active, and to Northwind, where her membership is deactivated; her
+    deployment provider identity is linked in each, as the backfill of ``member_identities`` links it."""
+    world = SignInWorld(chooser=True)
     for org_id, slug, name in ((HARBOR, "harbor-studio", "Harbor Studio"), (NORTHWIND, "northwind", "Northwind")):
         organization, _ = Organization.found(
             org_id=org_id, slug=slug, name=name, default_team_id=uuid.uuid4(), now=START
@@ -77,6 +78,8 @@ async def chooser() -> AsyncIterator[Chooser]:
             oidc_subject="sub-ana",
         )
         world.state.members[member.id] = member
+        linked = deployment_identity(member)
+        world.state.identities[linked.id] = linked
     overrides = {
         ConsoleLoginService: world.service,
         OrganizationRepository: Organizations(world.state),
