@@ -2,8 +2,8 @@
 ``released_claim``, ADR 0052, D356; AC-391).
 
 - ``handoff_items`` take a ``released_claim`` row beside the carried ones and still refuse any other kind.
-- A database at 0081 leaves readiness down until the revision runs; after it, readiness is up and the wider check is
-  validated.
+- A database at 0081 leaves readiness down until the revision runs; after it and the revisions up to the code's
+  head, readiness is up and the wider check is validated.
 - The revision's transaction scans no ``handoff_items`` row: the wider check is validated after the commit, so a row
   it refuses stops only that validation, never the revision that holds the table's lock.
 - The revision widens the check beside the running version: while a transaction of the running version writes a
@@ -23,7 +23,7 @@ import asyncpg
 import pytest
 
 from baton_server.handoffs.domain.handoffs import Receiver, ReceiverKind
-from baton_server.shared.persistence.schema_readiness import SchemaReadiness
+from baton_server.shared.persistence.schema_readiness import SCHEMA_REVISION, SchemaReadiness
 from packages.server.tests.integration.conftest import (
     SERVER_PACKAGE,
     BatonDatabase,
@@ -69,12 +69,12 @@ async def readiness_around_the_revision(database: BatonDatabase) -> tuple[Any, .
     async with slice_of(database, SchemaReadiness, pool_size=2) as context:
         readiness = context.get_bean(SchemaReadiness)
         before = await readiness.health()
-        revision = await asyncio.create_subprocess_exec(
+        revision = await asyncio.create_subprocess_exec(  # through the code's head, which readiness waits for
             sys.executable,
             "-m",
             "alembic",
             "upgrade",
-            "0082",
+            SCHEMA_REVISION,
             cwd=SERVER_PACKAGE,
             env={**os.environ, "PYFLY_DATA_RELATIONAL_URL": database.url("baton_owner", driver="asyncpg")},
             stdout=asyncio.subprocess.PIPE,
@@ -99,7 +99,7 @@ def test_readiness_is_down_at_0081_and_up_once_the_revision_validated_the_wider_
 
     assert returncode == 0, output
     assert (before.status, before.details["database"]) == ("DOWN", BEFORE)
-    assert (after.status, after.details["database"]) == ("UP", "0082")
+    assert (after.status, after.details["database"]) == ("UP", SCHEMA_REVISION)
     assert check is not None
     assert check["convalidated"]
     assert check["definition"] == (

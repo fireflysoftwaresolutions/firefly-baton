@@ -2,6 +2,7 @@
 every answer validates against contracts/openapi.yaml, idempotency keys replay, a denial answers 409
 ``claim-conflict`` with the conflict answer and stays recorded, and fencing refuses a stale token."""
 
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -23,7 +24,7 @@ from baton_server.coordination.application.handlers import (
     RequestClaimHandler,
     WithdrawClaimHandler,
 )
-from baton_server.coordination.application.ports import ClaimReader, Items, Projects
+from baton_server.coordination.application.ports import ClaimReader, DocumentHome, Items, Projects
 from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import ClaimState
 from baton_server.coordination.domain.policy import MAX_WAITERS, CoordinationPolicy, Enforcement
@@ -53,6 +54,7 @@ READER = principal("reader")
 READER = READER.__class__(**{**{f: getattr(READER, f) for f in READER.__slots__}, "scopes": frozenset({Scope.READ})})
 LEA = principal("lea")
 CALLERS = {"ana": ANA, "ben": BEN, "reader": READER, "lea": LEA}
+LIBRARY = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000011b0")
 
 
 @dataclass
@@ -266,6 +268,31 @@ async def test_a_check_of_a_document_that_needs_no_claim_answers_no_claim_requir
         "allow",
     )
     assert web.world.store.rows == {}
+
+
+async def test_a_document_claimed_by_its_address_in_a_sharepoint_library_reads_back_in_the_case_sent(web: Web) -> None:
+    """A SharePoint library compares its documents' paths casefolded (claims.md, "Document identity"): Ana's claim on
+    EU fee study.docx answers, lists and reads back with the case she sent, and Ben's claim on the same document
+    written in another case conflicts with it, its answer naming the document as he wrote it."""
+    library = "https://acme.sharepoint.com/sites/pricing/"
+    sent, bens, key = (
+        library + name for name in ("EU%20fee%20study.docx", "Eu%20Fee%20Study.docx", "eu%20fee%20study.docx")
+    )
+    home = DocumentHome(source_id=LIBRARY, path_case="insensitive", uri_key=key, provider_id=None)
+    web.world.store.homes[sent] = web.world.store.homes[bens] = home
+
+    def document(uri: str) -> dict[str, object]:
+        return {"resource": {"kind": "doc", "project": encode("prj", PROJECT), "uri": uri}, "mode": "exclusive"}
+
+    granted = answer(web.client.post("/v1/claims", json=document(sent), headers=bearer("ana")), "createClaim")
+    read = answer(web.client.get(f"/v1/claims/{granted['claim']['id']}", headers=bearer("ana")), "getClaim")
+    listed = answer(web.client.get("/v1/claims", headers=bearer("ana")), "listClaims")
+    denied = answer(web.client.post("/v1/claims", json=document(bens), headers=bearer("ben")), "createClaim", 409)
+
+    assert [granted["claim"]["resource"]["uri"], read["resource"]["uri"]] == [sent, sent]
+    assert [claim["resource"]["uri"] for claim in listed["items"]] == [sent]
+    assert [conflict["claim"] for conflict in denied["conflicts"]] == [granted["claim"]["id"]]
+    assert denied["detail"].startswith("baton: Eu Fee Study.docx is held by Ana")
 
 
 async def test_a_path_the_policy_needs_no_claim_for_is_not_checked_though_another_holds_it(web: Web) -> None:

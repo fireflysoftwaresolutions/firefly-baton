@@ -79,7 +79,7 @@ def resource_body(claim: Claim, item_human_id: str | None) -> dict[str, Any]:
         body["patterns"] = [pattern.text for pattern in claim.patterns]
         body["branches"] = claim.branch_scope.pattern if claim.branch_scope is not None else "**"
     elif claim.kind in (ResourceKind.DOC, ResourceKind.DOC_PART):
-        uri = claim.doc_uri or ""
+        uri = claim.doc_display_uri or claim.doc_uri or ""
         body["uri" if "://" in uri else "document"] = uri
         if claim.kind is ResourceKind.DOC_PART:
             body["part"] = _part_body(claim)

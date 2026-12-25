@@ -1773,6 +1773,7 @@ CREATE TABLE claims (
   branch_key         text NOT NULL DEFAULT '**',
   doc_uri            text,                                -- kind 'doc' and 'doc_part': normalized URI or provider id key;
                                                           -- kind 'path' in a folder that syncs a library: the library's document key (D75)
+  doc_display_uri    text,                                -- kind 'doc' and 'doc_part': the address as sent, when its library's casefolded key in doc_uri differs (0083)
   part_scheme        text CHECK (part_scheme IN ('heading', 'content_control', 'bookmark', 'sheet', 'range', 'named_range',
                        'slide', 'page', 'block', 'text_quote')),                    -- kind 'doc_part' (claims.md)
   part_value         text CHECK (char_length(part_value) BETWEEN 1 AND 600),         -- canonical part value
@@ -1887,6 +1888,12 @@ counts from, and stays null for a lock never renewed and for every other claim; 
 too, so a work item read `as_of` shows its lock as it stood then (D887): the claim versions valid at the moment,
 found by the item's `item:` scope key on `claims_history_scope_ix`, since the history has no index on `item_id`,
 with the time remaining counted from that moment. No index reads claims by their last renewal.
+`doc_display_uri` keeps a document or part claim's normalized address with its path's case as the person sent it,
+when the library it lies in compares paths casefolded (`path_case` insensitive: SharePoint, OneDrive) and `doc_uri`
+holds that casefolded key, which differs from it; it is null otherwise, for a claim named by a provider id, and for
+every claim stored before 0083. `doc_uri` stays the key every overlap test, index and journal resource key reads;
+the claim's `resource.uri` and the texts that name the document read `doc_display_uri` first. `claims_history` has
+the column too, so a claim read `as_of` names its document as it was sent. No index reads claims by it.
 `claims_parked_due_ix` is kept apart from `claims_lock_due_ix` so each sweep reads only its own class, ordered by its
 due column like the other sweeps. `claims_parked_member_ix` serves the adoption read of every coding session start
 (one probe, usually no row); `claims_member_live_ix` would also serve it but walks every live claim of the member.
@@ -3818,6 +3825,8 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   either: it replaces `baton_history_apply_retention` again, with the same signature, answers, and owner. Revision 0081
   locks `claims` and `claims_history` in `ACCESS EXCLUSIVE` mode with the same `NOWAIT` retries (every 50 ms, for at
   most 30 seconds), then adds `claims.last_renewed_at` (nullable, in history too, so only the catalog changes).
+  Revision 0083 takes the same locks with the same retries, then adds `claims.doc_display_uri` (nullable, in history
+  too, so only the catalog changes).
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3918,6 +3927,16 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: a document claim keeps the address as sent
+
+- **Added:** `claims.doc_display_uri` (`text`, null), in `claims_history` too: a document or part claim's normalized
+  address with its path's case as the person sent it, when its library compares paths casefolded and the key in
+  `doc_uri` differs from it, so `EU fee study.docx` no longer reads back as `eu fee study.docx`. `doc_uri` keeps its
+  meaning, the comparison key. Revision 0083, expand only: only the catalog changes, no row is rewritten and no
+  version ends; it locks `claims` and its history in `ACCESS EXCLUSIVE` mode with `NOWAIT`, retried every 50 ms for
+  at most 30 seconds. No backfill: no row keeps the address as sent of an older claim, which reads its key as
+  before. No index: nothing reads claims by it. It backs a document claim's `resource.uri` in openapi.yaml.
 
 ### 2026-12-24: a mention in a comment names the comment
 

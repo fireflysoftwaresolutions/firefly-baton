@@ -180,6 +180,7 @@ def _row_values(claim: Claim) -> dict[str, Any]:
         "branch_scope": claim.branch_scope.pattern if claim.branch_scope is not None else "**",
         "branch_key": claim.branch_scope.pattern_key if claim.branch_scope is not None else "**",
         "doc_uri": claim.doc_uri,
+        "doc_display_uri": claim.doc_display_uri,
         "part_scheme": claim.part_scheme,
         "part_value": claim.part_value,
         "part_label": claim.part_label,

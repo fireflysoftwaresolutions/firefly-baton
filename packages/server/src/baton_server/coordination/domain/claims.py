@@ -166,6 +166,9 @@ class Claim(AggregateRoot[uuid.UUID]):
     branch_scope: Pattern | None = None
     patterns: tuple[ClaimPattern, ...] = ()
     doc_uri: str | None = None
+    doc_display_uri: str | None = None
+    """A document claim's address with its path's case as the person sent it, when its library compares documents
+    under a casefolded key (``doc_uri``) that differs from it; None otherwise. People read it; nothing compares it."""
     part_scheme: str | None = None
     part_value: str | None = None
     part_label: str | None = None
@@ -667,7 +670,7 @@ class Claim(AggregateRoot[uuid.UUID]):
         if self.kind is ResourceKind.PATH and self.patterns:
             return self.patterns[0].text
         if self.kind in (ResourceKind.DOC, ResourceKind.DOC_PART) and self.doc_uri:
-            document = _document_name(self.doc_uri)
+            document = _document_name(self.doc_display_uri or self.doc_uri)
             part = self.part if self.kind is ResourceKind.DOC_PART else None
             return f"{document} §{_part_name(part)}" if part is not None else document
         dataset = self.dataset if self.kind is ResourceKind.DATASET else None

@@ -38,6 +38,7 @@ class ClaimModel(Base):
     branch_scope: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     branch_key: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     doc_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    doc_display_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
     named_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
