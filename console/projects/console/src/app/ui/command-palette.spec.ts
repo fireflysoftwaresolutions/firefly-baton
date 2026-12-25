@@ -1,5 +1,6 @@
 import {Component, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {type TestRequest} from '@angular/common/http/testing';
 import {Router} from '@angular/router';
 import {type SearchHit} from 'baton-ui';
 import {consoleProviders, http} from '../../testing/console-testing';
@@ -32,9 +33,14 @@ async function searchFor(query: string, hits: SearchHit[]) {
   const field = dialog.querySelector('input')!;
   field.value = query;
   field.dispatchEvent(new Event('input'));
-  // The palette waits 200 ms after the last key before it asks baton.
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  const sent = http().expectOne((request) => request.url === '/v1/search');
+  // The palette asks baton 200 ms after the last key: wait for that request, up to 2 seconds, not for a fixed time.
+  let asked: TestRequest[] = [];
+  for (let round = 0; round < 80 && !asked.length; round++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    asked = http().match((request) => request.url === '/v1/search');
+  }
+  expect(asked).toHaveLength(1);
+  const [sent] = asked;
   expect(sent.request.params.get('q')).toBe(query);
   sent.flush({items: hits, next_cursor: null});
   // The answer lands a task later, as baton's would.
