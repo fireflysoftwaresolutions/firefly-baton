@@ -82,6 +82,26 @@ class RequestSubjects(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class SubjectInWords:
+    """A request's subject as people name it, from the context that holds it, and the project it lies in (None for
+    one in no project)."""
+
+    words: str
+    project_id: uuid.UUID | None
+
+
+class SubjectWords(Protocol):
+    """A request's subject named in words for baton's own summary of it: ``claim:<clm_ id>`` by the claim's resource,
+    ``result:<res_ id>`` by the result's kind and title. A name, never text to show as it is: it reaches the summary
+    only through ``sanitize_inline()`` in a fixed slot."""
+
+    async def words(self, org_id: uuid.UUID, subject: str) -> SubjectInWords | None:
+        """The subject in words; None for a subject of another kind, an id that does not parse, or one that names
+        nothing in the organization."""
+        ...
+
+
 class StepRuns(Protocol):
     """The run of each run step, from the execution context: a step approval request names its step's run
     (``Request.run``)."""

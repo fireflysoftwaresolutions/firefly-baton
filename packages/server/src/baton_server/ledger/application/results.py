@@ -660,6 +660,14 @@ class ResultService:
         found = await self._input_reader.of(org_id, approved, (), project_id, approver.member_id)
         return ApproverWrote(found.wrote_count, tuple((written.label.id, written.version) for written in found.wrote))
 
+    async def named(self, org_id: uuid.UUID, result_id: uuid.UUID) -> tuple[ResultLabel, uuid.UUID | None] | None:
+        """A result as people name it (``ResultRef``) and its project; None for an id that names no result."""
+        found = (await self._results.many(org_id, [result_id])).get(result_id)
+        if found is None:
+            return None
+        labels = await self._input_reader.labels(org_id, [found])
+        return labels[found.id], found.project_id
+
     async def approval_labels(self, org_id: uuid.UUID, approvals: Sequence[Approval]) -> dict[uuid.UUID, ResultLabel]:
         """The inputs these approvals kept (``approver_wrote``), as people name them, in one read."""
         ids = {result for a in approvals if a.approver_wrote is not None for result, _ in a.approver_wrote.inputs}

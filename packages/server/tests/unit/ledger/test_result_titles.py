@@ -4,10 +4,12 @@ to 200 characters.
 The examples are a market study's records first (findings, a report, a dataset and its analysis), then a software
 team's (a commit, a pull request, a deployment)."""
 
+import uuid
+
 import pytest
 
 from baton_server.ledger.domain.results import DatasetRef, ResultDetails, ResultKind
-from baton_server.ledger.domain.titles import TITLE_LIMIT, result_title
+from baton_server.ledger.domain.titles import TITLE_LIMIT, ResultLabel, result_title, result_words
 
 
 @pytest.mark.parametrize(
@@ -74,3 +76,21 @@ def test_a_long_name_is_cut_to_200_characters() -> None:
     question = "Which of the forty fee tables " + "x" * 300
     title = result_title(ResultKind.DECISION, ResultDetails(question=question), None)
     assert (TITLE_LIMIT, title) == (200, question[:200])
+
+
+@pytest.mark.parametrize(
+    ("kind", "title", "words"),
+    [
+        (ResultKind.REPORT, "EU pricing.docx", "report EU pricing.docx"),
+        (ResultKind.DATASET_VERSION, "payouts/fees", "dataset version payouts/fees"),
+        (ResultKind.COMMIT, "3cff637466e3", "commit 3cff637466e3"),
+        (ResultKind.CI_RUN, "github 812", "CI run github 812"),
+        (ResultKind.FINDING, None, "a finding"),
+        (ResultKind.ANALYSIS, None, "an analysis"),
+    ],
+)
+def test_a_result_in_words_is_its_kind_then_its_title_or_its_kind_alone(
+    kind: ResultKind, title: str | None, words: str
+) -> None:
+    """How baton's own texts name a result, an approval request's subject among them."""
+    assert result_words(ResultLabel(uuid.UUID(int=1), kind, title)) == words

@@ -87,3 +87,15 @@ def result_title(kind: ResultKind, details: ResultDetails, topic: str | None) ->
     id; a test report's format. Cut to 200 characters."""
     named = _named(kind, details, topic)
     return named[:TITLE_LIMIT] if named else None
+
+
+_KIND_WORDS: Final = {ResultKind.CI_RUN: "CI run"}
+
+
+def result_words(label: ResultLabel) -> str:
+    """A result as baton's own texts name it: its kind in words, then its title (``commit 3cff637466e3``, ``report EU
+    pricing.docx``); its kind alone with its article when it has no title (``a finding``, ``an analysis``)."""
+    kind = _KIND_WORDS.get(label.kind, label.kind.value.replace("_", " "))
+    if label.title:
+        return f"{kind} {label.title}"
+    return f"{'an' if kind[0] in 'aeiou' else 'a'} {kind}"

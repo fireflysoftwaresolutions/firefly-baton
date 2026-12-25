@@ -47,6 +47,7 @@ from baton_server.ledger.domain.approvals import (
 )
 from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
+from baton_server.ledger.domain.titles import result_words
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
@@ -152,6 +153,16 @@ class LedgerApi:
     ) -> list[Contribution]:
         """The results recorded since ``since`` (as of ``moment``, those recorded by then) for the reports."""
         return await self._results.results_since(principal, since, project_ids, member_id, moment=moment)
+
+    async def result_words(self, org_id: uuid.UUID, result_id: uuid.UUID) -> tuple[str, uuid.UUID | None] | None:
+        """A result as baton's own texts name it, its kind then its title (``commit 3cff637466e3``), and its project;
+        None for an id that names no result. A name, never text to show as it is: it reaches agents only through
+        ``sanitize_inline()`` in a fixed slot."""
+        found = await self._results.named(org_id, result_id)
+        if found is None:
+            return None
+        label, project_id = found
+        return result_words(label), project_id
 
     async def commit_coverage(
         self,

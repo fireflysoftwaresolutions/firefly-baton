@@ -126,6 +126,88 @@ async def test_a_handoff_request_names_the_claim(
     assert body["to"]["member"]["id"] == encode("mbr", organization.member_id)
 
 
+async def test_a_request_reaches_its_addressee_in_batons_words_and_never_in_the_subject_its_sender_wrote(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """InboxItem.summary is baton's own words: Ben's approval request names the pricing report by its kind and title,
+    his handoff request names Ana's claim by what it covers; a report of a project only its team sees, which Ben is not
+    in, and a subject he wrote himself read as a generic noun, with none of his text in it."""
+    ana = await issue(organization)
+    ben = await issue(organization, member=await add_member(baton, organization, "Ben"))
+    report, salaries, people, survey = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO teams (org_id, id, name) VALUES ($1, $2, 'People')", organization.id, people
+        )
+        await connection.execute(
+            "INSERT INTO projects (org_id, id, key, name, team_id, visibility) "
+            "VALUES ($1, $2, $3, 'HR survey', $4, 'team')",
+            organization.id,
+            survey,
+            f"{organization.slug}/hr-survey",
+            people,
+        )
+        for result, project, uri in (
+            (report, organization.project_id, "https://docs.acme.example/reports/EU%20pricing.docx"),
+            (salaries, survey, "https://docs.acme.example/hr/salaries.xlsx"),
+        ):
+            await connection.execute(
+                "INSERT INTO baton.results (org_id, id, kind, natural_key, source, project_id, details) "
+                "VALUES ($1, $2, 'report', $3, 'reported', $4, $5::jsonb)",
+                organization.id,
+                result,
+                f"report:{result.hex}",
+                project,
+                f'{{"uri": "{uri}"}}',
+            )
+    async with connected(application.url, ana, "2026-07-28") as client:
+        handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
+        held = await client.call_tool("baton_claim", {**path_claim(organization, "billing/**"), "session": handle})
+    claim = (held.structured_content or {})["claim"]["id"]
+    async with connected(application.url, ben, "2026-07-28") as client:
+        ben_handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
+        requested = await client.call_tool(
+            "baton_request_handoff", {"session": ben_handle, "claim": claim, "text": "I need billing for the fix."}
+        )
+    async with http(ben) as rest:
+        approvals = [
+            await rest.post(
+                f"{application.url}/v1/requests",
+                json={
+                    "kind": "approval",
+                    "to_member": encode("mbr", organization.member_id),
+                    "project": encode("prj", organization.project_id),
+                    "subject": f"result:{encode('res', result)}",
+                    "text": "Ready for the board?",
+                },
+                headers={"Idempotency-Key": uuid.uuid4().hex},
+            )
+            for result in (report, salaries)
+        ]
+        reviewed = await rest.post(
+            f"{application.url}/v1/requests",
+            json={
+                "kind": "review",
+                "to_member": encode("mbr", organization.member_id),
+                "subject": f"result:{HOSTILE}",
+                "text": "Please look.",
+            },
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    async with http(ana) as rest:
+        inbox = await rest.get(f"{application.url}/v1/inbox")
+
+    assert not requested.is_error, text_of(requested)
+    assert [sent.status_code for sent in (*approvals, reviewed)] == [201, 201, 201], [sent.text for sent in approvals]
+    summaries = {item["ref"]: item["summary"] for item in inbox.json()["items"]}
+    assert summaries[encode("res", salaries)] == "Ben asks you to approve a result."
+    assert (
+        summaries[encode("res", report)] == "Ben asks you to approve report EU pricing.docx."
+    )  # it names what it approves
+    assert summaries[(requested.structured_content or {})["id"]] == "Ben asks you to hand over billing/**."
+    assert summaries[reviewed.json()["id"]] == "Ben asks you to review a result."
+
+
 async def test_a_broken_claims_inbox_line_names_the_source_the_claim_carries(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:

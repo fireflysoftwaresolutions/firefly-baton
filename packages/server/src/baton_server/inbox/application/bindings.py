@@ -2,8 +2,10 @@
 records a run step's approval (``StepLedger``) and answers the marks of steps (``StepMarks``), looked up when first
 used because the ledger reads the inbox's neighbours, the execution context answers each step's run (``StepRuns``),
 looked up when first used because it builds on the inbox, and the work context counts a requester's load with identity's
-capacity (``RequesterLoads``), looked up when first used because the work context builds on the inbox.
-``StepApprovalFacts`` is answered by the execution context's playbook runs, which bind it."""
+capacity (``RequesterLoads``), looked up when first used because the work context builds on the inbox. A request's
+subject is named in words (``SubjectWords``) by the coordination context's claim and the ledger's result, looked up
+when first used because both build on the inbox. ``StepApprovalFacts`` is answered by the execution context's playbook
+runs, which bind it."""
 
 from __future__ import annotations
 
@@ -13,6 +15,8 @@ from typing import Any
 
 from pyfly.container import Provider, bean, component, configuration
 
+from baton_protocol.ids import decode, is_typeid
+from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.ports import (
@@ -22,8 +26,11 @@ from baton_server.inbox.application.ports import (
     StepLedger,
     StepMarks,
     StepRuns,
+    SubjectInWords,
+    SubjectWords,
 )
 from baton_server.ledger.application.api import EvidenceKind, LedgerApi, Verdict
+from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.api import WorkApi
 
@@ -65,6 +72,29 @@ class LedgerStepMarks(StepMarks):
         self, org_id: uuid.UUID, steps: Mapping[uuid.UUID, uuid.UUID | None]
     ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
         return await self._ledger.get().steps_marks(org_id, steps)
+
+
+@component
+class ContextSubjectWords(SubjectWords):
+    """A claim by its resource as people read it (``Claim.resource_text``) and a result by its kind and title, from
+    the contexts that hold them, looked up when first used because both build on the inbox."""
+
+    def __init__(self, coordination: Provider[CoordinationApi], ledger: Provider[LedgerApi]) -> None:
+        self._coordination = coordination
+        self._ledger = ledger
+
+    async def words(self, org_id: uuid.UUID, subject: str) -> SubjectInWords | None:
+        kind, _, ref = subject.partition(":")
+        if kind == "claim" and is_typeid(ref, "clm"):
+            try:
+                claim = await self._coordination.get().claim(org_id, decode(ref, "clm"))
+            except NotFound:
+                return None
+            return SubjectInWords(claim.resource_text(), claim.project_id)
+        if kind == "result" and is_typeid(ref, "res"):
+            found = await self._ledger.get().result_words(org_id, decode(ref, "res"))
+            return SubjectInWords(*found) if found is not None else None
+        return None
 
 
 @component

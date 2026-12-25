@@ -25,6 +25,7 @@ from baton_server.inbox.application.ports import (
     RequestHistory,
     RequestQuery,
     RequestRepository,
+    SubjectWords,
 )
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.inbox.domain.inbox import SUMMARY_LIMIT, InboxItem, InboxKind
@@ -42,6 +43,7 @@ from baton_server.shared.kernel.facts import FactBus, FactPublisher
 from baton_server.shared.kernel.ids import encode, uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, ProjectRole, Scope, Surface
+from baton_server.shared.kernel.text import sanitize_inline
 
 REASON_LIMIT = 2_000
 SWEEP_BATCH = 500
@@ -51,6 +53,16 @@ _INBOX_KIND = {
     RequestKind.HANDOFF: InboxKind.REQUEST,
     RequestKind.APPROVAL: InboxKind.APPROVAL,
 }
+_ASKS = {
+    RequestKind.HANDOFF: ("asks you to hand over {}.", "asks you for a handoff."),
+    RequestKind.APPROVAL: ("asks you to approve {}.", "asks you for an approval."),
+    RequestKind.REVIEW: ("asks you to review {}.", "asks you for a review."),
+    RequestKind.QUESTION: ("asks you a question about {}.", "asks you a question."),
+    RequestKind.TAKE: ("asks to take {}.", "asks to take work."),
+}
+"""What a request's sender asks, about its subject in words and with none."""
+_SUBJECT_NOUNS = {"claim": "a claim", "result": "a result", "step": "a run step", "item": "a work item"}
+"""A subject its context cannot name, by the kind its reference starts with; any other kind reads as no subject."""
 
 
 @component
@@ -65,6 +77,7 @@ class InboxDeps:
     clock: DatabaseClock
     bus: FactPublisher = field(default_factory=FactBus)
     history: RequestHistory | None = None
+    subjects: SubjectWords | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,7 +474,7 @@ class InboxService:
         )
         await self._d.requests.add(request)
         await self.record_request(request, events, principal.attribution())
-        summary = f"{request.kind.value.capitalize()} request" + (f" about {subject}" if subject else "")
+        summary = await self._request_summary(principal, request.kind, subject)
         await self.notify(
             org_id,
             member_ids=recipients,
@@ -476,6 +489,28 @@ class InboxService:
             ends_at=request.due_at,
         )
         return await self.request_view(request)
+
+    async def _request_summary(self, principal: Principal, kind: RequestKind, subject: str | None) -> str:
+        """baton's own words for a request (``InboxItem.summary``): its sender's name and what they ask, with the
+        subject as the context that holds it names it, each in a fixed slot. The subject is the sender's own text,
+        so it never reaches the summary: one its context cannot name, or that lies in a project the sender may not
+        see, reads as a generic noun."""
+        org_id = principal.org_id
+        sender = principal.member_id
+        found = (await self._d.directory.members(org_id, [sender])).get(sender) if sender is not None else None
+        name = sanitize_inline(found.display_name) if found is not None else "Someone"
+        named = await self._d.subjects.words(org_id, subject) if subject and self._d.subjects is not None else None
+        if (
+            named is not None
+            and named.project_id is not None
+            and named.project_id not in await self._d.portfolio.visible_projects(principal)
+        ):
+            named = None
+        noun = sanitize_inline(named.words) if named is not None else None
+        if noun is None and subject:
+            noun = _SUBJECT_NOUNS.get(subject.partition(":")[0])
+        about, alone = _ASKS[kind]
+        return f"{name} {about.format(noun) if noun else alone}"
 
     def history(self) -> RequestHistory:
         """The history read behind ``as_of``; 422 while it is not bound."""
