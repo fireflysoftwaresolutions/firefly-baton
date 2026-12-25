@@ -219,6 +219,8 @@ def _steps(bodies: list[StepCreateBody], pointer: str) -> tuple[Step, ...]:
             depends_on=tuple(body.depends_on),
             assignee_member_id=body_id(body.assignee_member, "mbr", f"{pointer}/{index}/assignee_member"),
             assignee_agent_id=body_id(body.assignee_agent, "agt", f"{pointer}/{index}/assignee_agent"),
+            assignee_team_id=body_id(body.assignee_team, "team", f"{pointer}/{index}/assignee_team"),
+            accountable_member_id=body_id(body.accountable, "mbr", f"{pointer}/{index}/accountable"),
             scope_patterns=tuple(body.scope_patterns),
         )
         for index, body in enumerate(bodies)

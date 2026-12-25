@@ -362,13 +362,29 @@ class RunService:
         calibration = await self.calibration(
             principal, project_id=project, kind_of_work=kind_of_work, estimate=estimate_minutes
         )
-        run, events = ProgressRun.start(
+        stored_goal = await self._text(principal, "goal", goal, 2000)
+        now = await self._clock.now()
+        draft = ProgressRun(
             org_id=principal.org_id,
-            run_id=uuid7(),
+            id=uuid7(),
             session_id=owner.id,
             owner_member_id=principal.member_id,
-            goal=await self._text(principal, "goal", goal, 2000),
-            now=await self._clock.now(),
+            goal=stored_goal,
+            started_at=now,
+            project_id=project,
+            mode=mode,
+        )
+        # The steps' holders are decided in the run's own session, which the caller just proved it owns, as a
+        # playbook start routes its steps (R28.12).
+        in_session = principal if principal.session_id == owner.id else replace(principal, session_id=owner.id)
+        await self._initial_assignees(in_session, draft, steps)
+        run, events = ProgressRun.start(
+            org_id=principal.org_id,
+            run_id=draft.id,
+            session_id=owner.id,
+            owner_member_id=principal.member_id,
+            goal=stored_goal,
+            now=now,
             project_id=project,
             mode=mode,
             kind_of_work=kind_of_work,
@@ -665,15 +681,28 @@ class RunService:
         return await self._text(principal, "reason", assignment.reason, REASON_MAXIMUM)
 
     async def _initial_assignees(self, principal: Principal, run: ProgressRun, steps: Sequence[Step]) -> None:
-        """A new step's responsible follows the rule too: the holder may work in the run's project, an agent with
-        its person (R54.1); setting one where there was none needs no reason. An unknown holder is refused at the
-        step's field (``/steps/<index>/assignee_agent``)."""
+        """A new step's responsible and the accountable it names follow the rule too: the holder may work in the
+        run's project, an agent with its person, a team is one that exists, and the accountable is a person who may
+        work there (R54.1, R54.2); setting one where there was none needs no reason. An unknown holder is refused at
+        the step's field (``/steps/<index>/assignee_agent``)."""
         for index, step in enumerate(steps):
+            at = f"/steps/{index}"
             responsible = StepChanges(
                 assignee_member_id=step.assignee_member_id,
                 assignee_agent_id=step.assignee_agent_id,
                 assignee_lane_id=step.assignee_lane_id,
-            ).responsible(f"/steps/{index}")
+            ).responsible(at)
+            if step.assignee_team_id is not None:
+                if not isinstance(responsible, Keep) and responsible is not None:
+                    raise ValidationFailed(
+                        "A step has one responsible: a member, a team or an agent.",
+                        errors=[(f"{at}/assignee_team", "one responsible")],
+                    )
+                responsible = AssigneeSpec(team_id=step.assignee_team_id, pointer=f"{at}/assignee_team")
+            if step.accountable_member_id is not None:
+                await self._assignments.require_accountable(
+                    principal, run.project_id, step.accountable_member_id, f"{at}/accountable"
+                )
             if isinstance(responsible, Keep) or responsible is None:
                 continue
             empty = Step(step.id, 0, step.name, accountable_member_id=step.accountable_member_id)

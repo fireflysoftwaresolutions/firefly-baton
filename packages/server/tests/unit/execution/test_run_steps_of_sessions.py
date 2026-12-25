@@ -14,6 +14,9 @@ from packages.server.tests.unit.execution.world import ANA, BEN, ORG, World, dev
 
 
 async def readout(world: World, principal: Principal, *steps: Step) -> uuid.UUID:
+    """Ana's readout with ``steps``; Ana and Ben are members, so a step may be theirs."""
+    world.identity.names.setdefault(ANA, "Ana")
+    world.identity.names.setdefault(BEN, "Ben")
     run = await world.runs.start_run(
         principal,
         goal="EU pricing readout",

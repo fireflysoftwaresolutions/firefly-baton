@@ -664,6 +664,23 @@ def test_steps_are_added_noted_carried_and_approved(client: PyFlyTestClient, wor
     assert "run.note_posted" in world.types()
 
 
+def test_a_run_starts_with_the_accountable_and_the_team_each_step_names(client: PyFlyTestClient) -> None:
+    """``StepCreate`` takes ``accountable`` and ``assignee_team`` (R54.1, R54.2): a step answers to the person it
+    names, the others to the run's owner, and a team nobody knows is refused at its own field."""
+    ana, ben = encode("mbr", member("ana")), encode("mbr", member("ben"))
+    run = run_of(client, session_of(client), {"name": "desk research"}, {"name": "check figures", "accountable": ben})
+    assert [step["accountable"]["id"] for step in run["steps"]] == [ana, ben]
+    body = {
+        "goal": "ship refunds",
+        "session": session_of(client, host="laptop"),
+        "steps": [{"name": "check figures", "assignee_team": encode("team", uuid.uuid4())}],
+    }
+    refused = answer(client.post("/v1/runs", json=body, headers=bearer("ana")), "startRun", 422)
+    assert [(error["pointer"], error["message"]) for error in refused["errors"]] == [
+        ("/steps/0/assignee_team", "unknown team")
+    ]
+
+
 @pytest.mark.parametrize(("field", "prefix"), [("assignee_member", "mbr"), ("assignee_agent", "agt")])
 def test_an_added_step_with_an_unknown_holder_is_refused_at_its_own_field(
     client: PyFlyTestClient, field: str, prefix: str

@@ -42,6 +42,7 @@ from baton_server.shared.kernel.assignment import (
     UnitKind,
     Via,
     decide,
+    require_may_work,
 )
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import Principal, ProjectRole
@@ -128,6 +129,17 @@ class StepAssignments:
         unit = await self.unit(org_id, run, step, plan=plan)
         resolved = await self.change_in(org_id, run.project_id, change, actor=actor)
         return decide(actor, unit, resolved)
+
+    async def require_accountable(
+        self, principal: Principal, project_id: uuid.UUID | None, member_id: uuid.UUID, pointer: str
+    ) -> None:
+        """The accountable a new step names (``StepCreate``'s ``accountable``): a known member who may work in the
+        run's project, as the rule checks every new accountable (R54.2); 422 at ``pointer`` otherwise, naming the
+        person. Only the run's owner adds its steps, and the run's owner answers for them, so naming one needs no
+        other right."""
+        actor = await self.actor(principal, project_id)
+        spec = AssigneeSpec(member_id=member_id, pointer=pointer)
+        require_may_work(pointer, (await self._candidates(principal.org_id, project_id, [spec], actor=actor))[spec])
 
     async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Actor:
         """Who takes a removed member's work, acting as the person (a handover is never an agent's change)."""

@@ -31,6 +31,9 @@ from packages.server.tests.unit.shared.clock import START
 
 
 async def started_run(world: World, *steps: Step, mode: RunMode = RunMode.AUTO) -> tuple[Principal, uuid.UUID]:
+    """A run of Ana's with ``steps``; Ana and Ben are members, so a step may be theirs."""
+    world.identity.names.setdefault(ANA, "Ana")
+    world.identity.names.setdefault(BEN, "Ben")
     session = (await world.start()).session
     principal = session_principal(session.id)
     run = await world.runs.start_run(
@@ -432,6 +435,7 @@ async def test_a_direct_session_is_someone_working_while_it_runs_a_step_and_not_
     """The person herself in a terminal (host kind direct, D726): Ana's direct session that runs the survey step is
     a live row of reportWho; Ben's, which runs none and holds no claim, is not."""
     world = World()
+    world.identity.names[ANA] = "Ana"
     terminal = SessionStartRequest(host_kind="direct", remote="github.com/acme/payments", hooks_state="none")
     ana = (await world.sessions.start(device_principal(), terminal)).session
     ben = (await world.sessions.start(device_principal(BEN, uuid.uuid4()), terminal)).session

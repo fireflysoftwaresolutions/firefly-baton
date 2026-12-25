@@ -87,6 +87,8 @@ class StepCreateBody(Strict):
     depends_on: list[Annotated[int, Field(ge=1)]] = []
     assignee_member: str | None = None
     assignee_agent: str | None = None
+    assignee_team: str | None = None
+    accountable: str | None = None
     scope_patterns: Annotated[list[Pattern], Field(max_length=100)] = []
 
 
