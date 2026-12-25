@@ -672,9 +672,9 @@ the reads with a Markdown form take `--markdown`.
 | `baton team create <name> [--lead <member>]…`, `baton team set <team> [--name "…"] [--archive]` | `createTeam`, `updateTeam` (admins with `baton login --admin`) |
 | `baton team add <team> <member> [--lead]`, `baton team remove <team> <member> --reason "…" [--work-to <member>]` | `addTeamMember`, `removeTeamMember` (admins with an admin token; a lead uses the console, D143); `remove` first shows `previewTeamMemberRemoval` |
 | `baton invite ls`, `baton invite add <email> [--role member\|auditor\|admin] [--team <team> [--team-role lead\|member\|viewer]]`, `baton invite revoke <inv_ id or email>` | `listInvitations`, `createInvitation`, `deleteInvitation` (admins with `baton login --admin`, outside any agent session; `add --team` reads `listTeams`; a 409 `invitation-open` names the open invitation, which `ls` shows with who invited) |
-| `baton token ls [--kind <kind>] [--admin]`, `baton token revoke <tok_ id> --reason "…" [--compromised] [--admin]` | `listTokens`, `revokeToken` (a member's own tokens; every member's and service account's with an admin token; no list prints a secret) |
+| `baton token ls [--kind <kind>] [--admin]`, `baton token revoke <tok_ id> --reason "…" [--compromised] [--admin]` | `listTokens`, `revokeToken` (a member's own tokens, outside any agent session, each but the calling one with a person confirmation; every member's and service account's with an admin token; no list prints a secret) |
 | `baton service-account ls`, `baton service-account create <name>`, `baton service-account token <sva_ id> --scope … [--project <key>]… --days <1-365>`, `baton service-account disable\|enable <sva_ id> --reason "…"` | `listServiceAccounts`, `createServiceAccount`, `createServiceAccountToken`, `updateServiceAccount` (admins with `baton login --admin`, outside any agent session; `token` prints the new secret once, alone on standard output; disabling revokes every token the account holds or obtained) |
-| `baton delegation grant <sva_ id> --scope … --project <key>… --days <1-30>`, `baton delegation ls`, `baton delegation revoke <dlg_ id>`, `baton delegation token <dlg_ id>` | `createDelegation`, `listDelegations`, `revokeDelegation` (the member, outside any agent session; `ls` lists everyone's for admins and auditors, and an admin may revoke any), `createDelegatedToken` (the program, with its service account's token in `BATON_TOKEN`; the secret prints once, alone on standard output; R17.10) |
+| `baton delegation grant <sva_ id> --scope … --project <key>… --days <1-30>`, `baton delegation ls`, `baton delegation revoke <dlg_ id>`, `baton delegation token <dlg_ id>` | `createDelegation`, `listDelegations`, `revokeDelegation` (the member, outside any agent session, with a person confirmation; `ls` lists everyone's for admins and auditors, and an admin may revoke any), `createDelegatedToken` (the program, with its service account's token in `BATON_TOKEN`; the secret prints once, alone on standard output; R17.10) |
 | `baton me capacity <n> [--capabilities a,b]`, `baton me away add <from> <to> [--note "…"]`, `baton me away ls`, `baton me away remove <awy_ id>` | `setMemberWork`, `addAwayPeriod`, `listAwayPeriods`, `removeAwayPeriod` |
 
 **Never buffered (R54.9).** Assignments, take requests and their answers, distributions, board moves, lock renewals
@@ -689,9 +689,10 @@ milestone, team, capacity and away commands need the device token, outside any a
 **Person confirmations (D169, [ADR 0047](../docs/adr/0047-places-person-confirmations-and-chain-breaks.md)).** An
 agent with a shell can run the CLI with the device token, so the device token alone never makes a write that a token
 an agent holds could not make: every command above that changes another person's work, a plan's work or settings, a
-distribution, a take answer, a project, a milestone, a board limit, a capacity, a capability or an away period. The
-first call answers 403 `person-confirmation-required` with `confirmation` (`id`, `console_path`, `expires_at`,
-`poll_interval_seconds`), and the CLI:
+distribution, a take answer, a project, a milestone, a board limit, a capacity, a capability or an away period, a
+delegation's grant or revocation, and the revocation of a token other than the calling one. The first call answers
+403 `person-confirmation-required` with `confirmation` (`id`, `console_path`, `expires_at`, `poll_interval_seconds`),
+and the CLI:
 
 1. prints `Confirm in the console: <origin><console_path> (expires <local time>)` and opens that page in the
    default browser (`--no-browser` only prints it); with no terminal attached it prints the line and waits the same
@@ -736,6 +737,13 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: only the person grants and revokes delegations and the member's other tokens
+
+- **Changed:** `createDelegation`, `revokeDelegation` and `revokeToken` of a token other than the calling one take a
+  person confirmation from the device CLI, and a token an agent holds (a session, connector or delegated token)
+  answers 403 `person-required`; a logout still revokes the calling token at once
+  ([person confirmations](#cli-commands-of-plans-the-board-projects-and-teams)).
 
 ### 2026-12-25: the first source is the oldest binding; what a start with no source answers
 

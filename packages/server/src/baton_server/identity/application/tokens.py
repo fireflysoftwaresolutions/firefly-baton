@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pyfly.container import service
 
 from baton_protocol.problems import ProblemType
+from baton_server.identity.application.accounts import refuse_agents
 from baton_server.identity.application.authentication import require_step_up, revoke_family
 from baton_server.identity.application.ports import (
     DelegationRepository,
@@ -301,6 +302,8 @@ class TokenService:
         usable_from: dt.datetime | None,
     ) -> Token:
         """``revokeToken``: the token's member or an admin; ``compromised`` journals the usable period (EC-13).
+        A token an agent holds revokes only itself (a logout); another of its member's tokens only the person revokes
+        (``refuse_agents``), the device CLI with a person confirmation.
 
         For a device token, ``compromised`` revokes its whole rotation family, a rotated parent still in its grace
         included. A logout or an admin revocation of a device token that was live does too: the rotated tokens it
@@ -318,6 +321,8 @@ class TokenService:
         now = await self._clock.now()
         if not self._own(principal, token):
             require_step_up(principal, now)
+        elif token.id != principal.token_id:
+            refuse_agents(principal, "Only you revoke another of your tokens", "baton token revoke")
         if token.revoked_at is not None and token.revoked_reason is not RevocationReason.ROTATED:
             if not compromised:
                 raise Conflict(ProblemType.TOKEN_REVOKED, "The token is already revoked.")

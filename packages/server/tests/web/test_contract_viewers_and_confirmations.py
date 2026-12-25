@@ -108,7 +108,7 @@ def confirmable() -> dict[tuple[str, str], tuple[str, dict[str, Any]]]:
 
 def test_the_gates_operations_are_the_ones_the_contract_gives_the_confirmation_header() -> None:
     declared = {(method, path_shape(path)): operation_id for (method, path), (operation_id, _) in confirmable().items()}
-    assert len(declared) == 36
+    assert len(declared) == 39
     assert declared == CONFIRMABLE_OPERATIONS
     assert set(PHRASES) == set(declared.values())
     for method, path in confirmable():

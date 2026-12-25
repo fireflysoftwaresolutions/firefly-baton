@@ -1294,7 +1294,10 @@ export interface paths {
         /** List delegations the caller granted (admins: all) */
         get: operations["listDelegations"];
         put?: never;
-        /** Let a service account act on the caller's behalf (D11) */
+        /**
+         * Let a service account act on the caller's behalf (D11)
+         * @description Only the person grants a delegation: the console session, or the device CLI with a person confirmation (ADR 0047). A token an agent holds (a session, connector, delegated or service token) answers 403 person-required and stores nothing; the device token's first call answers 403 person-confirmation-required.
+         */
         post: operations["createDelegation"];
         delete?: never;
         options?: never;
@@ -1311,7 +1314,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a delegation and its tokens */
+        /**
+         * Revoke a delegation and its tokens
+         * @description Only the person revokes their delegation: the console session, or the device CLI with a person confirmation (ADR 0047). A token an agent holds (a session, connector or delegated token) answers 403 person-required and revokes nothing; the device token's first call answers 403 person-confirmation-required. An admin revokes another member's delegation with a recent sign-in or an admin token (C-BE-08).
+         */
         post: operations["revokeDelegation"];
         delete?: never;
         options?: never;
@@ -1459,7 +1465,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke one token, optionally reported compromised (EC-13)
-         * @description compromised journals token.compromise_reported with the period the token was usable (EC-13, D691): from usable_from, or from the token's issue when usable_from is absent or earlier, to now. A usable_from after now answers 422 validation at /usable_from and revokes nothing. On a token already revoked, compromised true from its member in a console sign-in under 15 minutes old, or from an admin with a recent sign-in or an admin token, journals one more token.compromise_reported whose period ends at the revocation (a usable_from after the revocation answers 422 at /usable_from), revokes nothing more and returns the token; without a recent sign-in it answers 403 recent-sign-in-required. So the owner corrects the period a thief holding a copy reported first. Any other revocation of a revoked token answers 409 token-revoked; a token ended by rotation is revoked as a live one.
+         * @description compromised journals token.compromise_reported with the period the token was usable (EC-13, D691): from usable_from, or from the token's issue when usable_from is absent or earlier, to now. A usable_from after now answers 422 validation at /usable_from and revokes nothing. On a token already revoked, compromised true from its member in a console sign-in under 15 minutes old, or from an admin with a recent sign-in or an admin token, journals one more token.compromise_reported whose period ends at the revocation (a usable_from after the revocation answers 422 at /usable_from), revokes nothing more and returns the token; without a recent sign-in it answers 403 recent-sign-in-required. So the owner corrects the period a thief holding a copy reported first. Any other revocation of a revoked token answers 409 token-revoked; a token ended by rotation is revoked as a live one. A token an agent holds (a session, connector or delegated token) revokes only itself, a logout; another token of its member answers 403 person-required and revokes nothing. The device token revokes itself at once and another token of its member with a person confirmation (ADR 0047): its first call answers 403 person-confirmation-required.
          */
         post: operations["revokeToken"];
         delete?: never;
@@ -14989,6 +14995,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path?: never;
             cookie?: never;
@@ -15024,6 +15032,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 delegationId: components["parameters"]["P_delegationId"];
@@ -15368,6 +15378,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). The same body is the same SHA-256 of the body's RFC 8785 form (ADR 0055): numbers as ECMAScript writes the double (1.0 and 1 are one body), members sorted by their UTF-16 code units, so key order and number spelling never make another body. A body that has no RFC 8785 form (not JSON; a duplicate member name at any depth; a number that is not finite, 1e400 included; an integer outside -(2^53-1) to 2^53-1; text that is not Unicode; nesting deeper than 64) is compared by the SHA-256 of its bytes as sent. Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the body's RFC 8785 form as the Idempotency-Key compares it (ADR 0055; a body without one is not confirmable and answers 403 person-required), so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 tokenId: components["parameters"]["P_tokenId"];

@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from pyfly.container import service
 
@@ -27,8 +28,9 @@ from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.organization import Member, require_reason
 from baton_server.identity.domain.tokens import RevocationReason, Token
 from baton_server.journal.application.api import AsOf, Journal
+from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired
 from baton_server.shared.kernel.events import EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -38,6 +40,22 @@ from baton_server.shared.kernel.versions import require_version
 
 def revoked_events(tokens: Sequence[Token], reason: RevocationReason) -> list[EntryDraft]:
     return [EntryDraft("token.revoked", "token", token.id, {"reason": reason.value}) for token in tokens]
+
+
+MY_AGENTS: Final = "/my-agents"
+"""The console page of the member's devices, tokens and delegations."""
+
+
+def refuse_agents(principal: Principal, what: str, command: str) -> None:
+    """A member's reach as themself (a delegation, another of their tokens) changes only by the person: the console
+    session, the device CLI with a person confirmation (ADR 0047) or the admin token. A token an agent holds (a
+    session, connector, delegated or service token) answers 403 ``person-required`` (C-BE-07)."""
+    if channel_of(principal) is Channel.AGENT:
+        raise PersonRequired(
+            f"{what}, in the console or with {command} outside an agent session.",
+            console_path=MY_AGENTS,
+            command=command,
+        )
 
 
 @service
@@ -167,6 +185,7 @@ class DelegationService:
         unseen = [project for project in project_ids if not principal.can_see_project(project)]
         if unseen:
             raise NotFound("project")
+        refuse_agents(principal, "Only you let a service account act as you", "baton delegation grant")
         delegation, event = Delegation.grant(
             org_id=principal.org_id,
             delegation_id=uuid7(),
@@ -189,7 +208,9 @@ class DelegationService:
         own = delegation is not None and delegation.member_id == principal.member_id
         if delegation is None or not (own or principal.org_role is OrgRole.ADMIN):
             raise NotFound("delegation")
-        if not own:
+        if own:
+            refuse_agents(principal, "Only you revoke your delegation", "baton delegation revoke")
+        else:
             require_step_up(principal, now)
         events = delegation.revoke(now)
         member = await self._members.get(principal.org_id, delegation.member_id)

@@ -2973,8 +2973,12 @@ paths:
       operationId: createDelegation
       tags: [service-accounts]
       summary: Let a service account act on the caller's behalf (D11)
+      description: 'Only the person grants a delegation: the console session, or the device CLI with a person
+        confirmation (ADR 0047). A token an agent holds (a session, connector, delegated or service token) answers 403
+        person-required and stores nothing; the device token''s first call answers 403 person-confirmation-required.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -2999,18 +3003,24 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [read]
-        roles: the delegating member; needs the api_tokens surface
+        roles: the delegating member, as the person; needs the api_tokens surface
         viewer: unaffected
   /v1/delegations/{delegationId}:revoke:
     post:
       operationId: revokeDelegation
       tags: [service-accounts]
       summary: Revoke a delegation and its tokens
+      description: 'Only the person revokes their delegation: the console session, or the device CLI with a person
+        confirmation (ADR 0047). A token an agent holds (a session, connector or delegated token) answers 403
+        person-required and revokes nothing; the device token''s first call answers 403 person-confirmation-required. An
+        admin revokes another member''s delegation with a recent sign-in or an admin token (C-BE-08).'
       parameters:
       - {$ref: '#/components/parameters/P_delegationId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       responses:
         '200':
           description: Success
@@ -3030,9 +3040,10 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required, person-required]
       x-baton-authorization:
         scopes: [read]
-        roles: the delegating member or an admin
+        roles: the delegating member, as the person, or an admin
         viewer: unaffected
   /v1/delegations/{delegationId}/tokens:
     post:
@@ -3372,10 +3383,14 @@ paths:
         revocation answers 422 at /usable_from), revokes nothing more and returns the token; without a recent sign-in
         it answers 403 recent-sign-in-required. So the owner corrects the period a thief holding a copy reported first.
         Any other revocation of a revoked token answers 409 token-revoked; a token ended by rotation is revoked as a live
-        one.'
+        one. A token an agent holds (a session, connector or delegated token) revokes only itself, a logout; another
+        token of its member answers 403 person-required and revokes nothing. The device token revokes itself at
+        once and another token of its member with a person confirmation (ADR 0047): its first call answers 403
+        person-confirmation-required.'
       parameters:
       - {$ref: '#/components/parameters/P_tokenId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -3402,9 +3417,9 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [read]
-        roles: the token's member or an admin
+        roles: the token's member, as the person unless the token is the calling one, or an admin
         viewer: unaffected
-      x-baton-problems: [token-revoked, recent-sign-in-required]
+      x-baton-problems: [token-revoked, recent-sign-in-required, person-required, person-confirmation-required]
   /v1/tokens/current:rotate:
     post:
       operationId: rotateToken
