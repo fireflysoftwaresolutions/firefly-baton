@@ -214,7 +214,9 @@ async def main() -> None:
             instructions=baton.briefing or "Draft the weekly market brief.",
             tools=[write_section],
         )
-        result = await Runner.run(agent, "Draft this week's market brief in briefs/2026-w52.md", hooks=baton.run_hooks())
+        result = await Runner.run(
+            agent, "Draft this week's market brief in briefs/2026-w52.md", hooks=baton.run_hooks()
+        )
         print(result.final_output)
 
 
@@ -281,7 +283,9 @@ response = client.beta.messages.create(
         }
     ],
     tools=[{"type": "mcp_toolset", "mcp_server_name": "baton"}],
-    messages=[{"role": "user", "content": "In acme/market-study, claim the section Pricing of the brief and draft it."}],
+    messages=[
+        {"role": "user", "content": "In acme/market-study, claim the section Pricing of the brief and draft it."}
+    ],
 )
 print("".join(block.text for block in response.content if block.type == "text"))
 ```
