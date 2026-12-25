@@ -248,7 +248,7 @@ test.describe('Live', () => {
     const ana = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Ana Ruiz'})});
     const row = ana.locator('.row-item[data-session="ses_ana_cc"]');
     await expect(row.getByRole('img', {name: 'Claude Code, working for Ana Ruiz'})).toBeVisible();
-    await expect(row.getByRole('button', {name: 'Claude Code on ana-mbp'})).toBeVisible();
+    await expect(row.getByRole('button', {name: 'Claude Code on ana-mbp', exact: true})).toBeVisible();
     await expect(row.locator('.c-place')).toContainText('acme/payments');
     await expect(row.locator('.c-place')).toContainText('feat/refunds');
     await expect(row.locator('.c-doing')).toHaveText('Write tests, step 3 of 5');
@@ -256,12 +256,45 @@ test.describe('Live', () => {
     await expect(pills).toHaveCount(2);
     await expect(pills.nth(0)).toHaveAccessibleName('src/api/**, in acme/payments, exclusive, held by Ana Ruiz, until 10:52, 1 waiting');
     await expect(pills.nth(1)).toHaveAccessibleName(/^docs\/refunds\.md, in acme\/payments, intent, held by Ana Ruiz/);
-    await row.getByRole('button', {name: 'Claude Code on ana-mbp'}).click();
+    await row.getByRole('button', {name: 'Claude Code on ana-mbp', exact: true}).click();
     const sheet = page.getByRole('dialog', {name: 'Claude Code on ana-mbp'});
     await expect(sheet.getByRole('region', {name: 'Latest status'})).toContainText(
       '**Done:** split the refund handler into three services **Check:** ✓ 48 tests pass **Next:** tests for partial refunds',
     );
     await expect(sheet.getByRole('definition').filter({hasText: 'feat/refunds'})).toHaveText('acme/payments › feat/refunds');
+    expect(consoleErrors).toEqual([]);
+  });
+
+  // AC-469: a sub-agent's work is a lane of its host session: Live lists one session for Ana with the lane under it.
+  test('lists a sub-agent on a line under its one session, opens the sheet on it, and counts no agent for it (AC-469)', async ({page, world, consoleErrors, isMobile}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/payments/live');
+    await expect(page.locator('.page-head .context')).toHaveText('4 people and 6 agents in Payments');
+    const ana = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Ana Ruiz'})});
+    await expect(ana.getByRole('button', {name: 'Claude Code on ana-mbp', exact: true})).toHaveCount(1);
+    const lines = ana.getByRole('list', {name: 'Sub-agents of Claude Code'});
+    const line = lines.getByRole('button', {name: /^test writer ?, a sub-agent of Ana Ruiz’s Claude Code on ana-mbp: (Same place ?, )?Step 3 of 5 ?, since \d\d:\d\d$/});
+    await expect(line).toBeVisible();
+    // A phone shows a sub-agent's scope after its Doing, and nothing for the same place.
+    if (isMobile) await expect(line.locator('.sub-place')).toBeHidden();
+    else await expect(line.locator('.sub-place')).toContainText('Same place');
+    await expect(line.locator('.sub-doing')).toContainText('Step 3 of 5');
+    // Lea's session runs five live sub-agents: the one on a step, then the newest, three at most.
+    const lea = page.getByRole('region', {name: 'People'}).locator('article').filter({has: page.locator('header h3', {hasText: 'Lea Park'})});
+    const leaLines = lea.getByRole('list', {name: 'Sub-agents of Claude Code'}).locator('.sub-agent .sub-who .trunc');
+    await expect(leaLines).toHaveText([/^export pager,/, /^rounding checker,/, /^Review the ledger export paging plan against the refunds API contract and list every gap,/]);
+    await line.click();
+    const sheet = page.getByRole('dialog', {name: 'Claude Code on ana-mbp'});
+    const subAgents = sheet.getByRole('region', {name: 'Sub-agents'});
+    await expect(subAgents.locator('[data-lane]')).toHaveCount(1);
+    await expect(subAgents.locator('[data-lane]').first()).toBeFocused();
+    await expect(subAgents).toContainText('test writer');
+    await expect(subAgents).not.toContainText('stp_');
+    await page.keyboard.press('Escape');
+    await lea.getByRole('button', {name: 'and 2 more sub-agents'}).click();
+    const leaSheet = page.getByRole('dialog', {name: 'Claude Code on lea-mbp'});
+    await expect(leaSheet.getByRole('heading', {name: 'Sub-agents'})).toBeFocused();
+    await expect(leaSheet.getByRole('region', {name: 'Sub-agents'}).locator('li.ended')).toHaveText(/schema reader\s*Finished at \d\d:\d\d/);
     expect(consoleErrors).toEqual([]);
   });
 

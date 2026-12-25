@@ -1,4 +1,4 @@
-import type {Agent, AgentRef, DeviceRef, WhoReport} from 'baton-ui';
+import type {Agent, AgentRef, DeviceRef, Lane, WhoReport} from 'baton-ui';
 import {ana, ben, claim, holder, lea, session} from 'baton-ui/testing';
 import type {Project} from 'baton-ui';
 import {
@@ -19,6 +19,7 @@ import {
   sessionDoing,
   sessionPlace,
   sharedHolders,
+  subAgentLines,
 } from './live-model';
 
 const anaMbp: DeviceRef = {id: 'dev_ana_mbp', name: 'ana-mbp', kind: 'local', platform: 'macOS 15'};
@@ -305,5 +306,53 @@ describe('board model', () => {
     const forLea = (id: string) => session({id, member: null, service_account: 'sva_forge', on_behalf_of: lea, agent: agentOf(`agt_${id}`, 'codex', 'Codex'), device: {id: 'dev_ci', name: 'ci-runner', kind: 'local'}});
     const across = acrossRows([payments], liveRows({generated_at: '2026-12-21T09:42:05Z', sessions: [{session: forLea('ses_f1'), run_step: null, claims: []}, {session: forLea('ses_f2'), run_step: null, claims: []}]}), 'mem_ana');
     expect(across[0].working).toBe('1 person and 2 agents');
+  });
+  describe('sub-agents under a session (R1.4, AC-469)', () => {
+    const clock = (at: Date) => at.toISOString().slice(11, 16);
+    const writeTests = {run: {id: 'run_refunds', goal: {text: 'Refunds split', author: ana}}, id: 'stp_3', number: 3, name: 'Write tests', of: 5, more: 0};
+    const lane = (id: string, label: string, extra: Partial<Lane> = {}): Lane => ({id, label, started_at: '2026-12-21T10:31:00Z', ...extra});
+
+    it('lists a live sub-agent on a line under its one session: the row’s step as Step 3 of 5, Same place, since its start', () => {
+      const withLane = session({id: 'ses_ana', member: ana, agent: anaCode, device: anaMbp, lanes: [lane('lan_1', 'test writer', {step: 'stp_3'}), lane('lan_0', 'old helper', {ended_at: '2026-12-21T10:20:00Z', outcome: 'done'})]});
+      const {lines, more} = subAgentLines({session: withLane, runStep: writeTests, step: null, claims: []}, new Map(), clock);
+      expect(lines.map(({id, label, place, doing, since}) => ({id, label, place, doing, since}))).toEqual([{id: 'lan_1', label: 'test writer', place: null, doing: 'Step 3 of 5', since: 'since 10:31'}]);
+      expect(lines[0].of).toBe('a sub-agent of Ana Ruiz’s Claude Code on ana-mbp');
+      expect(more).toBe(0);
+    });
+
+    it('names another step by its name and number, puts step lines first by number, the rest newest first, three at most', () => {
+      const lanes = [
+        lane('lan_a', 'rounding checker', {started_at: '2026-12-21T10:40:00Z'}),
+        lane('lan_b', 'docs writer', {step: 'stp_4'}),
+        lane('lan_c', 'export pager', {step: 'stp_3'}),
+        lane('lan_d', 'fact finder', {started_at: '2026-12-21T10:38:00Z'}),
+        lane('lan_e', 'old one', {started_at: '2026-12-21T10:01:00Z'}),
+      ];
+      const steps = new Map([['stp_4', {number: 4, name: 'Write the docs', of: 5}]]);
+      const {lines, more} = subAgentLines({session: session({id: 'ses_lea', lanes}), runStep: writeTests, step: null, claims: []}, steps, clock);
+      expect(lines.map((line) => [line.label, line.doing])).toEqual([
+        ['export pager', 'Step 3 of 5'],
+        ['docs writer', 'Write the docs, step 4 of 5'],
+        ['rounding checker', 'No step named'],
+      ]);
+      expect(more).toBe(2);
+    });
+
+    it('tells the live region when a sub-agent of a session still on the board finishes', () => {
+      const before = [{session: session({id: 'ses_ana', lanes: [lane('lan_1', 'test writer'), lane('lan_2', 'scout')]}), step: null, claims: []}];
+      const after = [{session: session({id: 'ses_ana', lanes: [lane('lan_1', 'test writer', {ended_at: '2026-12-21T10:40:00Z', outcome: 'done'}), lane('lan_2', 'scout')]}), step: null, claims: []}];
+      expect(changeSummary(boardChange(before, after))).toBe('Board updated: 1 sub-agent finished.');
+      expect(changeSummary(boardChange(before, before))).toBeNull();
+    });
+
+    it('says what a sub-agent with no step does from its own activity, else No step named, and where from its scope', () => {
+      const activity = {id: 'act_1', session: 's', item: 'T-1', lane: 'lan_f', title: 'Check DE caps', state: 'running' as const, started_at: '2026-12-21T10:32:00Z'};
+      const lanes = [lane('lan_f', 'fact finder', {scope_patterns: ['docs/ledger/**', 'docs/api/**', 'docs/faq.md']}), lane('lan_g', 'scout', {started_at: '2026-12-21T10:30:00Z'})];
+      const {lines} = subAgentLines({session: session({id: 's', branch: 'feat/refunds', current_activity: activity, lanes}), runStep: null, step: null, claims: []}, new Map(), clock);
+      expect(lines.map(({label, place, doing}) => ({label, place, doing}))).toEqual([
+        {label: 'fact finder', place: {text: 'docs/ledger/**', key: true, more: 2}, doing: 'Check DE caps'},
+        {label: 'scout', place: null, doing: 'No step named'},
+      ]);
+    });
   });
 });

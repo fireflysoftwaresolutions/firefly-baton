@@ -13,6 +13,7 @@ import type {
   Handoff,
   HolderSummary,
   InboxItem,
+  Lane,
   Me,
   Member,
   MemberRef,
@@ -254,14 +255,37 @@ interface SessionSeed {
   hooks?: Session['hooks_state'];
   cap?: Session['enforcement_cap'];
   leaseMinutes?: number;
-  /** The run steps its lanes run (stp_ ids of RUNNING_STEPS). */
-  lanes?: string[];
+  /** Its sub-agents (lanes): a run step it runs (an stp_ id of RUNNING_STEPS, labelled by the step), or a sub-agent. */
+  lanes?: (string | LaneSeed)[];
   /** The chat app a chat session runs in: one chat agent works in claude.ai and in Cowork alike (AC-434). */
   app?: 'claude.ai' | 'Claude Cowork';
   /** The work item its activity is on. */
   item?: string;
   /** Where it works: a source and a part of it. */
   place?: Session['place'];
+}
+
+/** A sub-agent of a session: its label, the step it runs, its scope, when it started and how it ended. */
+interface LaneSeed {
+  label: string;
+  step?: string;
+  scope?: string[];
+  startedMinutesAgo?: number;
+  ended?: {minutesAgo: number; outcome: NonNullable<Lane['outcome']>};
+}
+
+function laneOf(seed: SessionSeed, lane: string | LaneSeed, index: number): Lane {
+  const sub = typeof lane === 'string' ? {label: RUNNING_STEPS[lane]?.name ?? 'a lane', step: lane} : lane;
+  return {
+    id: `lan_${seed.id}_${index + 1}`,
+    label: sub.label,
+    agent_type: null,
+    step: sub.step ?? null,
+    scope_patterns: sub.scope ?? [],
+    started_at: at(-(sub.startedMinutesAgo ?? 30)),
+    ended_at: sub.ended ? at(-sub.ended.minutesAgo) : null,
+    outcome: sub.ended?.outcome ?? null,
+  };
 }
 
 function sessionOf(seed: SessionSeed, claims: number): Session {
@@ -292,7 +316,7 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
     run: seed.run ? {id: seed.run === 'EU fee benchmarks' ? 'run_01jfb0q4z6x8n2m4k6h8g0f2b1' : `run_${seed.id}`, headline: seed.run} : null,
     ended_at: seed.state === 'ended' ? at(-seed.startedMinutesAgo + 30) : null,
     end_reason: seed.state === 'ended' ? 'closed' : null,
-    lanes: (seed.lanes ?? []).map((step, index) => ({id: `lan_${seed.id}_${index + 1}`, label: RUNNING_STEPS[step]?.name ?? 'a lane', agent_type: null, step, scope_patterns: [], started_at: at(-30), ended_at: null, outcome: null})),
+    lanes: (seed.lanes ?? []).map((lane, index) => laneOf(seed, lane, index)),
     claims_held: claims,
     place: seed.place ?? null,
     ...(seed.app ? {host_detected: seed.app} : {}),
@@ -566,7 +590,8 @@ export function buildWorld(reader: Person = 'lea'): World {
       lastSeenSecondsAgo: 4,
       activity: 'Write tests',
       run: 'Refunds split',
-      lanes: ['stp_ses_ana_cc_3'],
+      // AC-469: its sub-agent "test writer" runs step 3 from inside this one session.
+      lanes: [{label: 'test writer', step: 'stp_ses_ana_cc_3', startedMinutesAgo: 11}],
       status: '**Done:** split the refund handler into three services\n**Check:** ✓ 48 tests pass\n**Next:** tests for partial refunds',
     },
     {id: 'ses_ana_codex', who: 'ana', agent: 'ana-codex', project: payments, state: 'idle', branch: 'feat/refunds', startedMinutesAgo: 40, lastSeenSecondsAgo: 20},
@@ -593,7 +618,15 @@ export function buildWorld(reader: Person = 'lea'): World {
       lastSeenSecondsAgo: 3,
       activity: 'Page the ledger export',
       run: 'Ledger export paging',
-      lanes: ['stp_ses_lea_cc_2'],
+      // Many sub-agents: the one on step 2, then four more, one with a long label, and one that finished.
+      lanes: [
+        {label: 'export pager', step: 'stp_ses_lea_cc_2', startedMinutesAgo: 22},
+        {label: 'docs writer', scope: ['docs/ledger/**', 'docs/api/**'], startedMinutesAgo: 9},
+        {label: 'Review the ledger export paging plan against the refunds API contract and list every gap', startedMinutesAgo: 7},
+        {label: 'rounding checker', startedMinutesAgo: 5},
+        {label: 'fact finder', startedMinutesAgo: 14},
+        {label: 'schema reader', startedMinutesAgo: 20, ended: {minutesAgo: 12, outcome: 'done'}},
+      ],
       status: '**Done:** merged the fee rounding fix\n**Check:** ✓ 214 tests\n**Next:** refunds review with Ana',
     },
     // Lea's chat agent in claude.ai: the same agent as her Cowork sessions, with the same name (AC-434).

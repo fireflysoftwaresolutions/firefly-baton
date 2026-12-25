@@ -1,4 +1,4 @@
-import {Component, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
+import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -36,6 +36,7 @@ import {ConsoleSession} from '../core/session';
 import {TimeControl} from '../core/time-control';
 import {carriedLine, holdsNow, receiverName, waiterGetsWhenEnded} from './end-words';
 import {historyLink} from '../core/routes';
+import {runStepFacts, sheetSubAgents, type StepFacts} from './sub-agents';
 
 interface Loaded {
   readonly session: Session;
@@ -44,6 +45,8 @@ interface Loaded {
   readonly queues: ReadonlyMap<string, readonly Claim[]>;
   /** The pending handoffs that carry some of its claims, by handoff id. */
   readonly handoffs: ReadonlyMap<string, Handoff>;
+  /** The running steps its sub-agents run, from its run. */
+  readonly steps: ReadonlyMap<string, StepFacts>;
 }
 
 /**
@@ -59,6 +62,8 @@ interface Loaded {
 export class SessionSheet {
   protected readonly historyOf = historyLink;
   readonly sessionId = input.required<string | null>();
+  /** Where the focus goes once it loads: a sub-agent's lane id, or "sub-agents" for the Sub-agents heading. */
+  readonly focus = input<string | null>(null);
   protected readonly time = inject(TimeControl);
   protected readonly actionsOff = computed(() => {
     const moment = this.time.moment();
@@ -74,6 +79,8 @@ export class SessionSheet {
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly toasts = inject(Toasts);
   private readonly endDialog = viewChild<ReasonDialog>('endDialog');
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
@@ -221,8 +228,10 @@ export class SessionSheet {
           }
         }),
       );
+      const steps = await this.laneSteps(session);
       if (this.sessionId() !== id) return;
-      this.loaded.set({session, claims, queues, handoffs});
+      this.loaded.set({session, claims, queues, handoffs, steps});
+      this.focusSubAgent();
     } catch (error) {
       if (this.sessionId() === id) this.failure.set(toApiError(error));
     }
@@ -293,9 +302,35 @@ export class SessionSheet {
     return failure.problem ? problemSentence(failure.problem) : 'baton could not end the session. Try again in a moment.';
   }
 
-  protected lanesText(session: Session): string | null {
-    const lanes = (session.lanes ?? []).filter((lane) => !lane.ended_at);
-    if (!lanes.length) return null;
-    return lanes.map((lane) => (lane.step ? `${lane.label} on “${lane.step}”` : lane.label)).join(', ');
+  /** Its sub-agents, live then ended, each named by its label and its step's words, never an id (D932). */
+  protected readonly subAgents = computed(() => {
+    const loaded = this.loaded();
+    return loaded ? sheetSubAgents(loaded.session, loaded.steps, (at) => absoluteTime(at, this.clock.now(), this.zone)) : null;
+  });
+
+  /** The steps its live sub-agents run, from the run the session runs: one read, only when a sub-agent names a step. */
+  private async laneSteps(session: Session): Promise<ReadonlyMap<string, StepFacts>> {
+    const runId = session.run?.id;
+    if (!runId || !(session.lanes ?? []).some((lane) => !lane.ended_at && lane.step)) return new Map();
+    try {
+      const run = await firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId}}));
+      return runStepFacts(run, session.project?.id ?? null);
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** A sub-agent's line on Live opened the sheet: the focus goes to that sub-agent, or to Sub-agents, once it shows. */
+  private focusSubAgent(): void {
+    const focus = untracked(this.focus);
+    if (!focus) return;
+    afterNextRender(
+      () => {
+        const root = this.host.nativeElement;
+        const target = focus === 'sub-agents' ? root.querySelector<HTMLElement>('#sub-agents-title') : root.querySelector<HTMLElement>(`[data-lane="${CSS.escape(focus)}"]`);
+        (target ?? root.querySelector<HTMLElement>('#sub-agents-title'))?.focus();
+      },
+      {injector: this.injector},
+    );
   }
 }

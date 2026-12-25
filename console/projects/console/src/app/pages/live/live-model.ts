@@ -1,4 +1,5 @@
-import {agentKey, agentName, agentOnDevice, chatAgentName, count, isDirect, isDirectSession, firstName, personKey, possessive, resourceWords, type Agent, type Claim, type IconName, type Project, type Session, type WhoReport} from 'baton-ui';
+import {agentKey, agentName, agentOnDevice, chatAgentName, count, isDirect, isDirectSession, firstName, personKey, possessive, resourceWords, type Agent, type Claim, type IconName, type Lane, type Project, type Session, type WhoReport} from 'baton-ui';
+import type {StepFacts} from '../../sessions/sub-agents';
 
 /** The step a session runs, as the who report names it (R16.24, D547). */
 export type RunStep = NonNullable<WhoReport['sessions'][number]['run_step']>;
@@ -257,6 +258,8 @@ export interface BoardChange {
   readonly claims: number;
   readonly stale: number;
   readonly ended: readonly string[];
+  /** Sub-agents that were live before and have ended since, of sessions still on the board. */
+  readonly subAgents?: number;
 }
 
 /** What changed between two board readings, for the live region's summary. */
@@ -271,7 +274,10 @@ export function boardChange(before: readonly SessionRow[], after: readonly Sessi
   const stale = after.filter((row) => row.session.state === 'stale' && !wasStale.has(row.session.id)).length;
   const afterIds = new Set(after.map((row) => row.session.id));
   const ended = before.filter((row) => !afterIds.has(row.session.id)).map((row) => `${possessive(personName(row.session))} session ended.`);
-  return {claims: changedIds.size, stale, ended};
+  const liveLanes = (rows: readonly SessionRow[]) => new Set(rows.flatMap((row) => (row.session.lanes ?? []).filter((lane) => !lane.ended_at).map((lane) => `${row.session.id}|${lane.id}`)));
+  const lanesAfter = liveLanes(after);
+  const subAgents = [...liveLanes(before)].filter((key) => afterIds.has(key.split('|')[0]) && !lanesAfter.has(key)).length;
+  return {claims: changedIds.size, stale, ended, ...(subAgents ? {subAgents} : {})};
 }
 
 
@@ -281,6 +287,7 @@ export function changeSummary(change: BoardChange): string | null {
   if (change.claims) parts.push(`${count(change.claims, 'claim')} changed`);
   if (change.stale) parts.push(`${count(change.stale, 'session')} went stale`);
   if (change.ended.length) parts.push(`${count(change.ended.length, 'session')} ended`);
+  if (change.subAgents) parts.push(`${count(change.subAgents, 'sub-agent')} finished`);
   return parts.length ? `Board updated: ${parts.join(', ')}.` : null;
 }
 
@@ -418,4 +425,64 @@ export function personMeta(team: {readonly name: string; readonly lead: boolean}
   const work = first ? (WORK[first] ?? first) : null;
   const where = team ? `${team.name} ${team.lead ? 'lead' : 'team'}` : null;
   return [where, work].filter(Boolean).join(', ') || null;
+}
+
+export type {StepFacts};
+
+/** One live sub-agent of a session, as its line on Live reads (console.md, Sub-agents under a session). */
+export interface SubAgentLine {
+  readonly id: string;
+  readonly label: string;
+  readonly place: {readonly text: string; readonly key: boolean; readonly more: number} | null;
+  readonly doing: string;
+  readonly since: string;
+  /** Whose sub-agent it is, for its accessible name: "a sub-agent of Ana Ruiz’s Claude Code on ana-mbp". */
+  readonly of: string;
+}
+
+/** At most this many sub-agents show under a session row; the rest are "and 2 more sub-agents". */
+export const SUB_AGENT_LINES = 3;
+
+/**
+ * The live sub-agents of a session as lines under its row (R1.4, AC-469, D932): the ones that run a step first, by step
+ * number, then the rest, the newest first; three at most, and how many more. A line's Doing is "Step 3 of 5" for the
+ * step the row already names, "Write the docs, step 4 of 5" for another step, else the session's activity when it
+ * belongs to the lane, else "No step named"; its place is its scope's first pattern, null for "Same place".
+ */
+export function subAgentLines(row: SessionRow, steps: ReadonlyMap<string, StepFacts>, clock: (at: Date) => string): {readonly lines: readonly SubAgentLine[]; readonly more: number} {
+  const session = row.session;
+  const stepOf = (lane: Lane): StepFacts | null => {
+    if (!lane.step) return null;
+    if (row.runStep?.id === lane.step) return row.runStep;
+    return steps.get(lane.step) ?? null;
+  };
+  const live = (session.lanes ?? []).filter((lane) => !lane.ended_at).map((lane) => ({lane, step: stepOf(lane)}));
+  live.sort((a, b) => {
+    if (a.step && b.step) return a.step.number - b.step.number;
+    if (a.step || b.step) return a.step ? -1 : 1;
+    return Date.parse(b.lane.started_at) - Date.parse(a.lane.started_at);
+  });
+  // A git path reads in code type; a scope in a document or a dataset reads as words (D266).
+  const code = session.place?.source ? session.place.source.kind === 'git' : !!session.branch;
+  const {who, where} = rowName(session);
+  const owner = `${possessive(personName(session))} ${who}${where ? ` ${where}` : ''}`;
+  const lines = live.slice(0, SUB_AGENT_LINES).map(({lane, step}): SubAgentLine => {
+    const doing = step
+      ? row.runStep?.id === lane.step
+        ? `Step ${step.number} of ${step.of}`
+        : `${step.name}, step ${step.number} of ${step.of}`
+      : session.current_activity?.lane === lane.id
+        ? session.current_activity.title
+        : 'No step named';
+    const patterns = lane.scope_patterns ?? [];
+    return {
+      id: lane.id,
+      label: lane.label,
+      place: patterns.length ? {text: patterns[0], key: code, more: patterns.length - 1} : null,
+      doing,
+      since: `since ${clock(new Date(lane.started_at))}`,
+      of: `a sub-agent of ${owner}`,
+    };
+  });
+  return {lines, more: Math.max(0, live.length - SUB_AGENT_LINES)};
 }

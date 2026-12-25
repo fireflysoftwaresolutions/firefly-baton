@@ -226,6 +226,34 @@
                       }
                     </span>
                     <span class="cell c-last"><time [attr.datetime]="row.session.last_seen_at">{{ seen(row.session) }}</time></span>
+                    @let subs = subAgents(row);
+                    @if (subs.lines.length) {
+                      <!-- Its live sub-agents, one line each on the row's columns; the pills below are the session's and they share them (D932). -->
+                      <ul class="sub-agents" [attr.aria-label]="'Sub-agents of ' + rowName(row.session).who">
+                        @for (line of subs.lines; track line.id) {
+                          <li>
+                            <button type="button" class="sub-agent" [attr.data-lane]="line.id" (click)="openSubAgent(row.session, line.id)">
+                              <span class="cell sub-mark"></span>
+                              <span class="cell sub-who"><bt-icon name="corner-down-right" [size]="16" /><span class="trunc" [btTip]="line.label">{{ line.label }}<span class="vh">, {{ line.of }}:</span></span></span>
+                              <span class="cell sub-place">
+                                @if (line.place; as place) {
+                                  <span class="trunc">@if (place.key) {<code>{{ place.text }}</code>} @else {{{ place.text }}}@if (place.more) { and {{ place.more }} more}<span class="vh">,</span></span>
+                                } @else {
+                                  <span class="trunc muted">Same place<span class="vh">,</span></span>
+                                }
+                              </span>
+                              <span class="cell sub-doing" [class.quiet]="line.doing === 'No step named'">
+                                <span class="trunc">{{ line.doing }}@if (line.place; as place) {<span class="phone-scope"> · @if (place.key) {<code>{{ place.text }}</code>} @else {{{ place.text }}}@if (place.more) { and {{ place.more }} more}</span>}<span class="vh">,</span></span>
+                              </span>
+                              <span class="cell sub-since">{{ line.since }}</span>
+                            </button>
+                          </li>
+                        }
+                        @if (subs.more) {
+                          <li><button type="button" class="btn quiet sub-more" (click)="openSubAgent(row.session, 'sub-agents')">and {{ subs.more }} more sub-agents</button></li>
+                        }
+                      </ul>
+                    }
                     @if (row.claims.length || serviceAccountFor(row.session)) {
                       <div class="under chips">
                         @if (serviceAccountFor(row.session); as actingFor) {
@@ -265,6 +293,6 @@
   }
 }
 
-<bt-session-sheet [sessionId]="session() ?? null" (closed)="closeSheet('session')" (openClaim)="openClaim($event)" (sessionEnded)="retry()" />
+<bt-session-sheet [sessionId]="session() ?? null" [focus]="sheetFocus()" (closed)="closeSheet('session')" (openClaim)="openClaim($event)" (sessionEnded)="retry()" />
 <bt-claim-sheet [claimId]="claim() ?? null" [project]="scopeProject()" [mapLink]="projectMapLink()" (closed)="closeSheet('claim')" (changed)="retry()" />
 }

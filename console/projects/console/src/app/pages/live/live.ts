@@ -48,10 +48,12 @@ import {TimeControlButton} from '../../ui/time-control';
 import {historyLink, inUseLink, liveLink, projectLink} from '../../core/routes';
 import {LiveTabs} from './live-tabs';
 import {receiverName} from '../../sessions/end-words';
+import {runStepFacts, type StepFacts} from '../../sessions/sub-agents';
 import {NewProjectDialog} from '../../ui/new-project/new-project-dialog';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
 
 import {
+  subAgentLines,
   Blockers,
   AcrossRow,
   ReaderConflict,
@@ -168,6 +170,10 @@ export class LivePage {
   });
   protected readonly parked = signal<readonly Claim[]>([]);
   protected readonly handoffs = signal<ReadonlyMap<string, Handoff>>(new Map());
+  /** The running steps the sub-agents on the board run that their rows do not name, read from their runs. */
+  private readonly laneSteps = signal<ReadonlyMap<string, StepFacts>>(new Map());
+  /** Where the session sheet puts the focus when a sub-agent's line opened it: that sub-agent, or Sub-agents. */
+  protected readonly sheetFocus = signal<string | null>(null);
   protected readonly teams = signal<readonly Team[]>([]);
   protected readonly filtersOpen = signal(false);
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -499,6 +505,7 @@ export class LivePage {
       this.presence.set(presence);
       this.failure.set(null);
       await this.loadBlockers(report, generation);
+      void this.loadLaneSteps(report, generation);
       if (live) this.announceChanges(before, focused);
     } catch (error) {
       if (generation !== this.generation) return;
@@ -512,6 +519,43 @@ export class LivePage {
         this.slow.set(false);
       }
     }
+  }
+
+  /**
+   * The steps of the sub-agents a row does not name itself: one read of each run a session runs or owns, only when one
+   * of its live lanes runs a step the row does not name. A run the reader may not see names no step.
+   */
+  private async loadLaneSteps(report: WhoReport, generation: number): Promise<void> {
+    const runs = new Set<string>();
+    for (const row of report.sessions) {
+      const named = row.run_step?.id;
+      const unnamed = (row.session.lanes ?? []).some((lane) => !lane.ended_at && lane.step && lane.step !== named);
+      if (!unnamed) continue;
+      for (const run of [row.run_step?.run.id, row.session.run?.id]) if (run) runs.add(run);
+    }
+    const steps = new Map<string, StepFacts>();
+    const projectId = this.scopeProject()?.id ?? null;
+    await Promise.all(
+      [...runs].map(async (runId) => {
+        try {
+          const run = await firstValueFrom(this.api.get('/v1/runs/{runId}', {path: {runId}, query: {as_of: this.time.param()}}));
+          for (const [id, facts] of runStepFacts(run, projectId)) steps.set(id, facts);
+        } catch {
+          // The line then reads "No step named", as for a run the reader may not see.
+        }
+      }),
+    );
+    if (generation === this.generation) this.laneSteps.set(steps);
+  }
+
+  protected subAgents(row: SessionRow) {
+    return subAgentLines(row, this.laneSteps(), (at) => absoluteTime(at, this.clock.now(), this.zone));
+  }
+
+  /** A sub-agent's line opens its session's sheet on that sub-agent; "and 2 more sub-agents" on Sub-agents. */
+  protected openSubAgent(session: Session, focus: string): void {
+    this.sheetFocus.set(focus);
+    this.sheets.open('session', session.id, ['claim']);
   }
 
   /** Claims parked for a member's next coding session (they have no session, so the who report omits them). */
@@ -698,6 +742,7 @@ export class LivePage {
   }
 
   protected openSession(session: Session): void {
+    this.sheetFocus.set(null);
     this.sheets.open('session', session.id, ['claim']);
   }
 

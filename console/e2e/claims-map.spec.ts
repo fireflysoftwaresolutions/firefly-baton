@@ -31,7 +31,8 @@ const named = (pattern: RegExp) => (control: Control) => pattern.test(control.na
  * it, its row or its node. */
 async function focusedControl(page: Page): Promise<Control> {
   const focused = page.locator(':focus');
-  const [, role = '', name = ''] = /^- ([\w-]+) "((?:[^"\\]|\\.)*)"/.exec(await focused.ariaSnapshot()) ?? [];
+  // The snapshot quotes the whole line when the name holds ": ", as a sub-agent's line on Live does.
+  const [, role = '', name = ''] = /^- '?([\w-]+) "((?:[^"\\]|\\.)*)"/.exec(await focused.ariaSnapshot()) ?? [];
   expect(name, `the control the focus reached (${role}) has a name`).not.toBe('');
   const shown = await focused.evaluate((element) => {
     const shows = (el: Element) => {

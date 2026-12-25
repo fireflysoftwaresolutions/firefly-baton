@@ -32,12 +32,30 @@
           <dt>Run</dt>
           <dd>{{ run.headline }}</dd>
         }
-        @if (lanesText(loaded.session); as lanes) {
-          <dt>Lanes</dt>
-          <dd>{{ lanes }}</dd>
-        }
       </dl>
     </section>
+    @if (subAgents(); as subs) {
+      @if (subs.live.length || subs.ended.length) {
+        <section aria-labelledby="sub-agents-title">
+          <h3 id="sub-agents-title" tabindex="-1">Sub-agents</h3>
+          <ul class="lanes">
+            @for (lane of subs.live; track lane.id) {
+              <li [attr.data-lane]="lane.id" tabindex="-1">
+                <span class="label">{{ lane.label }}</span>
+                <span>{{ lane.doing }}@if (lane.scope; as scope) { · works in <code>{{ scope }}</code>}</span>
+                <span class="muted">{{ lane.since }}</span>
+              </li>
+            }
+            @for (lane of subs.ended; track lane.id) {
+              <li class="ended" [attr.data-lane]="lane.id" tabindex="-1">
+                <span class="label">{{ lane.label }}</span>
+                <span>{{ lane.ended }}</span>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    }
     <section aria-labelledby="status-title">
       <h3 id="status-title">Latest status</h3>
       @if (loaded.session.latest_status; as status) {
