@@ -63,6 +63,7 @@ upgrade. Every install includes `baton import devkit` and `baton watch`.
 - [`baton agent`](#baton-agent)
 - [`baton org`](#baton-org)
 - [`baton invite`](#baton-invite)
+- [`baton token`](#baton-token)
 - [`baton inbox`](#baton-inbox)
 - [`baton lesson`](#baton-lesson)
 - [`baton log`](#baton-log)
@@ -138,6 +139,8 @@ positional arguments:
     org          the organization's settings
     invite       invite people to the organization by email, see who is invited, and revoke an
                  invitation (admins, with baton login --admin, in your own terminal)
+    token        your tokens without their secrets, and revoking one; admins: everyone's, with
+                 --admin
     inbox        what waits for you: handoffs, requests, decisions, mentions, work your team may
                  take
     lesson       lessons from earlier mistakes: record them, count repeats, recall them, and keep
@@ -3667,6 +3670,92 @@ options:
 
 exit codes: 0 revoked; 2 refused (not an admin, no admin token, or inside an agent session); 4 no open
 invitation has that id or email (accepted, revoked or never sent: baton invite ls lists the open ones)
+```
+
+## baton token
+
+```text
+usage: baton token [-h] [--json] [--debug] [--no-browser] <action> ...
+
+your tokens without their secrets, and revoking one; admins: everyone's, with --admin
+
+positional arguments:
+  <action>
+    ls          your tokens, newest first: kind, scopes, when each was last used and when it ends;
+                never a secret
+    revoke      revoke a token: it stops working within 5 seconds, and the sessions that use it
+                end
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+examples:
+  baton token ls --kind delegated
+  baton token revoke tok_01jfb0q4z6x8n2m4k6h8g0f2d4 --reason "The digest job moved to another program"
+  baton token ls --admin --kind service
+```
+
+### baton token ls
+
+```text
+usage: baton token ls [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
+                      [--kind {device,session,runner,delegated,service,connector,admin}] [--admin]
+
+your tokens, newest first: kind, scopes, when each was last used and when it ends; never a secret
+
+options:
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --as-of <position or time>
+                        read as of a past moment: a journal position such as 1204330, or a time
+                        such as 2026-12-20T17:00:00Z
+  --kind {device,session,runner,delegated,service,connector,admin}
+                        only tokens of this kind
+  --admin               every member's and service account's tokens, with your admin token (baton
+                        login --admin)
+
+rotating a service account's or a delegated token: issue a new one, switch the program to it, then revoke the
+old one with baton token revoke. A device token rotates on its own.
+
+exit codes: 0 listed, also when there is none; 2 refused (--admin without an admin token: baton login
+--admin)
+```
+
+### baton token revoke
+
+```text
+usage: baton token revoke [-h] [--json] [--debug] [--no-browser] --reason REASON [--compromised]
+                          [--admin]
+                          <tok_ id>
+
+revoke a token: it stops working within 5 seconds, and the sessions that use it end
+
+positional arguments:
+  <tok_ id>        the token's id, as baton token ls prints it
+
+options:
+  -h, --help       show this help message and exit
+  --json           print the API's fields as JSON
+  --debug          debug output on stderr, with tokens redacted
+  --no-browser     when a change needs your confirmation in the console, print its page without
+                   opening the browser
+  --reason REASON  why it ends, at least 10 characters; kept in the journal
+  --compromised    report that someone else may hold it: the journal records the period it was
+                   usable
+  --admin          revoke another member's or a service account's token (admins)
+
+rotating a service account's or a delegated token: issue a new one, switch the program to it, then revoke the
+old one with baton token revoke. A device token rotates on its own.
+
+exit codes: 0 revoked; 2 refused (a reason under 10 characters, a name that is no tok_ id, --admin
+without an admin token, or inside an agent session); 3 revoked already; 4 no such token of yours
 ```
 
 ## baton inbox
