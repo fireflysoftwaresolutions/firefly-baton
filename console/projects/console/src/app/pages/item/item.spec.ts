@@ -2,7 +2,7 @@ import {Component, input, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
-import {LiveAnnouncer, ToastOutlet, Toasts, type Comment, type WorkItem} from 'baton-ui';
+import {LiveAnnouncer, ToastOutlet, Toasts, provideFixedClock, type Comment, type WorkItem} from 'baton-ui';
 import {expectNoAxeViolations, run, spokenText, visibleText} from 'baton-ui/testing';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
@@ -113,7 +113,29 @@ async function render(item: WorkItem | {status: number; slug: string} = refunds,
   return fixture;
 }
 
+/** The months the page's two time reads ask for, at a moment, for an organization in a time zone (none: UTC). */
+async function accountingMonths(at: string, zone: string | null): Promise<(string | null)[]> {
+  requested.length = 0;
+  TestBed.configureTestingModule({providers: [...consoleProviders(), provideFixedClock(new Date(at))]});
+  const session = TestBed.inject(ConsoleSession);
+  const loading = session.load();
+  const reader = me();
+  http().expectOne('/v1/me').flush({...reader, organization: {...reader.organization, time_zone: zone}});
+  await loading;
+  const fixture = TestBed.createComponent(Host);
+  await serve(fixture, refunds);
+  return requested.filter((url) => url.startsWith('/v1/accounting/time')).map((url) => new URL(url, 'http://console').searchParams.get('month'));
+}
+
 describe('ItemPage', () => {
+  it('asks for the month of the organization’s time zone, which is the month before at 00:30 UTC on the 1st in New York', async () => {
+    expect(await accountingMonths('2026-03-01T00:30:00Z', 'America/New_York')).toEqual(['2026-02', '2026-02']);
+  });
+
+  it('asks for the UTC month when the organization names no time zone', async () => {
+    expect(await accountingMonths('2026-03-01T00:30:00Z', null)).toEqual(['2026-03', '2026-03']);
+  });
+
   it('names who answers for an item the way its plan does: its own accountable, else the plan’s default, said as such', async () => {
     const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
     const inPlan = {...refunds, plan: {id: 'P-ii8w0launch01', title: 'EU fee launch plan'}, accountable: null} as WorkItem;

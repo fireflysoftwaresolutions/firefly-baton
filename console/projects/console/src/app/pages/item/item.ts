@@ -287,6 +287,17 @@ export class ItemPage {
     void this.load(this.id());
   }
 
+  /**
+   * This month as accounting counts it: in the organization's time zone (UTC when it names none), so at 00:30 UTC on
+   * the 1st an organization in New York still reads the month before, which has started there; one not started there
+   * answers 422.
+   */
+  private accountingMonth(): string {
+    const zone = this.session.me()?.organization.time_zone || 'UTC';
+    // en-CA writes a date as year-month-day.
+    return new Intl.DateTimeFormat('en-CA', {timeZone: zone, year: 'numeric', month: '2-digit'}).format(this.clock.now()).slice(0, 7);
+  }
+
   private async load(id: string, quiet = false): Promise<void> {
     const generation = ++this.generation;
     if (this.retryTimer) clearTimeout(this.retryTimer);
@@ -303,8 +314,8 @@ export class ItemPage {
           .catch(() => [] as Dependency[]),
         firstValueFrom(this.api.get('/v1/activities', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Activity[]),
         firstValueFrom(this.api.get('/v1/results', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Result[]),
-        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'item', id, month: new Date().toISOString().slice(0, 7)}})).catch(() => null),
-        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'member', id: 'me', group_by: 'item', month: new Date().toISOString().slice(0, 7)}}))
+        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'item', id, month: this.accountingMonth()}})).catch(() => null),
+        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'member', id: 'me', group_by: 'item', month: this.accountingMonth()}}))
           .then((time) => time.groups?.find((group) => group.key === id)?.wall_minutes ?? null)
           .catch(() => null),
       ]);
