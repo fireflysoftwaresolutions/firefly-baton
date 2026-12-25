@@ -9107,7 +9107,7 @@ export interface components {
             created_at?: string;
             version: number;
         };
-        /** @description team defaults to the organization's default team */
+        /** @description team is required (R2.8, AC-139): a create without it answers 422 validation at /team. A new organization works with no setup because it comes with a default team the first project names, never because a request may leave the team out */
         ProjectCreate: {
             time_zone?: string;
             default_item_type?: string;
@@ -9116,7 +9116,7 @@ export interface components {
             key: string;
             name: string;
             /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
-            team?: string;
+            team: string;
             /** @enum {string} */
             visibility?: "organization" | "team";
             /** @description Git only: the remote of the project's repository */

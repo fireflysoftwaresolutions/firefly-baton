@@ -3630,14 +3630,14 @@ class Project(TypedDict):
 
 
 class ProjectCreate(TypedDict):
-    """team defaults to the organization's default team"""
+    """team is required (R2.8, AC-139): a create without it answers 422 validation at /team. A new organization work..."""
 
     time_zone: NotRequired[str]
     default_item_type: NotRequired[str]
     open_to_take_default: NotRequired[bool]
     key: str
     name: str
-    team: NotRequired[str]
+    team: str
     visibility: NotRequired[Literal["organization", "team"]]
     remote_url: NotRequired[str]
     default_branch: NotRequired[str]

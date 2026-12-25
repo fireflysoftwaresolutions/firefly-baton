@@ -21236,9 +21236,11 @@ components:
           type: array
           items: {type: string, minLength: 1, maxLength: 50}
           maxItems: 30
-      required: [key, name]
+      required: [key, name, team]
       additionalProperties: false
-      description: team defaults to the organization's default team
+      description: 'team is required (R2.8, AC-139): a create without it answers 422 validation at /team. A new
+        organization works with no setup because it comes with a default team the first project names, never because
+        a request may leave the team out'
     ProjectGrant:
       type: object
       properties:
