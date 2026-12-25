@@ -35,8 +35,3 @@ export function visibleText(element: Element | null): string {
   if (!element) return '';
   return collect(element, (node) => node.classList.contains('vh') || getComputedStyle(node).display === 'none');
 }
-
-/** Waits one task, for events the browser queues (a dialog's close, a resize observer). */
-export function nextTask(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve));
-}

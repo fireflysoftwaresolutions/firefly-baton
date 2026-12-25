@@ -127,7 +127,6 @@ function stateTable() {
     '} as const satisfies Record<string, Record<string, StateToken>>;',
     '',
     'export type StateGroup = keyof typeof STATES;',
-    'export type StateOf<G extends StateGroup> = keyof (typeof STATES)[G];',
     '',
   ].join('\n');
 }

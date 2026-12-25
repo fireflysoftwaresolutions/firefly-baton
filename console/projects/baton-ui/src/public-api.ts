@@ -48,7 +48,6 @@ export {RunViewSkeleton} from './lib/run-view/run-view-skeleton';
 export {resultTitle, statusCounts, waitsFor, type StepAsk} from './lib/run-view/run-view-model';
 export {StepApproval, markSentences, stepOfRun, type EvidenceOption} from './lib/step-approval/step-approval';
 export {Empty} from './lib/empty/empty';
-export {FileTree, type FileTreeNode} from './lib/file-tree/file-tree';
 export {PartTree, type PartNode} from './lib/part-tree/part-tree';
 export {globMatch} from './lib/glob/glob';
 export {InboxItemRow, inboxKind} from './lib/inbox-item/inbox-item';
@@ -73,5 +72,4 @@ export {
 } from './lib/session-pick/claim-targets';
 export {Sheet, SHEET_BESIDE_QUERY} from './lib/sheet/sheet';
 export {Time} from './lib/time/time';
-export {TraceOutline} from './lib/trace-outline/trace-outline';
 export {RELATION_WORDS, buildOutline, refId, traceTypeWord, type OutlineEntry, type TraceDirection} from './lib/trace-outline/outline';

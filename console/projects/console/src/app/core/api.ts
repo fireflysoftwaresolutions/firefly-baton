@@ -210,11 +210,6 @@ export class BatonApi {
   }
 }
 
-/** The answer of a resource, or undefined while it loads or when it failed. */
-export function valueOf<T>(resource: HttpResourceRef<T | undefined>): T | undefined {
-  return resource.hasValue() ? resource.value() : undefined;
-}
-
 /** The ApiError of a failed resource, or null. */
 export function errorOf(resource: {error: Signal<unknown>}): ApiError | null {
   const error = resource.error();

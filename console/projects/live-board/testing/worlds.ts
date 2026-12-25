@@ -608,5 +608,3 @@ export const WORLDS = {
   'pay-chat-only': paymentsChatOnly,
   'no-project': noProject,
 } as const;
-
-export type WorldName = keyof typeof WORLDS;
