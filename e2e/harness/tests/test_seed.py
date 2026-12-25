@@ -284,7 +284,12 @@ def test_lea_hands_the_study_to_ben_whose_claude_cowork_works_in_its_document(se
 def test_ben_asks_lea_to_approve_his_commit_7e8f9a0_with_its_two_passed_checks(seeded: Seeded) -> None:
     world = seeded.world
     lea = world.api("lea")
-    asks = [one for one in every(lea, "listRequests", direction="received") if one["kind"] == "approval"]
+    # Lea's approvals of results: Ana's request to approve a plan version is about a plan, not a result.
+    asks = [
+        one
+        for one in every(lea, "listRequests", direction="received")
+        if one["kind"] == "approval" and not str(one["subject"]).startswith("plan:")
+    ]
     assert [(one["from"]["member"]["id"], one["state"], one["project"]) for one in asks] == [
         (world.members["ben"], "open", world.projects["acme/payments"])
     ], world.report.refused
@@ -304,7 +309,8 @@ def test_ben_asks_lea_to_approve_his_commit_7e8f9a0_with_its_two_passed_checks(s
         ("ruff check", "passed"),
         ("uv run pytest", "passed"),
     ]
-    assert [entry["kind"] for entry in every(lea, "listInbox") if entry["kind"] == "approval"] == ["approval"]
+    approvals = [entry["ref"] for entry in every(lea, "listInbox") if entry["kind"] == "approval"]
+    assert [ref for ref in approvals if ref.startswith("res_")] == [result_id]
 
 
 def test_the_board_holds_the_launch_items_in_every_state_with_limits(seeded: Seeded) -> None:
@@ -332,6 +338,30 @@ def test_the_plan_has_its_owner_its_items_and_a_take_request(seeded: Seeded) -> 
     assert titles == set(PLAN_ITEMS)
     take = api.call("getItem", path={"itemId": world.items["Source review for FR fees"]}).expect(200).json()
     assert take["take_requests_open"] == 1
+
+
+def test_ana_asks_lea_to_approve_version_5_of_the_refunds_redesign_spec(seeded: Seeded) -> None:
+    world = seeded.world
+    lea = world.api("lea")
+    payments = world.projects["acme/payments"]
+    specs = [one for one in every(lea, "listPlans", project=payments) if one["title"] == "Refunds redesign"]
+    assert [(one["kind"], one["version"], one["state"]) for one in specs] == [("spec", 5, "draft")]
+    spec = specs[0]["id"]
+    revisions = sorted(every(lea, "listPlanRevisions", path={"planId": spec}), key=lambda one: one["version"])
+    # Lea approved version 3, which wrote version 4 with the same body; Ana's version 5 adds partial refunds.
+    assert [(one["version"], one["reason"]["text"], one["body_changed"]) for one in revisions] == [
+        (1, "First draft", True),
+        (2, "Requirements for currencies", True),
+        (3, "Retry rule", True),
+        (4, "Ready for approval", False),
+        (5, "Add partial refunds", True),
+    ]
+    authors = [world.members[who] for who in ("ana", "ana", "ana", "lea", "ana")]
+    assert [one["attribution"]["member"]["id"] for one in revisions] == authors
+    asks = [one for one in every(lea, "listRequests", direction="received") if one["subject"] == f"plan:{spec}@5"]
+    assert [(one["kind"], one["from"]["member"]["id"], one["state"]) for one in asks] == [
+        ("approval", world.members["ana"], "open")
+    ]
 
 
 def test_the_study_cites_its_corpus_in_findings_and_has_a_deck_and_a_dataset_version(seeded: Seeded) -> None:

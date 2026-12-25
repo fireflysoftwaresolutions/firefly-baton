@@ -642,6 +642,45 @@ COMMIT_BRANCH = "fix/jpy"
 COMMIT_CHECKS = ("uv run pytest", "ruff check")
 COMMIT_ASK = "Could you approve commit 7e8f9a0 on fix/jpy? Both checks passed."
 
+# world.ts ``inb_plan`` and plans.ts: Ana's Refunds redesign spec in Payments. Lea approved version 3 (the approval
+# writes version 4 with the same body); Ana's version 5 adds partial refunds and asks Lea to approve it.
+REFUNDS_SPEC = "Refunds redesign"
+REFUNDS_SPEC_PATH = "plans/2026-12-refunds-redesign.md"
+# Each version after the first: who writes it and why; Lea's is her approval of the version before it.
+REFUNDS_SPEC_REVISIONS: tuple[tuple[str, str], ...] = (
+    ("First draft", "ana"),
+    ("Requirements for currencies", "ana"),
+    ("Retry rule", "ana"),
+    ("Ready for approval", "lea"),
+    ("Add partial refunds", "ana"),
+)
+REFUNDS_SPEC_ASK = "Version 5 adds partial refunds (R4.4, AC-12). Could you approve it before Ben\u2019s review?"
+
+
+def refunds_spec_body(version: int) -> str:
+    """The spec as each version wrote it: the currency rule arrives with version 2, the retry rule with version 3 and
+    partial refunds with version 5 (version 4, Lea's approval, keeps version 3's body)."""
+    lines = [
+        "# Refunds redesign",
+        "",
+        "Refunds today run through one 900-line handler. This spec splits it into three services: refund intake, "
+        "currency rules and webhook delivery, so each can be tested and released alone.",
+        "",
+        "## Requirements",
+        "",
+        "- R4 Refunds follow the original payment.",
+        "- R4.4 A refund never exceeds the captured amount.",
+    ]
+    if version >= 2:
+        lines.append("- R4.3 Refunds keep the original currency, even when the merchant's settlement currency differs.")
+    if version >= 5:
+        lines.append("- R4.5 Partial refunds are allowed, each with its own reason.")
+    lines += ["", "## Acceptance", "", "- [x] AC-12 Refund amounts keep the original currency in every test currency."]
+    if version >= 3:
+        lines.append("- [ ] AC-13 Webhook retries are idempotent.")
+    return "\n".join(lines) + "\n"
+
+
 RETRIEVED_AT = "2026-12-21T09:20:00Z"
 CORPUS: tuple[tuple[str, str], ...] = (
     ("ECB card fee survey 2026", "https://www.ecb.europa.eu/pub/card-fees-2026.html"),
@@ -854,6 +893,7 @@ def seed_demo_world(target: Target, *, log: Callable[[str], None] = lambda _line
     _handoff(world, step)
     _requests(world, step)
     _commit_approval(world, step)
+    _refunds_spec(world, step)
     _study(world, step)
     return world
 
@@ -2031,6 +2071,79 @@ def _commit_approval(world: DemoWorld, step: Step) -> None:
         step("refused", "createRequest approval of commit 7e8f9a0", refusal(answer))
         return
     step("created", "approval request for commit 7e8f9a0")
+
+
+def _refunds_spec(world: DemoWorld, step: Step) -> None:
+    """Ana's Refunds redesign spec at version 5, a draft again after Lea approved version 3, and Ana's request that
+    Lea approve version 5. Each missing version is written in order, so a run that stopped halfway goes on."""
+    ana, lea = world.api("ana"), world.api("lea")
+    project = world.projects[PAYMENTS]
+    spec = next((one for one in every(ana, "listPlans", project=project) if one["title"] == REFUNDS_SPEC), None)
+    if spec is None:
+        answer = ana.call(
+            "createPlan",
+            body={
+                "kind": "spec",
+                "project": project,
+                "title": REFUNDS_SPEC,
+                "body": refunds_spec_body(1),
+                "path_hint": REFUNDS_SPEC_PATH,
+                "reason": REFUNDS_SPEC_REVISIONS[0][0],
+            },
+            idempotency_key=idempotency("plan", REFUNDS_SPEC),
+        )
+        if answer.status != 201:
+            step("refused", f"createPlan {REFUNDS_SPEC}", refusal(answer))
+            return
+        spec = answer.json()
+        step("created", f"plan {REFUNDS_SPEC}")
+    else:
+        step("exists", f"plan {REFUNDS_SPEC}")
+    spec_id = str(spec["id"])
+    version = int(spec["version"])
+    for number, (reason, who) in enumerate(REFUNDS_SPEC_REVISIONS[version:], start=version + 1):
+        what = f"version {number} of {REFUNDS_SPEC}"
+        if who == "lea":
+            answer = lea.call(
+                "approvePlan",
+                path={"planId": spec_id},
+                body={"version": number - 1, "reason": reason},
+                if_match=f'"{number - 1}"',
+            )
+            done = answer.status == 200
+        else:
+            answer = ana.call(
+                "revisePlan",
+                path={"planId": spec_id},
+                body={"body": refunds_spec_body(number), "reason": reason, "base_version": number - 1},
+            )
+            done = answer.status == 201
+        if not done:
+            step("refused", f"{'approvePlan' if who == 'lea' else 'revisePlan'} {what}", refusal(answer))
+            return
+    # One record for the versions, as a rerun counts them: created when this run wrote any.
+    step("exists" if version == len(REFUNDS_SPEC_REVISIONS) else "created", f"the versions of {REFUNDS_SPEC}")
+    subject = f"plan:{spec_id}@{len(REFUNDS_SPEC_REVISIONS)}"
+    what = f"request to approve {subject}"
+    if any(one.get("subject") == subject for one in every(ana, "listRequests", direction="sent")):
+        step("exists", what)
+        return
+    answer = ana.call(
+        "createRequest",
+        body={
+            "kind": "approval",
+            "to_member": world.members["lea"],
+            "project": project,
+            "text": REFUNDS_SPEC_ASK,
+            "due_hours": 24,
+            "subject": subject,
+        },
+        idempotency_key=idempotency("request", "ana", subject),
+    )
+    if answer.status != 201:
+        step("refused", "createRequest of the spec approval", refusal(answer))
+        return
+    step("created", what)
 
 
 def _study(world: DemoWorld, step: Step) -> None:
