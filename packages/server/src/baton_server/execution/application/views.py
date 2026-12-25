@@ -429,6 +429,7 @@ class Representations:
             run_id: started_body(names, attribution, at, sessions, lanes)
             for run_id, (attribution, at) in starts.items()
         }
+        plans = await self._items.plan_human_ids(org_id, {run.plan_id for run in runs if run.plan_id is not None})
         return [
             run_body(
                 run,
@@ -439,6 +440,7 @@ class Representations:
                 found.get(run.id),
                 approvals,
                 started_by=started_by.get(run.id),
+                plan=plans.get(run.plan_id) if run.plan_id is not None else None,
             )
             for run in runs
         ]
@@ -915,10 +917,12 @@ def run_body(
     approvals: Mapping[uuid.UUID, Sequence[Mapping[str, Any]]] | None = None,
     *,
     started_by: Mapping[str, Any] | None = None,
+    plan: str | None = None,
 ) -> dict[str, Any]:
     """``approvals``: each step's ``Approval`` bodies, oldest first (``Step.approvals``). An ended run names who
     ended it and the reason given (R28.4, D432); ``started_by``, the ``Attribution`` of its start, which stays when an
-    accepted handoff moves its owner (null when its start entry was erased)."""
+    accepted handoff moves its owner (null when its start entry was erased); ``plan``, the ``P-…`` id of the plan it
+    belongs to (R26.9), null for a run in none."""
     done, counted, skipped, running = run.progress()
     low, high = run.eta(now=now, ratio=ratio) if run.live else (None, None)
     steps = detail.steps if detail is not None else {}
@@ -927,6 +931,7 @@ def run_body(
         "session": _id("ses", run.session_id),
         "owner": names.member(run.owner_member_id),
         "project": _id("prj", run.project_id),
+        "plan": plan,
         "goal": names.text(run.goal),
         "mode": run.mode.value,
         "kind_of_work": run.kind_of_work,

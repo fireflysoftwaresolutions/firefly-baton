@@ -1284,6 +1284,9 @@ class Items:
     async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None:
         return self.plan_facts_by_id.get(plan_id)
 
+    async def plan_human_ids(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {i: facts.human_id for i, facts in self.plan_facts_by_id.items() if i in plan_ids}
+
     async def create_item(
         self, principal: Principal, *, project_id: uuid.UUID, item_type: str, title: str, plan: str | None
     ) -> uuid.UUID:

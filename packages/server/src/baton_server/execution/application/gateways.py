@@ -570,6 +570,12 @@ class WorkItems(ItemDirectory):
         plan = await self._items.get().plan_summary(org_id, plan_id)
         return plan_facts(plan) if plan is not None else None
 
+    async def plan_human_ids(self, org_id: uuid.UUID, plan_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        if not plan_ids:
+            return {}
+        found = await self._items.get().plan_summaries(org_id, plan_ids)
+        return {plan_id: summary.human_id for plan_id, summary in found.items()}
+
     async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]:
         if not human_ids:
             return {}

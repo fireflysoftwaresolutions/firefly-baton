@@ -15,7 +15,7 @@ from baton_protocol.ids import encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import MODERN, connected, http
-from packages.server.tests.mcp.test_playbook_runs import body, session_in
+from packages.server.tests.mcp.test_playbook_runs import body, market_study, session_in
 from packages.server.tests.mcp.test_who_does_what import join_team, new_plan, session_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -79,6 +79,67 @@ async def test_the_steps_of_a_run_started_in_a_plan_over_rest_answer_to_the_plan
     assert started.status_code == 201, started.text
     accountable = [step["accountable"]["id"] for step in started.json()["steps"]]
     assert accountable == [encode("mbr", ben.member_id)] * 2
+
+
+NO_PLAN_KEY = "no plan key"
+
+
+async def plans_read(application: Running, token: str, client: Any, run: dict[str, Any], session: str) -> list[Any]:
+    """The run's ``plan`` as each read answers it: the start's own answer, ``getRun``, ``listRuns`` of its session
+    and ``baton_run``."""
+    async with http(token) as rest:
+        read = await rest.get(f"{application.url}/v1/runs/{run['id']}")
+        listed = await rest.get(f"{application.url}/v1/runs", params={"session": session})
+    assert read.status_code == 200, read.text
+    assert listed.status_code == 200, listed.text
+    same = [item for item in listed.json()["items"] if item["id"] == run["id"]]
+    tool = body(await client.call_tool("baton_run", {"run": run["id"]}))
+    return [found.get("plan", NO_PLAN_KEY) for found in (run, read.json(), *same, tool)]
+
+
+async def test_every_read_of_a_run_started_in_a_plan_names_the_plan(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """Ana's desk research started in her study's plan: its start's answer, the run's read, the session's run list
+    and ``baton_run`` each name that plan, as the plan's work lists the run."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    plan = await new_plan(application, token, organization, "EU card fee survey")
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        started = await started_in(application, token, organization, session, plan)
+        assert started.status_code == 201, started.text
+        plans = await plans_read(application, token, client, started.json(), session)
+    assert plans == [plan] * 4
+
+
+async def test_every_read_of_a_playbook_run_names_its_plan_and_a_run_in_no_plan_names_none(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """A market study started in a plan names it wherever the run is read; one started in no plan reads null."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    plan = await new_plan(application, token, organization, "EU e-bike study")
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        async with http(token) as rest:
+            started = await rest.post(
+                f"{application.url}/v1/playbooks/baton/market-research:start",
+                json={
+                    "project": encode("prj", organization.project_id),
+                    "session": session,
+                    "plan": plan,
+                    "inputs": {"question": "Which EU markets buy the most e-bikes?"},
+                },
+                headers={"Idempotency-Key": uuid.uuid4().hex},
+            )
+        assert started.status_code == 201, started.text
+        in_plan = await plans_read(application, token, client, started.json(), session)
+        other = await session_in(client, organization)
+        free = await market_study(client, organization, other)
+        in_none = await plans_read(application, token, client, free, other)
+    assert in_plan == [plan] * 4
+    assert in_none == [None] * 4
 
 
 async def test_a_run_in_no_project_does_not_start_in_a_plan_and_nothing_is_stored(
