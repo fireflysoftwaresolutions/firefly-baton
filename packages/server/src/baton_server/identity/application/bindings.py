@@ -22,7 +22,7 @@ from baton_server.identity.application.ports import (
     TeamHandover,
     TeamProject,
 )
-from baton_server.identity.domain.confirmations import Name
+from baton_server.identity.domain.confirmations import Name, host_name
 from baton_server.inbox.application.api import InboxApi, InboxKind
 from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
@@ -48,8 +48,8 @@ class PortfolioProjectDirectory(ProjectDirectory):
 class ContextRecordNames(RecordNames):
     """The names of the portfolio's, execution's and the ledger's records a person confirmation's summary names,
     each by the rule the record's own reads follow: projects the caller may see; milestones and initiatives of
-    such projects; runs, steps, sessions and lanes the caller may see (``describe``, ``lane_labels``); results and
-    checks of such projects."""
+    such projects; runs, steps, sessions and lanes the caller may see (``describe``, ``step_names``,
+    ``session_hosts``, ``lane_labels``); results and checks of such projects."""
 
     kinds = frozenset({"prj", "mst", "ini", "run", "stp", "ses", "lan", "res", "chk"})
 
@@ -76,14 +76,17 @@ class ContextRecordNames(RecordNames):
                 readable = await portfolio.initiatives(principal)
                 found = await portfolio.initiative_summaries(org_id, [i for i in ids if i in readable])
                 return {initiative.id: Name(initiative.name) for initiative in found.values()}
-            case "run" | "stp":
-                views = await self._execution.get().describe(principal, _DESCRIBED[kind], ids)
-                before = "step " if kind == "stp" else ""
-                return {record: Name(view.label, before) for record, view in views.items()}
+            case "run":
+                views = await self._execution.get().describe(principal, "run", ids)
+                return {run: Name(view.label) for run, view in views.items()}
+            case "stp":
+                # A step's number is baton's and stands bare; its name is its author's: "step 3 «1. collect»".
+                found = await self._execution.get().step_names(principal, ids)
+                return {step: Name(name, f"step {number} ") for step, (number, name) in found.items()}
             case "ses":
-                # A session reads as its host kind, baton's word for the program it runs in: "claude-code session".
-                views = await self._execution.get().describe(principal, _DESCRIBED[kind], ids)
-                return {record: Name.words(view.label) for record, view in views.items()}
+                # A session reads as the program it runs in: "claude-code session", "mcp:«reporting-desk» session".
+                hosts = await self._execution.get().session_hosts(principal, ids)
+                return {session: host_name(host, " session") for session, host in hosts.items()}
             case "lan":
                 return {
                     lane: Name(label)
@@ -110,9 +113,6 @@ class ContextRecordNames(RecordNames):
             for record, (words, chosen, project) in found.items()
             if project is not None and project in visible
         }
-
-
-_DESCRIBED = {"run": "run", "stp": "step", "ses": "session"}
 
 
 @component

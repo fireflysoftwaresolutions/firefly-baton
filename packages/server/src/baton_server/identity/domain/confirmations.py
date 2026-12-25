@@ -240,6 +240,14 @@ def token_name(kind: str, device: str | None) -> Name:
     return Name(device, f"({kind}, ", ")") if device else Name.words(f"({kind})")
 
 
+def host_name(host_kind: str, after: str = "") -> Name:
+    """The program an agent or a session runs in, as the summary names it: its host kind, baton's words, bare
+    (``claude-code``); an MCP client's, ``mcp:`` bare and the rest, which the client chose, in « »
+    (``mcp:«reporting-desk»``)."""
+    client = host_kind.removeprefix("mcp:")
+    return Name(client, "mcp:", after) if client != host_kind else Name.words(f"{host_kind}{after}")
+
+
 def delegation_name(service_account: str) -> Name:
     """A delegation as the summary names it: the service account it lets act, ``to «Reporting»``."""
     return Name(service_account, "to ")
@@ -313,7 +321,7 @@ def _summary(operation: str, path: str, query: Mapping[str, str], body: Any, kno
     if phrase is None:
         return None
     declared = QUERY_PARAMETERS.get(operation, frozenset())
-    # The path's targets are set apart by commas, so two names never run together: "in run «Survey», step «1. collect»".
+    # The path's targets are set apart by commas, so two names never run together: "in run «Survey», step 1 «collect»".
     path_targets = [
         _target(part, known) for part in re.split(r"[/:]", path) if _TYPEID.fullmatch(part) or _HUMAN_ID.fullmatch(part)
     ]

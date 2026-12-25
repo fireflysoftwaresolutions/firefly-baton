@@ -171,7 +171,7 @@ NAMES = {
     BETA: Name("Beta"),
     LAUNCH: Name("Launch"),
     RUN: Name("Collect the survey answers"),
-    STEP: Name("1. collect", "step "),
+    STEP: Name("collect", "step 1 "),
     SESSION: Name.words("claude-code session"),
     LANE: Name("main"),
     RESULT: Name("EU pricing.docx", "report "),
@@ -274,7 +274,7 @@ PER_KIND = [
         f"/v1/runs/{RUN}/steps/{STEP}:approve",
         {},
         {"session": SESSION, "evidence": [CHECK]},
-        "Approve, in run «Collect the survey answers», step «1. collect». Sets evidence to "
+        "Approve, in run «Collect the survey answers», step 1 «collect». Sets evidence to "
         "[tests passed on commit 3cff637466e3]; session to claude-code session.",
         id="stp-ses-chk",
     ),

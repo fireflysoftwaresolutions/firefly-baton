@@ -407,7 +407,7 @@ async def test_identitys_records_read_as_their_names_to_whoever_may_read_them(
 
 
 async def test_the_other_contexts_records_read_as_their_names_to_whoever_may_read_them(
-    application: Running, organization: Organization, desk: Desk
+    application: Running, organization: Organization, desk: Desk, baton: Any
 ) -> None:
     org = organization
     payroll, payroll_milestone = encode("prj", desk.payroll), encode("mst", desk.payroll_milestone)
@@ -454,8 +454,22 @@ async def test_the_other_contexts_records_read_as_their_names_to_whoever_may_rea
         {"session": encode("ses", desk.session), "evidence": [encode("chk", desk.check)]},
     )
     assert await ana(approve) == (
-        "Approve, in run «Collect the survey answers», step «1. collect». Sets evidence to "
+        "Approve, in run «Collect the survey answers», step 1 «collect». Sets evidence to "
         "[tests passed on commit 3cff637466e3]; session to claude-code session."
+    )
+    # A step's number is baton's and stands bare; its name is its author's, all of it in « », even one that reads
+    # like a number and a name.
+    late = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO run_steps (org_id, id, run_id, number, name) VALUES ($1, $2, $3, 3, '1. collect')",
+            org.id,
+            late,
+            desk.run,
+        )
+    late_path = f"/v1/runs/{encode('run', desk.run)}/steps/{encode('stp', late)}:approve"
+    assert await ana(request("approveStep", "POST", late_path)) == (
+        "Approve, in run «Collect the survey answers», step 3 «1. collect»."
     )
     assign = request(
         "assignItem", "POST", "/v1/items/DOC-ihu5cyodam75:assign", {"responsible": {"lane": encode("lan", desk.lane)}}

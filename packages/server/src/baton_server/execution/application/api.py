@@ -1016,20 +1016,56 @@ class ExecutionApi:
                     )
         return views
 
-    async def _describe_runs(
+    async def step_names(
+        self, principal: Principal, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[int, str]]:
+        """The number and the name of each step the caller may see, by ``describe``'s rule (``sees_run``), apart: the
+        number is baton's, the name its author's. The others are absent."""
+        if not step_ids:
+            return {}
+        visible = await self.sessions.visible_projects(principal)
+        return {
+            step.id: (step.number, step.name)
+            for run in await self._seen_runs(principal, "step", step_ids, visible)
+            for step in run.steps
+            if step.id in step_ids
+        }
+
+    async def session_hosts(self, principal: Principal, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The host kind of each session the caller may see, by ``describe``'s rule (``sees``): the program it runs
+        in, without the words ``describe`` adds. The others are absent."""
+        if not session_ids:
+            return {}
+        visible = await self.sessions.visible_projects(principal)
+        return {
+            session_id: session.host_kind
+            for session_id, session in (await self._session_rows.many(principal.org_id, session_ids)).items()
+            if sees(principal, session.project_id, session.member_id, visible)
+        }
+
+    async def _seen_runs(
         self, principal: Principal, kind: str, ids: Collection[uuid.UUID], visible: frozenset[uuid.UUID]
-    ) -> dict[uuid.UUID, NodeView]:
+    ) -> list[ProgressRun]:
+        """The runs the caller may see (``sees_run``) of the runs ``ids`` name, or of the steps for ``kind`` step,
+        in id order."""
         org_id = principal.org_id
         run_ids = (
             set(ids)
             if kind == "run"
             else {run for run, _, _, _ in (await self._run_rows.step_sites(org_id, ids)).values()}
         )
-        views: dict[uuid.UUID, NodeView] = {}
+        seen: list[ProgressRun] = []
         for run_id in sorted(run_ids):
             run = await self._run_rows.get(org_id, run_id)
-            if run is None or not sees_run(principal, run, visible):
-                continue
+            if run is not None and sees_run(principal, run, visible):
+                seen.append(run)
+        return seen
+
+    async def _describe_runs(
+        self, principal: Principal, kind: str, ids: Collection[uuid.UUID], visible: frozenset[uuid.UUID]
+    ) -> dict[uuid.UUID, NodeView]:
+        views: dict[uuid.UUID, NodeView] = {}
+        for run in await self._seen_runs(principal, kind, ids, visible):
             if kind == "run":
                 views[run.id] = NodeView(
                     run.goal.text[:120],

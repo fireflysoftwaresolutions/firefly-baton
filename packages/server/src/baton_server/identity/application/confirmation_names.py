@@ -38,7 +38,14 @@ from baton_server.identity.application.ports import (
     TokenStore,
 )
 from baton_server.identity.application.work_profiles import WorkProfileService
-from baton_server.identity.domain.confirmations import NAMED_KINDS, Name, away_name, delegation_name, token_name
+from baton_server.identity.domain.confirmations import (
+    NAMED_KINDS,
+    Name,
+    away_name,
+    delegation_name,
+    host_name,
+    token_name,
+)
 from baton_server.shared.kernel.principal import OrgRole, Principal
 
 _OVERSEERS = (OrgRole.ADMIN, OrgRole.AUDITOR)
@@ -112,8 +119,8 @@ class ConfirmationNames(SummaryNames):
             case "agt":
                 agents = await self._agents.get_many(org_id, ids)
                 return {
-                    # An agent without a label reads as its host kind, baton's word for the program it runs in.
-                    agent.id: Name(agent.label) if agent.label else Name.words(agent.host_kind)
+                    # An agent without a label reads as the program it runs in, an MCP client's own part quoted.
+                    agent.id: Name(agent.label) if agent.label else host_name(agent.host_kind)
                     for agent in agents.values()
                     if agent.member_id is not None and self._sees_own(principal, agent.member_id)
                 }
