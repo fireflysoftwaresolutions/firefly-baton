@@ -2827,7 +2827,7 @@ export interface paths {
         put?: never;
         /**
          * Start or resume a session; returns the session token once and the briefing (UC-2)
-         * @description A device token (or runner or delegated token) authenticates the start. A service token acting for nobody opens no session (403 forbidden, "A baton session belongs to a person: a service token acting for nobody opens none.", D614), and a session token starts no other session (403). A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it."). The repository gives the session its project when the start names none (project or place): the git source of repo.remote, normalized per R2.2, and its live binding that covers repo.path, the deepest path-prefix binding that covers it or else the whole-source binding (R2.3, the rule resolveProject's path follows), when the caller may see that binding's project. Without repo.path (the root, or a client that does not send it) only a whole-source binding counts, as before. With no such binding, or one whose project the caller may not see, the repository gives no project; the session answers coordinated false unless project or place names one. A session at the root of a repository split by prefixes gets no project from it. The project is fixed at the start: a later change of directory moves no session.
+         * @description A device token (or runner or delegated token) authenticates the start. A service token acting for nobody opens no session (403 forbidden, "A baton session belongs to a person: a service token acting for nobody opens none.", D614), and a session token starts no other session (403). A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it."). The repository gives the session its project when the start names none (project or place): the git source of repo.remote, normalized per R2.2, and its live binding that covers repo.path, the deepest path-prefix binding that covers it or else the whole-source binding (R2.3, the rule resolveProject's path follows), when the caller may see that binding's project. Without repo.path (the root, or a client that does not send it) only a whole-source binding counts, as before. With no such binding, or one whose project the caller may not see, the repository gives no project; the session answers coordinated false unless project or place names one. A session at the root of a repository split by prefixes gets no project from it. The project is fixed at the start: a later change of directory moves no session. A cloud session (R38.8, D30, AC-163) starts from a hook that authenticates with the member's connector token (BATON_TOKEN in the cloud environment) or that sends host.cloud true: its trust is cloud_reported and its enforcement cap advise, so its edit intents warn and never deny, even in an enforce project, and its records carry trust cloud_reported. Its device is the member's cloud device for that host (kind cloud, platform cloud, runner_platform claude-code-web, name "cloud · Claude Code on the web"), created at the member's first cloud start and reused after; revoking it ends its sessions. The session token the start returns carries the same trust, and the hook uses it for the session's other calls. A connector token starts only such a session; replaySession refuses it (403), since a cloud session keeps no outage buffer.
          */
         post: operations["startSession"];
         delete?: never;
@@ -3045,7 +3045,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A git hook event: check foreign exclusive claims or record a commit or push (R13) */
+        /**
+         * A git hook event: check foreign exclusive claims or record a commit or push (R13)
+         * @description Also from a cloud environment (Claude Code on the web, Codex cloud) with the member's connector token: its records carry trust cloud_reported, and its checks decide as the project's policy says, enforce included, since the git hooks and the fencing tokens still enforce for a cloud session (R38.8, D30).
+         */
         post: operations["postGitEvent"];
         delete?: never;
         options?: never;
@@ -6949,6 +6952,8 @@ export interface components {
                 source?: string | null;
                 permission_mode?: string | null;
                 model?: string | null;
+                /** @description true when the host runs in its vendor's cloud: CLAUDE_CODE_REMOTE=true in the hook's environment (Claude Code on the web and its cloud sessions). Absent or false otherwise. It only lowers what the session may do: a cloud session advises and never denies (R38.8, D30, AC-163) */
+                cloud?: boolean;
             };
             repo?: {
                 remote?: string | null;

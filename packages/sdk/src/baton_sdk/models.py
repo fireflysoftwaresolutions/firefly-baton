@@ -1698,6 +1698,7 @@ class HookEventHost(TypedDict):
     source: NotRequired[str | None]
     permission_mode: NotRequired[str | None]
     model: NotRequired[str | None]
+    cloud: NotRequired[bool]
 
 
 class HookEventRepo(TypedDict):

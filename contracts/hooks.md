@@ -81,6 +81,7 @@ Schema `HookEvent` in [openapi.yaml](openapi.yaml)); the server accepts nothing 
 | `host.agent_id`, `agent_type` | Claude Code sub-agent fields; a non-null `agent_id` makes the event a lane's (OQ-12) |
 | `host.source` | Claude Code SessionStart `source` (`startup`, `resume`, `clear`, `compact`, `fork`); Codex `source` |
 | `host.model` | The payload's model when present; not personal data |
+| `host.cloud` | `true` when `CLAUDE_CODE_REMOTE=true` is in the hook's environment (Claude Code on the web and its cloud sessions); omitted otherwise. A cloud session advises and never denies (R38.8, D30) |
 | `repo` | Resolved by the CLI (`git rev-parse --show-toplevel`, `git config remote.origin.url` normalized per R2.2, `git rev-parse --abbrev-ref HEAD`), cached per session for 10 seconds; `null` outside a repository |
 | `repo.path` | `session.start` only: the payload's `cwd` relative to the repository root (`git rev-parse --show-prefix` in the same call, its trailing `/` dropped), as a wire path: `/` separators, NFC, no `.` or `..` segments. Never an absolute path, which would show the machine's layout; omitted at the root. It picks the project among the source's path-prefix bindings (R2.3): the binding that covers it, as `startSession` and `resolveProject` say. Without it only a binding of the whole repository gives a project, as before. Neither stored nor journaled; other events do not send it |
 | `tool.kind` | `modify`, `create`, `delete`, `move`, `notebook`, `patch` |
@@ -158,6 +159,15 @@ cannot redirect a token to another host. Redirects are never followed with a tok
 the origin `BATON_URL` names: without `BATON_URL` every command refuses it ("baton: BATON_TOKEN is set without
 BATON_URL; working uncoordinated."), and no argument stands in for `BATON_URL`, so `baton mcp-headers --url` prints
 `{}` in that environment (D745, [packaging.md](packaging.md)).
+
+**Cloud sessions (R38.8, D30, AC-163).** In a cloud environment the CLI reads the member's connector token from
+`BATON_TOKEN` with `BATON_URL`, as [the cloud setup](../integrations/claude-code-cloud/README.md) sets them, and sends
+it to `startSession` with `host.cloud`. The server makes the session a cloud session: trust `cloud_reported`, its
+enforcement cap `advise`, its device the member's cloud device for the host ("cloud · Claude Code on the web"),
+created at the first cloud start. Its edit intents warn and never deny, even in an enforce project; the hook prints
+the warning and exits 0. The session's other calls use the session token the start returns. The git hooks in the
+same environment send the connector token to `postGitEvent`, and their checks enforce as the project's policy says.
+`replaySession` refuses a connector token (403): a cloud session keeps no outage buffer.
 
 **Replay of a session start.** `startSession` is idempotent by key, but its stored answer holds no secret: a retry
 with the same key revokes the session token issued under it and returns a new one in the same `SessionStarted`
@@ -644,6 +654,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: cloud sessions on the connector token
+
+- **Added:** `host.cloud`, and how a cloud session starts on the member's connector token: trust `cloud_reported`,
+  advise only, the member's cloud device, git hooks that still enforce (R38.8, D30, AC-163). Before this, a connector
+  token at the hook routes was an MCP connector, and nothing said how a cloud hook authenticates.
 
 ### 2026-12-24: a new run's calibration on the command line
 
