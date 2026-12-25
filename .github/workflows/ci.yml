@@ -355,6 +355,11 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          free_gb=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
+          if [ "$free_gb" -lt 25 ]; then
+            echo "::error::the NFR-6 data set needs about 25 GB free and this runner has ${free_gb} GB"
+            exit 1
+          fi
       # A changed plan fails, naming the query with a diff from the accepted one. A reviewer accepts it on their own
       # machine (docs/development.md, "Accept a changed query plan") and commits query_plans.json in the same pull
       # request; this job never accepts one.
