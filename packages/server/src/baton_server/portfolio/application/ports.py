@@ -265,10 +265,6 @@ class InitiativeRepository(Protocol):
         """Every live ``(initiative_id, project_id)`` membership: initiative visibility follows its projects."""
         ...
 
-    async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        """Initiatives the project is a live member of."""
-        ...
-
     async def contracts(
         self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: AsOf | None = None
     ) -> Sequence[InitiativeContract]: ...

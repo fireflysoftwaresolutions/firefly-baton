@@ -21,7 +21,6 @@ from packages.server.tests.integration.units import in_unit, slice_of
 
 board = SqlBoard()
 watchers = SqlWatchers()
-LONG_AGO = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
 
 
 @pytest.fixture
@@ -104,9 +103,7 @@ async def test_a_project_board_pages_its_columns_in_the_shared_rank_within_visib
     assert await page((second[-1].rank, second[-1].item_id)) == []
 
 
-async def test_plan_team_and_my_boards_and_a_plans_work_read_their_own_scope(
-    baton: Any, context: Any, organization: Any
-) -> None:
+async def test_plan_team_and_my_boards_read_their_own_scope(baton: Any, context: Any, organization: Any) -> None:
     plan = uuid.uuid4()
     ana = organization.member_id
     async with baton.transaction("baton_app", organization.id) as connection:
@@ -152,10 +149,6 @@ async def test_plan_team_and_my_boards_and_a_plans_work_read_their_own_scope(
     assert await ids(BoardScope.PLAN, plan, "in_progress", {organization.project_id}) == []  # the other is hidden
     assert await ids(BoardScope.TEAM, organization.team_id, "ready", both) == [teams]
     assert await ids(BoardScope.MINE, ana, "blocked", both) == [mine]
-    units = await in_unit(
-        settings(organization), lambda: board.plan_units(organization.id, plan, visible_projects=both, limit=500)
-    )
-    assert [(card.item_id, card.state) for card in units] == [(in_plan[0], "ready"), (in_plan[1], "in_progress")]
 
 
 async def test_load_counts_a_persons_open_items_and_steps_and_their_agents_steps_in_visible_projects(

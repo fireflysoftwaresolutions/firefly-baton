@@ -605,15 +605,13 @@ async def test_initiatives_follow_their_live_member_projects_and_list_by_name(
     stream = found_stream
     stream.left_at, stream.version = T0 + dt.timedelta(days=2), 2
     await in_unit(settings(organization), lambda: initiatives.save_workstream(stream, based_on=1))
-    of_project = await in_unit(
-        settings(organization), lambda: initiatives.initiatives_of_project(organization.id, organization.project_id)
-    )
+    live = await in_unit(settings(organization), lambda: initiatives.memberships(organization.id))
     assert [i.name for i in listed.items] == ["Atlas", "Billing"]
     goal = listed.items[1].goal
     assert goal is not None
     assert goal.text == "g0"
     assert list(invisible.items) == []
-    assert of_project == [made[0].id]
+    assert [initiative for initiative, project in live if project == organization.project_id] == [made[0].id]
 
 
 async def test_a_project_stays_locked_until_the_unit_ends(baton: Any, portfolio: Any, organization: Any) -> None:

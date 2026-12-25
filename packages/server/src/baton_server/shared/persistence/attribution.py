@@ -15,18 +15,6 @@ from typing import Any
 
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 
-FIELDS = (
-    "member_id",
-    "agent_id",
-    "device_id",
-    "device_label",
-    "session_id",
-    "lane_id",
-    "service_account_id",
-    "on_behalf_member_id",
-    "trust",
-)
-
 
 def _column(field: str, prefix: str, names: Mapping[str, str] | None) -> str:
     return names[field] if names is not None and field in names else prefix + field

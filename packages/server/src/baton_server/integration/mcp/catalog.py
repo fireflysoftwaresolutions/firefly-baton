@@ -118,11 +118,6 @@ class ToolSpec:
         properties = cast("Mapping[str, Any]", self.input_schema.get("properties") or {})
         return "as_of" in properties
 
-    @property
-    def takes_idempotency_key(self) -> bool:
-        properties = cast("Mapping[str, Any]", self.input_schema.get("properties") or {})
-        return "idempotency_key" in properties
-
     def listed(self) -> types.Tool:
         return types.Tool(
             name=self.name,

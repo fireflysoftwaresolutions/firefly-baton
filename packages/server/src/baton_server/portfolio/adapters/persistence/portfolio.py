@@ -86,7 +86,6 @@ from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Momen
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
-NIL = uuid.UUID(int=0)
 SECTION_ORDER = (SectionName.PURPOSE, SectionName.CURRENT_STATE, SectionName.DECISIONS_GOTCHAS, SectionName.LINKS)
 
 
@@ -1206,19 +1205,6 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
             .order_by(InitiativeProjectModel.initiative_id, InitiativeProjectModel.project_id)
         )
         return [(row[0], row[1]) for row in rows]
-
-    async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        """Initiatives the project is a live member of."""
-        rows = await self._require_session().scalars(
-            select(InitiativeProjectModel.initiative_id)
-            .where(
-                InitiativeProjectModel.org_id == org_id,
-                InitiativeProjectModel.project_id == project_id,
-                InitiativeProjectModel.left_at.is_(None),
-            )
-            .order_by(InitiativeProjectModel.initiative_id)
-        )
-        return list(rows)
 
     async def _contracts(self, org_id: uuid.UUID, rows: Sequence[InitiativeContractModel]) -> list[InitiativeContract]:
         texts = await text_fields(self._require_session(), org_id, [row.description_text_id for row in rows])

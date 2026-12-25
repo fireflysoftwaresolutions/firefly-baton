@@ -159,13 +159,6 @@ HOT = [
         frozenset({"work_items_board_project_ix"}),
     ),
     Hot("plan board cell", cell(BoardScope.PLAN, "plan", "ready"), frozenset({"work_items_board_plan_ix"})),
-    Hot(
-        "a plan's work (Who does what)",
-        lambda values: board.plan_units_statement(
-            values["org"], values["plan"], visible_projects=values["visible"], limit=500
-        ),
-        frozenset({"work_items_board_plan_ix"}),
-    ),
     Hot("team board cell", cell(BoardScope.TEAM, "team", "ready"), frozenset({"work_items_board_team_ix"})),
     Hot("my board cell", cell(BoardScope.MINE, "member", "in_progress"), frozenset({"work_items_board_member_ix"})),
     Hot(

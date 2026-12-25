@@ -79,7 +79,6 @@ from baton_server.work.application.ports import (
 )
 from baton_server.work.domain.items import ItemState
 
-OPEN_STATES = ("backlog", "ready", "in_progress", "blocked", "in_review")
 DONE, CANCELED = "done", "canceled"
 _LOCK_CAUSES = frozenset({"activity", "step", "claim", "branch", "action", "watch"})
 
@@ -229,18 +228,6 @@ def cell_statement(
     return (
         select(WorkItemModel.id, WorkItemModel.state, WorkItemModel.board_rank)
         .where(*criteria)
-        .order_by(WorkItemModel.board_rank, WorkItemModel.id)
-        .limit(limit)
-    )
-
-
-def plan_units_statement(
-    org_id: uuid.UUID, plan_id: uuid.UUID, *, visible_projects: Collection[uuid.UUID], limit: int
-) -> Select[uuid.UUID, str, str | None]:
-    """A plan's items in rank order (``work_items_board_plan_ix``)."""
-    return (
-        select(WorkItemModel.id, WorkItemModel.state, WorkItemModel.board_rank)
-        .where(WorkItemModel.org_id == org_id, WorkItemModel.plan_id == plan_id, _visible(visible_projects))
         .order_by(WorkItemModel.board_rank, WorkItemModel.id)
         .limit(limit)
     )
@@ -572,15 +559,6 @@ class SqlBoard(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkLoad,
             )
         )
         return [_card(item_id, item_state, rank) for item_id, item_state, rank in rows]
-
-    async def plan_units(
-        self, org_id: uuid.UUID, plan_id: uuid.UUID, *, visible_projects: Collection[uuid.UUID], limit: int
-    ) -> Sequence[Card]:
-        """A plan's items in the plan's rank order (Who does what, a distribution's units), at most ``limit``."""
-        rows = await self._require_session().execute(
-            plan_units_statement(org_id, plan_id, visible_projects=visible_projects, limit=limit)
-        )
-        return [_card(item_id, state, rank) for item_id, state, rank in rows]
 
     async def load(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, seen: Seen

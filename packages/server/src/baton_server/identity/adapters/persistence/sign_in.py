@@ -1021,19 +1021,6 @@ class SqlIdentityLinks(Repository[IdentityLinkModel, tuple[uuid.UUID, uuid.UUID]
         row = await self._require_session().get(IdentityLinkModel, (org_id, link_id), populate_existing=True)
         return _link(row) if row is not None else None
 
-    async def open_for(self, org_id: uuid.UUID, member_id: uuid.UUID, provider_id: uuid.UUID) -> IdentityLink | None:
-        row = await self._require_session().scalar(
-            select(IdentityLinkModel)
-            .where(
-                IdentityLinkModel.org_id == org_id,
-                IdentityLinkModel.member_id == member_id,
-                IdentityLinkModel.provider_id == provider_id,
-                _OPEN,
-            )
-            .execution_options(populate_existing=True)
-        )
-        return _link(row) if row is not None else None
-
     async def list(
         self, org_id: uuid.UUID, page: PageRequest, *, state: LinkState | None = None, moment: Moment | None = None
     ) -> Page[IdentityLink]:

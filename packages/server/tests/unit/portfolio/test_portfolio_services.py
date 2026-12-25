@@ -14,10 +14,10 @@ from baton_server.portfolio.application.ports import NoteFacts, unique_places
 from baton_server.portfolio.application.services import (
     PortfolioDeps,
     PortfolioService,
-    ProjectChangesInput,
     ProjectRegistration,
 )
 from baton_server.portfolio.domain.notes import SectionName
+from baton_server.portfolio.domain.projects import ProjectChanges
 from baton_server.portfolio.domain.sources import BindingOverlap
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, StaleVersion, ValidationFailed
@@ -160,7 +160,7 @@ async def test_a_viewer_reads_an_organization_project_but_cannot_change_it(harne
     view = await harness.service.project(principal(CARL), project_id)
     assert view.role is ProjectRole.VIEWER
     with pytest.raises(Forbidden):
-        await harness.service.update_project(principal(CARL), project_id, ProjectChangesInput(priority="high"), 1)
+        await harness.service.update_project(principal(CARL), project_id, ProjectChanges(priority="high"), 1)
 
 
 async def test_the_project_list_holds_only_visible_projects_with_the_callers_role(harness: Harness) -> None:
@@ -174,7 +174,7 @@ async def test_an_agent_token_without_the_work_scope_cannot_change_a_project(har
     project_id = await harness.register()
     with pytest.raises(Forbidden) as raised:
         await harness.service.update_project(
-            principal(ANA, scopes=frozenset({Scope.READ})), project_id, ProjectChangesInput(priority="high"), 1
+            principal(ANA, scopes=frozenset({Scope.READ})), project_id, ProjectChanges(priority="high"), 1
         )
     assert raised.value.slug is ProblemType.INSUFFICIENT_SCOPE
 

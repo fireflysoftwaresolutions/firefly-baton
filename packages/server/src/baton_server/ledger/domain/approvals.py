@@ -178,10 +178,6 @@ class Approval(AggregateRoot[uuid.UUID]):
     def approver_agent_id(self) -> uuid.UUID | None:
         return self.approver.agent_id
 
-    @property
-    def approver_session_id(self) -> uuid.UUID | None:
-        return self.approver.session_id
-
     @classmethod
     def record(
         cls,

@@ -193,10 +193,6 @@ class Token(AggregateRoot[uuid.UUID]):
         """The first token of the rotation line (``tokens.family_id``); a token that never rotated is its own."""
         return self.family_id or self.id
 
-    @property
-    def sliding(self) -> bool:
-        return self.sliding_days is not None
-
     def usable_at(self, now: dt.datetime) -> TokenState:
         """Whether a presented token may authenticate at ``now`` (the database clock)."""
         if self.revoked_at is not None:

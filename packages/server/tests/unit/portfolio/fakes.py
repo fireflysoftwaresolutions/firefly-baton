@@ -315,9 +315,6 @@ class MemoryInitiatives:
             raise StaleVersion(self.section_rows[key].version)
         self.section_rows[key] = copy.deepcopy(section)
 
-    async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        return [iid for (iid, pid), w in self.streams.items() if pid == project_id and w.member]
-
     async def contracts(
         self, org_id: uuid.UUID, initiative_id: uuid.UUID, *, moment: Any = None
     ) -> Sequence[InitiativeContract]:

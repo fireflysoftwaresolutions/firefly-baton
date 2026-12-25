@@ -101,7 +101,6 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 
 REASON_LIMIT = 2_000
-ProjectChangesInput = ProjectChanges
 
 
 @dataclass(frozen=True, slots=True)

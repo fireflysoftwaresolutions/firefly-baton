@@ -1095,9 +1095,6 @@ class IdentityLinkRepository(Protocol):
     async def get(
         self, org_id: uuid.UUID, link_id: uuid.UUID, *, moment: AsOf | None = None
     ) -> IdentityLink | None: ...
-    async def open_for(
-        self, org_id: uuid.UUID, member_id: uuid.UUID, provider_id: uuid.UUID
-    ) -> IdentityLink | None: ...
     async def list(
         self, org_id: uuid.UUID, page: PageRequest, *, state: LinkState | None = None, moment: AsOf | None = None
     ) -> Page[IdentityLink]:

@@ -77,13 +77,6 @@ class RoleChange:
     reason: str | None = None
     via: Via = Via.ASSIGN
 
-    @property
-    def names_roles(self) -> bool:
-        """Something besides the responsible changes."""
-        return not isinstance(self.accountable, Unchanged) or any(
-            (self.consulted_add, self.consulted_remove, self.informed_add, self.informed_remove)
-        )
-
 
 def how_for(item: WorkItem) -> How:
     """The console page and the CLI command the person uses for a change their agent may not make."""

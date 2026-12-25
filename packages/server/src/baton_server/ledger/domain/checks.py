@@ -121,10 +121,6 @@ class Check(AggregateRoot[uuid.UUID]):
     def ran_by_member_id(self) -> uuid.UUID | None:
         return (self.ran_by.member_id or self.ran_by.on_behalf_of) if self.ran_by is not None else None
 
-    @property
-    def ran_by_service_account_id(self) -> uuid.UUID | None:
-        return self.ran_by.service_account_id if self.ran_by is not None else None
-
     @classmethod
     def record(
         cls,
