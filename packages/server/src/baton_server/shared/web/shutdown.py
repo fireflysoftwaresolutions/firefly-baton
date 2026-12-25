@@ -24,6 +24,14 @@ Ctrl+C does, with a warning. Two facts of the server shape the chain:
 - A server re-raises the signal it stopped for once it has stopped. A re-raised ``SIGTERM`` would kill the process
   after a clean stop (exit 143); the chain tells every server with ``SIGINT``, which ends in the
   ``KeyboardInterrupt`` that ``uvicorn.run`` absorbs, so a graceful stop exits 0.
+
+A worker of several (``baton_server.main.BatonWorkers``) takes Ctrl+C from its supervisor alone, on POSIX. A terminal's
+Ctrl+C reaches every process of its foreground group, the workers as well as the supervisor, which tells each worker
+the stop too: told twice, a worker forced its stop and cut its requests in flight. So the supervisor tells a worker
+Ctrl+C as :data:`RELAYED_CTRL_C`, which the worker raises as ``SIGINT`` again (:func:`take_stop_from_supervisor`), and
+until a worker has begun to stop the chain leaves any other ``SIGINT`` to the supervisor. Once it stops, a ``SIGINT``
+reaches the chain as before: the servers' own re-raised stops, and a second Ctrl+C. Windows has no signal to relay it
+with, so there each worker takes the console's Ctrl+C as well as its supervisor's Ctrl+Break.
 """
 
 from __future__ import annotations
@@ -52,6 +60,38 @@ def stop_signals(ctrl_break: int | None) -> tuple[int, ...]:
 
 STOP_SIGNALS: Final = stop_signals(getattr(signal, "SIGBREAK", None))
 """``SIGBREAK`` exists on Windows only."""
+RELAYED_CTRL_C: Final[int | None] = getattr(signal, "SIGUSR2", None)
+"""The signal a supervisor of several workers tells a worker Ctrl+C with, on POSIX; none on Windows. Nothing else in a
+worker uses it."""
+_supervised = False
+"""Whether this process is a worker that takes Ctrl+C from its supervisor alone."""
+_relayed = False
+"""Whether the ``SIGINT`` being handled is the supervisor's Ctrl+C, raised again by :func:`_raise_relayed`."""
+
+
+def take_stop_from_supervisor() -> None:
+    """In a worker of several, before it serves: take Ctrl+C from the supervisor alone, as :data:`RELAYED_CTRL_C`,
+    which it raises again as ``SIGINT``. On Windows, nothing changes."""
+    global _supervised
+    if RELAYED_CTRL_C is None:
+        return
+    _supervised = True
+    signal.signal(RELAYED_CTRL_C, _raise_relayed)
+
+
+def _raise_relayed(number: int, frame: FrameType | None) -> None:
+    global _relayed
+    _relayed = True
+    signal.raise_signal(signal.SIGINT)
+
+
+def _taken_from_supervisor() -> bool:
+    """Whether the ``SIGINT`` being handled is the supervisor's Ctrl+C; the answer is given once."""
+    global _relayed
+    relayed, _relayed = _relayed, False
+    return relayed
+
+
 DRAIN_DELAY_KEY: Final = "baton.shutdown.drain-delay"
 DRAIN_DELAY_DEFAULT: Final = 5.0
 TAKEOVER_SECONDS: Final = 5.0
@@ -153,6 +193,9 @@ class GracefulShutdown:
 
     def _handler(self, previous: SignalHandler) -> SignalHandler:
         def handler(number: int, frame: FrameType | None) -> None:
+            relayed = number == signal.SIGINT and _taken_from_supervisor()
+            if number == signal.SIGINT and _supervised and not relayed and not self._stopping:
+                return  # a Ctrl+C the supervisor also had: it tells this worker the stop itself
             # A signal handler interrupts whatever the loop runs: the stop is handed to the loop, never run here.
             loop = self._loop
             if loop is None or loop.is_closed():

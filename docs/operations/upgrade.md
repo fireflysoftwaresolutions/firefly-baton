@@ -72,6 +72,12 @@ replica:
 The replica's supervisor tells each of its workers the stop. A second `SIGTERM` during those steps stops every
 worker at once: each closes the requests it still holds, and the replica exits within 2 seconds.
 
+Ctrl+C in a terminal reaches the workers as well as the supervisor. On Linux and macOS the workers take it from the
+supervisor alone, so one Ctrl+C stops the replica without draining and lets its open requests finish, and a second
+one stops it at once. A worker takes `SIGINT` only from its supervisor: to stop one worker, send it `SIGTERM`. On
+Windows each worker takes the console's Ctrl+C itself as well as its supervisor's, so the first Ctrl+C closes the
+open requests.
+
 Clients retry their idempotent requests on another replica, so people and agents see no error.
 
 From a release before revision `0063`, which keys each agent by its person, host, and device, replace the replicas

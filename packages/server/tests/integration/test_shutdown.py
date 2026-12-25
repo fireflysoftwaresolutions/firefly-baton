@@ -202,6 +202,13 @@ def draining_workers(database: BatonDatabase, tmp_path: Path) -> Iterator[Served
         yield served
 
 
+@pytest.fixture
+def workers(database: BatonDatabase, tmp_path: Path) -> Iterator[Served]:
+    """A replica of 2 workers, its management server on a port of its own."""
+    with started(database, tmp_path, workers=WORKERS) as served:
+        yield served
+
+
 def _ready(url: str) -> bool:
     try:
         return httpx.get(f"{url}/v1/meta", timeout=2).status_code == 200
@@ -376,6 +383,33 @@ async def test_with_several_workers_a_second_sigterm_while_a_request_is_in_fligh
     assert "a forced stop closes the open connections" in log  # the worker that held the request cut it
     assert "Traceback" not in log, served.logs()
     assert "unhandled_error" not in log, served.logs()
+    assert served.process.returncode == 0, served.logs()
+
+
+async def test_with_several_workers_ctrl_c_in_a_terminal_lets_a_request_in_flight_finish(
+    database: BatonDatabase, workers: Served
+) -> None:
+    """A terminal's Ctrl+C reaches every process of its foreground group, the supervisor and each worker alike. The
+    workers take the stop from the supervisor alone, so one Ctrl+C stops the replica as it stops one server: the port
+    stops taking connections, a request in flight keeps its grace, and a second Ctrl+C stops it at once."""
+    served = workers
+    token = await device_token(database, await create_organization(database), frozenset({Scope.READ, Scope.WORK}))
+    with held_request(served, token) as in_flight:
+        assert _until(lambda: _in_flight(served) >= 1, 5), served.logs()
+        os.killpg(served.process.pid, signal.SIGINT)  # Ctrl+C, as a terminal sends it
+
+        assert _until(lambda: not _accepts(served.port), 5), served.logs()
+        # The supervisor tells its workers the stop within half a second; told twice, a worker cuts the request.
+        cut = _until(lambda: _reply(in_flight) is not None, 1.0)
+        assert not cut, f"one Ctrl+C cut the request in flight: {_reply(in_flight)}; {served.logs()}"
+        assert served.process.poll() is None, "the replica did not wait for the request in flight"
+        os.killpg(served.process.pid, signal.SIGINT)  # the second Ctrl+C
+
+        stopped = _exits_within(served.process, EXIT_SECONDS)  # while the client still holds the request open
+    assert stopped, f"baton-server still ran {EXIT_SECONDS:g} s after a second Ctrl+C: {served.logs()}"
+    log = served.log.read_text(errors="replace")
+    assert "a forced stop closes the open connections" in log  # the worker that held the request cut it
+    assert "Traceback" not in log, served.logs()
     assert served.process.returncode == 0, served.logs()
 
 

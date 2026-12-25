@@ -47,6 +47,7 @@ from baton_server.privacy.adapters import data_requests_command, restore_command
 from baton_server.shared import jobs_command
 from baton_server.shared.observability import worker_health
 from baton_server.shared.observability.metrics import MULTIPROCESS_DIRECTORY, share_across_workers
+from baton_server.shared.web.shutdown import RELAYED_CTRL_C, take_stop_from_supervisor
 
 APP = "baton_server.main:app"
 PYFLY_WORKERS: Final = "_PYFLY_WORKERS"
@@ -134,7 +135,12 @@ class BatonServer(uvicorn.Server):
 
 
 class BatonWorker(Process):
-    """A worker process of :class:`BatonWorkers`: Uvicorn's, serving on :class:`BatonServer`."""
+    """A worker process of :class:`BatonWorkers`: Uvicorn's, serving on :class:`BatonServer`, and taking Ctrl+C from
+    its supervisor alone (:func:`~baton_server.shared.web.shutdown.take_stop_from_supervisor`)."""
+
+    def target(self, sockets: list[socket.socket] | None = None) -> None:
+        take_stop_from_supervisor()
+        super().target(sockets)
 
     @property
     def server(self) -> uvicorn.Server:
@@ -167,8 +173,11 @@ class BatonWorkers(Multiprocess):
       replacement. Uvicorn's own check replaces only a worker that died or whose process stopped answering it, which a
       worker answers from a thread of its own, event loop or not.
 
-    In a terminal, Ctrl+C reaches the workers as well as the supervisor, so each worker is told twice and stops at
-    once, cutting the requests in flight; ``SIGTERM`` to the supervisor stops a replica gracefully.
+    In a terminal, Ctrl+C reaches the workers as well as the supervisor. On POSIX a worker leaves that Ctrl+C to its
+    supervisor, which tells it as :data:`~baton_server.shared.web.shutdown.RELAYED_CTRL_C`, so one Ctrl+C stops the
+    replica as it stops one server, with its requests in flight, and a second one stops it at once. A worker of several
+    stops for ``SIGINT`` only from its supervisor: stop one worker with ``SIGTERM``. On Windows each worker takes the
+    console's Ctrl+C itself, and the supervisor's Ctrl+Break as a second stop.
     """
 
     def __init__(self, config: uvicorn.Config, sockets: list[socket.socket]) -> None:
@@ -321,11 +330,16 @@ class BatonWorkers(Multiprocess):
 
     @staticmethod
     def _tell(worker: Process, number: int) -> None:
-        """Send a running worker a stop signal; on Windows, Ctrl+Break, which it raises as ``SIGTERM``."""
+        """Send a running worker a stop signal: Ctrl+C as ``RELAYED_CTRL_C``, the one Ctrl+C a worker of several takes;
+        on Windows, Ctrl+Break, which it raises as ``SIGTERM``."""
         if worker.exitcode is not None or worker.pid is None:
             return
+        if os.name == "nt":
+            number = signal.CTRL_BREAK_EVENT
+        elif number == signal.SIGINT and RELAYED_CTRL_C is not None:
+            number = RELAYED_CTRL_C
         with contextlib.suppress(ProcessLookupError):
-            os.kill(worker.pid, signal.CTRL_BREAK_EVENT if os.name == "nt" else number)
+            os.kill(worker.pid, number)
 
     def _dead(self, worker: Process) -> None:
         if worker.pid is None:
