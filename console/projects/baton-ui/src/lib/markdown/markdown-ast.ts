@@ -133,8 +133,33 @@ interface Walk {
   heading: string | null;
 }
 
-/** `nested`: inside a quote or a list item, where a table's rows are no anchors (ADR 0056 decision 3). */
-function blocks(tokens: readonly Token[], walk: Walk, nested = false): MdBlock[] {
+/**
+ * Where blocks sit in the document: the columns the list items around them indent their lines by, and whether a
+ * quote holds them. A table's rows are anchors only outside a quote and under four columns (ADR 0056 decision 3).
+ */
+interface Place {
+  readonly indent: number;
+  readonly quoted: boolean;
+}
+
+/** The columns a list item indents its content by, read from its first line as marked reads it. */
+function contentIndent(item: Tokens.ListItem): number {
+  const start = /^( {0,3}(?:[*+-]|\d{1,9}[.)]))([ \t]*)(.?)/.exec(item.raw);
+  if (!start) return 0;
+  const bullet = start[1].length;
+  if (!start[3]) return bullet + 1;
+  let column = bullet;
+  for (const space of start[2]) column += space === '\t' ? 4 - (column % 4) : 1;
+  const gap = column - bullet;
+  return bullet + (gap > 4 ? 1 : gap);
+}
+
+/** Whether a line of a table, `indent` columns into the document, starts under four columns. */
+function underFourColumns(line: string, indent: number): boolean {
+  return indent + (/^ */.exec(line)?.[0].length ?? 0) < 4;
+}
+
+function blocks(tokens: readonly Token[], walk: Walk, place: Place = {indent: 0, quoted: false}): MdBlock[] {
   const out: MdBlock[] = [];
   const {used, shift} = walk;
   for (const token of tokens) {
@@ -165,7 +190,7 @@ function blocks(tokens: readonly Token[], walk: Walk, nested = false): MdBlock[]
           start: typeof list.start === 'number' ? list.start : 1,
           items: list.items.map((item) => {
             const anchor = anchorOf(item.text);
-            const inner = blocks(item.tokens.filter((t) => t.type !== 'checkbox'), walk, true);
+            const inner = blocks(item.tokens.filter((t) => t.type !== 'checkbox'), walk, {...place, indent: place.indent + contentIndent(item)});
             // The item carries the anchor and its Trace link; its first paragraph must not repeat them.
             const [first, ...rest] = inner;
             const clean = anchor && first?.kind === 'paragraph' ? [{...first, anchor: null}, ...rest] : inner;
@@ -175,7 +200,7 @@ function blocks(tokens: readonly Token[], walk: Walk, nested = false): MdBlock[]
         break;
       }
       case 'blockquote':
-        out.push({kind: 'quote', blocks: blocks((token as Tokens.Blockquote).tokens, walk, true)});
+        out.push({kind: 'quote', blocks: blocks((token as Tokens.Blockquote).tokens, walk, {...place, quoted: true})});
         break;
       case 'code': {
         const code = token as Tokens.Code;
@@ -185,7 +210,14 @@ function blocks(tokens: readonly Token[], walk: Walk, nested = false): MdBlock[]
       case 'table': {
         const table = token as Tokens.Table;
         const cell = (c: Tokens.TableCell): MdCell => ({align: c.align, children: inline(c.tokens)});
-        const rows = table.rows.map((row) => ({anchor: nested ? null : rowAnchorOf(row[0]), cells: row.map(cell)}));
+        // Its lines: the header, the delimiter, then one for each row. The first row at four columns or more ends the
+        // table for the server, so neither it nor any row after it is an anchor.
+        const lines = table.raw.split('\n');
+        let read = !place.quoted && underFourColumns(lines[0], place.indent) && underFourColumns(lines[1] ?? '', place.indent);
+        const rows = table.rows.map((row, n) => {
+          read &&= underFourColumns(lines[n + 2] ?? '', place.indent);
+          return {anchor: read ? rowAnchorOf(row[0]) : null, cells: row.map(cell)};
+        });
         out.push({kind: 'table', label: walk.heading ? `${walk.heading} table` : 'Table', header: table.header.map(cell), rows});
         break;
       }

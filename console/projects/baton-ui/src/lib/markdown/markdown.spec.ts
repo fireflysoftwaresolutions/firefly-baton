@@ -87,6 +87,40 @@ describe('Markdown', () => {
     expect(element.querySelectorAll('tr a.trace').length).toBe(3);
   });
 
+  it('anchors a row of a table inside a list item when the table sits under four columns and outside a quote, as the server reads it', async () => {
+    // The same text as the server's plan anchors test.
+    const element = await render(
+      [
+        '- Requirements',
+        '  | ID | Requirement |',
+        '  | --- | --- |',
+        '  | R4 | Refund in the original currency |',
+        '    | R7 | Four columns in: the table ends |',
+        '  | R8 | After its end |',
+        '- Fees',
+        '  - Per country',
+        '    | ID | Fee |',
+        '    | --- | --- |',
+        '    | R5 | Four columns in |',
+        '- Notes',
+        '  > | ID | Note |',
+        '  > | --- | --- |',
+        '  > | R6 | A table in a quote |',
+        '- Shifted',
+        '    | ID | Note |',
+        '    | --- | --- |',
+        '  | R10 | Under a header four columns in |',
+        '-\tTabbed',
+        '    | ID | Step |',
+        '    | --- | --- |',
+        '    | R9 | A tab after the bullet |',
+      ].join('\n'),
+    );
+    expect([...element.querySelectorAll('tbody tr')].map((row) => row.id)).toEqual(['R4', '', '', '', '', '', '']);
+    const trace = element.querySelector('tr#R4 > td:first-child a.trace') as HTMLAnchorElement;
+    expect(trace.getAttribute('href')).toBe('/trace?from=plan:P-ii8hmdz02jjq%23R4');
+  });
+
   it('names a table region by the heading above it and lets long cells wrap', async () => {
     const element = await render('## Currencies\n\n| Currency | Rounding |\n|---|---|\n| JPY | half up, in the original currency, never converted for display, whatever the merchant settles in |');
     const box = element.querySelector('.wide') as HTMLElement;

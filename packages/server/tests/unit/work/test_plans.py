@@ -129,6 +129,37 @@ def test_only_a_body_row_of_a_real_table_with_an_exact_id_is_an_anchor() -> None
     assert parse_anchors(body) == {}
 
 
+def test_a_table_inside_a_list_item_is_read_under_four_columns_and_outside_a_quote() -> None:
+    """The console's Markdown spec reads the same text: a row at four columns ends the table, and a table whose header
+    is four columns in, or in a quote, is not read."""
+    body = (
+        "- Requirements\n"
+        "  | ID | Requirement |\n"
+        "  | --- | --- |\n"
+        "  | R4 | Refund in the original currency |\n"
+        "    | R7 | Four columns in: the table ends |\n"
+        "  | R8 | After its end |\n"
+        "- Fees\n"
+        "  - Per country\n"
+        "    | ID | Fee |\n"
+        "    | --- | --- |\n"
+        "    | R5 | Four columns in |\n"
+        "- Notes\n"
+        "  > | ID | Note |\n"
+        "  > | --- | --- |\n"
+        "  > | R6 | A table in a quote |\n"
+        "- Shifted\n"
+        "    | ID | Note |\n"
+        "    | --- | --- |\n"
+        "  | R10 | Under a header four columns in |\n"
+        "-\tTabbed\n"
+        "    | ID | Step |\n"
+        "    | --- | --- |\n"
+        "    | R9 | A tab after the bullet |\n"
+    )
+    assert parse_anchors(body) == {"R4": "Refund in the original currency"}
+
+
 def test_an_escaped_pipe_stays_in_its_cell_and_a_row_may_have_no_heading() -> None:
     table = "| ID | Requirement | Priority |\n| --- | --- | --- |\n| R1 | Refunds \\| returns | must |\n| R2 | |\n"
     table += "| R3 | A pipe at the end \\|\n"

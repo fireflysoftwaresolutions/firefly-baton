@@ -153,12 +153,12 @@ export class RunView {
   protected readonly counts = computed(() => statusCounts(this.run()));
   protected readonly nowLine = computed(() => nowWords(this.run()));
   protected readonly ended = computed(() => endedLine(this.run(), this.now(), this.zone));
+  /** The run and step the address's ?step= last focused, so the focus applies once for each. */
+  private focusedStep: {readonly run: string; readonly step: number} | null = null;
   /**
    * The steps the fold held when the reader began looking at this run in the present: a live update never moves a
    * step that closes into it (docs/design/run-view.md, Live updates). Another run, or a past moment, folds afresh.
    */
-  /** The run and step the address's ?step= last focused, so the focus applies once for each. */
-  private focusedStep: {readonly run: string; readonly step: number} | null = null;
   private readonly foldedAtVisit = linkedSignal<{run: Run; past: boolean}, ReadonlySet<string>>({
     source: () => ({run: this.run(), past: this.past()}),
     computation: ({run, past}, previous) =>
