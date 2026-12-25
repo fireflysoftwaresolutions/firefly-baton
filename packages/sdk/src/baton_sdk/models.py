@@ -93,6 +93,7 @@ ProblemType = Literal[
     "already-member",
     "invitation-open",
     "run-in-another-project",
+    "invitation-required",
 ]
 
 

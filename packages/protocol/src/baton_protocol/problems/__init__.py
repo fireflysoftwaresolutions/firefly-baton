@@ -84,6 +84,7 @@ class ProblemType(StrEnum):
     ALREADY_MEMBER = "already-member"
     INVITATION_OPEN = "invitation-open"
     RUN_IN_ANOTHER_PROJECT = "run-in-another-project"
+    INVITATION_REQUIRED = "invitation-required"
 
 
 def problem_type_uri(slug: str) -> str:

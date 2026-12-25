@@ -333,8 +333,18 @@ paths:
         `/choose-organization`, which calls listSignInOrganizations and chooseSignInOrganization (D160). A sign-in that
         fails (the provider refused, the state or PKCE check failed, no active membership in any organization) sets no
         cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive,
-        expired-token, bad-request); the console shows the matching text. Every provider comes back here: the login
-        attempt bound to state names the provider and the purpose (sign_in, step_up, test, link, broker), and iss must
+        invitation-required, expired-token, bad-request); the console shows the matching text. A sign-in whose
+        identity joins nobody (it reaches no member, and no open invitation, verified domain or mapped group lets it
+        join; sign_in.refused reason not_a_member), and one that named no organization where none of the deployment''s
+        admits the person, ends at /sign-in?problem=invitation-required, which the console shows as "Ask an Acme
+        admin for an invitation." (R61.6). The redirect adds org=<slug> of the organization the sign-in was for when
+        the person chose it (consoleLogin''s organization, or its own provider reached by login_hint or
+        /sign-in?org=), when it is the deployment''s only organization, which getMeta names to anyone, or when it
+        invited them; it never names an organization baton found by searching the deployment. A slug consoleLogin
+        named that no organization has answers the same, invitation-required with org the slug as sent, so the
+        callback never tells whether a slug exists. The console names the organization by getMeta''s organization
+        when its slug is org, else by the slug. Every provider comes back here: the login attempt bound to state
+        names the provider and the purpose (sign_in, step_up, test, link, broker), and iss must
         equal the provider''s issuer whenever the provider sends it or advertises it (RFC 9207, D295). An organization
         that requires its provider refuses a deployment provider sign-in with provider-required, a break-glass sign-in
         without a second factor with second-factor-required (R61.8); an identity that links to no member and would
@@ -21144,7 +21154,7 @@ components:
         as-of-in-future, as-of-before-retention, as-of-on-write, verification-running, session-ended,
         person-required, work-in-progress, work-in-flight, last-lead, person-confirmation-required, provider-required,
         second-factor-required, domain-taken, domain-unverified, import-open, link-required, already-member,
-        invitation-open, run-in-another-project]
+        invitation-open, run-in-another-project, invitation-required]
       description: Slug of the problem type; the full type is https://baton.firefly.dev/problems/<slug>
     Project:
       type: object
