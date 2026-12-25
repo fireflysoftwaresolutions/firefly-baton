@@ -77,6 +77,7 @@ describe('GiveDialog', () => {
     const reason = dialog.querySelector('textarea')!;
     reason.value = 'Raj is away until Jan 6 and the tests are due Jan 12.';
     reason.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
     const go = dialog.querySelector<HTMLButtonElement>('button.primary')!;
     expect(text(go)).toBe('Give it to Cara');
     go.click();
@@ -116,6 +117,58 @@ describe('GiveDialog', () => {
     // The chosen one stays in view, and a heading with nothing under it hides.
     expect(shown()).toEqual(['Cara Lind', 'Payments team']);
     expect(text(dialog.querySelector('[role="status"]'))).toBe('1 person and 1 team match');
+  });
+
+  // AC-371: Give to… lists people first, then teams, finds a person among ten, and says what changes before it changes
+  it('gives a step Ana has to Cara among ten people: the people with their load, then Research, Find a person, and what changes', async () => {
+    const ten = [
+      person('ana', 'Ana Ruiz', 3, 5),
+      person('cara', 'Cara Lind', 2, 4),
+      person('raj', 'Raj Mehta', 1, 5, 'Jan 6'),
+      ...['Ben Okafor', 'Lea Park', 'Omar Haddad', 'Ida Novak', 'Tom Nguyen', 'Mara Costa', 'Sam Weber'].map((name) => person(name.split(' ')[0].toLowerCase(), name, 2, 5)),
+    ];
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.subject.set({title: 'screen sources', holder: {kind: 'person', id: 'ana', name: 'Ana Ruiz', away: null}});
+    fixture.componentInstance.people.set(ten);
+    (fixture.componentInstance as {teams: GiveTeam[]}).teams = [{id: 'team_research', name: 'Research', size: 4, laneOpen: 2}];
+    await fixture.whenStable();
+    fixture.componentInstance.dialog().open();
+    await fixture.whenStable();
+    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    const groups = [...dialog.querySelectorAll('[role="group"]')];
+    expect(groups.map((group) => document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent)).toEqual(['People', 'Teams']);
+    const people = [...groups[0].querySelectorAll('label')].map(text);
+    expect(people).toContain('Cara Lind, 2 of 4 open');
+    expect(people).toContain('Raj Mehta, 1 of 5 open, away until Jan 6');
+    expect(people).toContain('Ana Ruiz, Has it now');
+    expect(dialog.querySelector<HTMLInputElement>('input[value="person:ana"]')!.disabled).toBe(true);
+    expect([...groups[1].querySelectorAll('label b')].map(text)).toEqual(['Research']);
+    const go = dialog.querySelector<HTMLButtonElement>('button.primary')!;
+    expect(go.disabled).toBe(true);
+    const find = dialog.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(find.getAttribute('placeholder')).toBe('Find a person');
+    find.value = 'car';
+    find.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    const shown = [...dialog.querySelectorAll<HTMLElement>('[role="group"] label')].filter((one) => !one.closest('[hidden]')).map((one) => text(one.querySelector('b')));
+    expect(shown).toEqual(['Cara Lind']);
+    dialog.querySelector<HTMLInputElement>('input[value="person:cara"]')!.click();
+    await fixture.whenStable();
+    expect([...dialog.querySelectorAll('.consequences li')].map(text)).toEqual(['Ana Ruiz is told, with your reason.', 'Cara Lind finds it in the inbox. Cara has 2 of 4 open, 3 after this.']);
+    // Chosen, but with no reason yet: the give waits for the reason.
+    expect(go.disabled).toBe(true);
+    const reason = dialog.querySelector('textarea')!;
+    reason.value = 'Cara screens the DE sources';
+    reason.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect([text(go), go.disabled]).toEqual(['Give it to Cara', false]);
+    go.click();
+    await fixture.whenStable();
+    expect(fixture.componentInstance.given()?.to).toEqual({kind: 'person', id: 'cara', name: 'Cara Lind'});
+    // FN-2 in another project can be taken by 6 people: its dialog has no Find a person.
+    fixture.componentInstance.people.set(ten.slice(0, 6));
+    await fixture.whenStable();
+    expect(dialog.querySelector('input[type="search"]')).toBeNull();
   });
 
   it('sets its legend on the options’ edge, with no padding of the browser’s', async () => {

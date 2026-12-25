@@ -278,6 +278,7 @@ describe('WorkPage', () => {
     const reason = dialog.querySelector('textarea')!;
     reason.value = 'Ben is away until Jan 6.';
     reason.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
     expect(http().match((request) => request.url.endsWith(':move'))).toEqual([]);
     dialog.querySelector<HTMLButtonElement>('button.primary')!.click();
     let sent: unknown = null;
@@ -310,6 +311,7 @@ describe('WorkPage', () => {
     const reason = dialog.querySelector('textarea')!;
     reason.value = 'Ana knows the volumes data.';
     reason.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
     dialog.querySelector<HTMLButtonElement>('button.primary')!.click();
     await fixture.whenStable();
     // Lanes by plan only group, so the card does not jump to a person's lane the board does not have.

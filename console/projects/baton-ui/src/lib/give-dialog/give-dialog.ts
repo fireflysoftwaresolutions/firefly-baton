@@ -36,6 +36,8 @@ export interface Given {
 
 /** More people than this and the dialog adds Find a person (console.md, Work). */
 const FIND_FROM = 8;
+/** The shortest reason the API takes for a give that replaces someone (assignment_reason, minLength 10). */
+const REASON_MIN = 10;
 
 const first = (name: string) => name.split(/\s+/)[0] ?? name;
 /** "4 of 5 open": open work of what a person takes on at once; "nothing open" for none, never "0 of 0". */
@@ -110,7 +112,7 @@ let next = 0;
         }
         <div class="actions">
           <button type="button" class="btn" (click)="close()">{{ keep() }}</button>
-          <button type="submit" class="btn primary" [disabled]="!target() || busy()">{{ action() }}</button>
+          <button type="submit" class="btn primary" [disabled]="!target() || !reasoned() || busy()">{{ action() }}</button>
         </div>
       </form>
     </dialog>
@@ -167,6 +169,8 @@ export class GiveDialog {
     return person ? {kind: 'person', id, name: person.name} : null;
   });
   private readonly short = (to: Given['to']) => (to.kind === 'team' ? `the ${to.name}` : first(to.name));
+  /** A give that replaces someone waits for its reason, as long as the API asks for it (R16.19, R54.4). */
+  protected readonly reasoned = computed(() => !this.subject().holder || this.reason().trim().length >= REASON_MIN);
 
   protected readonly consequences = computed(() => {
     const to = this.target();
@@ -252,7 +256,7 @@ export class GiveDialog {
   protected submit(event: Event): void {
     event.preventDefault();
     const to = this.target();
-    if (!to) return;
+    if (!to || !this.reasoned()) return;
     const holder = this.subject().holder;
     const after = holder?.kind === 'person' ? ` ${first(holder.name)} ${holder.away ? 'sees your reason when back' : 'is told'}.` : '';
     this.given.emit({to, reason: this.reason().trim(), toast: `Given to ${to.kind === 'team' ? `the ${to.name}` : to.name}.${after}`});
