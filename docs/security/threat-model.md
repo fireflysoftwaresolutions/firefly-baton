@@ -262,12 +262,12 @@ refer to [controls.md](controls.md).
 | --- | --- | --- | --- | --- |
 | S | `POST /v1/sessions/{id}/events` with a session id that is not the token's | A session token acts only on its own session; a device token only on sessions of its device; otherwise 404 (C-BE-12) | Backend | added |
 | S | A replay batch names another device's `device_install` | The device comes from the token; a body value that disagrees is refused and journaled (C-BE-14) | Backend | added |
-| T | Back-dating edits through `client.time` | Client time is information only; never grants back in time (R8.12) | Backend | designed |
+| T | Back-dating edits through `client.time` | Client time is information only; never grants back in time (R8.12). One exception since a79641e6: a replayed event's `client.time` places its active time (R36.1), never after the replay's arrival and never older than the 7-day replay bound; it is not yet bounded by the session's own life ([re-check](#active-time-from-calls-resumes-and-replays-re-checked-2026-12-25), finding 1) | Backend | designed |
 | T | A device moves the start of a session born offline through the buffered start's `client.time`, to widen the outage window a replay reports | `client_time` accepts only an RFC 3339 time with its offset and converts it to UTC; `Session.start` clamps the outage start between 7 days before the start and the start itself (D643, `REPLAY_WINDOW`), so the window never grants back in time (R8.12) | Backend | added: `integration/hooks/service.py` (`client_time`), `execution/domain/sessions.py`. A time whose UTC value leaves years 1 to 9999 (`9999-12-31T23:59:59-23:59`, `0001-01-01T00:00:00+00:01`) is no time, as one without an offset is, so the replay counts the outage from the session's start on baton (`tests/unit/integration/test_hook_service.py`) |
 | R | A lost device replays its buffer | 403 and `access.refused` (EC-15, AB-09) | Backend | designed |
 | D | A stolen, revoked device token replays `POST /v1/replay` in a loop: each refusal at sign-in comes before the rate limits and journals `access.refused`, growing the organization's chain and taking its head lock every time | At most 5 journaled refusals per device and operation, then one every 2 minutes (`JOURNALED_REFUSALS_PER_DEVICE` in the authentication filter); the answer stays the same 401 | Security engineer | added |
 | D | The rotated-out copy of a device token, presented again and again, revokes nothing more but tells its member each time ("a copied token was used") before any rate limit: an inbox flood | `revoke_family` journals, ends the device's sessions and publishes `DeviceCompromised` only when it revoked a token, so the member is told once (C-BE-11, AB-13) | Security engineer | added |
-| D | A replay of 10,000 events every minute | 500 events per call; at most 10,000 events per device per day; replay rate limited (C-BE-20) | Backend | added |
+| D | A replay of 10,000 events every minute | 500 events per call; at most 10,000 events per device per day; replay rate limited (C-BE-20) | Backend | added: 500 events per call and the mutations budget; the daily limit is not built ([re-check](#active-time-from-calls-resumes-and-replays-re-checked-2026-12-25), finding 4) |
 | T | A client that lies about `client.seq` in a replay widens or narrows the `conflict.after_outage` window (the outage starts at the receipt time of its latest event below the first buffered sequence) | The client gains nothing it could not get by not replaying at all: the window only decides which replayed edits are reported as made during the outage, never grants a claim back in time (R8.12), and every replayed edit inside a foreign claim still notifies the holder's member (D331) | Backend | accepted residual risk (low) |
 | S, T, I | A git event's session hint names a live session of the member on this device in another repository (`BATON_SESSION`, or the host session's cached baton session, which an agent carries when it commits in a second checkout): the event is `named` to that session and runs in the session's repository, not the commit's. In a coordinated repository the commit is recorded under the other repository and the pre-commit claim check runs against the other repository's claims, so an exclusive claim in enforce is not checked; in a repository baton does not coordinate, the commit and its path names are journaled in the work project (TM-38) | A hint counts only for a session whose source is the commit's remote's source; any other hint is no usable hint, and a remote baton does not coordinate records nothing whatever the hint (C-AI-13, AB-99). The contract's `named` row needs the same condition | Software architect, AI | in part (re-reviewed 2026-12-24, [session hint re-review](#session-hint-re-review-reviewed-2026-12-24), then [prefix-bound git events re-review](#prefix-bound-git-events-re-review-reviewed-2026-12-24)): the hint check is built (d628ef28), a repository bound only by path prefix finds its source from its remote (fb1c0ac4), held tokens count only for a `named` hint (9ff02786), and each path is checked under its own project's policy (727ae776); the earlier probes hold. Open: the hooks' deny decision takes the answer policy's enforcement instead of the enforcing project of the conflicting path, so the order of a commit's paths decides deny or warn (Medium), and a path claim's project comes from its first pattern, so one claim can lock another project's paths (Medium) |
 | S, R | A reporter writes `session_resolution` or `session_candidates` into a commit it records through `recordResult` or `baton_result_record`, to call its commit `named` or to frame other sessions as candidates | Both refuse either key with 422 `validation` at `/details/<field>` (C-AI-11, AB-97) | AI | added: `ResultDetailsBody` (`extra="forbid"`) has neither field; web and MCP tests |
@@ -1761,8 +1761,10 @@ export of HEAD (d7aa9eb7).
   block when any sample's run did, "past retention" with no share of the reader's, whether the month is final or not.
   The three criteria of the preceding section hold:
   - No sample counted whose time starts before that month. `progress_runs.started_at` is `NOT NULL DEFAULT now()`, and
-    `record_activity` places each event at the server's time, so no time of a run's steps precedes the run's start; a
-    block with one sample whose run started before the month is withheld whole.
+    `record_activity` keeps an event's step only from its run's start (`within_run`, 0bde112a), whatever time the event
+    is placed at: the server's time for a live event or a call, the buffered `client.time` for a replayed one
+    (a79641e6). No time of a run's steps therefore precedes the run's start; a block with one sample whose run started
+    before the month is withheld whole.
   - Block boundaries that do not move. Blocks are numbered from the kind's first close over `progress_runs` and
     `run_steps`, which neither retention path deletes (`baton_sessions_apply_retention` sets a run's `session_id` to
     null, revision 0071), so a moving first month renumbers no block.
@@ -1784,14 +1786,15 @@ export of HEAD (d7aa9eb7).
   the loop's default executor, which the journal's directory sink and the MCP bearer checks also use, and accounting
   reads have no rate limit, so a reader who sends many heavy reads at once delays those behind them; before this change
   the same reads held the whole event loop. Info below.
-- Intervals that carry work (found during this re-check; the Software architect filed it and the Backend engineer is
-  fixing it). The only producer of active intervals, the hook endpoint, records the session's project with no item and
-  no step (`integration/hooks/service.py`, `integration/hooks/gateways.py`), so on a served server `spent_minutes` is
-  absent and the estimates rows read no time; every unit and served test of this section inserts intervals with both
-  set. The fixes of this section hold for whatever the intervals carry, on two conditions that change must keep: an
-  interval takes the item and step running at its event's server time, so no step's time precedes its run's start, which
-  the past retention rule rests on; and a change of item or step starts a new interval (`place_event` does so for any
-  change of context), so each cell holds only its own time. The re-check of that change follows its commit.
+- Intervals that carry work (found during this re-check; fixed in 0bde112a and a79641e6, [re-checked
+  below](#active-time-from-calls-resumes-and-replays-re-checked-2026-12-25)). The only producer of active intervals at
+  this re-check, the hook endpoint, recorded the session's project with no item and no step
+  (`integration/hooks/service.py`, `integration/hooks/gateways.py`), so on a served server `spent_minutes` was absent
+  and the estimates rows read no time; every unit and served test of this section inserts intervals with both set. The
+  fixes of this section hold for whatever the intervals carry, on two conditions that change must keep: an interval
+  takes the item and step running at its event's server time, so no step's time precedes its run's start, which the past
+  retention rule rests on; and a change of item or step starts a new interval (`place_event` does so for any change of
+  context), so each cell holds only its own time. Both conditions hold on HEAD a79641e6.
 - `dev sec scan` on the working tree at the end of the re-check: gitleaks none found (25 in git-ignored files skipped),
   osv-scanner no known vulnerabilities, Semgrep `p/default` no findings, Trivy no HIGH or CRITICAL findings, zizmor no
   findings. Clean.
@@ -1801,6 +1804,85 @@ export of HEAD (d7aa9eb7).
 | 1 | Info | An item's spent value is the union of its shown cells and the reader's own time, so it is less than their sum by the reader's own time that a shown cell of the same day also covers: how much of the reader's own time the cell's people were active | None: the cell covers at least 3 people, and a cell of 3 the reader is one of tells the reader what D1075 accepts | none |
 | 2 | Info | `past_retention` counts a row whose run has no start as inside the retained months | None: `progress_runs.started_at` is `NOT NULL`; only the in-memory ports give a row without one | none |
 | 3 | Info | The accounting reads decide their cells in the loop's default executor, shared with the journal's directory sink and the MCP bearer checks, and have no rate limit, so many heavy reads at once delay those | None: before d7aa9eb7 the same reads held the whole event loop; a bounded executor of their own if those delays show in the latency metrics | none |
+
+### Active time from calls, resumes and replays re-checked (2026-12-25)
+
+The re-check of the two changes that make active intervals carry work and come from every session event: hook events
+record the session's running activity, its item and its step (0bde112a), and MCP tool calls, REST calls with a session
+token, session resumes and replayed hook events count as active time (a79641e6). Since a79641e6 the hook endpoint is
+no longer the only producer of active intervals: every path goes through `SessionService.count_activity`. Entry points:
+`POST /v1/sessions/{id}/events`, every `/mcp` tool call that resolves a session (`ToolKit.session`, read tools such as
+`baton_status` included), every REST call with a session token (`SessionCallHeartbeat`), the MCP resume
+(`baton_session` with `resume`), and `POST /v1/replay`. The probes ran on an export of HEAD (a79641e6) through the
+served application on PostgreSQL 17.
+
+**Both conditions the preceding section set hold. A replay's `client.time` places time outside its session's life
+(Medium), and three Low findings remain.**
+
+- Work at the event's time. `count_activity` reads the session's current activity in the event's own unit and counts the
+  event to it, its item and its step only when the activity is running and started no later than the event's time
+  (`Activity.runs_at`); otherwise to the session's project alone. The ledger keeps the step only from its run's start
+  (`within_run`, the run's `started_at` read by the step's and the run's primary keys within the organization), and a
+  step no run holds is dropped. The step and the item come from the session's own activity, never from the caller's
+  body. `place_event` opens each interval at an event's time, moves a following interval back only to an event of the
+  same context, replaces an interval's context only for an event at its very start that no later event extended, and
+  closes the current interval at an event of another context before opening the next, capped at the following interval's
+  start; `active_intervals_no_overlap` turns any miss into a failed unit, never an overlap. No interval therefore
+  carries a step before its run's start, and no interval spans two items or two steps. Probe of `within_run`: a step one
+  second before its run's start is dropped, one at the start is kept, one no run holds is dropped. The served and unit
+  tests of both changes pass on the export: 71 passed.
+- A session or step the caller does not own. A call and a resume go through `heartbeat`, which reads the session with
+  `acting` and refuses one that is not live: a session token acts on its own session only, a device token on its
+  device's, the console on its member's; anything else answers 404 like an unknown id. A replay needs an active device
+  whose installation hash matches (C-BE-14), names a session through `own`, and a later call of a split replay takes
+  only the device's live session of the same host session and member. Probe: Ana's device replaying a prompt into
+  Ben's session answers 404, and Ana's session token beating Ben's session answers 404; Ben's session has no interval
+  after either.
+- Closed months and the retention floor. A replayed event counts at its `client.time`, capped at the replay's arrival,
+  and the ledger adds nothing for one older than the 7-day replay bound. A month is final at its end plus that bound and
+  a day once its end is that bound before now, so a replayable event lands in neither. Probe: 87,435 random replayable
+  events over three years in UTC, `Pacific/Kiritimati`, `Etc/GMT+12`, `Europe/Madrid` and `America/St_Johns`: none in a
+  final month or a final day. `retention_months` is at least 3, so the activity retention floor is never later than
+  three months before now, and no replay reaches it.
+- A replay racing a live event. The replayed event's client row holds a key share lock on the session's row, so a live
+  event's unit that holds that row commits first and the replay places its intervals around the live ones
+  (`test_a_replay_waits_for_a_live_event_of_its_session_and_extends_that_events_interval_on_postgresql`, passed on the
+  export). A replayed event inside a stretch already counted adds nothing.
+- `client.time` as an input. Client time was information only (R8.12); a replayed event's time now places its active
+  time, and nothing bounds it by its session's life. Probe: Ana's device ends its session 0.1 seconds after its start,
+  then one replay names that ended session with 499 prompts buffered 5 minutes apart from three days before its start:
+  499 intervals, 41 hours 35 minutes of active time for her, all before the session existed, each counted to the
+  project. Filling 7 days takes 2,016 events, five calls of at most 500, under the 10,000 events per device per day
+  that the contract and C-BE-14 state and that the server does not enforce (finding 4). A person can already
+  send live hook events of their own, but only at the server's time and only while a session is live; a replay writes
+  the past at once, into ended sessions too, and active intervals carry no trust level, so the time report cannot tell
+  replayed time from live time. Finding 1 below.
+- A paused stretch. `runs_at` compares the event's time with the activity's start and its state now, so a replayed
+  event buffered while the activity was paused counts to it once it resumed before the replay. Probe: an activity on a
+  run's step, started 3 hours ago, paused 2.5 hours ago and resumed now; a prompt buffered 2 hours ago counts to the
+  activity, its item and its step. D1099 counts a replayed event to an activity only at or after its last running-since
+  time. Finding 2 below.
+- The write rate of a chatty session. A chat's calls inside its open interval extend that interval; a new row starts
+  only at a change of item or step, or after a 5-minute gap. Probe: 40 `baton_status` calls of one chat give 1 interval,
+  and the table statistics count 35 updates of `active_intervals` and 36 of `sessions` over them (the counters trail a
+  few calls). Each call adds 4 statements, 5 with a step, to the beat it already made. Read tools take no rate bucket,
+  and the REST heartbeat's throttle of one beat per session every 15 seconds (`BeatThrottle`) does not apply to `/mcp`,
+  so a session's write rate follows its own call rate. Finding 3 below.
+- Replay volume. `HookService.replay` refuses a call of more than 500 events, and the call takes the caller's mutations
+  budget; no server code counts a device's replayed events per day, although `hooks.md`, `replaySession` (429) and
+  C-BE-14 state 10,000 per device per day and E6's row marks it added. Finding 4 below.
+- A live event whose activity ended in a unit that committed before the event read it counts to the session's project
+  only: the time is placed with less detail, never on work the session did not run. No finding.
+- `dev sec scan` on the working tree at the end of the re-check: gitleaks none found (25 in git-ignored files skipped),
+  osv-scanner no known vulnerabilities, Semgrep `p/default` no findings, Trivy no HIGH or CRITICAL findings, zizmor no
+  findings. Clean.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | A replayed event counts active time at its `client.time` outside its session's life: before the session's start, after its end, and in a session that ended, up to 7 days back and with no trust level on the interval, so a member's device can add backdated time to their own time report | Count a replayed event only when its buffered time lies from its session's start to its end, or to the replay's arrival for a live session; one outside counts nothing and stays recorded as replayed. Test first: a served replay into an ended session of prompts buffered before its start and after its end reads no interval, and one inside its life counts. Residual after the fix: a member can fill the silent gaps of their own session within the replay bound, as an honest outage does; whether intervals carry `replayed` is the Software architect's decision | Backend engineer; Software architect (trust level) |
+| 2 | Low | A replayed event buffered while its activity was paused counts to that activity, its item and its step once the activity resumed before the replay | D1099: a replayed event counts to an activity only at or after the activity's last running-since time. Test first: the probe above on PostgreSQL 17 | Database engineer, Backend engineer |
+| 3 | Low | `/mcp` tool calls that resolve a session, read tools included, write the session's row and its active interval on every call, with no rate bucket and no per-session throttle | Throttle the MCP touch as the REST heartbeat is throttled (one per session every 15 seconds), or skip the interval write when a call extends its end by less than that. Test first: 40 read calls of one chat make at most the throttle's count of writes | Backend engineer |
+| 4 | Low | The limit of 10,000 replayed events per device per day that the contract (429) and C-BE-14 state is not built; only 500 events per call and the mutations budget bound a replay | Count a device's replayed events per day and answer 429 with `Retry-After` past 10,000, recording nothing. Test first: a served replay of 10,000 events, then one more, reads 429 | Backend engineer |
 
 ### Cross-tenant access
 
