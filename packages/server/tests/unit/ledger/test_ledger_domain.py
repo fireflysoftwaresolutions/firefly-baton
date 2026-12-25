@@ -726,6 +726,22 @@ def test_a_day_whose_cells_hold_one_persons_time_alone_shows_no_number_beside_an
     assert [(group.key, group.figure.agent_minutes) for group in groups[GroupBy.PROJECT]] == [("acme/payments", None)]
 
 
+def test_a_part_of_three_people_beside_another_persons_time_in_its_cell_shows_no_number() -> None:
+    """ADR 0058: a team read's part of a cell covers Ana, Ben and Cara, and Xavi worked in the same cell outside the
+    team. The project read numbers the whole cell, so the part's number would give his time by difference: the part
+    is withheld with the reason. With only Lea's own time beside it, the part is numbered for her."""
+    xavi = uuid.UUID(int=31)
+    part = [span(member, uuid.UUID(int=n + 1), 0, 60) for n, member in enumerate((ANA, BEN, CARA))]
+    days = calendar_days(NOW, NOW + dt.timedelta(days=1), zone("UTC"))
+    labels = {by: (lambda s: "none") for by in (GroupBy.ITEM, GroupBy.PROJECT, GroupBy.KIND_OF_WORK)}
+
+    beside_xavi, _ = time_report(month_cells(part, days, labels, rest=[span(xavi, uuid.UUID(int=9), 0, 47)]), LEA)
+    beside_lea, _ = time_report(month_cells(part, days, labels, rest=[span(LEA, uuid.UUID(int=9), 0, 47)]), LEA)
+
+    assert (beside_xavi.agent_minutes, beside_xavi.suppressed) == (None, "fewer than 3 people")
+    assert (beside_lea.agent_minutes, beside_lea.contributors, beside_lea.suppressed) == (180.0, 3, None)
+
+
 def test_an_estimate_shows_no_ratio_against_a_share_of_the_time() -> None:
     spans = [span(ANA, uuid.UUID(int=1), 0, 30), span(BEN, uuid.UUID(int=2), 0, 30)]
     shown, ratio = against_estimate(spans, 20, ANA)

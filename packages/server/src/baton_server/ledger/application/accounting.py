@@ -212,8 +212,11 @@ class AccountingService:
         final = min(end, month.final_through(now))
         found = await self._spans(principal, query, month.start, end, now) if end > month.start else []
         spans = settled(found, final, principal.member_id)
+        rest: list[Span] = []
+        if self._narrower_than_a_cell(principal, scope, scope_id):
+            rest = await self._rest(principal, spans, month.start, end, final, now)
         days = calendar_days(month.start, end, month.zone)
-        cells = month_cells(spans, days, await self._labels(principal, spans))
+        cells = month_cells(spans, days, await self._labels(principal, [*spans, *rest]), rest=rest)
         total, groups = time_report(cells, principal.member_id)
         young = day_parts(found, [day for day in days if day[1] >= final])
         groups[GroupBy.DAY] = sorted(
@@ -222,6 +225,37 @@ class AccountingService:
             key=lambda group: group.key,
         )
         return month, end, total, groups
+
+    def _narrower_than_a_cell(self, principal: Principal, scope: ScopeKind, scope_id: str) -> bool:
+        """Whether a scope holds only part of the cells it touches (ADR 0058): a project and an item hold whole cells,
+        and the reader's own time is theirs; every other scope holds some of a cell's people or steps."""
+        if scope in (ScopeKind.PROJECT, ScopeKind.ITEM):
+            return False
+        own = scope_id == "me" or (principal.member_id is not None and principal.member_id == self._member(scope_id))
+        return not (scope is ScopeKind.MEMBER and own)
+
+    async def _rest(
+        self,
+        principal: Principal,
+        spans: Sequence[Span],
+        start: dt.datetime,
+        end: dt.datetime,
+        final: dt.datetime,
+        now: dt.datetime,
+    ) -> list[Span]:
+        """Everyone's time outside a narrowed scope in the projects its spans touch, over the same days and with the
+        same replay bound, so each cell's rest is what the project read numbers beside the scope's part. A session's
+        intervals never overlap, so a span equal to one of the scope's is the same time."""
+        projects = frozenset(span.project_id for span in spans if span.project_id is not None)
+        if not projects:
+            return []
+        whole = settled(
+            await self._spans(principal, IntervalQuery(project_ids=projects), start, end, now),
+            final,
+            principal.member_id,
+        )
+        inside = set(spans)
+        return [span for span in whole if span not in inside]
 
     async def time(self, query: AccountingTime) -> TimeView:
         principal = query.principal

@@ -223,9 +223,24 @@ class EstimateScope:
     spans: tuple[Span, ...]
 
 
+def _people(spans: Iterable[Span]) -> set[uuid.UUID]:
+    """Whose time the spans are: member ids, since a span of no member is no one's."""
+    return {span.member_id for span in spans if span.member_id is not None}
+
+
 def _may_show(spans: Iterable[Span], reader_member_id: uuid.UUID | None) -> bool:
-    people = {span.member_id for span in spans if span.member_id is not None}
+    people = _people(spans)
     return len(people) >= MINIMUM_PEOPLE or people <= {reader_member_id}
+
+
+def _part_may_show(part: Iterable[Span], rest: Iterable[Span], reader_member_id: uuid.UUID | None) -> bool:
+    """Whether a read narrower than a cell may number its part of the cell (ADR 0058): the part holds no one's time
+    but the reader's, or it covers at least 3 people and the rest of the cell holds no one's time but the reader's,
+    so the part is the whole cell up to the reader's own time. A read of a whole cell has no rest."""
+    people = _people(part)
+    if people <= {reader_member_id}:
+        return True
+    return len(people) >= MINIMUM_PEOPLE and _people(rest) <= {reader_member_id}
 
 
 def numbered_rows(
@@ -400,13 +415,16 @@ def day_parts(
 @dataclass(frozen=True, slots=True)
 class Cell:
     """A month's time on one day, item, project and kind of work: the finest part the groupings of a time report
-    share, so the total and every group of any grouping is a union of cells."""
+    share, so the total and every group of any grouping is a union of cells. ``spans`` is the part a read's scope
+    holds of it; ``rest`` is everyone else's time in it, outside the scope (none for a project, an item or the
+    reader's own time, which hold whole cells)."""
 
     day: str
     item: str
     project: str
     kind_of_work: str
     spans: tuple[Span, ...]
+    rest: tuple[Span, ...] = ()
 
     def key(self, by: GroupBy) -> str:
         match by:
@@ -424,15 +442,26 @@ def month_cells(
     spans: Sequence[Span],
     days: Sequence[tuple[str, dt.datetime, dt.datetime]],
     labels: Mapping[GroupBy, Callable[[Span], str]],
+    rest: Sequence[Span] = (),
 ) -> list[Cell]:
     """The spans cut at the days' bounds and put in the cell of their day and of the item, project and kind of work
-    ``labels`` names for each, ordered by day, item, project and kind of work."""
-    buckets: dict[tuple[str, str, str, str], list[Span]] = {}
-    for day, inside in day_parts(spans, days):
-        for span in inside:
-            names = (labels[GroupBy.ITEM](span), labels[GroupBy.PROJECT](span), labels[GroupBy.KIND_OF_WORK](span))
-            buckets.setdefault((day, *names), []).append(span)
-    return [Cell(*key, tuple(members)) for key, members in sorted(buckets.items(), key=lambda bucket: bucket[0])]
+    ``labels`` names for each, ordered by day, item, project and kind of work; ``rest``, everyone else's time outside
+    the read's scope, is cut the same way into the rest of those cells. A cell exists only where ``spans`` has time,
+    so the rest alone adds no group."""
+
+    def bucketed(found: Sequence[Span]) -> dict[tuple[str, str, str, str], list[Span]]:
+        buckets: dict[tuple[str, str, str, str], list[Span]] = {}
+        for day, inside in day_parts(found, days):
+            for span in inside:
+                names = (labels[GroupBy.ITEM](span), labels[GroupBy.PROJECT](span), labels[GroupBy.KIND_OF_WORK](span))
+                buckets.setdefault((day, *names), []).append(span)
+        return buckets
+
+    parts, others = bucketed(spans), bucketed(rest)
+    return [
+        Cell(*key, tuple(members), tuple(others.get(key, ())))
+        for key, members in sorted(parts.items(), key=lambda bucket: bucket[0])
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,12 +482,15 @@ def withheld(spans: Sequence[Span], reader_member_id: uuid.UUID | None, reason: 
 def time_report(cells: Sequence[Cell], reader_member_id: uuid.UUID | None) -> tuple[Figure, dict[GroupBy, list[Group]]]:
     """A month's total and its groups under every grouping the reads offer (C-SN-08), from its cells.
 
-    A cell may be shown when it is the reader's alone or covers at least 3 people. The total, and a group of any
-    grouping (day, item, project, kind of work), carries a number only when every cell it covers may be shown, so no
-    shown number holds time of a cell that may not be shown, and no sum or difference of shown numbers, of one read
-    or of reads grouped differently, gives it: the decision is the same whatever the read groups by. Since the cells
-    are days, a group of the running month also grows from one day's read to the next only by cells that may be
-    shown. A withheld part shows the reader only their own share, as every figure does."""
+    A cell may be shown when it is the reader's alone or covers at least 3 people; a read narrower than a cell (a
+    team, a step, a run, an activity, an agent, a session, another member) holds only part of it, which may be shown
+    when it is the reader's alone, or covers at least 3 people while the rest of the cell holds no one's time but the
+    reader's. The total, and a group of any grouping (day, item, project, kind of work), carries a number only when
+    every cell it covers may be shown and the group covers at least 3 people or the reader alone, so every shown
+    number is made of whole cells and the reader's own time: no sum or difference of shown numbers, of one read, of
+    reads grouped differently or of reads of two scopes, gives the time of fewer than 3 people. Since the cells are
+    days, a group of the running month also grows from one day's read to the next only by cells that may be shown.
+    Anything else is withheld: "fewer than 3 people" and the reader's own share."""
 
     def shown(members: Sequence[tuple[Cell, bool]]) -> Figure:
         part = [span for cell, _ in members for span in cell.spans]
@@ -466,7 +498,7 @@ def time_report(cells: Sequence[Cell], reader_member_id: uuid.UUID | None) -> tu
             return figure(part, reader_member_id)
         return withheld(part, reader_member_id)
 
-    decided = [(cell, _may_show(cell.spans, reader_member_id)) for cell in cells]
+    decided = [(cell, _part_may_show(cell.spans, cell.rest, reader_member_id)) for cell in cells]
     groups: dict[GroupBy, list[Group]] = {}
     for by in GroupBy:
         buckets: dict[str, list[tuple[Cell, bool]]] = {}

@@ -7,20 +7,36 @@ Each test is an abuse case's probe on the ledger's in-memory ports."""
 from __future__ import annotations
 
 import datetime as dt
+import itertools
 import uuid
 
 import pytest
 
 from baton_protocol.ids import encode
-from baton_server.ledger.application.commands import AccountingTime
-from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
+from baton_server.ledger.application.commands import AccountingExport, AccountingTime
+from baton_server.ledger.domain.accounting import ActiveInterval, Figure, WorkContext
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.work.domain.items import Actor, WorkItem
-from packages.server.tests.unit.ledger.test_ledger_services import AGENT, ANA, ORG, Harness, principal
+from packages.server.tests.unit.ledger.test_ledger_services import (
+    AGENT,
+    ANA,
+    BEN,
+    CARA,
+    LEA,
+    ORG,
+    TEAM,
+    Harness,
+    principal,
+)
 
 XAVI = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f1f1")
-S1 = uuid.UUID(int=5001)
+OTHERS = tuple(uuid.UUID(f"0193e2a4-5b1c-7d2e-8f00-0000000001{n:02d}") for n in (1, 2, 3))
+S1, S2, S3 = uuid.UUID(int=5001), uuid.UUID(int=5002), uuid.UUID(int=5003)
+RUN = uuid.UUID(int=5101)
+ACTIVITY = uuid.UUID(int=5201)
+TEAM_A, TEAM_B = uuid.UUID(int=5301), uuid.UUID(int=5302)
 SUPPRESSED = "fewer than 3 people"
+GROUPINGS = ("day", "item", "project", "kind_of_work")
 
 
 def at(day: int, hour: int, minute: int = 0, *, month: int = 11) -> dt.datetime:
@@ -77,6 +93,220 @@ async def payments() -> Harness:
     built = Harness()
     await built.setup()
     return built
+
+
+async def beside_xavi(harness: Harness, *, xavi: int = 47, day: int = 2) -> uuid.UUID:
+    """Ana, Ben and Cara work 60 minutes each on step s1 of PAY-1 from 09:00 on November ``day``, in the activity of
+    their sessions; Xavi works ``xavi`` minutes on step s2 of PAY-1 at 14:00, the same kind of work and day."""
+    pay1 = pay(harness, 1)
+    for member in (ANA, BEN, CARA):
+        await stretch(harness, member, at(day, 9), 60, item=pay1, step=S1, activity=ACTIVITY)
+    await stretch(harness, XAVI, at(day, 14), xavi, item=pay1, step=S2)
+    harness.clock.current = at(10, 10, month=12)  # November is final
+    return pay1
+
+
+async def read(harness: Harness, reader: uuid.UUID, scope: str, scope_id: str) -> dict[tuple[str, str], Figure]:
+    """Every figure a November read of the scope shows: its total and its groups under every grouping."""
+    found: dict[tuple[str, str], Figure] = {}
+    for by in GROUPINGS:
+        view = await harness.accounting.time(
+            AccountingTime(principal(reader), scope, scope_id, group_by=by, month="2026-11")
+        )
+        found["total", ""] = view.total
+        found.update(((by, group.key), group.figure) for group in view.groups)
+    return found
+
+
+def minutes(*reads: dict[tuple[str, str], Figure]) -> list[float]:
+    """Every number the reads show, wall and agent."""
+    return [
+        value
+        for found in reads
+        for shown in found.values()
+        for value in (shown.wall_minutes, shown.agent_minutes)
+        if value is not None
+    ]
+
+
+def never_gives(difference: float, *reads: dict[tuple[str, str], Figure]) -> bool:
+    return all(round(abs(a - b), 2) != difference for a, b in itertools.combinations(minutes(*reads), 2))
+
+
+def withheld_for_lea(found: dict[tuple[str, str], Figure]) -> bool:
+    return {(f.wall_minutes, f.agent_minutes, f.suppressed) for f in found.values()} == {(None, None, SUPPRESSED)}
+
+
+def project(harness: Harness) -> str:
+    return encode("prj", harness.project)
+
+
+async def test_a_team_read_beside_its_project_read_never_gives_xavis_minutes(payments: Harness) -> None:
+    """AB-103: Lea reads her team (Ana, Ben, Cara and Lea) and the project. The project's November 2 cell is
+    whole (227 agent minutes over 4 people); the team holds part of it, and Xavi's 47 minutes are its rest, so the
+    team's total and its day, item, project and kind of work groups carry no number. With Xavi at 53 minutes the
+    team's figures are the same."""
+    payments.members.teams[TEAM] = [ANA, BEN, CARA, LEA]
+    await beside_xavi(payments)
+
+    whole = await read(payments, LEA, "project", project(payments))
+    team = await read(payments, LEA, "team", encode("team", TEAM))
+
+    assert (whole["total", ""].agent_minutes, whole["total", ""].contributors) == (227.0, 4)
+    assert set(team) == {
+        ("total", ""),
+        ("day", "2026-11-02"),
+        ("item", "PAY-1"),
+        ("project", "acme/payments"),
+        ("kind_of_work", "backend"),
+    }
+    assert withheld_for_lea(team)
+    assert never_gives(47.0, whole, team)
+
+    later = Harness()
+    await later.setup()
+    later.members.teams[TEAM] = [ANA, BEN, CARA, LEA]
+    await beside_xavi(later, xavi=53)
+    assert await read(later, LEA, "team", encode("team", TEAM)) == team
+
+
+@pytest.mark.parametrize(
+    ("scope", "scope_id"),
+    [("step", encode("stp", S1)), ("run", encode("run", RUN)), ("activity", encode("act", ACTIVITY))],
+)
+async def test_a_step_run_or_activity_read_beside_its_project_read_never_gives_xavis_minutes(
+    payments: Harness, scope: str, scope_id: str
+) -> None:
+    """AB-103: step s1, a run of it and the activity of Ana, Ben and Cara's sessions each hold their 180 agent minutes
+    of the November 2 cell, whose rest is Xavi's 47 on step s2: each is withheld beside the project's 227."""
+    payments.execution.runs[RUN] = frozenset({S1})
+    await beside_xavi(payments)
+
+    whole = await read(payments, LEA, "project", project(payments))
+    narrowed = await read(payments, LEA, scope, scope_id)
+
+    assert whole["total", ""].agent_minutes == 227.0
+    assert withheld_for_lea(narrowed)
+    assert never_gives(47.0, whole, narrowed)
+
+
+async def test_team_a_less_team_b_never_gives_xavis_minutes(payments: Harness) -> None:
+    """AB-103 with teams that share people: O1, O2 and O3 work 60 minutes each on step s3 of PAY-1 that day too, so
+    team A (Ana, Ben, Cara and Xavi) and team B (Ana, Ben and Cara) each hold at least 3 people of a cell of 7. Each
+    team's rest holds others' time, so both withhold the cell, and no pair of A, B and the project gives Xavi's 47."""
+    pay1 = await beside_xavi(payments)
+    for member in OTHERS:
+        await stretch(payments, member, at(2, 11), 60, item=pay1, step=S3)
+    payments.members.teams[TEAM_A] = [ANA, BEN, CARA, XAVI]
+    payments.members.teams[TEAM_B] = [ANA, BEN, CARA]
+
+    whole = await read(payments, LEA, "project", project(payments))
+    team_a = await read(payments, LEA, "team", encode("team", TEAM_A))
+    team_b = await read(payments, LEA, "team", encode("team", TEAM_B))
+
+    assert (whole["total", ""].agent_minutes, whole["total", ""].contributors) == (407.0, 7)
+    assert withheld_for_lea(team_a)
+    assert withheld_for_lea(team_b)
+    assert never_gives(47.0, whole, team_a, team_b)
+
+
+async def test_a_run_less_one_of_its_steps_never_gives_xavis_minutes(payments: Harness) -> None:
+    """AB-103 with nested scopes: beside O1, O2 and O3 on step s3, a run of steps s1 and s2 holds Ana, Ben, Cara and
+    Xavi, and step s1 Ana, Ben and Cara; both withhold the cell, so the run less the step is never Xavi's 47."""
+    pay1 = await beside_xavi(payments)
+    for member in OTHERS:
+        await stretch(payments, member, at(2, 11), 60, item=pay1, step=S3)
+    payments.execution.runs[RUN] = frozenset({S1, S2})
+
+    whole = await read(payments, LEA, "project", project(payments))
+    run = await read(payments, LEA, "run", encode("run", RUN))
+    step = await read(payments, LEA, "step", encode("stp", S1))
+
+    assert whole["total", ""].agent_minutes == 407.0
+    assert withheld_for_lea(run)
+    assert withheld_for_lea(step)
+    assert never_gives(47.0, whole, run, step)
+
+
+async def test_a_team_read_before_and_after_xavi_joins_never_gives_his_minutes(payments: Harness) -> None:
+    """AB-103 across a change of membership: without Xavi the team withholds the November 2 cell; with him it is the
+    whole cell and shows the project's 227 agent minutes, so the two reads never differ by his 47."""
+    await beside_xavi(payments)
+    team = encode("team", TEAM)
+    payments.members.teams[TEAM] = [ANA, BEN, CARA, LEA]
+    before = await read(payments, LEA, "team", team)
+    payments.members.teams[TEAM] = [ANA, BEN, CARA, LEA, XAVI]
+    after = await read(payments, LEA, "team", team)
+    whole = await read(payments, LEA, "project", project(payments))
+
+    assert withheld_for_lea(before)
+    assert after == whole
+    assert (after["total", ""].wall_minutes, after["total", ""].agent_minutes) == (107.0, 227.0)
+    assert never_gives(47.0, before, after, whole)
+
+
+async def alone_then_beside_xavi(harness: Harness) -> None:
+    """Ana, Ben and Cara alone on PAY-1 on November 2, and with Xavi beside them on November 3."""
+    pay1 = pay(harness, 1)
+    for member in (ANA, BEN, CARA):
+        await stretch(harness, member, at(2, 9), 60, item=pay1, step=S1)
+        await stretch(harness, member, at(3, 9), 60, item=pay1, step=S1)
+    await stretch(harness, XAVI, at(3, 14), 47, item=pay1, step=S2)
+    harness.members.teams[TEAM] = [ANA, BEN, CARA, LEA]
+    harness.clock.current = at(10, 10, month=12)
+
+
+async def test_a_team_that_worked_its_items_alone_keeps_its_numbers(payments: Harness) -> None:
+    """A team whose November 2 cell is all its own shows that day's numbers, the project's own; its November 3, where
+    Xavi worked beside it, its PAY-1 group and its total, which cover that day, are withheld."""
+    await alone_then_beside_xavi(payments)
+
+    whole = await read(payments, LEA, "project", project(payments))
+    team = await read(payments, LEA, "team", encode("team", TEAM))
+
+    second = team["day", "2026-11-02"]
+    assert (second.wall_minutes, second.agent_minutes, second.contributors, second.suppressed) == (60.0, 180.0, 3, None)
+    assert second == whole["day", "2026-11-02"]
+    for key in (("day", "2026-11-03"), ("item", "PAY-1"), ("total", "")):
+        assert (team[key].agent_minutes, team[key].suppressed) == (None, SUPPRESSED), key
+
+
+async def test_a_team_export_decides_as_the_team_read(payments: Harness) -> None:
+    """C-SN-08: the team's export of November answers its days and items with the team read's figures and reasons."""
+    await alone_then_beside_xavi(payments)
+
+    team = await read(payments, LEA, "team", encode("team", TEAM))
+    exported = await payments.accounting.export(
+        AccountingExport(principal(LEA), "team", encode("team", TEAM), month="2026-11")
+    )
+
+    rows = [
+        (row["group"], row["key"], row["wall_minutes"], row["agent_minutes"], row["suppressed"])
+        for row in exported.rows
+    ]
+    assert rows == [
+        ("day", "2026-11-02", 60.0, 180.0, None),
+        ("day", "2026-11-03", None, None, SUPPRESSED),
+        ("item", "PAY-1", None, None, SUPPRESSED),
+    ]
+    assert rows == [
+        (group, key, team[group, key].wall_minutes, team[group, key].agent_minutes, team[group, key].suppressed)
+        for group, key in (("day", "2026-11-02"), ("day", "2026-11-03"), ("item", "PAY-1"))
+    ]
+
+
+async def test_lea_beside_xavi_in_her_teams_cell_sees_her_own_share_with_the_reason(payments: Harness) -> None:
+    """Lea, in the team, works 30 minutes on step s1 of PAY-1 that day too: her team's groups are withheld for Xavi's
+    time beside them and show her own 30 minutes with the reason."""
+    pay1 = await beside_xavi(payments)
+    await stretch(payments, LEA, at(2, 11), 30, item=pay1, step=S1)
+    payments.members.teams[TEAM] = [ANA, BEN, CARA, LEA]
+
+    team = await read(payments, LEA, "team", encode("team", TEAM))
+
+    assert {(f.wall_minutes, f.agent_minutes, f.contributors, f.suppressed) for f in team.values()} == {
+        (30.0, 30.0, 1, SUPPRESSED)
+    }
 
 
 async def test_anas_day_shared_with_xavi_shows_fewer_than_3_people_with_her_share(payments: Harness) -> None:

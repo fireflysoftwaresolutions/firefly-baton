@@ -633,3 +633,142 @@ async def test_xavis_minutes_are_never_a_shown_day_minus_a_shown_item_of_one_exp
     assert {(answer.json().get("agent_minutes"), answer.json().get("suppressed")) for answer in reports.values()} == {
         (None, withheld)
     }
+
+
+async def team_of(baton: Any, organization: Organization, name: str, members: list[uuid.UUID]) -> str:
+    """A team of ``members`` named ``name``."""
+    team = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO teams (org_id, id, name) VALUES ($1, $2, $3)", organization.id, team, name
+        )
+        for member in members:
+            await connection.execute(
+                "INSERT INTO team_members (org_id, team_id, member_id, role) VALUES ($1, $2, $3, 'member')",
+                organization.id,
+                team,
+                member,
+            )
+    return encode("team", team)
+
+
+async def beside_xavi_served(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+    names: tuple[str, ...] = (),
+) -> tuple[dict[str, uuid.UUID], str]:
+    """Ana, Ben and Cara work an hour each on the payouts task from 09:00 on November 2 and Xavi 47 minutes on it at
+    14:00; each of ``names`` works an hour on it at 11:00. Answers each person's member id, and Lea's token."""
+    token = await issue(organization)
+    async with http(token) as rest:
+        created = await rest.post(
+            f"{application.url}/v1/items",
+            json={
+                "type": "task",
+                "title": "Reconcile the card payouts",
+                "project": encode("prj", organization.project_id),
+            },
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    assert created.status_code == 201, created.text
+    async with baton.transaction("baton_app", organization.id) as connection:
+        payouts = await connection.fetchval("SELECT id FROM work_items WHERE org_id = $1", organization.id)
+    people = {"Ana": (organization.member_id, organization.agent_id)}
+    sessions = {"Ana": await start_session(token, organization, project_id=organization.project_id)}
+    for name in ("Ben", "Cara", "Xavi", *names):
+        member = await add_member(baton, organization, name)
+        people[name] = (member.member_id, member.agent_id)
+        sessions[name] = await start_session(
+            await issue(organization, member=member), organization, project_id=organization.project_id
+        )
+    second = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
+    for name, hour, minutes in (("Ana", 9, 60), ("Ben", 9, 60), ("Cara", 9, 60), ("Xavi", 14, 47)):
+        await at_work(
+            baton, organization, sessions[name], people[name], payouts, second + dt.timedelta(hours=hour), minutes
+        )
+    for name in names:
+        await at_work(baton, organization, sessions[name], people[name], payouts, second + dt.timedelta(hours=11), 60)
+    lea = await add_member(baton, organization, "Lea")
+    return {name: member for name, (member, _) in people.items()} | {"Lea": lea.member_id}, await issue(
+        organization, member=lea
+    )
+
+
+async def november(application: Running, token: str, scope: str, scope_id: str) -> list[dict[str, Any]]:
+    """The total and every group of a November read of the scope, under each grouping, as the server answers them."""
+    figures: list[dict[str, Any]] = []
+    async with http(token) as rest:
+        for group_by in ("day", "item", "project", "kind_of_work"):
+            answer = await rest.get(
+                f"{application.url}/v1/accounting/time",
+                params={"scope": scope, "id": scope_id, "group_by": group_by, "month": "2026-11"},
+            )
+            assert answer.status_code == 200, answer.text
+            figures += [answer.json(), *answer.json()["groups"]]
+    return figures
+
+
+def never_gives_47(*reads: list[dict[str, Any]]) -> bool:
+    shown = [
+        value
+        for figures in reads
+        for figure in figures
+        for value in (figure.get("wall_minutes"), figure.get("agent_minutes"))
+        if value is not None
+    ]
+    return all(round(abs(a - b), 2) != 47.0 for n, a in enumerate(shown) for b in shown[n + 1 :])
+
+
+def withheld(figures: list[dict[str, Any]]) -> bool:
+    return {(f.get("wall_minutes"), f.get("agent_minutes"), f.get("suppressed")) for f in figures} == {
+        (None, None, "fewer than 3 people")
+    }
+
+
+async def test_a_team_read_beside_its_project_read_never_gives_xavis_minutes_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """AB-103 on the running server: Lea's team (Ana, Ben, Cara and Lea) holds part of November 2's cell on the
+    payouts task, whose rest is Xavi's 47 minutes. The project read numbers the cell (227 agent minutes over 4 people)
+    and the team read withholds it, so no number of one less a number of the other is his time."""
+    people, lea = await beside_xavi_served(baton, application, organization, issue, start_session)
+    team = await team_of(baton, organization, "Payouts", [people[name] for name in ("Ana", "Ben", "Cara", "Lea")])
+
+    whole = await november(application, lea, "project", encode("prj", organization.project_id))
+    narrowed = await november(application, lea, "team", team)
+
+    assert (whole[0]["wall_minutes"], whole[0]["agent_minutes"], whole[0]["contributors"]) == (107.0, 227.0, 4)
+    assert withheld(narrowed)
+    assert never_gives_47(whole, narrowed)
+
+
+async def test_team_a_less_team_b_never_gives_xavis_minutes_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """AB-103 with teams that share people, on the running server: O1, O2 and O3 work an hour each on the payouts task
+    that day too. Team A (Ana, Ben, Cara and Xavi) and team B (Ana, Ben and Cara) each hold at least 3 people of a
+    cell of 7 whose rest holds others' time: both are withheld, and no pair of A, B and the project gives Xavi's 47."""
+    people, lea = await beside_xavi_served(
+        baton, application, organization, issue, start_session, names=("O1", "O2", "O3")
+    )
+    team_a = await team_of(baton, organization, "Payouts A", [people[name] for name in ("Ana", "Ben", "Cara", "Xavi")])
+    team_b = await team_of(baton, organization, "Payouts B", [people[name] for name in ("Ana", "Ben", "Cara")])
+
+    whole = await november(application, lea, "project", encode("prj", organization.project_id))
+    a, b = await november(application, lea, "team", team_a), await november(application, lea, "team", team_b)
+
+    assert (whole[0]["agent_minutes"], whole[0]["contributors"]) == (407.0, 7)
+    assert withheld(a)
+    assert withheld(b)
+    assert never_gives_47(whole, a, b)

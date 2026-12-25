@@ -17,7 +17,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass
 
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from baton_server.ledger.domain.accounting import (
@@ -114,3 +114,103 @@ def test_others_time_in_a_cell_that_may_not_be_shown_never_moves_a_number(
     ]
 
     assert numbers(second, reader) == numbers(first, reader)
+
+
+@dataclass(frozen=True)
+class Scoped:
+    """A stretch of a month read through a scope narrower than a cell (a team, a step, a run): its cell (day, item,
+    kind of work) and when it starts, whether it lies inside the scope, and who did it and whether it lies inside in
+    a second month (``None``: as in the first)."""
+
+    cell: tuple[int, int, int]
+    member: int
+    start: int
+    minutes: int
+    inside: bool
+    other_member: int | None
+    other_inside: bool | None
+
+    def span(self, session: int, member: uuid.UUID) -> Span:
+        day, item, kind = self.cell
+        start = NOVEMBER + dt.timedelta(days=day, minutes=self.start)
+        return Span(
+            uuid.UUID(int=session),
+            member,
+            start,
+            start + dt.timedelta(minutes=self.minutes),
+            uuid.UUID(int=item + 1),
+            uuid.UUID(int=1),
+            uuid.UUID(int=kind + 1),
+        )
+
+
+@st.composite
+def scoped_months(draw: st.DrawFn) -> list[Scoped]:
+    """Up to 16 stretches in up to 3 cells, so several people share a cell."""
+    cells = draw(st.lists(st.tuples(st.integers(0, 1), st.integers(0, 1), st.integers(0, 1)), min_size=1, max_size=3))
+    stretch = st.builds(
+        Scoped,
+        cell=st.sampled_from(cells),
+        member=st.integers(0, len(PEOPLE) - 1),
+        start=st.integers(0, 600),
+        minutes=st.integers(1, 90),
+        inside=st.booleans(),
+        other_member=st.none() | st.integers(0, len(PEOPLE) - 1),
+        other_inside=st.none() | st.booleans(),
+    )
+    return draw(st.lists(stretch, min_size=1, max_size=16))
+
+
+def scoped_numbers(month: list[tuple[Span, bool]], reader: uuid.UUID) -> dict[tuple[str, str], tuple[float, float]]:
+    """The wall and agent minutes of every number a read of the scope shows: its total and its groups."""
+    inside = [span for span, within in month if within]
+    outside = [span for span, within in month if not within]
+    total, groups = time_report(month_cells(inside, DAYS, LABELS, rest=outside), reader)
+    found = [("total", "", total), *((by.value, group.key, group.figure) for by, at in groups.items() for group in at)]
+    return {
+        (by, key): (shown.wall_minutes, shown.agent_minutes)
+        for by, key, shown in found
+        if shown.wall_minutes is not None and shown.agent_minutes is not None and shown.suppressed is None
+    }
+
+
+@settings(max_examples=600, deadline=None)
+@given(scoped_months(), st.sampled_from((*PEOPLE[:2], OUTSIDER)))
+def test_who_did_others_stretches_and_which_lie_inside_a_scope_never_moves_a_scoped_number(
+    stretches: list[Scoped], reader: uuid.UUID
+) -> None:
+    """ADR 0058: two months hold the same stretches at the same times in the same cells, and the scope has time in
+    the same cells in both; they differ only in who did stretches, among people other than the reader, and in whether
+    a stretch of someone other than the reader lies inside the scope. Every number a scoped read shows in both months
+    is the same, in wall and in agent minutes: a number made of whole cells and the reader's own time cannot move.
+
+    A cell whose part is the reader's own time in one month and the whole cell in the other shows both, so each cell
+    also keeps whether anyone but the reader has time inside the scope (a reader in a cell of 3 people learns the
+    other two people's sum, D1063)."""
+    others = [person for person in PEOPLE if person != reader]
+    first: list[tuple[Span, bool]] = []
+    second: list[tuple[Span, bool]] = []
+    for n, stretch in enumerate(stretches):
+        member = PEOPLE[stretch.member]
+        first.append((stretch.span(n, member), stretch.inside))
+        if member == reader:
+            second.append((stretch.span(n, member), stretch.inside))
+        else:
+            redrawn = member if stretch.other_member is None else others[stretch.other_member % len(others)]
+            within = stretch.inside if stretch.other_inside is None else stretch.other_inside
+            second.append((stretch.span(n, redrawn), within))
+
+    def cells(month: list[tuple[Span, bool]]) -> dict[tuple[int, int, int], bool]:
+        """Each cell the scope has time in, and whether anyone but the reader has time there inside the scope."""
+        found: dict[tuple[int, int, int], bool] = {}
+        for stretch, (span, within) in zip(stretches, month, strict=True):
+            if within:
+                found[stretch.cell] = found.get(stretch.cell, False) or span.member_id != reader
+        return found
+
+    assume(cells(first) == cells(second))
+    before, after = scoped_numbers(first, reader), scoped_numbers(second, reader)
+
+    assert {key: before[key] for key in before.keys() & after.keys()} == {
+        key: after[key] for key in before.keys() & after.keys()
+    }

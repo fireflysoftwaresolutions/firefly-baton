@@ -9955,11 +9955,17 @@ paths:
       description: 'One month of the organization''s calendar (month), through its last ended day: the current
         month''s figures cover its days that have ended, a past month all of them (D986, C-SN-08). The month''s time
         falls in cells, one per day, item, project and kind of work in the organization''s time zone, and a cell may
-        be shown when it is empty, the reader''s own, or covers at least 3 people (R36.2, D21). The total, and a group
-        of any group_by, carries a number only when every cell it covers may be shown, decided the same whatever
-        group_by asks; a withheld one has suppressed "fewer than 3 people" and the reader''s own share. So no shown
-        number minus another, of one answer, of an export or of two answers grouped differently, nor one day''s read
-        minus the day before, shows the time of fewer than 3 other people (D1048). group_by week answers 422
+        be shown when it is empty, the reader''s own, or covers at least 3 people (R36.2, D21). A scope narrower than
+        a cell (session, activity, step, run, agent, team, or a member other than the reader) holds only part of a
+        cell, which may be shown only when it is the reader''s own, or covers at least 3 people while the rest of the
+        cell (everyone''s time outside the scope on the same day, item, project and kind of work) holds no one''s time
+        but the reader''s (D1060, ADR 0058). The total, and a group of any group_by, carries a number only when every
+        cell it covers may be shown and it covers at least 3 people or the reader alone, decided the same whatever
+        group_by asks; any other has suppressed "fewer than 3 people" and the reader''s own share. So every number is
+        made of whole cells and the reader''s own time, and no shown number minus another, of one answer, of an
+        export, of two answers grouped differently or of two scopes (a team or a step and its project, two teams that
+        share people, a run and one of its steps), nor one day''s read minus the day before, shows the time of fewer
+        than 3 people other than the reader (D1048, D1060). group_by week answers 422
         validation: weeks do not nest in months. An ended day counts others'' time only once the 7-day replay bound
         has passed after its end (D1019): a younger day is a group of the reader''s own time with suppressed "the day
         is not final", and the total and the other groups count only the reader''s own time of such days. Breaking
@@ -10064,9 +10070,11 @@ paths:
       description: 'The month''s time as accountingTime answers it and its estimates as accountingEstimates answers
         them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month''s last ended day, each day
         and item row carrying a number only when every cell (day, item, project and kind of work) it covers is empty,
-        the reader''s own, or covers at least 3 people, so no day row minus an item row shows the time of fewer than
-        3 other people (D1048), and others'' time of a day only once the 7-day replay bound has passed after it
-        (D1019); the estimates only once the month is final. Breaking change from from and to (ADR 0058).'
+        the reader''s own, or covers at least 3 people, and, for a team or a member other than the reader, when its
+        part of each cell may be shown as accountingTime decides (D1060), so no day row minus an item row, nor a row
+        minus a row of another scope''s export or time read, shows the time of fewer than 3 people other than the
+        reader (D1048), and others'' time of a day only once the 7-day replay bound has passed after it (D1019); the
+        estimates only once the month is final. Breaking change from from and to (ADR 0058).'
       parameters:
       - name: scope
         in: query
