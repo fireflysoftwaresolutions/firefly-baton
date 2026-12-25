@@ -4,10 +4,12 @@
 the distributions under packages/ from that tag. What it publishes is what the tagged commit says, never a version
 stamped later, so the commit must already carry the release:
 
-1. The tag is ``v`` and a CalVer release ``YY.MM.PATCH``, with no pre-release, development or local part.
-2. Every ``packages/*/pyproject.toml`` declares exactly that version, as Python writes it (``26.12.0``; a padded tag
-   such as ``v27.01.0`` matches ``27.1.0``). The pins between the distributions follow the versions
-   (tools/tests/test_ci_package_pins.py), and the integrations follow the CLI's (tools/check_integrations.py).
+1. The tag is ``v`` and a CalVer release ``YY.MM.PATCH`` as Python writes it, with no zero padding and no
+   pre-release, development or local part: ``v27.1.0``, never ``v27.01.0``. The release files, the marketplaces and
+   the cloud setups name the release ``v`` and that version, so a padded tag would publish links to no release.
+2. Every ``packages/*/pyproject.toml`` declares exactly that version (``26.12.0``). The pins between the
+   distributions follow the versions (tools/tests/test_ci_package_pins.py), and the integrations follow the CLI's
+   (tools/check_integrations.py).
 3. CHANGELOG.md has the version's section (``## [26.12.0] - 2026-12-29``) with text in it: the release notes.
 
 ``check`` runs first in the release workflow and fails the release before anything is built. ``set`` writes a
@@ -33,7 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CHANGELOG = "CHANGELOG.md"
 PACKAGES = "packages"
 
-# The policy's tag: v, two digits of year, the month, the patch; zero padding allowed, as dev release allows it.
+# The policy's tag: v, two digits of year, the month, the patch. It reads a zero-padded tag so that parse_tag can
+# refuse it with the spelling to use.
 _TAG = re.compile(r"^v(?P<year>\d{2})\.(?P<month>\d{1,2})\.(?P<patch>\d{1,3})$")
 _VERSION = re.compile(r"^(?P<year>\d{2})\.(?P<month>\d{1,2})\.(?P<patch>\d{1,3})$")
 _PROJECT_VERSION = re.compile(r'(?m)^version = "(?P<value>[^"\n]*)"$')
@@ -72,8 +75,14 @@ def _release(found: re.Match[str] | None, text: str, what: str) -> Release:
 
 
 def parse_tag(tag: str) -> Release:
-    """The release a tag names: ``v26.12.0`` and ``v26.12.00`` both name 26.12.0."""
-    return _release(_TAG.match(tag.strip()), tag, "tag")
+    """The release a tag names: ``v26.12.0`` names 26.12.0, and a zero-padded ``v26.12.00`` is refused."""
+    release = _release(_TAG.match(tag.strip()), tag, "tag")
+    if tag.strip() != release.tag:
+        raise ReleaseError(
+            f"{tag!r} pads a number with zeros, but the release files, the marketplaces and the cloud setups name "
+            f"the release v and the version as Python writes it ({release.version}): release it as {release.tag}"
+        )
+    return release
 
 
 def parse_version(version: str) -> Release:

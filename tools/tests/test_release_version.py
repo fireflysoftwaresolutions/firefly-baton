@@ -90,11 +90,31 @@ def test_set_writes_the_version_and_every_pin_and_nothing_else(root: Path) -> No
 
 
 @pytest.mark.parametrize(
-    ("tag", "version"),
-    [("v26.12.0", "26.12.0"), ("v27.01.0", "27.1.0"), ("v26.11.08", "26.11.8"), ("v26.12.14", "26.12.14")],
+    ("tag", "version"), [("v26.12.0", "26.12.0"), ("v27.1.0", "27.1.0"), ("v26.12.14", "26.12.14")]
 )
 def test_a_tag_names_the_version_python_writes(tag: str, version: str) -> None:
     assert parse_tag(tag).version == version
+
+
+# The release files, the marketplaces and the cloud setups name the release v plus the version as Python writes it,
+# so a zero-padded tag would publish links to a release that does not exist.
+@pytest.mark.parametrize(
+    ("tag", "spelled"), [("v27.01.0", "v27.1.0"), ("v26.11.08", "v26.11.8"), ("v26.12.00", "v26.12.0")]
+)
+def test_a_zero_padded_tag_is_refused_with_the_tag_to_use(tag: str, spelled: str) -> None:
+    with pytest.raises(ReleaseError, match=f"release it as {re.escape(spelled)}$"):
+        parse_tag(tag)
+
+
+def test_check_stops_a_zero_padded_tag_of_a_commit_its_spelling_passes(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_version(root, parse_tag("v27.1.0"))
+    (root / "CHANGELOG.md").write_text("# Changelog\n\n## [27.1.0] - 2027-01-05\n\n- The first release.\n")
+    assert main(["--root", str(root), "check", "v27.1.0"]) == 0
+    capsys.readouterr()
+    assert main(["--root", str(root), "check", "v27.01.0"]) == 2
+    assert capsys.readouterr().err.rstrip().endswith("release it as v27.1.0")
 
 
 @pytest.mark.parametrize("tag", ["26.12.0", "v26.12.0rc1", "v26.12.0.dev0", "v26.13.0", "v26.0.1", "v2026.12.0"])
