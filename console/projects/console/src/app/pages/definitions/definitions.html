@@ -9,8 +9,15 @@
 } @else if (!loaded()) {
   <section class="card list" [class.defs]="tab() === 'types'" [class.defs-pb]="tab() === 'playbooks'" [class.defs-reg]="tab() === 'registry'" btSkeleton>
     <div class="row-list lined">
+      <!-- Each placeholder row has the cells of its tab's loaded row, so no column moves when the list arrives. -->
       @for (row of [1, 2, 3, 4]; track row) {
-        <div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
+        @if (tab() === 'types') {
+          <div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">Version 1</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
+        } @else if (tab() === 'playbooks') {
+          <div class="row-item"><span class="cell"><span class="trunc">A way of working</span></span><span class="cell"><span class="trunc">Research</span></span><span class="cell"><span class="trunc">3 steps</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
+        } @else {
+          <div class="row-item"><span class="cell"><span class="trunc">baton:item-type/research@1</span></span><span class="cell"><span class="trunc">Item type</span></span><span class="cell"><span class="trunc">Built in</span></span><span class="cell"><span class="trunc">Version 1</span></span><span class="cell end"></span></div>
+        }
       }
     </div>
   </section>
@@ -26,7 +33,7 @@
         <button type="button" class="btn" (click)="openAddType()">Add a type…</button>
       } @else {
         @for (one of maintained(); track one.id) {
-          <a class="btn" routerLink="/org/work-types/playbooks/new" [queryParams]="{project: one.id}">Publish a playbook for {{ shortKey(one.key) }}…</a>
+          <a class="btn" routerLink="/org/work-types/playbooks/new" [queryParams]="{project: one.id}">Publish a playbook for {{ one.name }}…</a>
         }
       }
     </div>

@@ -2,7 +2,8 @@
    The design system's parts for types and playbooks, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
    Role tokens and the --space-* scale only. */
 /* ------------------------------------------------------------ types and playbooks */
-.defs{--cols:minmax(0,1.3fr) 5rem 6.5rem minmax(0,1.4fr) minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
+/* Done needs gets the room the longest built-in rule takes at 1440 px; type names are short. */
+.defs{--cols:minmax(0,1fr) 5rem 6.5rem minmax(0,1.8fr) minmax(0,.8fr);--cols-phone:minmax(0,1fr) auto}
 .defs-pb{--cols:minmax(0,1.6fr) minmax(0,1fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
 /* The Registry: a document's reference, kind, where it comes from and its version, then its reference to copy. */
 .defs-reg{--cols:minmax(0,2fr) 9rem 7rem minmax(0,1.2fr) var(--layout-control);--cols-phone:minmax(0,1fr) var(--layout-control)}
@@ -13,6 +14,8 @@
   .defs-reg .row-item > .cell:nth-child(2)[data-label]::before{content:attr(data-label)}
   /* A phone has no hover to read a cut reference, so a reference wider than the row wraps onto a second line. */
   .defs-reg .row-item > .cell:first-child > .trunc{white-space:normal;overflow-wrap:anywhere}
+  /* Nor can it read a cut rule: a type's Done needs wraps under its caption. */
+  .defs .cell[data-label="Done needs"] > .trunc{white-space:normal;text-wrap:pretty}
 }
 /* A withdrawn version says when and by which version it was fixed: its words wrap rather than being cut. */
 .defs-reg .cell[data-label="Version"] > .trunc{white-space:normal;text-wrap:pretty}
@@ -70,12 +73,15 @@ ol.row-list,ul.row-list{margin:0;padding:0;list-style:none}
 .check-line.ok{color:var(--success-ink)}
 .check-line.error{color:var(--danger-ink)}
 /* The check: its state, the problems (each moves the caret to its place), What changes and Who it affects. */
-.editor-check .check-body{display:grid;gap:var(--space-3);padding:0 var(--space-4) var(--space-4)}
+/* Its contents sit on the card's own padding, on one left edge with the heading and the actions; the space under
+   them keeps the actions a group of their own (the gap inside a group is smaller than the gap between groups). */
+.editor-check .check-body{display:grid;gap:var(--space-3);padding-bottom:var(--space-4)}
 .editor-check .sub{font:var(--type-label);color:var(--muted)}
 .editor-check .problems,.editor-check .changes{margin:0;padding:0;list-style:none;display:grid;gap:var(--space-2)}
 .editor-check .problems:empty{display:none}
 .editor-check .changes li{padding-left:var(--space-4);text-indent:calc(-1 * var(--space-4))}
 .editor-check .changes li::before{content:"•";display:inline-block;width:var(--space-4);text-indent:0;color:var(--muted)}
+.editor-check .changes li.quiet{padding-left:0;text-indent:0}
 .editor-check .changes li.quiet::before{content:none}
 .editor-check .problem{all:unset;display:block;cursor:pointer;color:var(--danger-ink);font:var(--type-code);overflow-wrap:anywhere;border-radius:var(--radius-sm)}
 .editor-check .problem:hover{text-decoration:underline}

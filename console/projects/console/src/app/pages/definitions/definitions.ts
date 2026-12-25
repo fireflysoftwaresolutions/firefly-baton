@@ -69,8 +69,6 @@ export class DefinitionsPage {
   private readonly router = inject(Router);
   /** The projects the reader maintains, where she may publish a playbook. */
   protected readonly maintained = computed(() => this.projects.all().filter((one) => one.your_role === 'maintainer' && one.status === 'active'));
-  /** "acme/market-study-eu" → "market-study-eu": the project's own part of its key. */
-  protected readonly shortKey = (key: string) => key.split('/').pop() ?? key;
   /** Add a type: its name, the key filled from the name until the reader edits it, and the prefix checked as typed. */
   protected readonly addType = viewChild<ElementRef<HTMLDialogElement>>('addTypeDialog');
   protected readonly newName = signal('');

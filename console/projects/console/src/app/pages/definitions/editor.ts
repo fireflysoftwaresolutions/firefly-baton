@@ -291,6 +291,11 @@ export class DefinitionEditor {
         this.problems.set(refused);
         this.checkState.set('invalid');
         afterNextRender(() => this.host.nativeElement.querySelector<HTMLButtonElement>('#doc-problems button')?.focus(), {injector: this.injector});
+      } else if (!this.isNew() && (slug === 'not-found' || slug === 'forbidden')) {
+        // The definition is gone, or the reader may no longer change it: what was not published, and how to keep the work.
+        this.publishError.set(
+          `Version ${this.next()} of ${base.title} was not published: baton no longer finds ${base.title}, or you can no longer change it. Your document and reason are kept; copy the document, then reload Work types.`,
+        );
       } else {
         this.publishError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not publish it. Your document is kept; try again in a moment.');
       }

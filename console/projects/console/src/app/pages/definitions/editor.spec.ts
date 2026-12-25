@@ -228,6 +228,28 @@ describe('The checked editor (AC-272)', () => {
     expect(reviewButton(fixture).disabled).toBe(true);
   });
 
+  it('lines the Check’s contents up with its heading and its actions, on the card’s own padding', async () => {
+    const fixture = await openResearch();
+    const check = (fixture.nativeElement as HTMLElement).querySelector('.editor-check') as HTMLElement;
+    const left = (selector: string) => check.querySelector(selector)!.getBoundingClientRect().left;
+    expect(left('#check-state')).toBeCloseTo(left('#check-t'), 0);
+    expect(left('#changes')).toBeCloseTo(left('#check-t'), 0);
+    expect(left('footer .btn')).toBeCloseTo(left('#check-t'), 0);
+  });
+
+  it('starts every line of the unchanged-document sentence at one left edge when it wraps', async () => {
+    const fixture = await openResearch();
+    const host = fixture.nativeElement as HTMLElement;
+    host.style.display = 'block';
+    host.style.width = '390px';
+    const line = host.querySelector('#changes li.quiet')!;
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const lefts = [...new Set([...range.getClientRects()].map((rect) => Math.round(rect.left)))];
+    expect([...range.getClientRects()].length).toBeGreaterThan(1);
+    expect(lefts).toHaveLength(1);
+  });
+
   it('keeps the fallback sentence when the count cannot load', async () => {
     await signIn(fresh());
     const fixture = open({kind: 'type', key: 'research'});
@@ -454,6 +476,39 @@ describe('Publishing needs a fresh sign-in (AC-273)', () => {
     await fixture.whenStable();
     expect(visibleText(dialogOf(fixture).querySelector('.step-up'))).toContain('baton asks for this before changes to market-study-eu’s playbooks, which every new run in it follows.');
     expect(http().match((request) => request.method === 'POST' && request.url.endsWith('/versions'))).toEqual([]);
+  });
+});
+
+describe('A publish baton refuses', () => {
+  /** Opens Research, edits it, and publishes version 2 with a reason; baton answers with the problem `slug`. */
+  async function refused(slug: string, status: number): Promise<ComponentFixture<DefinitionEditor>> {
+    const fixture = await openResearch();
+    await typeAndCheck(fixture, edited('choice'), valid);
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Leads asked to see the countries a study covers.')).click();
+    const [patch] = http().match((request) => request.method === 'PATCH');
+    patch.flush({type: `https://baton.firefly.dev/problems/${slug}`, title: slug, status, slug}, {status, statusText: slug});
+    await fixture.whenStable();
+    return fixture;
+  }
+
+  for (const [slug, status] of [['not-found', 404], ['forbidden', 403]] as const) {
+    it(`says which version was not published and how to keep the work when baton answers ${slug}`, async () => {
+      const fixture = await refused(slug, status);
+      const dialog = dialogOf(fixture);
+      expect(dialog.open).toBe(true);
+      expect(visibleText(dialog.querySelector('[role=alert]'))).toBe(
+        'Version 2 of Research was not published: baton no longer finds Research, or you can no longer change it. Your document and reason are kept; copy the document, then reload Work types.',
+      );
+      expect((dialog.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Leads asked to see the countries a study covers.');
+      expect(documentField(fixture).value).toBe(edited('choice'));
+    });
+  }
+
+  it('says baton’s own sentence for any other refusal', async () => {
+    const fixture = await refused('item-locked', 409);
+    expect(visibleText(dialogOf(fixture).querySelector('[role=alert]'))).toBe('Someone holds the lock on this item; you can still comment.');
   });
 });
 

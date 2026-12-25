@@ -88,13 +88,29 @@ describe('Acting on Work types (AC-271)', () => {
     expect(actions(fixture.nativeElement as HTMLElement)).toEqual(['Add a type…']);
   });
 
-  it('offers a maintainer Publish a playbook for each project she maintains, and no action on the types', async () => {
+  for (const tab of ['types', 'playbooks', 'registry'] as const) {
+    it(`draws each loading row of ${tab} with the cells of a loaded row, so no column moves when the list arrives`, async () => {
+      await signIn('admin');
+      await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market'}));
+      const fixture = TestBed.createComponent(DefinitionsPage);
+      fixture.componentRef.setInput('tab', tab);
+      await fixture.whenStable();
+      const element = fixture.nativeElement as HTMLElement;
+      const loading = [...element.querySelectorAll('[btSkeleton] .row-item')].map((row) => row.querySelectorAll(':scope > .cell').length);
+      await serve(fixture, {...lists, '/v1/schemas': {items: [version('org:playbook/vendor-due-diligence@2', 2)], next_cursor: null}});
+      const columns = element.querySelectorAll('.card.list .row-head > span').length;
+      expect(columns).toBeGreaterThan(3);
+      expect(loading).toEqual([columns, columns, columns, columns]);
+    });
+  }
+
+  it('offers a maintainer Publish a playbook for each project she maintains, by its name, and no action on the types', async () => {
     await signIn('member');
     await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market'}), project('acme/payments', 'Payments', {your_role: 'contributor'}));
     const fixture = TestBed.createComponent(DefinitionsPage);
     await serve(fixture, lists);
     const element = fixture.nativeElement as HTMLElement;
-    expect(actions(element)).toEqual(['Publish a playbook for market-study-eu…']);
+    expect(actions(element)).toEqual(['Publish a playbook for Market study…']);
     expect(element.querySelector('.defs-actions a.btn')?.getAttribute('href')).toBe('/org/work-types/playbooks/new?project=prj_market');
     expect(element.querySelector('dialog')).toBeNull();
   });
