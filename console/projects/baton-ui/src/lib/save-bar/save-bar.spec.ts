@@ -37,6 +37,30 @@ class Page {
   }
 }
 
+/** A choice drawn by @for, as Whom to ask draws its cards: its rows' bindings update after the page's own. */
+@Component({
+  imports: [SaveBar],
+  template: `
+    <section>
+      <fieldset>
+        <legend>Whom to ask</legend>
+        @for (option of options; track option) {
+          <label><input type="radio" name="ask" [value]="option" [checked]="ask() === option" (change)="ask.set(option)" />{{ option }}</label>
+        }
+      </fieldset>
+      @if (ask() !== 'console') {
+        <div class="savebar" btSaveBar role="region" aria-label="Unsaved changes">
+          <button type="button" class="discard" (click)="ask.set('console')">Discard</button>
+        </div>
+      }
+    </section>
+  `,
+})
+class Choices {
+  readonly options = ['console', 'admins', 'contact'];
+  readonly ask = signal('console');
+}
+
 async function render() {
   const fixture = TestBed.createComponent(Page);
   await fixture.whenStable();
@@ -71,6 +95,22 @@ describe('SaveBar', () => {
     expect(control('.savebar')).not.toBeNull();
     await discard();
     expect(document.activeElement).toBe(control('input[value="warn"]'));
+  });
+
+  it('puts focus on the checked radio of a choice drawn by @for, whose rows update after the bar leaves', async () => {
+    const fixture = TestBed.createComponent(Choices);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const radio = (value: string) => element.querySelector<HTMLInputElement>(`input[value="${value}"]`)!;
+    radio('console').focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await fixture.whenStable();
+    expect(radio('admins').checked).toBe(true);
+    element.querySelector<HTMLButtonElement>('.savebar .discard')!.focus();
+    await userEvent.keyboard('{Enter}');
+    await fixture.whenStable();
+    expect(element.querySelector('.savebar')).toBeNull();
+    expect([radio('console').checked, (document.activeElement as HTMLInputElement).value]).toEqual([true, 'console']);
   });
 
   it('never moves focus to a control outside the region the bar sits in', async () => {

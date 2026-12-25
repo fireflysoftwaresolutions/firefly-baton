@@ -38,12 +38,17 @@ export class SaveBar {
     inject(DestroyRef).onDestroy(() => {
       this.document.removeEventListener('input', note, true);
       this.document.removeEventListener('change', note, true);
-      // Focus elsewhere, such as in a dialog or a field, stays where it is.
-      const active = this.document.activeElement;
-      if (active && active !== this.document.body) return;
-      const target = this.target();
-      // After the render that removed the bar, and only while the control is still in the page (a navigation takes it).
-      if (target) afterNextRender(() => target.isConnected && target.focus(), {injector});
+      // After the render that removed the bar: the bar leaves before rows drawn by @for update, so only then does a
+      // radio say whether Discard checked it again. A navigation has taken the controls by then.
+      afterNextRender(
+        () => {
+          // Focus elsewhere, such as in a dialog or a field, stays where it is.
+          const active = this.document.activeElement;
+          if (active && active !== this.document.body) return;
+          this.target()?.focus();
+        },
+        {injector},
+      );
     });
   }
 
