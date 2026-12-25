@@ -426,6 +426,8 @@ class FakeDirectory:
         self.default: uuid.UUID | None = None
         self.agent_rows: dict[uuid.UUID, AgentRow] = {}
         self.capacities: dict[uuid.UUID, int] = {}
+        self.kept: dict[int, dict[uuid.UUID, int]] = {}
+        """Capacities of people and agents by member or agent id, kept at a journal position (``keep``)."""
         self.capabilities: dict[uuid.UUID, tuple[str, ...]] = {}
         self.away_until: dict[uuid.UUID, dt.date] = {}
         self.limits = WorkLimits()
@@ -480,8 +482,24 @@ class FakeDirectory:
         capabilities: tuple[str, ...] = (),
         capacity: int = 3,
         host_kind: str = "claude-cowork",
+        label: str = "",
     ) -> None:
-        self.agent_rows[agent_id] = AgentRow(agent_id, member_id, capabilities, capacity, host_kind)
+        self.agent_rows[agent_id] = AgentRow(agent_id, member_id, capabilities, capacity, host_kind, label)
+
+    def keep(self, position: int) -> None:
+        """Keep each person's and agent's capacity as they stand at journal ``position``, as the history tables do."""
+        kept = {mid: self.capacities.get(mid, 5) for mid, person in self.people.items() if not person.former}
+        kept.update({aid: row.capacity for aid, row in self.agent_rows.items()})
+        self.kept[position] = kept
+
+    async def capacities_as_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, int]:
+        """The capacities kept at the latest position at or before ``moment``'s; nothing before the first."""
+        kept = [position for position in self.kept if position <= moment.position]
+        then = self.kept[max(kept)] if kept else {}
+        wanted = set(member_ids) | {a.id for a in self.agent_rows.values() if a.member_id in member_ids}
+        return {key: capacity for key, capacity in then.items() if key in wanted}
 
     def away(self, member_id: uuid.UUID, until: dt.date) -> None:
         self.away_until[member_id] = until

@@ -294,7 +294,7 @@ AC-294	named	[e2e] Replacing a responsible needs a reason, is journaled and tell
 AC-296	named	Work in progress changes hands only by handing it over
 AC-297	named	An agent assigns the steps of its own run, and no one else's
 AC-298	open	[e2e] A distribution by capability and load is previewed before it applies
-AC-299	open	A stale preview is refused and nothing applies
+AC-299	named	A stale preview is refused and nothing applies
 AC-300	named	A distribution never touches work in progress
 AC-301	named	An agent previews a distribution, and its person applies it
 AC-302	named	[e2e] A member asks to take work, and the accountable accepts

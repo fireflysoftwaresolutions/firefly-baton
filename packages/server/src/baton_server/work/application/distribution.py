@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from pyfly.container import component, service
+from pyfly.data.transaction import Isolation, Propagation, TransactionTemplate, is_transaction_active
 
 from baton_protocol.canonical import canonical_json
 from baton_protocol.ids import encode
@@ -41,6 +42,7 @@ from baton_server.shared.kernel.errors import (
 from baton_server.shared.kernel.events import DomainEvent
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments, RoleChange
 from baton_server.work.application.load import seen_by
 from baton_server.work.application.plan_work import PlanWorkService, Unit, order_units
@@ -132,6 +134,8 @@ class Preview:
     names: dict[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
     step_facts: dict[uuid.UUID, StepFacts] = field(default_factory=dict[uuid.UUID, StepFacts])
     """What each proposed step's ``WorkUnit`` names beside the step: its run's item, goal and what it waits for."""
+    candidates: tuple[Candidate, ...] = ()
+    """The people and agents the preview read, in the order it read them: a 412 names whose capacity changed."""
 
     @property
     def message(self) -> str | None:
@@ -267,6 +271,7 @@ class DistributionService:
             step_facts=await self._d.plan_work.step_facts(
                 principal, [p.unit.step for p in proposals if p.unit.step is not None]
             ),
+            candidates=tuple(candidates),
         )
 
     async def _names(
@@ -391,8 +396,21 @@ class DistributionService:
     async def _differences(
         self, principal: Principal, plan: Plan, fresh: Preview, basis_position: int | None
     ) -> list[str]:
-        """Each unit that changed since the preview, read as of the preview's position; when the units read alike
-        (or cannot be read as of it), what changed is the people, their capacity, load or away periods."""
+        """The differences of a 412, read in a ``REPEATABLE READ READ ONLY`` unit of their own (ADR 0036): a read as
+        of the preview's position cannot run in the apply's ``READ COMMITTED`` unit, which nothing has written to."""
+        if basis_position is not None and is_transaction_active():
+            snapshot = TransactionTemplate(
+                propagation=Propagation.REQUIRES_NEW, isolation=Isolation.REPEATABLE_READ, read_only=True
+            )
+            return await snapshot.execute(self._read_differences, principal, plan, fresh, basis_position)
+        return await self._read_differences(principal, plan, fresh, basis_position)
+
+    async def _read_differences(
+        self, principal: Principal, plan: Plan, fresh: Preview, basis_position: int | None
+    ) -> list[str]:
+        """Each unit that changed since the preview, read as of the preview's position, then each person or agent
+        whose capacity changed since; when nothing reads apart (or the past cannot be read), what changed is the
+        people, their load or away periods."""
         found: list[str] = []
         if basis_position is not None:
             limit = (await self._d.directory.work_limits(principal.org_id)).distribution_units
@@ -402,10 +420,35 @@ class DistributionService:
             except DomainError as refused:
                 if refused.status not in (404, 422):
                     raise
-                then = None  # the position is past retention, or the past is not kept: name no unit
-            if then is not None:
+                moment, then = None, None  # the position is past retention, or the past is not kept: name no unit
+            if moment is not None and then is not None:
                 found = differences(unit_inputs(then, locks=False), unit_inputs([p.unit for p in fresh.proposals]))
+                found += await self._capacity_changes(principal, fresh, moment)
         return found or [PEOPLE_CHANGED]
+
+    async def _capacity_changes(self, principal: Principal, fresh: Preview, moment: AsOf) -> list[str]:
+        """One difference per candidate of the fresh preview whose capacity was another at ``moment``, in the
+        candidates' order, in fixed words: "Ana Ruiz: capacity 3 → 2" for a person, "Ana Ruiz · Claude Cowork agent:
+        capacity 4 → 1" for an agent, by its label or else its host. Who did not exist then is not named here."""
+        org_id = principal.org_id
+        people = sorted({c.holder.member_id for c in fresh.candidates if c.holder.member_id is not None}, key=str)
+        then = await self._d.directory.capacities_as_of(org_id, people, moment=moment)
+        agent_ids = [c.holder.agent_id for c in fresh.candidates if c.holder.agent_id is not None]
+        agents = await self._d.directory.agents(org_id, agent_ids)
+        found: list[str] = []
+        for candidate in fresh.candidates:
+            holder = candidate.holder
+            key = holder.agent_id or holder.member_id
+            if key is None or key not in then or then[key] == candidate.capacity:
+                continue
+            person = sanitize_inline(fresh.names.get(holder.member_id, "") if holder.member_id else "")
+            who = person
+            if holder.agent_id is not None:
+                agent = agents.get(holder.agent_id)
+                host = (agent.label or agent.host_kind) if agent is not None else "an"
+                who = f"{person} · {sanitize_inline(host)} agent"
+            found.append(f"{who}: capacity {then[key]} → {candidate.capacity}")
+        return found
 
     async def apply(
         self,

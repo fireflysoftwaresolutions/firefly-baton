@@ -32,6 +32,7 @@ from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN
 
 DANA = CARL_IN_PROJECT
 BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000b0b")
+ANAS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000a0a")
 TODAY = dt.date(2026, 12, 21)
 AGENT_SESSION_KIND = "session"  # the kind of token an agent's session holds
 STAFFING = "first pass of the Q1 close"
@@ -315,7 +316,8 @@ async def test_a_large_apply_lists_what_fits_in_one_inbox_entry_and_counts_the_r
 async def test_an_apply_over_changed_inputs_answers_412_with_a_fresh_preview_and_changes_nothing(
     dist: Distribution,
 ) -> None:
-    """AC-299 (in part: the capacity change named): A stale preview is refused and nothing applies."""
+    """Without the preview's position the past cannot be read: the 412 says only that the people or their capacity,
+    load or away periods changed, and nothing applies."""
     plan, (first,) = await dist.plan_with("Interview five distributors")
     preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
     dist.harness.directory.capacities[BEN] = 1
@@ -332,6 +334,59 @@ async def test_an_apply_over_changed_inputs_answers_412_with_a_fresh_preview_and
     assert stale.value.extensions["fresh"].inputs_sha256 != preview.inputs_sha256
     assert stale.value.extensions["differences"] == [PEOPLE_CHANGED]  # the units read alike: the people changed
     assert (await dist.harness.service.item(principal(ANA), first)).item.assignee_member_id is None
+
+
+async def test_a_stale_preview_names_an_agents_capacity_change_with_its_person_and_label(dist: Distribution) -> None:
+    """AC-299: A stale preview is refused and nothing applies: Ana's Claude Cowork agent goes from capacity 4 to 1
+    after the preview; the apply answers 412 with a fresh preview naming that change, and nothing is assigned."""
+    dist.harness.directory.person(ANA, "Ana Ruiz")
+    dist.harness.directory.agent(ANAS_AGENT, ANA, capacity=4, label="Claude Cowork")
+    plan, (first,) = await dist.plan_with("Interview five distributors")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    dist.harness.history.take(preview.position)
+    dist.harness.directory.keep(preview.position)
+    dist.harness.directory.agent(ANAS_AGENT, ANA, capacity=1, label="Claude Cowork")
+    with pytest.raises(StaleVersion) as stale:
+        await dist.service.apply(
+            principal(ANA),
+            plan,
+            by=("load",),
+            reassign_not_started=False,
+            inputs_sha256=preview.inputs_sha256,
+            changes=[(f"item:{first}", AssigneeSpec(member_id=BEN))],
+            reason=STAFFING,
+            basis_position=preview.position,
+        )
+    assert stale.value.extensions["differences"] == ["Ana Ruiz · Claude Cowork agent: capacity 4 → 1"]
+    assert (await dist.harness.service.item(principal(ANA), first)).item.assignee_member_id is None
+
+
+async def test_a_stale_preview_names_a_persons_capacity_change_and_each_agent_by_its_host_without_a_label(
+    dist: Distribution,
+) -> None:
+    """Ben's capacity goes from 4 to 2 and his agent's, which has no label, from 3 to 5: one difference each, the
+    person's first, the agent named by its host."""
+    plan, (first,) = await dist.plan_with("Interview five distributors")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    dist.harness.history.take(preview.position)
+    dist.harness.directory.keep(preview.position)
+    dist.harness.directory.capacities[BEN] = 2
+    dist.harness.directory.agent(BENS_AGENT, BEN, capabilities=("research", "code"), capacity=5)
+    with pytest.raises(StaleVersion) as stale:
+        await dist.service.apply(
+            principal(ANA),
+            plan,
+            by=("load",),
+            reassign_not_started=False,
+            inputs_sha256=preview.inputs_sha256,
+            changes=[(f"item:{first}", AssigneeSpec(member_id=BEN))],
+            reason=STAFFING,
+            basis_position=preview.position,
+        )
+    assert stale.value.extensions["differences"] == [
+        "Ben: capacity 4 → 2",
+        "Ben · claude-cowork agent: capacity 3 → 5",
+    ]
 
 
 async def test_a_412_names_each_unit_that_changed_against_the_preview_read_as_of_its_position(

@@ -53,9 +53,11 @@ from baton_server.identity.domain.organization import (
     TeamRole,
 )
 from baton_server.identity.domain.sign_in_policy import ProviderStatus
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.pagination import MAX_LIMIT, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 
 
@@ -325,6 +327,23 @@ class IdentityApi:
         requests, warnings over capacity). These are not reader-filtered: show a reader only what D152 lets them see
         (``Member.availability`` and the team view do)."""
         return await self._profiles.work_facts(org_id, member_ids)
+
+    async def capacities_as_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> dict[uuid.UUID, int]:
+        """The capacity of each member among ``member_ids`` and of each of their agents, by member or agent id, as
+        the history tables held them at ``moment``; who did not exist then is absent."""
+        members = await self._members.get_many(org_id, set(member_ids), moment=moment) if member_ids else {}
+        found = {member.id: member.capacity for member in members.values()}
+        for member_id in sorted(members, key=str):
+            page = PageRequest(limit=MAX_LIMIT)
+            while True:
+                agents = await self._agents.list(org_id, page, member_id=member_id, moment=moment)
+                found.update({agent.id: agent.capacity for agent in agents.items})
+                if agents.next_cursor is None:
+                    break
+                page = PageRequest.of(MAX_LIMIT, agents.next_cursor)
+        return found
 
     async def work_limits(self, org_id: uuid.UUID) -> WorkLimits:
         """The organization's limits on open take requests (R56.7) and on the units of one distribution (ADR 0044)."""

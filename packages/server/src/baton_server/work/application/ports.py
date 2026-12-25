@@ -754,6 +754,10 @@ class AgentFacts(Protocol):
     def capabilities(self) -> tuple[str, ...]: ...
     @property
     def capacity(self) -> int: ...
+    @property
+    def label(self) -> str:
+        """What its person calls it ("Claude Cowork"); empty when they gave it no name."""
+        ...
 
 
 class Availability(Protocol):
@@ -884,6 +888,13 @@ class Directory(Protocol):
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
         """The member's agents (a distribution's candidates beside their person)."""
+        ...
+
+    async def capacities_as_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, int]:
+        """The capacity of each person among ``member_ids`` and of each of their agents, by member or agent id, as
+        they stood at ``moment`` (a stale distribution's differences, R55.4); who did not exist then is absent."""
         ...
 
     async def work_limits(self, org_id: uuid.UUID) -> WorkLimits: ...
