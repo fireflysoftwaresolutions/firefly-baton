@@ -1,4 +1,5 @@
-import {count, isDirect, listOf, type AssigneeRef, type AssigneeWrite, type ChangelogEntry, type DistributionPreview, type DistributionUnit, type Plan, type PickOption, type PlanWork, type WorkUnit} from 'baton-ui';
+import {count, isDirect, listOf, type AssigneeRef, type AssigneeWrite, type ChangelogEntry, type DistributionPreview, type DistributionUnit, type Plan, type PickOption, type PlanRevision, type PlanWork, type WorkUnit} from 'baton-ui';
+import {approvalReset} from '../plans/plans-model';
 import {canDo} from '../teams/teams-model';
 import {shortDate} from '../work/work-model';
 
@@ -116,12 +117,22 @@ export function unitsMeta(work: Pick<PlanWork, 'units'>): string {
   return nobody ? `${parts}; ${nobody} with nobody on them` : `${parts}; everyone has their part`;
 }
 
-/** The page's context line: who owns the plan and its approval for the owner, who decides for everyone else. */
-export function planContext(plan: Pick<Plan, 'owner' | 'state' | 'approved_version' | 'version' | 'settings' | 'superseded_by'>, readerId: string | null, supersededTitle: string | null): string {
+/**
+ * The page's context line: who owns the plan and its approval for the owner, who decides for everyone else. A draft
+ * whose approval a revision reset is a draft again after the version that approval covered, read from its revisions
+ * as the plan tab reads it: the server clears the approved version on that reset (approvalReset).
+ */
+export function planContext(
+  plan: Pick<Plan, 'kind' | 'owner' | 'state' | 'approved_version' | 'version' | 'settings' | 'superseded_by'>,
+  readerId: string | null,
+  supersededTitle: string | null,
+  revisions: readonly Pick<PlanRevision, 'version' | 'approval_reset_from'>[] = [],
+): string {
   if (plan.state === 'superseded') return `Superseded by ${supersededTitle ?? plan.superseded_by ?? 'a newer plan'}`;
   const owner = plan.owner?.display_name ?? 'Nobody';
   if (!plan.owner || plan.owner.id !== readerId) return plan.owner ? `${owner} owns it and decides who does what` : 'Nobody owns it yet';
-  const state = plan.state === 'approved' ? `approved at version ${plan.approved_version ?? plan.version}` : plan.approved_version ? `a draft again after version ${plan.approved_version}` : 'a draft';
+  const reset = approvalReset(plan, revisions);
+  const state = plan.state === 'approved' ? `approved at version ${plan.approved_version ?? plan.version}` : reset ? `a draft again after version ${reset.approval_reset_from}` : 'a draft';
   const milestone = plan.settings?.milestone;
   const target = milestone ? `, for ${milestone.name}${milestone.due_date ? ` due ${shortDate(milestone.due_date)}` : ''}` : '';
   return `${owner} owns it, ${state}${target}`;

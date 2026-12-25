@@ -1,7 +1,7 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {Banner, Icon, PageHeader, Skeleton, type Milestone, type Plan, type PlanWork, type Trail} from 'baton-ui';
+import {Banner, Icon, PageHeader, Skeleton, type Milestone, type Plan, type PlanRevision, type PlanWork, type Trail} from 'baton-ui';
 import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {pageTitle} from '../../core/page-title';
@@ -120,6 +120,8 @@ export class PlanPage {
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly workFailure = signal<ApiError | null>(null);
   protected readonly successorTitle = signal<string | null>(null);
+  /** A draft's revisions, which say whether a revision reset its approval: the server clears the approved version then. */
+  private readonly revisions = signal<readonly PlanRevision[]>([]);
   protected readonly who = viewChild(WhoDoesWhat);
   private planGeneration = 0;
   private workGeneration = 0;
@@ -150,7 +152,7 @@ export class PlanPage {
     const plan = this.plan();
     if (this.failure()) return 'The plan could not load';
     if (!plan) return 'Loading who does what…';
-    return planContext(plan, this.readerId(), this.successorTitle());
+    return planContext(plan, this.readerId(), this.successorTitle(), this.revisions());
   });
 
   constructor() {
@@ -186,6 +188,14 @@ export class PlanPage {
       const plan = await firstValueFrom(this.api.get('/v1/plans/{planId}', {path: {planId: id}}));
       if (generation !== this.planGeneration) return;
       this.plan.set(plan);
+      this.revisions.set([]);
+      if (plan.state === 'draft' && plan.kind !== 'doc') {
+        void firstValueFrom(this.api.get('/v1/plans/{planId}/revisions', {path: {planId: id}, query: {limit: 200}}))
+          .then((page) => {
+            if (generation === this.planGeneration) this.revisions.set(page.items);
+          })
+          .catch(() => this.revisions.set([]));
+      }
       if (plan.superseded_by) {
         void firstValueFrom(this.api.get('/v1/plans/{planId}', {path: {planId: plan.superseded_by}}))
           .then((next) => this.successorTitle.set(next.title))

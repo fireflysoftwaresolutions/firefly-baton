@@ -1,7 +1,7 @@
 import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {page} from 'vitest/browser';
-import type {AssigneeRef, Plan, PlanWork, Request, WorkUnit} from 'baton-ui';
+import type {AssigneeRef, Plan, PlanRevision, PlanWork, Request, WorkUnit} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
 import {Projects} from '../../core/projects';
@@ -89,6 +89,10 @@ interface Fake {
   /** POST and PATCH bodies by URL, in order. */
   readonly writes: {url: string; body: unknown}[];
   distribution: 'fresh' | 'stale';
+  /** The plan the server sends, when not the approved one. */
+  plan?: Plan;
+  /** The plan's revisions, newest first. */
+  revisions?: PlanRevision[];
 }
 
 async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: string) {
@@ -107,7 +111,8 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: str
         else request.flush(url.includes('/requests/') ? takeRequest : {item: null, step: null, warnings: []});
         continue;
       }
-      if (url === '/v1/plans/P-launch') request.flush(plan);
+      if (url === '/v1/plans/P-launch') request.flush(fake.plan ?? plan);
+      else if (url === '/v1/plans/P-launch/revisions') request.flush({items: fake.revisions ?? [], next_cursor: null});
       else if (url === '/v1/board') request.flush(board());
       else if (url === '/v1/projects/prj_eu/grants') request.flush([{member: tom, role: 'contributor'}, {member: ben, role: 'contributor'}]);
       else if (url === '/v1/plans/P-launch/work') request.flush(work());
@@ -198,6 +203,15 @@ describe('PlanPage, Who does what', () => {
     expect(visibleText(row('Source review').querySelector('[data-label="Responsible"]') as HTMLElement)).toContain('Ana asks to take');
     expect(visibleText(row('EU fee benchmarks').querySelector('[data-label="Responsible"] .trunc') as HTMLElement)).toBe('Ana Ruiz · Claude');
     await expectNoAxeViolations(element);
+  });
+
+  it('names a draft whose approval a revision reset a draft again in the owner’s context, as the server sends it', async () => {
+    const revision = (version: number, reset: number | null) =>
+      ({version, sha256: `${version}a7d`, body_changed: true, approval_reset_from: reset, reason: {text: 'Add partial refunds', author: lea}, attribution: {member: lea, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T08:00:00Z'}, created_at: '2026-12-21T08:00:00Z'}) as PlanRevision;
+    // The server clears approved_version when a revision resets the approval; only the revisions keep it.
+    const draft: Plan = {...plan, state: 'draft', version: 5, approved_version: null, approved_by: null};
+    const {element} = await render('lea', {writes: [], distribution: 'fresh', plan: draft, revisions: [revision(5, null), revision(4, 2), revision(3, null)]});
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('Lea Park owns it, a draft again after version 2, for Pricing proposal due Jan 15');
   });
 
   it('lists the people on the plan in name order with their load, and an away date instead of it', async () => {
