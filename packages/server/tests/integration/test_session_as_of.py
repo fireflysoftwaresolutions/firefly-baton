@@ -131,7 +131,7 @@ async def test_a_session_read_as_of_a_position_answers_it_as_it_stood_then(
         OUTLINE,
         [encode("lan", lane.id)],
     )
-    assert past["run"] == {"id": encode("run", run.id), "headline": "0 of 1 steps"}
+    assert past["run"] == {"id": encode("run", run.id), "goal": "EU fee study", "headline": "0 of 1 steps"}
     assert (past["current_activity"]["id"], past["claims_held"]) == (encode("act", activity), 1)
     assert (now["current_activity"], now["claims_held"]) == (None, 0)
     assert (now["state"], now["latest_status"]["text"]["text"], now["lanes"], now["run"]) == ("ended", DRAFT, [], None)

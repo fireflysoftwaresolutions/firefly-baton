@@ -369,7 +369,7 @@ async def test_one_approval_closes_the_step_and_withdraws_its_other_request_whos
     await written_and_waiting(run, report_in=None)
     (leas,) = await asked(application, lea, run.approve)
     (caras,) = await asked(application, cara, run.approve)
-    assert [i["ref"] for i in await open_inbox(application, lea) if i["kind"] == "approval"] == [leas["id"]]
+    assert [i["ref"] for i in await open_inbox(application, lea) if i["kind"] == "approval"] == [f"step:{run.approve}"]
 
     await answer(application, organization, cara_member.member_id, caras, text="The figures hold up.")
     closed = await run.step(run.approve)
