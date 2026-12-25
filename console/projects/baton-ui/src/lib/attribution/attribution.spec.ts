@@ -1,5 +1,6 @@
 import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {page} from 'vitest/browser';
 import {ana, ben, expectNoAxeViolations, holder, lea, spokenText, visibleText} from '../../../testing';
 import type {Attribution as AttributionRecord, HolderSummary} from '../api';
 import {provideFixedClock} from '../time/clock';
@@ -28,6 +29,35 @@ const base: AttributionRecord = {
   at: '2026-12-21T09:02:00Z',
 };
 
+/** A change's line as the item's Changes list writes it: who did it, then a comma and its time. */
+@Component({imports: [AttributionLine], template: `<p class="quiet-text" style="width: 358px"><bt-attribution [chain]="chain()" />, 09:58</p>`})
+class ChangeLine {
+  readonly chain = signal<AttributionRecord | HolderSummary>(holder(ana));
+}
+
+/** Ben's agent in a lane with this label. */
+const inLane = (label: string): AttributionRecord => ({...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude_code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local'}, lane: {id: 'lan_review', label}});
+
+/** The rows a paragraph lays out, as a sighted reader sees them: its visible characters grouped by the row they sit on. */
+function rows(element: Element): string[] {
+  const found = new Map<number, string>();
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest('.vh')) continue;
+    const text = node.textContent ?? '';
+    for (let at = 0; at < text.length; at++) {
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      const box = range.getBoundingClientRect();
+      if (!box.width) continue;
+      const top = [...found.keys()].find((one) => Math.abs(one - box.top) < 4) ?? box.top;
+      found.set(top, (found.get(top) ?? '') + text[at]);
+    }
+  }
+  return [...found.entries()].sort(([a], [b]) => a - b).map(([, text]) => text.trim());
+}
+
 describe('Attribution', () => {
   beforeEach(() => TestBed.configureTestingModule({providers: provideFixedClock(new Date('2026-12-21T10:42:00+01:00'))}));
 
@@ -53,6 +83,34 @@ describe('Attribution', () => {
   it('reads a lane’s record like its session’s line, with the lane after it (AC-318 (in part: the server’s attribution and the CLI’s lane))', async () => {
     const review = {...base, member: ben, agent: {id: 'agt_ben', host_kind: 'claude_code'}, device: {id: 'dev_ben', name: 'ben-xps', kind: 'local' as const}, lane: {id: 'lan_review', label: 'review'}};
     expect((await line(review)).text).toBe('Ben Okafor · Claude Code on ben-xps (lane review)');
+  });
+
+  it('cuts a lane’s label over 32 characters with an ellipsis, whole in its tooltip and spoken words, and keeps a change’s time on its last row on a phone', async () => {
+    await page.viewport(390, 844);
+    try {
+      const label = 'Review the ledger export paging plan against the refunds API contract and list every gap';
+      const fixture = TestBed.createComponent(ChangeLine);
+      fixture.componentInstance.chain.set(inLane(label));
+      await fixture.whenStable();
+      const element = fixture.nativeElement as HTMLElement;
+      const whole = `Claude Code on ben-xps (lane ${label})`;
+      expect(visibleText(element)).toBe('Ben Okafor · Claude Code on ben-xps (lane Review the ledger export pagin…), 09:58');
+      expect(element.querySelector('bt-attribution [title]')?.getAttribute('title')).toBe(whole);
+      expect(spokenText(element)).toBe(`Ben Okafor, ${whole}, 09:58`);
+      const lines = rows(element.querySelector('p')!);
+      expect(lines.filter((row) => /^[,.·]/.test(row))).toEqual([]);
+      expect(lines.at(-1)).toMatch(/pagin…\), 09:58$/);
+      expect(lines.some((row) => row.includes('(lane Review the ledger export pagin…)'))).toBe(true);
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  it('keeps a lane’s label of 32 characters whole', async () => {
+    const label = 'Check the refunds API contract!!';
+    expect(label.length).toBe(32);
+    expect((await line(inLane(label))).text).toBe(`Ben Okafor · Claude Code on ben-xps (lane ${label})`);
+    expect((await line(inLane(`${label}?`))).text).toBe('Ben Okafor · Claude Code on ben-xps (lane Check the refunds API contract…)');
   });
 
   it('says it is the reader’s other session, with its start', async () => {

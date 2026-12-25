@@ -24,7 +24,16 @@ type Chain = AttributionRecord | HolderSummary;
       }
       @if (where(); as where) {
         <span class="sep" aria-hidden="true"> · </span><span class="vh">, </span>
-        <span class="where"><bt-icon [name]="icon()" [size]="14" /> {{ where }}</span>
+        <span class="where" [attr.title]="where.lane === where.wholeLane ? null : where.agent + ' ' + where.wholeLane">
+          <span class="agent"><bt-icon [name]="icon()" [size]="14" /> {{ where.agent }}</span>
+          @if (where.lane === where.wholeLane) {
+            @if (where.lane) {
+              {{ ' ' }}<span class="lane">{{ where.lane }}</span>
+            }
+          } @else {
+            {{ ' ' }}<span class="lane" aria-hidden="true">{{ where.lane }}</span><span class="vh">{{ where.wholeLane }}</span>
+          }
+        </span>
       }
       @if (started(); as started) {
         <span class="sep" aria-hidden="true">{{ other() ? ', ' : ' · ' }}</span><span class="vh">, </span>
@@ -36,10 +45,15 @@ type Chain = AttributionRecord | HolderSummary;
     .who {
       font-weight: 600;
     }
-    .where {
+    /* The agent on its device never breaks inside; its lane follows as text, so what comes after the line keeps to
+       the lane's row: a comma never starts a row. */
+    .agent {
       display: inline-flex;
       align-items: center;
       gap: 4px;
+    }
+    .lane {
+      white-space: nowrap;
     }
   `,
 })
@@ -62,12 +76,17 @@ export class AttributionLine {
     return member.former ? member.display_name.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : member.display_name;
   });
 
-  protected readonly where = computed(() => {
+  /** The agent on its device, and its lane as the line shows it and whole, for the tooltip and spoken words. */
+  protected readonly where = computed<{readonly agent: string; readonly lane: string; readonly wholeLane: string} | null>(() => {
     const chain = this.chain();
     if ((chain as AttributionRecord).service_account) return null;
     if (!chain.agent && !chain.device) return null;
-    const lane = (chain as AttributionRecord).lane?.label;
-    return lane ? `${agentOnDevice(chain.agent, chain.device)} (lane ${lane})` : agentOnDevice(chain.agent, chain.device);
+    const agent = agentOnDevice(chain.agent, chain.device);
+    const label = (chain as AttributionRecord).lane?.label;
+    if (!label) return {agent, lane: '', wholeLane: ''};
+    // A label longer than 32 characters shows its first 30 and an ellipsis: "(lane Review the ledger export pagin…)".
+    const letters = [...label];
+    return {agent, lane: `(lane ${letters.length > 32 ? `${letters.slice(0, 30).join('')}…` : label})`, wholeLane: `(lane ${label})`};
   });
 
   protected readonly started = computed(() => (this.showStart() || this.other() ? this.chain().session?.started_at ?? null : null));
