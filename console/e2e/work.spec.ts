@@ -86,6 +86,44 @@ test.describe('Work board, teams and choosing an organization', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
   });
 
+  // AC-352 (in part: the give's journal entry and Ana's notice are the server's): the place block is the only scope control, and Give to… takes 2 actions
+  test('changes the project from In use to the same view of Payments, and gives a card to Cara in two actions from Work', async ({page, world, isMobile, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live/in-use?find=Ana');
+    const placeMenu = async (current: string) => {
+      if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+      await page.getByRole('button', {name: /change project$/}).filter({hasText: current}).filter({visible: true}).click();
+      return page.getByRole('dialog', {name: 'Change where you work'}).filter({visible: true});
+    };
+    // Nothing in the page itself changes the project: the place block does.
+    await expect(page.getByRole('main').getByRole('button', {name: /change project/})).toHaveCount(0);
+    await (await placeMenu('EU fee launch')).getByRole('button', {name: /^Payments Payments team/}).click();
+    await expect(page).toHaveURL(/\/projects\/acme\/payments\/live\/in-use$/);
+    await expect(page.getByRole('navigation', {name: 'Views of now'}).getByRole('link', {name: /^In use/})).toHaveAttribute('aria-current', 'page');
+    if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+    await expect(page.locator('section.place .place-switch .name').filter({visible: true})).toHaveText('Payments');
+    if (isMobile) await page.keyboard.press('Escape');
+
+    await (await placeMenu('Payments')).getByRole('button', {name: /^EU fee launch Payments team/}).click();
+    await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch\/live\/in-use$/);
+    if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+    await page.locator('section.place').filter({visible: true}).getByRole('link', {name: 'Work'}).click();
+    await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch\/work/);
+    const card = page.getByRole('article', {name: 'Interview two DE acquirers'});
+    const moved = page.waitForRequest((request) => request.url().includes(':move') && request.method() === 'POST');
+    // Action 1: Give to… on the card.
+    await card.getByRole('button', {name: 'Give Interview two DE acquirers to…'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Give Interview two DE acquirers to…'});
+    await dialog.getByRole('radio', {name: /^Cara Lind,/}).check();
+    await dialog.getByRole('textbox', {name: /^Why, shown to/}).fill('Cara screens the DE sources');
+    // Action 2: Give it to Cara.
+    await dialog.getByRole('button', {name: 'Give it to Cara'}).click();
+    expect((await moved).postDataJSON()).toMatchObject({responsible: {member: 'mbr_cara'}, assignment_reason: 'Cara screens the DE sources'});
+    await expect(page.getByRole('status').filter({hasText: 'Given to Cara Lind.'})).toHaveText('Given to Cara Lind. Ana is told.');
+    await expect(card.locator('xpath=ancestor::*[contains(@class,"wb-col")]')).toHaveAttribute('aria-label', 'Ready, Cara Lind');
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('moves a card with the keyboard and confirms it with Undo', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/projects/acme/eu-fee-launch/work');
@@ -245,6 +283,31 @@ test.describe('Work board, teams and choosing an organization', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch\/live$/);
+  });
+
+  // AC-350 (in part: that the lead becomes the project's maintainer is the server's createProject): New project in the place menu
+  test('a lead makes a project for her team from the place menu and lands on its Overview, and an old claims link is not found', async ({page, world, isMobile, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/live');
+    if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+    await page.getByRole('button', {name: /^EU fee launch.*change project$/}).filter({visible: true}).click();
+    await page.getByRole('dialog', {name: 'Change where you work'}).filter({visible: true}).getByRole('button', {name: 'New project'}).click();
+    const dialog = page.getByRole('dialog', {name: 'New project'});
+    await dialog.getByLabel('Team', {exact: true}).selectOption({label: 'Payments'});
+    await dialog.getByLabel('Name').fill('EU fee launch two');
+    await expect(dialog.getByLabel('Key')).toHaveValue('acme/eu-fee-launch-two');
+    // No source: nothing asks for a repository or a branch.
+    await expect(dialog.getByText(/remote|branch/i)).toHaveCount(0);
+    const created = page.waitForRequest((request) => request.url().endsWith('/v1/projects') && request.method() === 'POST');
+    await dialog.getByRole('button', {name: 'Create project'}).click();
+    expect((await created).postDataJSON()).toMatchObject({key: 'acme/eu-fee-launch-two', name: 'EU fee launch two', team: 'team_payments'});
+    await expect(page).toHaveURL(/\/projects\/acme\/eu-fee-launch-two$/);
+    await expect(page.getByRole('heading', {level: 1})).toContainText('EU fee launch two');
+    // A link copied before the project addresses changed finds nothing, and nothing redirects it.
+    await page.goto('/p/acme/eu-fee-launch/claims');
+    await expect(page).toHaveURL(/\/p\/acme\/eu-fee-launch\/claims$/);
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('Page not found');
+    expect(consoleErrors).toEqual([]);
   });
 
   test('a member who leads no team sees no New project', async ({page, world, isMobile}) => {

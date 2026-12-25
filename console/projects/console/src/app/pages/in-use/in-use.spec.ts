@@ -114,6 +114,30 @@ describe('InUsePage', () => {
     expect(visibleText(element.querySelector('.answer'))).toBe('Cara’s claim lapses at 10:43; Ben waits for 3 Fees by country');
   });
 
+  // AC-353: In use counts what people hold and names it in plain words (with the shell's connection status test)
+  it('counts three things in use in its tab and names each in plain words, only the path in the code face', async () => {
+    const pricingReport = 'https://acme.sharepoint.com/sites/pricing/EU pricing report';
+    const benFrance = claim({
+      id: 'clm_france',
+      holder: holder(ben),
+      resource: {kind: 'doc_part', document: 'EU pricing report', uri: pricingReport, part: {scheme: 'heading', path: ['Market sizing', 'France'], label: 'Market sizing/France'}, branches: '**'},
+      resource_key: 'k:france',
+      queue_length: 0,
+    });
+    const rajOnly: ClaimsMap = {...engineMap, root_claims: [], nodes: [node('src', 'dir', 1), node('src/pricing', 'dir', 1), node('src/pricing/page.tsx', 'file', 0, [rajPage])]};
+    const {element, item} = await open({claimsAnswer: [anaQuestion, benFrance, rajPage], mapAnswer: rajOnly});
+    expect(visibleText(element.querySelector('bt-live-tabs a[aria-current="page"]'))).toBe('In use 3');
+    const held = ['src_pricing:doc:EU pricing report#Market sizing/France', 'src_benchmarks:named:question:eu-fees-de', 'src_engine:src/pricing/page.tsx'].map((id) => item(id)!);
+    expect(held.map((row) => visibleText(row.querySelector('.pill')))).toEqual(['Ben Okafor', 'Ana Ruiz', 'Raj Mehta']);
+    const words = held.map((row) => row.querySelector<HTMLElement>('.name .trunc')!);
+    expect(words.map((name) => visibleText(name))).toEqual(['EU pricing report › Market sizing/France', 'Question: eu-fees-de', 'page.tsx']);
+    expect(words.map((name) => name.classList.contains('key'))).toEqual([false, false, true]);
+    expect(words.map((name) => getComputedStyle(name).fontFamily === getComputedStyle(words[2]).fontFamily)).toEqual([false, false, true]);
+    // The path's row sits under its folders, so it reads src/ › pricing/ › page.tsx down the tree.
+    const engine = element.querySelector<HTMLElement>('[role=tree][aria-label="acme/fee-engine"]')!;
+    expect([...engine.querySelectorAll('[role=treeitem] .name .trunc')].map((name) => visibleText(name))).toEqual(['src/', 'pricing/', 'page.tsx']);
+  });
+
   it('names a locked work item by its title, its id as a tag, under Work items and activities', async () => {
     const lock = claim({id: 'clm_lock_rs', resource: {kind: 'item', branches: '**', item: 'RS-iicqqrfmyp9c'}, resource_key: 'item:RS-iicqqrfmyp9c', queue_length: 0});
     const {cards} = await open({claimsAnswer: [...claims, lock], items: {'RS-iicqqrfmyp9c': 'Source review for FR fees'}});

@@ -7,6 +7,42 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
 const COMMIT_APPROVAL = 'The real server’s approval item names its request, not commit 7e8f9a0, so the sheet reads no result: a known bug.';
 const EXPORT_REQUEST = unseeded('request from Cara Lind for src/ledger/export.py');
 
+  // AC-351: the console opens on the Inbox with the reader's zone, her first project's place block and the organization's foot
+  test('opens on the Inbox after sign-in, with the seven modules, and Live and the plan show no Needs you list', async ({page, world, isMobile, consoleErrors}) => {
+    test.skip(realServer, FULL_INBOX);
+    await world('full', 'lea');
+    // The sign-in returns to the console's home, which is the Inbox.
+    await page.goto('/auth/login?return_to=%2F');
+    await page.waitForURL((url) => url.pathname === '/inbox');
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('Inbox');
+    if (isMobile) await page.getByRole('button', {name: 'Open the menu'}).click();
+    const side = isMobile ? page.getByRole('dialog', {name: 'Menu'}) : page.getByRole('navigation', {name: 'Main'}).first();
+    const labels = (zone: string) => side.getByRole('region', {name: zone}).locator('.nav-list a .nav-label');
+    await expect(labels('You')).toHaveText([/^Inbox/, 'My work', 'My agents']);
+    const inbox = side.getByRole('region', {name: 'You'}).getByRole('link', {name: /^Inbox/});
+    await expect(inbox).toHaveAccessibleName(/12 waiting/);
+    await expect(inbox).toContainText('12');
+    // Her team's first active project, in name order: EU fee launch of the Payments team.
+    await expect(side.getByRole('region', {name: 'Project EU fee launch'}).locator('.place-switch .name')).toHaveText('EU fee launch');
+    await expect(labels('Project EU fee launch')).toHaveText(['Overview', 'Work', 'Live', 'History', 'Settings']);
+    await expect(side.locator('.side-foot a').first()).toHaveText(/^\s*Acme\s*Organization\s*$/);
+    for (const path of ['/projects/acme/eu-fee-launch/live', '/plans/P-ii8w0plan01']) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', {level: 1})).toBeVisible();
+      await expect(page.getByRole('region', {name: 'Needs you'})).toHaveCount(0);
+      await expect(page.getByRole('heading', {name: 'Needs you'})).toHaveCount(0);
+    }
+    await page.goto('/projects/acme/eu-fee-launch/live');
+    // A wait is a note on the row it concerns: one line at 1440 px; a phone wraps the sentence rather than cut its link.
+    const notes = page.locator('.wait-note').filter({visible: true});
+    await expect(notes.first()).toBeVisible();
+    for (const note of await notes.all()) {
+      const lines = await note.evaluate((one) => Math.round(one.getBoundingClientRect().height / parseFloat(getComputedStyle(one).lineHeight)));
+      expect(lines).toBe(isMobile ? 2 : 1);
+    }
+    expect(consoleErrors).toEqual([]);
+  });
+
   test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world}) => {
     await world('full', 'ben', ['inb_study']);
     await signInTo(page, '/inbox/inb_study');

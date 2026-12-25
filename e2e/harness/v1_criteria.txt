@@ -346,10 +346,10 @@ AC-347	open	Lanes by plan group the cards and offer no lane move
 AC-348	open	The person answers from their own chat through the confirmed tools
 AC-349	open	The console creates a work item from its template
 AC-350	open	The console creates a project for a lead's team
-AC-351	open	The console opens on the Inbox, with the seven modules
+AC-351	named	The console opens on the Inbox, with the seven modules
 AC-352	open	The place block is the only scope control, and Give to takes 2 actions
-AC-353	open	Live names what people hold in plain words
-AC-354	open	All projects lists Live and History, and My agents offers two equal ways to connect
+AC-353	named	Live names what people hold in plain words
+AC-354	named	All projects lists Live and History, and My agents offers two equal ways to connect
 AC-355	open	The inbox lists first what waits on you
 AC-356	named	A teammate's reason reaches the agent as their own text
 AC-357	named	A viewer reads and never writes
@@ -365,7 +365,7 @@ AC-366	named	A run ends when nothing waits, and only a passing close opens the n
 AC-368	open	The module journeys hold on the prototype before the build
 AC-369	named	The CLI finds the source of a claim
 AC-370	open	The import keeps devkit's lesson prevention and says what it does not keep
-AC-371	open	Give to… lists people first, then teams, and says what changes before it changes
+AC-371	named	Give to… lists people first, then teams, and says what changes before it changes
 AC-372	open	In use counts each part held once, and never a wait
 AC-373	named	[e2e] An admin sets up Entra ID and turns it on only after a passing test
 AC-374	named	A secret near its end warns, and a change applies only after a test
@@ -461,7 +461,7 @@ AC-463	named	A data export that keeps failing ends failed, and the member is tol
 AC-464	named	My agents never hides an agent
 AC-465	named	In use names a stale holder first, now only
 AC-466	named	One claim reads in the same words on every surface
-AC-467	open	My work shows who does the work whole at 1440 px
+AC-467	named	My work shows who does the work whole at 1440 px
 AC-468	named	Needs attention lists the waits and the stale holders
 AC-469	open	A sub-agent's work is a lane of its host session
 AC-470	named	A source is split between projects only by disjoint prefixes

@@ -21,6 +21,10 @@ const items = [
 const handoff = {id: 'hof_refunds', sender: {member: ana, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T09:00:00Z'}, receiver: {kind: 'member', member: lea}, items: ['T-ihu5d1refund'], claims: [], expires_at: {at: '2026-12-22T01:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
 const exportClaim = claim({id: 'clm_lea_export', resource: {kind: 'path', patterns: ['src/ledger/export.py'], branches: '**', source: 'github.com/acme/payments'}});
 const request = {id: 'req_export', kind: 'handoff', from: {member: cara}, to: {kind: 'member', member: lea}, due_at: '2026-12-21T11:00:00Z', subject: 'claim:clm_lea_export'} as unknown as Request;
+// AC-355: Ana's inbox at 10:00, in listInbox's order (D196): Ben's wait, the handoff that ends at 11:00, the approval due at 12:00, the mention.
+const feesHandoff = {...handoff, id: 'hof_fees', sender: {...handoff.sender, member: lea}, items: ['T-ihu5d1feesde'], expires_at: {at: '2026-12-21T10:00:00Z', seconds_remaining: 1}} as unknown as Handoff;
+const germany = claim({id: 'clm_germany', resource: {kind: 'doc_part', document: 'EU fee study.docx', uri: 'https://acme.sharepoint.com/sites/pricing/EU fee study.docx', part: {scheme: 'heading', path: ['Market sizing', 'Germany'], label: 'Market sizing/Germany'}, branches: '**'}});
+const benWaits = {id: 'req_germany', kind: 'handoff', from: {member: {id: 'mbr_ben', display_name: 'Ben Okafor'}}, to: {kind: 'member', member: ana}, due_at: '2026-12-21T12:30:00Z', subject: 'claim:clm_germany'} as unknown as Request;
 const decision = {id: 'dec_jpy', question: {text: 'Round JPY refunds up or down?', author: {id: 'mbr_ben', display_name: 'Ben Okafor'}}} as unknown as Decision;
 /** Lessons that wait in Payments: one by Ben's agent, one by the reader's, then the import's (listLessons). */
 const waitingLessons = [
@@ -42,6 +46,10 @@ async function serve(fixture: ComponentFixture<InboxPage>, inbox: InboxItem[] | 
       else if (url === '/v1/items/T-ihu5d1refund') open.flush({id: 'T-ihu5d1refund', title: 'Refunds API'});
       else if (url === '/v1/items/T-ihu5d1elast1') open.flush({id: 'T-ihu5d1elast1', title: 'Fee elasticity notes'});
       else if (url === '/v1/decisions/dec_jpy') open.flush(decision);
+      else if (url === '/v1/handoffs/hof_fees') open.flush(feesHandoff);
+      else if (url === '/v1/requests/req_germany') open.flush(benWaits);
+      else if (url === '/v1/claims/clm_germany') open.flush(germany);
+      else if (url === '/v1/items/T-ihu5d1feesde') open.flush({id: 'T-ihu5d1feesde', title: 'DE fee tables'});
       else if (url === '/v1/lessons' && open.request.params.get('recorded_trust') === 'imported') open.flush({items: waitingLessons.slice(2), next_cursor: null});
       else if (url === '/v1/lessons') open.flush({items: waitingLessons, next_cursor: null});
       else if (url === '/v1/runs') open.flush({items: [run()], next_cursor: null});
@@ -85,6 +93,27 @@ describe('InboxPage', () => {
     expect([...lists[0].querySelectorAll('.cell.end')].map((cell) => visibleText(cell))).toEqual(['10:20', '10:00']);
     expect([...lists[1].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_new', '/inbox/inb_old']);
     await expectNoAxeViolations(element);
+  });
+
+  // AC-355 (in part: the order is listInbox's, and baton_inbox answers it from the server): the console keeps it
+  it('lists who waits on the reader first, then what ends first, then the approval, and the mention under information', async () => {
+    const ordered = [
+      {...item('inb_wait', 'request', 'req_germany', 'Ben waits for Market sizing/Germany', '2026-12-21T08:30:00Z'), waiting_since: '2026-12-21T08:30:00Z', ends_at: '2026-12-21T12:30:00Z'},
+      {...item('inb_fees', 'handoff', 'hof_fees', 'Lea Park handed you “DE fee tables” with 1 claim.', '2026-12-21T08:40:00Z'), ends_at: '2026-12-21T10:00:00Z'},
+      {...item('inb_step8', 'approval', 'step:stp_01jfb0q4z6x8n2m4k6h8g0s008', 'Approve step 8 of EU fee benchmarks: Review and approve', '2026-12-21T08:20:00Z'), ends_at: '2026-12-21T11:00:00Z'},
+      item('inb_mention', 'mention', 'T-1#cmt_3', 'Ben Okafor mentioned you in Refunds API.', '2026-12-21T08:50:00Z'),
+    ] as InboxItem[];
+    const {element} = await render(ordered);
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('3 things wait for you; Ben has waited for Market sizing/Germany since 09:30');
+    expect(visibleText(element.querySelector('[aria-labelledby="wait-t"] .meta'))).toBe('From every project: who waits on you now, then what ends first');
+    const [waiting, information] = [...element.querySelectorAll('.card.list .row-list')];
+    expect([...waiting.querySelectorAll('a.row-link')].map((link) => visibleText(link))).toEqual(['Ben waits for Market sizing/Germany', 'Handoff from Lea Park: DE fee tables', 'Approve step 8 of EU fee benchmarks: Review and approve']);
+    expect([...waiting.querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual([
+      'Ben Okafor, Handoff request · Payments · due 13:30',
+      'Lea Park, Handoff · Payments · expires 11:00',
+      'Ana Ruiz, Approval of a step · Payments · due 12:00',
+    ]);
+    expect([...information.querySelectorAll('a.row-link')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_mention']);
   });
 
   it('lists a lock that ends under Waiting for you, by its item and when it ends, and counts it', async () => {

@@ -222,6 +222,22 @@ describe('Shell', () => {
     window.dispatchEvent(new Event('online'));
   });
 
+  // AC-353: the header says Up to date, then Reconnecting… once the live connection drops (with In use's words test)
+  it('says Reconnecting… in the header once the live connection drops while the browser stays online, and Up to date when it is back', async () => {
+    const fixture = await renderShell('admin', LIVE);
+    const status = () => visibleText(fixture.nativeElement.querySelector('.top .live'));
+    FakeEventSource.last!.open();
+    await fixture.whenStable();
+    expect(status()).toBe('Up to date');
+    FakeEventSource.last!.fail();
+    await fixture.whenStable();
+    expect(status()).toBe('Reconnecting…');
+    expect(fixture.nativeElement.querySelector('.top .live')?.getAttribute('data-live')).toBe('reconnecting');
+    FakeEventSource.last!.open();
+    await fixture.whenStable();
+    expect(status()).toBe('Up to date');
+  });
+
   it('moves with g and a letter, opens the palette with /, and ignores keys typed in a field or when switched off', async () => {
     const fixture = await renderShell();
     const router = TestBed.inject(Router);

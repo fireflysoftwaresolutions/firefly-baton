@@ -72,6 +72,26 @@ test.describe('My work', () => {
     await expect(fact.locator('.who')).toContainText('Ben Okafor · Claude Cowork');
   });
 
+  // AC-467: at 1440 px the head and every row line up in Work, State, Who does it and Due, and Who does it reads whole
+  test('lines every row up under the four heads at 1440 px, and shows who does the work whole with nothing to hover', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'A phone stacks each row instead of four columns.');
+    await world('full', 'ana');
+    await signIn(page, '/my-work');
+    const lists = page.locator('.mine-list');
+    await expect(lists).toHaveCount(2);
+    const lefts = (cells: Element[]) => cells.map((cell) => Math.round(cell.getBoundingClientRect().left));
+    for (const list of await lists.all()) {
+      const head = list.locator('.row-head > span');
+      await expect(head).toHaveText(['Work', 'State', 'Who does it', 'Due']);
+      const columns = await head.evaluateAll(lefts);
+      for (const row of await list.locator('.row-item').all()) expect(await row.locator(':scope > .cell').evaluateAll(lefts)).toEqual(columns);
+    }
+    const who = page.locator('.mine-list .row-item').filter({hasText: 'EU fee benchmarks'}).locator('.who');
+    await expect(who.locator('.trunc')).toHaveText('Ana Ruiz · Claude in claude.ai');
+    expect(await who.locator('.trunc').evaluate((words) => words.scrollWidth <= words.clientWidth)).toBe(true);
+    await expect(who.locator('[title], [popovertarget], [aria-describedby]')).toHaveCount(0);
+  });
+
   test('Ana’s step of a run with no item names the run’s goal and has no date', async ({page, world}) => {
     await world('full', 'ana');
     await signIn(page, '/my-work');
