@@ -408,8 +408,8 @@ start.** It acts at once, with no dialog: starting is what the reader asked for,
 | Sending | The button keeps its place and width, `aria-disabled="true"`, with its busy name | **Starting step 6…**; after 10 s, under it: **Still starting. baton answers slowly right now.** |
 | Done | The view reads the run again at the answer's journal position: the chip **(Running)**, the fact **Since 10:43**, the status line **Now 6. Fact check**, and **Move step 6** in the button's place; focus moves to step 6's row | Toast **Started step 6, Fact check.** The waits-for line: **Yours, since 10:43. Ask your agent to work on it, or close it here with Move step 6 when it is done.** |
 | `entry-criteria-unmet` 409 | A need stopped holding since the page read the step (step 5 reopened); the step reads again, its **To start** marks the need missing, and the button goes away | In place, `role="alert"`: **Step 6 cannot start yet: it needs 5. Extract findings with citations closed.** (the server's `detail`) |
-| `transition-not-allowed` 409 | Someone moved the step first; the step reads again | **Step 6 is running now: Ana Ruiz started it at 10:43.** (its state and who, from the step read again) |
-| `forbidden` 403 | The step went to someone else meanwhile | **Step 6 is Ben Okafor's now, so he or Ana Ruiz, the run's owner, starts it.** |
+| `transition-not-allowed` 409 | Someone moved the step first; the step reads again | **Step 6 is running now: Ana Ruiz has it, since 10:43.**; when the step is the reader's (her agent started it first): **Step 6 is running now: it is yours, since 10:43.** The step names its assignee and start time, never who started it, so the sentence says who has it |
+| `forbidden` 403 | The step went to someone else meanwhile | **Step 6 is Ben Okafor's now, so Ben or Ana Ruiz, the run's owner, starts it.** Names, never pronouns: baton knows no one's pronouns |
 | `run-in-another-project` 409 | Never from the console's sign-in session (D654); shown as the server words it if it comes | **This run belongs to EU fee launch (acme/eu-fee-launch): start, close, resume or carry its steps from a session in that project.** |
 | `archived-project` 409 | | **EU fee launch is archived: its runs take no changes.** |
 | `not-found` 404 | The view shows its not-found state | **This run no longer exists, or you cannot see it.** |
@@ -476,8 +476,11 @@ what it waits for too, so the row's fact can say it (D1124).
 **Unblock step 6** acts at once: the menu button reads **Unblocking step 6…**, then the toast **Step 6 runs again.**
 
 A refusal of any move says in the dialog, or under the menu button for Unblock: `reason-required` **Write a reason
-of at least 10 characters.**; `transition-not-allowed` **Step 6 is done now: Ana Ruiz closed it at 10:44.** (the step
-reads again and the dialog offers only **Close**); the other problems as Start says.
+of at least 10 characters.**; `transition-not-allowed` **Step 6 is done now: it closed at 10:44.** (the step names
+when it closed, never who closed it); the other problems as Start says. A move someone made first changes which moves
+the step has, so on `transition-not-allowed` the dialog closes, the step reads again, and the sentence shows under the
+step as an alert, where its new state and its new moves are; focus returns to **Move step n**, or to the step's row
+when the step has no menu now.
 
 ### Carry into a session…
 
@@ -531,8 +534,8 @@ never offers a session of another project, and says the same sentence when baton
 
 ### Start a run…
 
-**Where:** a secondary button on Work's header, before the primary **Add work item** (on a phone, in the header's
-More menu). It starts a run with no item and no playbook, such as **DE fee check**; a playbook run of an item starts
+**Where:** a secondary button on Work's header, before the primary **Add work item**; on a phone it stays in the
+header, which has no More menu, and the header's buttons wrap with **Add work item** last. It starts a run with no item and no playbook, such as **DE fee check**; a playbook run of an item starts
 from the item's agent or `baton playbook start`, as the empty Run tab says.
 
 ```text
@@ -549,7 +552,7 @@ What is it for?
 | Goal empty | Under the field: **Write what the run is for.** (1 to 2,000 characters) |
 | Sending | **Starting the run…** |
 | Done | The run's page opens (`/runs/:run`), with its banner and **Carry into a session…**; toast **Started DE fee check in EU fee launch.** |
-| `transition-not-allowed` 409 (the console session holds a live run) | **Your console session already runs Fee check. Carry it into a session of EU fee launch first, then start this one.** with **Open Fee check** |
+| `transition-not-allowed` 409 (the console session holds a live run) | **Your console session already runs Fee check. Carry it into a session of EU fee launch first, then start this one.** with **Open Fee check**. The run comes from the console's own session, `principal.session` of `/v1/me`; until the server sends it ([What the contract still needs](#what-the-contract-still-needs)), the sentence says **already runs a run** and has no link |
 | `forbidden` 403 (a viewer) | **You view EU fee launch, so you cannot start runs in it.** |
 | `archived-project` 409 | **EU fee launch is archived: it takes no new runs.** |
 
@@ -559,8 +562,10 @@ What is it for?
   (`--layout-target-touch`).
 - **The Move menu** opens as the bottom sheet every popover becomes below 760 px, its items 44 px high.
 - **The banner** stacks: the sentence, **Carry into a session…** at full width, then the command, which wraps.
-- **The dialogs** fill the screen; their fields and option rows take the full width, and **Cancel** and the action
-  stack at the bottom, the action last, nearest the thumb.
+- **The dialogs** fill the screen; their fields and option rows take the full width. **Cancel** and the action sit
+  side by side at half the width each, 44 px high, as in every console dialog, the action on the right; when a label
+  does not fit (**Carry into Claude Code on lea-mbp**) they wrap to two full-width rows, the action last, nearest the
+  thumb.
 
 ```text
 ▾ 6  Fact check                (◌ Pending)
@@ -580,7 +585,12 @@ What is it for?
   on success focus moves to the step's row (its `summary`), and the toast is the one announcement.
 - **Move step n** is a menu button: the menu is a `popover` with a `focusgroup="menu nomemory"` of native buttons
   (Modern Web Guidance's menu guide); Enter, Space or Arrow Down open it on the first item, arrows, Home and End move,
-  Escape closes it and returns focus to the button. An item that opens a dialog hands focus to the dialog; when the
+  Escape closes it and returns focus to the button. The markup sets no `role`: native focusgroup gives the container
+  `menu` and each button `menuitem`, and an explicit role would block that. Only where `focusGroup` is missing does
+  the script set `role="menu"` and `role="menuitem"` and handle the arrows. Chromium's accessibility tree reads
+  **menu Move step 6, Fact check** with **menuitem Close step 6…**; Playwright's role engine, and so `getByRole` and
+  `dev visual describe`, know nothing of focusgroup and list the items as buttons, so a test of the roles reads the
+  browser's accessibility tree. An item that opens a dialog hands focus to the dialog; when the
   dialog closes, focus returns to **Move step n**, since the item it came from is hidden.
 - **Dialogs** open with `showModal()`, named by their h1 (`aria-labelledby`). Focus starts on the first field: the
   reason, the goal, the outcome group, or the chosen session; Escape is Cancel. A refusal is a `role="alert"` banner
@@ -739,6 +749,7 @@ console leaves out the line that needs the field, never guesses it:
 | How a run ended (`Run.ended_by`, `Run.end_reason`, state `ended`) | **Ended before its steps closed** (D423); R28.4 already asks for the reason | A run ended early reads Done |
 | A result names its run (`Result.run` beside `Result.step`) | History's **Open the run at step 5** | The trace names the step without a link |
 | Who withdrew a playbook version (a member beside `withdraw_reason`) | Principle 7: a reason is quoted with its author | The reason shows without its author |
+| `/v1/me` names the console sign-in's own session (`principal.session`: the contract has the field, the server sends null) | A refused **Start a run…** names the run the console session runs and links to it, **Open Fee check** | **Your console session already runs a run.**, with no link |
 
 ## Evidence: how people reach a run today
 
