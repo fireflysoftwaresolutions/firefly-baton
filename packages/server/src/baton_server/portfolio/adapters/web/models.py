@@ -30,7 +30,7 @@ class ProjectCreate(BaseModel):
 
     key: ProjectKey
     name: Name
-    team: TeamId | None = None
+    team: TeamId
     visibility: Literal["organization", "team"] | None = None
     remote_url: Url | None = None
     default_branch: Branch | None = None

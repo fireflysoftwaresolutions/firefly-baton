@@ -110,6 +110,14 @@ def test_a_lead_registers_a_project_and_reads_it_with_its_etag(web: Web) -> None
     assert (resolved["project"]["id"], resolved["coordinated"]) == (created["id"], True)
 
 
+def test_a_project_created_with_no_team_is_refused_at_team(web: Web) -> None:
+    """AC-139 (in part: no team, at the web layer): a project needs its one owning team, named at create."""
+    no_team = web.client.post("/v1/projects", headers=bearer("ana"), json={"key": "acme/payments", "name": "Payments"})
+    assert answer(no_team, "createProject", 422)["errors"] == [{"pointer": "/team", "message": "Field required"}]
+    listed = answer(web.client.get("/v1/projects", headers=bearer("ana")), "listProjects", 200)
+    assert listed["items"] == []
+
+
 def test_a_member_who_does_not_lead_the_team_cannot_register_its_project(web: Web) -> None:
     refused = register(web, "ben")
     assert answer(refused, "createProject", 403)["slug"] == "forbidden"

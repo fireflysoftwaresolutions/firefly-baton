@@ -148,14 +148,6 @@ async def test_a_member_who_does_not_lead_the_team_cannot_register_its_project(h
         await harness.register(by=BEN)
 
 
-async def test_a_project_without_a_team_goes_to_the_default_team(harness: Harness) -> None:
-    view = await harness.service.register_project(
-        principal(ROOT, role=OrgRole.ADMIN), ProjectRegistration(key="_local/notes", name="Notes")
-    )
-    assert view.project.team_id == PAYMENTS_TEAM
-    assert view.team_name == "Payments"
-
-
 async def test_a_team_project_is_invisible_to_other_teams(harness: Harness) -> None:
     project_id = await harness.register(visibility="team")
     with pytest.raises(NotFound):

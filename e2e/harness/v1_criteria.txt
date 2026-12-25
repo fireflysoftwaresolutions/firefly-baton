@@ -137,7 +137,7 @@ AC-135	open	One inbox across projects
 AC-136	named	Agents read the delivery policy
 AC-137	named	A team-visibility project is invisible outside the team
 AC-138	named	A grant gives a member outside the team a project role
-AC-139	open	A new organization works with no setup, and a project has one owning team
+AC-139	named	A new organization works with no setup, and a project has one owning team
 AC-140	named	[e2e] Agents learn of others' claims in their next hook or tool answer
 AC-141	named	[e2e] Both MCP versions are served
 AC-142	named	Every tool is titled and annotated

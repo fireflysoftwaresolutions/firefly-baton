@@ -107,7 +107,7 @@ ProjectChangesInput = ProjectChanges
 class ProjectRegistration:
     key: str
     name: str
-    team_id: uuid.UUID | None = None
+    team_id: uuid.UUID
     visibility: str = Visibility.ORGANIZATION.value
     remote_url: str | None = None
     default_branch: str | None = None
@@ -276,7 +276,7 @@ class PortfolioService:
 
     async def register_project(self, principal: Principal, registration: ProjectRegistration) -> ProjectView:
         require_scope(principal, Scope.WORK)
-        team_id = registration.team_id or await self._d.directory.default_team(principal.org_id)
+        team_id = registration.team_id
         await self._require_team(principal.org_id, team_id)
         lead = False
         if principal.member_id is not None:

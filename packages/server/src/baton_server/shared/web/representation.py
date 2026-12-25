@@ -22,7 +22,7 @@ import datetime as dt
 import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, overload
 
 from pydantic import BaseModel, BeforeValidator
 from pydantic import ValidationError as PydanticValidationError
@@ -117,6 +117,10 @@ def query_time(value: str | None, name: str) -> dt.datetime | None:
     return moment
 
 
+@overload
+def body_id(value: str, prefix: str, pointer: str) -> uuid.UUID: ...
+@overload
+def body_id(value: str | None, prefix: str, pointer: str) -> uuid.UUID | None: ...
 def body_id(value: str | None, prefix: str, pointer: str) -> uuid.UUID | None:
     """A body field's id, or None when it is absent; ``pointer`` is the field's JSON pointer (``/project``)."""
     return _id(value, prefix, pointer) if value is not None else None
