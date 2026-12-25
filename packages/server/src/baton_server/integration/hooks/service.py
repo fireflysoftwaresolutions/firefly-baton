@@ -84,6 +84,8 @@ CANDIDATE_LIMIT = 20
 """The most candidates an ambiguous commit names: the sessions started last (contracts/hooks.md "Git hooks")."""
 CONNECTOR_TOKEN = "connector"  # noqa: S105 - a token kind, not a secret
 """The member's connector token, which a hook in a cloud presents (contracts/hooks.md "Cloud sessions")."""
+CLOUD_HOSTS = ("claude-code", "codex")
+"""The hosts a git hook's ``session_hint`` names whose cloud has a cloud device of the member's own (R38.8)."""
 CLAIMED = ("granted", "renewed", "covered", "upgraded")
 REFUSED = ("warned", "denied")
 
@@ -639,6 +641,7 @@ class HookService:
         if source is None:
             answer.lines.append(UNCOORDINATED)
             return answer
+        principal = await self._git_caller(principal, event)
         found = await self._git_session(principal, event, source.source_id)
         session = found.session
         if name == "commit.done":
@@ -668,6 +671,18 @@ class HookService:
         if session is not None:
             answer.session = self.session_answer(session, result.checked_at or await self._clock.now())
         return answer
+
+    async def _git_caller(self, principal: Principal, event: Mapping[str, Any]) -> Principal:
+        """The git hooks of a cloud send the member's connector token (contracts/hooks.md "Cloud sessions"): the event
+        acts on the member's cloud device for the host its hint names, so it finds the cloud session the hint names,
+        and what it records is reported, trust ``cloud_reported``. A hint that names no such host keeps the
+        connector's device, still reported. Any other token acts as it is."""
+        if principal.token_kind != CONNECTOR_TOKEN:
+            return principal
+        host = (event.get("session_hint") or {}).get("host_kind")
+        if host in CLOUD_HOSTS:
+            return await self._identity.cloud_principal(principal, host_kind=str(host))
+        return replace(principal, trust=TrustLevel.CLOUD_REPORTED)
 
     async def _git_session(
         self, principal: Principal, event: Mapping[str, Any], source_id: uuid.UUID | None

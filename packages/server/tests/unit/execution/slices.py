@@ -197,6 +197,8 @@ class HookRecords(HookLedger):
     def __init__(self) -> None:
         self.activity: list[uuid.UUID] = []
         self.commits: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
+        self.recorders: list[Principal] = []
+        """Who recorded each commit, in the order the commits were recorded."""
 
     async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
         self.activity.append(session.id)
@@ -220,6 +222,7 @@ class HookRecords(HookLedger):
         step_id: uuid.UUID | None = None,
     ) -> None:
         self.commits.append((sha, session.id if session else None, author_member_id))
+        self.recorders.append(principal)
 
 
 class HolderNotices(HolderInbox):

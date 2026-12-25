@@ -81,7 +81,7 @@ Schema `HookEvent` in [openapi.yaml](openapi.yaml)); the server accepts nothing 
 | `host.agent_id`, `agent_type` | Claude Code sub-agent fields; a non-null `agent_id` makes the event a lane's (OQ-12) |
 | `host.source` | Claude Code SessionStart `source` (`startup`, `resume`, `clear`, `compact`, `fork`); Codex `source` |
 | `host.model` | The payload's model when present; not personal data |
-| `host.cloud` | `true` when `CLAUDE_CODE_REMOTE=true` is in the hook's environment (Claude Code on the web and its cloud sessions); omitted otherwise. A cloud session advises and never denies (R38.8, D30) |
+| `host.cloud` | `true` when `CLAUDE_CODE_REMOTE=true` is in the hook's environment (Claude Code on the web and its cloud sessions); omitted otherwise. A cloud session advises and never denies (R38.8, D30). A Codex cloud task sends no hook event: its setup script starts its session from the CLI on the connector token ([Cloud sessions](#endpoints)) |
 | `repo` | Resolved by the CLI (`git rev-parse --show-toplevel`, `git config remote.origin.url` normalized per R2.2, `git rev-parse --abbrev-ref HEAD`), cached per session for 10 seconds; `null` outside a repository |
 | `repo.path` | `session.start` only: the payload's `cwd` relative to the repository root (`git rev-parse --show-prefix` in the same call, its trailing `/` dropped), as a wire path: `/` separators, NFC, no `.` or `..` segments. Never an absolute path, which would show the machine's layout; omitted at the root. It picks the project among the source's path-prefix bindings (R2.3): the binding that covers it, as `startSession` and `resolveProject` say. Without it only a binding of the whole repository gives a project, as before. Neither stored nor journaled; other events do not send it |
 | `tool.kind` | `modify`, `create`, `delete`, `move`, `notebook`, `patch` |
@@ -160,14 +160,26 @@ the origin `BATON_URL` names: without `BATON_URL` every command refuses it ("bat
 BATON_URL; working uncoordinated."), and no argument stands in for `BATON_URL`, so `baton mcp-headers --url` prints
 `{}` in that environment (D745, [packaging.md](packaging.md)).
 
-**Cloud sessions (R38.8, D30, AC-163).** In a cloud environment the CLI reads the member's connector token from
-`BATON_TOKEN` with `BATON_URL`, as [the cloud setup](../integrations/claude-code-cloud/README.md) sets them, and sends
-it to `startSession` with `host.cloud`. The server makes the session a cloud session: trust `cloud_reported`, its
-enforcement cap `advise`, its device the member's cloud device for the host ("cloud · Claude Code on the web"),
-created at the first cloud start. Its edit intents warn and never deny, even in an enforce project; the hook prints
-the warning and exits 0. The session's other calls use the session token the start returns. The git hooks in the
-same environment send the connector token to `postGitEvent`, and their checks enforce as the project's policy says.
-`replaySession` refuses a connector token (403): a cloud session keeps no outage buffer.
+**Cloud sessions (R38.8, D30, AC-163, AC-267).** In a cloud environment the CLI reads the member's connector token
+from `BATON_TOKEN` with `BATON_URL`, as the cloud setup pages for
+[Claude Code](../integrations/claude-code-cloud/README.md) and [Codex](../integrations/codex-cloud/README.md) set them.
+A `startSession` on a connector token starts a cloud session. Claude Code's hook sends it with `host.cloud`. A Codex
+cloud task runs no hook of baton's, so the environment's setup script runs `baton session start --host codex` under
+`BATON_TOKEN`: a `SessionStartRequest` with `host_kind` `codex` and `hooks` `none`. The server makes the session a
+cloud session: trust `cloud_reported`, its enforcement cap `advise`, its device the member's own cloud device for the
+host (`cloud · Claude Code on the web`, `cloud · Codex cloud`), created at the member's first cloud start of that
+host. Its edit intents, and every `checkPaths` that answers as the session, warn and never deny, even in an enforce
+project: the hook prints the warning and exits 0, and `baton check` exits 3 on the conflict, as it does for any
+conflict; the answer's `enforcement` stays the project's. The session's other calls use the session token the start
+returns, never the connector token: the hook keeps it in the session's cache, and `baton session start --host` keeps
+it with the session's id and host in `cloud-session.json` ([Local state](#local-state)), where `baton check`, the
+CLI's other commands and the git hooks find it. A command whose kept session is over (401 `token-expired` or
+`token-revoked`, 409 `session-ended`) starts the host's cloud session again with `BATON_TOKEN` and runs once more.
+The git hooks in the same environment send the kept session's token and name its session in `session_hint`;
+without one, or once its token is refused, they send the connector token. A `postGitEvent` on a connector token
+runs on the member's cloud device for the host `session_hint.host_kind` names (`claude-code` or `codex`), else on
+the connector's own device, with trust `cloud_reported` either way; the git hooks' checks enforce as the project's
+policy says. `replaySession` refuses a connector token (403): a cloud session keeps no outage buffer.
 
 **Replay of a session start.** `startSession` is idempotent by key, but its stored answer holds no secret: a retry
 with the same key revokes the session token issued under it and returns a new one in the same `SessionStarted`
@@ -518,6 +530,7 @@ library (lazy imports for everything else).
 | Installation id | credential store and the state folder (user-only permissions): an identifier, not a secret, so a reboot that clears the kernel keyring reuses the same device record | until logout |
 | Data directory | user-only permissions (`0700`, the user's Windows ACL), checked by `baton doctor` (C-DX-09) | — |
 | Session cache: host session id → baton session id, held claims and tokens, cached policy, dedupe set of `tool_use_id` | data directory, `sessions/<host>-<host session id>.json`, user-only permissions, no tokens | until the session ends plus 1 day |
+| Cloud session a cloud's setup script started (`baton session start --host` under `BATON_TOKEN`): its id, host and session token, kept only for a cloud session (trust `cloud_reported`) | data directory, `cloud-session.json`, one per origin, user-only permissions | until the next start replaces it; its token lasts 12 hours |
 | Outage buffer | data directory, `buffer/` | 7 days |
 | Heartbeat process id | data directory, `sessions/…pid` | while it runs |
 | Watched folders: folder source id → local root | data directory, `watch/folders.json`, user-only permissions; the local root never leaves the device | until `baton watch remove` |
@@ -673,6 +686,16 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: Codex cloud tasks on the connector token
+
+- **Added:** a Codex cloud task's session: its setup script runs `baton session start --host codex` under
+  `BATON_TOKEN`, a cloud session on the member's own "cloud · Codex cloud" device. The CLI keeps the session token
+  in `cloud-session.json`, and `baton check`, the CLI's other commands and the git hooks send it, never the connector
+  token; a command whose kept session is over starts it again (R38.8, AC-267).
+- **Changed:** a `checkPaths` that answers as a cloud session warns and never denies, as its edit intents do. A
+  `postGitEvent` on a connector token runs on the member's cloud device for the host its `session_hint` names, with
+  trust `cloud_reported`; before, it acted as an MCP connector on the connector's device.
 
 ### 2026-12-25: cloud sessions on the connector token
 

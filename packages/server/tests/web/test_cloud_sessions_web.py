@@ -197,3 +197,80 @@ async def test_a_cloud_sessions_commit_inside_anothers_claim_is_stopped_in_an_en
     assert body["session"]["id"] == started["session"]["id"]  # the check ran in the advising cloud session
     assert body["decision"] == "deny"
     assert body["conflicts"][0]["claim"] == claim
+
+
+def cli_start(client: PyFlyTestClient, who: str, host_kind: str, *, key: str) -> Any:
+    """``baton session start --host <host>``, as a Codex cloud task's setup script runs it: no hooks of baton's."""
+    body = {
+        "host_kind": host_kind,
+        "hooks": "none",
+        "client": {"version": "26.12.0"},
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+    }
+    return client.post("/v1/sessions", json=body, headers=bearer(who, **{"Idempotency-Key": key}))
+
+
+@pytest.mark.parametrize(
+    ("host_kind", "cloud"),
+    [("claude-code", "cloud · Claude Code on the web"), ("codex", "cloud · Codex cloud")],
+    ids=["claude code on the web", "codex cloud"],
+)
+async def test_a_git_event_on_the_connector_token_runs_in_the_cloud_session_and_is_reported(
+    client: PyFlyTestClient, world: Slice, host_kind: str, cloud: str
+) -> None:
+    """The git hooks of a cloud send the member's connector token: the commit's check runs on the member's cloud
+    device for the host the hint names, so it finds the cloud session the hint names and enforces, and what it records
+    is reported, trust ``cloud_reported``, on that device, never the connector's."""
+    claim = await held_by_ana(client, world)
+    if host_kind == "codex":
+        started = answer(cli_start(client, "ben-connector", "codex", key="start:ben"), "startSession", 201)
+    else:
+        started = answer(start(client, "ben-connector", cloud=True, key="start:ben"), "startSession", 201)
+    assert started["session"]["device"]["name"] == cloud
+    session = stored(world, started)
+    event = commit_intent(started["session"]["id"])
+    event["session_hint"]["host_kind"] = host_kind
+
+    response = client.post("/v1/git-events", json=event, headers=bearer("ben-connector"))
+
+    body = answer(response, "postGitEvent", 200)
+    assert (body.get("session") or {}).get("id") == started["session"]["id"]
+    assert body["decision"] == "deny"
+    assert body["conflicts"][0]["claim"] == claim
+    stopped = [
+        entry.attribution
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == "edit.inside_foreign_claim"
+    ]
+    assert [(found.trust, found.device_id, found.session_id) for found in stopped] == [
+        (TrustLevel.CLOUD_REPORTED, session.device_id, session.id)
+    ]
+
+
+def commit_done(host_kind: str | None) -> dict[str, Any]:
+    event = commit_intent(None)
+    event.update(event="commit.done", commit={"sha": "a" * 40, "parents": ["b" * 40]})
+    event["session_hint"].update(host_kind=host_kind, host_session_id=None)
+    return event
+
+
+@pytest.mark.parametrize(
+    ("host_kind", "device"),
+    [("codex", "cloud · Codex cloud"), (None, None)],
+    ids=["the hint names codex", "the hint names no host"],
+)
+def test_a_commit_recorded_on_the_connector_token_is_reported(
+    client: PyFlyTestClient, world: Slice, host_kind: str | None, device: str | None
+) -> None:
+    """A commit a cloud's git hook records with the connector token is reported, trust ``cloud_reported``, never an
+    MCP connector's: on the member's cloud device for the host the hint names, else on the connector's own device."""
+    response = client.post("/v1/git-events", json=commit_done(host_kind), headers=bearer("ben-connector"))
+
+    answer(response, "postGitEvent", 200)
+    (recorder,) = world.records.recorders
+    assert recorder.trust is TrustLevel.CLOUD_REPORTED
+    if device is None:
+        assert recorder.device_id == BEN_CONNECTOR
+    else:
+        assert world.identity.known_devices[recorder.device_id or uuid.uuid4()].name == device
