@@ -47,7 +47,7 @@ and handoff states with the same labels and icons.
 > 25 KB). Decision 3's tool list grows by `baton_handoff` and `baton_answer`, and the board takes the project's name,
 > the console's address, the reader and the hold limits from `BoardSnapshot` instead of the text of `baton_status`
 > ([mcp-app.md](../../contracts/mcp-app.md#the-snapshot)).
-
+>
 > **Amended** (2026-12-24): the console's styles move toward `style-src 'self'` with a nonce in a report-only trial
 > first (D237). Each `index.html` answer gets a fresh nonce in its root element's `ngCspNonce`, so Angular's `<style>`
 > elements carry it, and the three static `style` attributes become classes. The enforced policy keeps

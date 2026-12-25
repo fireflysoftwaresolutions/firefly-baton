@@ -60,7 +60,7 @@ every finished step.
    one export (AB-102), not two reports that group the month differently, and, since cells are days, not one day's
    read of the current month minus the day before. An ended day counts others' time only once 7 days have passed
    after its end, in the organization's time zone, the same replay bound as the estimates (D1019): a younger day is
-   a group of the reader's own time with suppressed "the day is not final", and the total and the other groups count
+   a group of the reader's own time with suppressed "the day is not final," and the total and the other groups count
    only the reader's own time of it.
 4. **A run's calibration uses fixed blocks too (OQ-171).** `Run.calibration` takes the last complete block of 20, never
    a sliding last 20, so two run starts cannot be subtracted. Its samples are not the estimates report's: a run start

@@ -108,7 +108,7 @@
 - Journal coverage counts commit results, so a commit nobody's hook reported (no `commit.done`, no `pre-push` of it)
   is in no count; the metric measures what baton saw. A commit made where no hook runs counts once a `pre-push`
   names it: `push.intent` queues it, and baton records it as a commit result without a session shortly after the
-  push, within seconds for a few commits and about a minute for 10,000 (contracts/hooks.md "Pushed commits", D1020,
+  push, within seconds for a few commits and about a minute for 10,000 (contracts/hooks.md "Pushed commits," D1020,
   D1036), once per commit by the commit kind's natural key. It counts once recorded, in the window of its recording,
   which is the window after the push's when the push comes just before a window ends.
 - An agent's two sessions that start close together show the same notices; a change that happens during an agent's
