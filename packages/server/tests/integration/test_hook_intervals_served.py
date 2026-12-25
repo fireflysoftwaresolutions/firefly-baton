@@ -39,6 +39,7 @@ PROMPT = (
     / "claude-code-2.1.353"
     / "UserPromptSubmit.event.json"
 )
+START = PROMPT.with_name("SessionStart.event.json")
 Context = tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]
 """An interval's project, item, activity and step."""
 
@@ -140,6 +141,37 @@ def desk_of(baton: Any, application: Running, issue: Callable[..., Any], start_s
         return Desk(application, baton, organization, token, session_id)
 
     return desk
+
+
+async def test_a_hooks_session_start_opens_its_sessions_interval_at_the_start_on_postgresql(
+    baton: Any, application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    """R36.1: a host's start is an event of its session like any other. Ana's Claude Code session starts through her
+    CLI's hook, which sends its recorded ``session.start`` to ``POST /v1/sessions``; before she sends any prompt, her
+    project's interval runs from the start to 5 minutes after it."""
+    token = await issue(organization)
+    event = json.loads(START.read_text(encoding="utf-8"))
+    event["repo"]["remote"] = f"github.com/{organization.slug}/repo"
+    async with http(token) as rest:
+        answer = await rest.post(
+            f"{application.url}/v1/sessions", json=event, headers={"Idempotency-Key": uuid.uuid4().hex}
+        )
+    assert answer.status_code == 201, answer.text
+    session_id = decode(answer.json()["session"]["id"], "ses")
+    async with baton.transaction("baton_app", organization.id) as connection:
+        started = await connection.fetchval(
+            "SELECT started_at FROM sessions WHERE org_id = $1 AND id = $2", organization.id, session_id
+        )
+        rows = await connection.fetch(
+            "SELECT lower(period) AS start, upper(period) AS end, last_event_at, project_id, item_id, activity_id, "
+            "step_id FROM active_intervals WHERE org_id = $1 AND session_id = $2 ORDER BY lower(period)",
+            organization.id,
+            session_id,
+        )
+
+    assert [tuple(row.values()) for row in rows] == [
+        (started, started + dt.timedelta(minutes=5), started, organization.project_id, None, None, None)
+    ]
 
 
 async def test_a_sessions_prompt_carries_the_item_activity_and_step_it_runs_on_postgresql(

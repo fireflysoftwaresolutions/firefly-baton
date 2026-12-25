@@ -761,10 +761,11 @@ async def test_a_replay_that_names_an_ended_session_counts_only_the_times_it_liv
     assert [counted[:2] for counted in world.ledger.counted] == [(ana.session_id, started + dt.timedelta(minutes=5))]
 
 
-async def test_a_replay_counts_nothing_before_the_buffered_start_of_the_session_it_creates() -> None:
+async def test_a_replay_counts_the_buffered_start_of_the_session_it_creates_and_nothing_before_it() -> None:
     """A session a replay creates lived from the start its device buffered, not from the replay's arrival: Ana's
     laptop buffered a session's start two hours ago, a prompt an hour before that start and one an hour after it. The
-    session starts at the arrival, yet the prompt after its buffered start counts, and the one before counts nothing."""
+    session starts at the arrival, yet its start counts at the time the laptop buffered it, as every start counts, and
+    so does the prompt after it; the one before counts nothing."""
     world = World(CoordinationPolicy())
     await world.session_of("ana")
     arrival = world.clock.advance(hours=4)
@@ -781,8 +782,10 @@ async def test_a_replay_counts_nothing_before_the_buffered_start_of_the_session_
         await world.hooks.replay(device_principal("ana"), offline_batch(prompts, start=born_offline_start(born)))
     ).wire()["sessions"]
 
+    session_id = decode(created[0]["session"], "ses")
     assert [counted[:2] for counted in world.ledger.counted] == [
-        (decode(created[0]["session"], "ses"), born + dt.timedelta(hours=1))
+        (session_id, born),
+        (session_id, born + dt.timedelta(hours=1)),
     ]
 
 

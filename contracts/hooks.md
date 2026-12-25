@@ -509,6 +509,11 @@ heartbeat walks up at most 8 parents, past shells (`sh`, `bash`, `zsh`, `dash`, 
 `powershell`, `cmd`, `conhost`), launchers (`baton`, `uv`, `uvx`, `env`) and Python (any `python…`), to the first
 other process, and watches that one.
 
+The heartbeat keeps a session live but adds no active time. Each hook event but `session.end` counts to its
+session's active time (R36.1) at its server time, in the activity, item and step the session runs then, as the data
+model's `active_intervals` says, and so does every `startSession`: a hook's `session.start`, the CLI's own start
+(`baton session start`) and a start that resumes a live host session, at the session's renewal in the start's unit.
+
 After a network failure the CLI skips the network for 30 seconds (calls answer in under 50 ms from the buffer) and
 then sends one probe (`GET /v1/meta`); success ends the outage and starts the replay (NFR-4, UC-11). The CLI process
 must reach the network call within 100 ms of start: the hook entry imports only `baton_cli.hook` and the standard
@@ -540,8 +545,9 @@ library (lazy imports for everything else).
   that outage start, the CLI's later calls that bring no start and no server session included (R8.12, D456). It records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
   and `outage: true`, never grants or extends a claim, and reports each replayed edit that falls inside a claim
   granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). Each replayed
-  event but `session.end` counts to the session's active time (R36.1) at its `client.time`, never later than the
-  replay's arrival: to the session's current activity, its item and its step when that activity is running and
+  event but `session.end`, and the buffered `start` as every start, counts to the session's active time (R36.1) at
+  its `client.time`, never later than the replay's arrival: to the session's current activity, its item and its step
+  when that activity is running and
   running since no later than that time (its last start or resume, so a time in a pause before that resume counts to
   the project), else to the session's project alone, as the data model's `active_intervals` says.
   One with no `client.time`, or older than the 7-day replay bound, adds none, so a final month never changes; one
@@ -716,6 +722,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: every session start counts active time
+
+- **Changed:** every `startSession` counts to its session's active time at the session's renewal, a hook's
+  `session.start` and the CLI's own start included, as `baton_session`'s start already did; a replay's buffered
+  `start` counts at its `client.time` under the rules of the other replayed events.
 
 ### 2026-12-25: a device's replays are bounded to 10,000 events a day
 

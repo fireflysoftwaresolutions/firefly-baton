@@ -879,7 +879,8 @@ class HookService:
         resumes now; and the time the outage started for it. A session the start creates is
         born offline and keeps the start its device buffered, between the outage buffer's 7 days before it and its own
         start (``Session.start``), so the later calls of a replay split over several calls, which bring no start,
-        count from it too (D456)."""
+        count from it too (D456). The buffered start counts to the session's active time as every start does (R36.1),
+        at the time its device buffered it."""
         named = entry.get("server_session")
         if isinstance(named, str):
             try:
@@ -897,7 +898,21 @@ class HookService:
             if live is not None:
                 return live, await self._last_contact(live, entry.get("events") or [])
         started = await self._sessions.start(principal, request)
+        if buffered:
+            await self._count_buffered(started.session, buffered)
         return started.session, await self._last_contact(started.session, entry.get("events") or [])
+
+    async def _count_buffered(self, session: Session, event: Mapping[str, Any]) -> None:
+        """R36.1 for a replayed start or event at the time its device buffered it, never after the replay's arrival,
+        and only while its session lived, so a replay naming a session cannot count time before its start or after its
+        end; one without that time adds none, and the ledger adds nothing for one older than the replay bound."""
+        buffered_at = client_info(event).time
+        if buffered_at is None:
+            return
+        now = await self._clock.now()
+        at = min(buffered_at, now)
+        if session.lived_at(at, now):
+            await self._sessions.count_activity(session, at)
 
     async def _last_contact(self, session: Session, events: Sequence[Mapping[str, Any]]) -> dt.datetime:
         """When the outage began for the session: the arrival of its last live event before the buffered ones, in
@@ -939,17 +954,11 @@ class HookService:
             outcome.duplicates += 1
             return
         outcome.accepted += 1
-        buffered_at = client_info(event).time
-        if buffered_at is not None and name != "session.end":
-            # R36.1 at the time the device buffered it, never after the replay's arrival, and only while its session
-            # lived, so a replay naming a session cannot count time before its start or after its end; the ledger adds
-            # nothing for an event older than the replay bound. The event's client row, written above, holds a key
-            # share lock on the session's row, so a live event's unit holding that row (its heartbeat) commits first
-            # and the replay places its intervals around the live ones.
-            now = await self._clock.now()
-            at = min(buffered_at, now)
-            if session.lived_at(at, now):
-                await self._sessions.count_activity(session, at)
+        if name != "session.end":
+            # The event's client row, written above, holds a key share lock on the session's row, so a live event's
+            # unit holding that row (its heartbeat) commits first and the replay places its intervals around the live
+            # ones.
+            await self._count_buffered(session, event)
         if name == "edit.done":
             paths = await self._edit_done(principal, session, event, client_info(event, outage=True), replayed=True)
             await self._after_outage(principal, session, paths, outage_from, outcome)

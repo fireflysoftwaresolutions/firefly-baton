@@ -81,9 +81,9 @@ Liveness: sessions from connectors and SDKs use call liveness (R38.7, D28): each
 once every 15 seconds on a replica, as a REST call with a session token does (D358); they go stale only after the lease
 time without a call; their queued requests stay while stale, and a grant that arrives goes to the member's inbox and to
 the next tool answer's `notices`. Each tool call that renews a session it resolves, and `baton_session`'s start of a
-session or resume by handle, also counts to that session's active time at the call's server time, as a hook event does
-(R36.1): a call inside the session's open interval extends it, and a change of item, activity or step starts the next
-(D1097). A call within 15 seconds of its session's last renewal on that replica writes neither the session nor its
+session or resume by handle, also counts to that session's active time at the call's server time, as a hook event and
+every session start do (R36.1, [hooks.md](hooks.md)): a call inside the session's open interval extends it, and a
+change of item, activity or step starts the next (D1097). A call within 15 seconds of its session's last renewal on that replica writes neither the session nor its
 interval. A chat or Cowork session reports its activity only by its calls.
 
 ## Tools
@@ -300,6 +300,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: every session start counts active time
+
+- **Changed:** the liveness line says `baton_session`'s start counts as every session start does, a hook's
+  `startSession` and the CLI's own start included; what `baton_session` counts does not change.
 
 ### 2026-12-25: tool calls renew a session at most once every 15 seconds
 

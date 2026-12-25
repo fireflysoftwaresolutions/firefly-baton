@@ -23,7 +23,7 @@ from baton_protocol.ids import decode, encode
 from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_execution_repositories import blocked_on_a_lock
-from packages.server.tests.integration.test_hook_intervals_served import PROMPT, Context, Desk, desk_of
+from packages.server.tests.integration.test_hook_intervals_served import PROMPT, START, Context, Desk, desk_of
 from packages.server.tests.integration.test_session_call_throttle_served import Clock, beats
 from packages.server.tests.mcp import conftest as served
 from packages.server.tests.mcp.conftest import Running, add_member
@@ -404,4 +404,43 @@ async def test_a_prompt_buffered_while_its_activity_was_paused_counts_to_the_pro
     assert await stretches(baton, organization, desk.session_id) == [
         (paused, paused + tail, paused, (organization.project_id, None, None, None)),
         (resumed, resumed + tail, resumed, (organization.project_id, item, activity, step)),
+    ]
+
+
+async def test_a_replayed_start_counts_at_its_buffered_time_in_the_session_it_creates_on_postgresql(
+    baton: Any, application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    """Ana's Claude Code session began while her laptop could not reach baton: its CLI buffered the start half an hour
+    ago and a prompt three minutes after it, and replays both once baton answers. The replay creates the session, whose
+    start counts like any start, at the time the laptop buffered it: one interval of her project runs from that start
+    to 5 minutes after the prompt."""
+    token = await issue(organization)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE devices SET install_id_hash = $3 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            organization.device_id,
+            bytes.fromhex(INSTALL),
+        )
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+    born = now - dt.timedelta(minutes=30)
+    prompted = born + dt.timedelta(minutes=3)
+    start = json.loads(START.read_text(encoding="utf-8"))
+    start["repo"]["remote"] = f"github.com/{organization.slug}/repo"
+    start["client"].update(
+        seq=1, idempotency_key="buffered:1", time=born.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    )
+    laptop = {"local_key": "laptop", "server_session": None, "start": start, "events": [buffered(2, prompted)]}
+
+    async with http(token) as rest:
+        answer = await rest.post(
+            f"{application.url}/v1/replay",
+            json={"install_id_hash": INSTALL, "sessions": [laptop]},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+
+    assert answer.status_code == 200, answer.text
+    session_id = decode(answer.json()["sessions"][0]["session"], "ses")
+    assert await stretches(baton, organization, session_id) == [
+        (born, prompted + dt.timedelta(minutes=5), prompted, (organization.project_id, None, None, None))
     ]
