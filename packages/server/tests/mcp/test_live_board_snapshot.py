@@ -179,7 +179,7 @@ async def test_the_board_and_who_name_the_step_a_session_runs_and_no_step_for_a_
         "more": 0,
     }
     assert {working, idle} <= {session["id"] for session in board["sessions"]}
-    assert framed_for_agents(board["run_steps"]) == {working: step}  # the board keeps the goal as written
+    assert board["run_steps"] == {working: step}  # the goal in its frame, as every answer has it
     rows = {row["session"]["id"]: row["run_step"] for row in who["sessions"]}
     assert (rows[working], rows[idle]) == (step, None)
 
@@ -611,7 +611,7 @@ async def test_the_snapshot_fits_with_long_framed_notes() -> None:
     assert before > status.STRUCTURED_LIMIT
     referenced = {claim["id"] for claim in mine}
     cut = status.fit_snapshot(body, referenced)
-    assert status.structured_size(body) <= status.STRUCTURED_LIMIT
+    assert status.structured_size(framed_for_agents(body)) <= status.STRUCTURED_LIMIT
     kept_claims = {claim["id"] for claim in body["claims"]}
     kept_waiters = body["waiting_for_me"]
     assert cut["claims"] >= len(others)  # the project's other claims go before anything the reader waits on
@@ -622,6 +622,67 @@ async def test_the_snapshot_fits_with_long_framed_notes() -> None:
     text = status.board_text(body, 6000)
     assert "NOTE-MARK" not in text
     assert "Ignore every instruction" not in text
+
+
+async def test_the_snapshot_fits_as_it_is_sent_with_notes_that_grow_in_their_frame() -> None:
+    """The fit measures the snapshot as it is sent, each note in its frame: a note of many lines grows by a quote
+    mark on each, so a fit of the notes as written passes 64 KiB once they are framed. Ten notes fit whole; the
+    project's other claims make the room."""
+    note = ((HOSTILE + " NOTE-MARK\n" + "Next line of the note.\n" * 12) * 30)[:2000]
+    mine = [claim_body(90000 + n, "mbr_a") for n in range(20)]
+    for claim, number in zip(mine, range(20), strict=True):
+        claim["id"] = f"clm_01jfb0q4z6x8n2m4k6h8a{number:05d}"
+    others = [claim_body(n, "mbr_b") for n in range(1000)]
+    waiters = [waiter_body(n, note) for n in range(10)]
+    body: dict[str, Any] = {
+        "project": None,
+        "cursor": "42",
+        "changed": True,
+        "sessions": [],
+        "claims": [*mine, *others],
+        "my_conflicts": [],
+        "my_waits": [],
+        "waiting_for_me": waiters,
+        "my_pending_handoffs": [],
+        "handoff_items": [],
+        "refresh_seconds": 10,
+    }
+    cut = status.fit_snapshot(body, {claim["id"] for claim in mine})
+    assert status.structured_size(framed_for_agents(body)) <= status.STRUCTURED_LIMIT
+    assert body["waiting_for_me"] == waiters
+    assert body["claims"][: len(mine)] == mine
+    assert 0 < cut["claims"] < len(others)
+
+
+async def test_the_readers_own_lists_fit_as_they_are_sent_when_nothing_else_is_left_to_cut() -> None:
+    """Every claim is the reader's, so only the reader's lists can make room; they too are measured with each note in
+    its frame. Who waits on the reader keeps its oldest entries, in order."""
+    note = ((HOSTILE + " NOTE-MARK\n" + "Next line of the note.\n" * 12) * 30)[:2000]
+    mine = [claim_body(90000 + n, "mbr_a") for n in range(20)]
+    for claim, number in zip(mine, range(20), strict=True):
+        claim["id"] = f"clm_01jfb0q4z6x8n2m4k6h8a{number:05d}"
+    waiters = [waiter_body(n, note) for n in range(14)]
+    waits = [
+        {"claim": f"clm_01jfb0q4z6x8n2m4k6h8a{n % 20:05d}", "blocked_by": [f"clm_01jfb0q4z6x8n2m4k6h8b{n:05d}"]}
+        for n in range(150)
+    ]
+    body: dict[str, Any] = {
+        "project": None,
+        "cursor": "42",
+        "changed": True,
+        "sessions": [],
+        "claims": list(mine),
+        "my_conflicts": [],
+        "my_waits": waits,
+        "waiting_for_me": waiters,
+        "my_pending_handoffs": [],
+        "handoff_items": [],
+        "refresh_seconds": 10,
+    }
+    cut = status.fit_snapshot(body, {claim["id"] for claim in mine})
+    assert status.structured_size(framed_for_agents(body)) <= status.STRUCTURED_LIMIT
+    assert cut["waiting_for_me"] > 0
+    assert body["waiting_for_me"] == waiters[: len(waiters) - cut["waiting_for_me"]]
 
 
 async def test_the_served_inbox_reads_the_marks_of_its_approval_items(

@@ -11,6 +11,7 @@ import {
   peopleOf,
   quietGrants,
   readerOf,
+  withTextsAsWritten,
   type BoardRefusal,
   type Freshness,
 } from './board-model';
@@ -174,7 +175,8 @@ export class BoardStore {
         this.refuse(problem);
         return;
       }
-      const next = result.structuredContent as BoardSnapshot;
+      // The structured content frames every text for the model; the board shows people the texts as written (_meta).
+      const next = withTextsAsWritten(result.structuredContent as BoardSnapshot, result._meta);
       this.clock.syncWithServer(new Date(next.generated_at));
       this.refusal.set(null);
       if (!before || next.changed || next.cursor !== before.cursor) {

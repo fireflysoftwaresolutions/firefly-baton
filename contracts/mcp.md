@@ -151,7 +151,8 @@ Every read-only tool takes `as_of` (a journal position or an RFC 3339 time, R51)
 `baton_project_overview` (D833), `search` and `fetch`, which serve the work now and say so in `x-baton.as_of`; a call
 that sends it anyway answers `validation` (`/as_of`, not supported). Every answer's
 `_meta` carries `io.firefly.baton/journal_position` (and `io.firefly.baton/as_of` when the call named one), so the
-structured content stays equal to the REST body (R11.3) while the position travels as the REST header does. Each
+structured content stays equal to the REST body (R11.3) while the position travels as the REST header does;
+`baton_board`'s also carries `io.firefly.baton/as_written` ([Answers](#answers)). Each
 tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inlines the `$defs` a schema reaches;
 in output schemas it leaves out their `description` and `examples` (about a third of `tools/list`), in input schemas
 it keeps them, since models read those. `ResourceRef` takes the kinds `doc_part` and
@@ -176,13 +177,15 @@ through any other tool answers 403 `person-required` with `how` the person does 
   REST answer, carries its frame in its place, by the session's member (the run's owner), cut so the whole frame
   fits the goal's 2,000 characters. Hosts show the structured content to the model too, so text a person or agent
   wrote reaches it cleaned and framed, as the text part has it, never as written; the shape is unchanged. A contract
-  test compares, for every tool but `baton_board`, the structured content with the REST answer in which each such
+  test compares, for every tool, the structured content with the REST answer in which each such
   `AuthoredText.text` is replaced by its `framed` and each session's run goal by its frame.
-  `baton_board` is the MCP App's tool (`_meta.ui.visibility: ["app"]`), and its answer has two parts with two
-  readers: the structured content is the App's data, which shows people what others wrote, so each
-  `AuthoredText` keeps its `text` as written, with its frame in `framed`; the text part is the model's, and names
-  nobody and quotes no note. The model reads the board's people and notes through `baton_status`, whose structured
-  content and text frame every authored text ([mcp-app.md](mcp-app.md#text-and-safety-r3814), D1071).
+  `baton_board` is no exception: it is the MCP App's tool (`_meta.ui.visibility: ["app"]`), but a host without MCP
+  Apps can call it too and hand its structured content and text part to the model. Its structured content frames
+  every authored text like every answer's, and its text part names nobody and quotes no note. The texts as written,
+  which the App shows people, are only in the answer's `_meta`, which hosts do not give the model:
+  `io.firefly.baton/as_written` maps the JSON Pointer (RFC 6901) of each string the structured content carries in
+  its frame (`/waiting_for_me/0/request/text/text`, `/run_steps/ses_…/run/goal/text`) to that string as written,
+  and is `{}` when there is none ([mcp-app.md](mcp-app.md#text-and-safety-r3814), D1073).
 - One `text` content part: a short answer for the model, at most 6,000 characters (about 1,500 tokens), the
   conflict part at most 600 characters (R6.2), the briefing at most 2,000 (R29.4). The text part is built from fixed
   templates; every free text written by a person or agent goes through `frame()`, and every name, title, label,
@@ -285,13 +288,21 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - MCP conformance suites for 2025-11-25 and 2026-07-28 against the running server.
 - One test per tool: input examples validate against `inputSchema`; the answer validates against `outputSchema`;
   the structured content equals the REST answer of the mapped operation with each `AuthoredText.text` replaced by
-  its `framed` and each session's run goal by its frame, for every tool but `baton_board`, whose structured
-  content keeps each text as written for the App (Answers); the text part stays under its limits and frames every
-  authored text.
+  its `framed` and each session's run goal by its frame, `baton_board` included, whose `_meta`
+  `io.firefly.baton/as_written` gives each of those texts as written by its JSON Pointer (Answers); the text part
+  stays under its limits and frames every authored text.
 - Annotations: a test fails when a tool lacks a title, `readOnlyHint` or `destructiveHint` (R11.8).
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: the live board's texts as written in `_meta`
+
+- **Changed:** `baton_board`'s structured content frames every authored text, as every answer's does, since a
+  host without MCP Apps can call it and hand that content to the model. The texts as written, which the MCP App
+  shows people, move to the answer's `_meta` (`io.firefly.baton/as_written`, each by its JSON Pointer), which
+  hosts do not give the model. The structured content stays within 64 KiB as it is sent, each text in its frame
+  (D1073).
 
 ### 2026-12-25: the live board's two readers
 

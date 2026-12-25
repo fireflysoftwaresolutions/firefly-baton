@@ -57,9 +57,10 @@ app ──▶ host: tools/call baton_handoff_respond | baton_handoff | baton_ans
 
 ## The snapshot
 
-`baton_board`'s structured content is `BoardSnapshot` (`contracts/mcp-tools.json`). It is the only source of what the
-board shows besides the `baton_status` answer that rendered it and `baton_inbox`; the board parses no text part and
-assumes no default.
+`baton_board`'s structured content is `BoardSnapshot` (`contracts/mcp-tools.json`), with every authored text in its
+frame, and its `_meta` gives those texts as written ([Text and safety](#text-and-safety-r3814)). It is the only source
+of what the board shows besides the `baton_status` answer that rendered it and `baton_inbox`; the board parses no
+text part and assumes no default.
 
 | Field | Type | Server rule (what fills it) |
 | --- | --- | --- |
@@ -69,7 +70,7 @@ assumes no default.
 | `limits` | `LiveBoardHoldLimits` | From the project's effective policy (`getProjectPolicy`), or the organization's defaults (`getPolicyDefaults`) when `project` is null: `lease_minutes` (a session's lease; a chat's git-path claims), `connector_claim_lease_minutes` (a chat's claims that are not git paths, ADR 0040) and `max_hold_minutes` (how long parked claims wait, R35.13) |
 | `generated_at`, `cursor`, `changed`, `refresh_seconds` | as before | `cursor` is the journal head the snapshot includes at least; `changed` is false when it equals `since` |
 | `sessions`, `claims` | `Session[]`, `Claim[]` | The project's live sessions, a direct session only by the rule of `getPresence` (D726), and its granted and waiting claims |
-| `run_steps` | map of session id to `RunStepRef` | The step a row names (R16.24, D547), by the rule of `WhoReport.sessions[].run_step`: a running step of a run of this project that the session runs and that is given to its agent, one of its lanes or its person, the lowest-numbered when it runs more than one, and only when the reader may see the run. A session with no such step has no key. `run.goal` is `AuthoredText`, as written like every authored text of the snapshot, with its frame in `framed` ([Text and safety](#text-and-safety-r3814)). Optional until the server fills it |
+| `run_steps` | map of session id to `RunStepRef` | The step a row names (R16.24, D547), by the rule of `WhoReport.sessions[].run_step`: a running step of a run of this project that the session runs and that is given to its agent, one of its lanes or its person, the lowest-numbered when it runs more than one, and only when the reader may see the run. A session with no such step has no key. `run.goal` is `AuthoredText`, in its frame like every authored text of the snapshot; the board shows it as written, from `_meta` ([Text and safety](#text-and-safety-r3814)). Optional until the server fills it |
 | `my_conflicts` | `Conflict[]` | The granted claims of others that a waiting claim of the reader's member conflicts with, once each, across all of the reader's sessions in the project |
 | `my_waits` | `LiveBoardWait[]` | One per waiting claim of the reader's member in the project: `claim` (in `claims`) and `blocked_by`, the ids of the `my_conflicts` claims it conflicts with (the same `conflicts_with` test, so the board never matches patterns itself) |
 | `waiting_for_me` | `LiveBoardWaiter[]` | One per granted claim of the reader's member in the project that a waiting claim conflicts with or that an eligible handoff request is about: `claim`; `first_waiter`, the conflicting waiting claim with the lowest `queue_position`, then the earliest `requested_at` (in `claims`), or null; `request`, the newest request of kind `handoff` received by the reader with subject `claim:<claim>`, created at or after the claim's `granted_at`, in state `open` or `answered`, or null; `since`, the earlier of the waiter's `requested_at` and the request's creation. Oldest `since` first, at most 20 |
@@ -83,7 +84,9 @@ records, so it says nothing about other projects or members. It is false for a s
 Size: the structured content stays within 64 KiB (ADR 0038). The fixed fields (`project`, `reader`, `console_url`,
 `limits` and the four scalars) take under 2 KiB; the lists are cut from their ends by the status tool's `fit`, the
 longest first: `sessions`, `claims`, `my_conflicts`, `my_waits`, `waiting_for_me`, `my_pending_handoffs` and
-`handoff_items`. Cutting a session from `sessions` removes its key from `run_steps`. `fit` measures the serialized body, so a request's note counts with its frame.
+`handoff_items`. Cutting a session from `sessions` removes its key from `run_steps`. `fit` measures the structured
+content as it is sent, each authored text in its frame in `text` and in `framed`, which a note of many lines makes
+longer than the note as written. The texts as written in `_meta` are not structured content and are not counted.
 
 Text part: `baton_board`'s text stays the counts line it is ("Board at position …: N live sessions, M claims") plus
 "N things wait for you" when `my_conflicts`, `waiting_for_me` or `my_pending_handoffs` hold any; it names no person,
@@ -121,12 +124,16 @@ in place.
   removed by the server.
 - A request's note in `waiting_for_me` is `AuthoredText` with its author and its `frame()` form, at most 2,000
   characters as `baton_request_handoff` accepts it.
-- `baton_board` is the board's own tool (`_meta.ui.visibility: ["app"]`), and its answer has two readers. Its
-  structured content is the board's data: every `AuthoredText` of the snapshot (a request's note, a run's goal)
-  keeps its `text` as written, with its frame in `framed`, and the board shows people the `text`, as text nodes
-  like every other. Its text part is the model's: counts, places and claims, which names nobody and quotes no
-  note (the preceding Text part). The model reads the people and notes the board shows through `baton_status`, whose
-  answer frames every authored text, as every MCP answer does ([mcp.md](mcp.md#answers), D1071).
+- `baton_board` is the board's own tool (`_meta.ui.visibility: ["app"]`), but a host without MCP Apps can call it
+  too and hand its structured content and text part to the model. Its structured content therefore frames every
+  `AuthoredText` of the snapshot (a request's note and its answer, a claim's reason, a handoff's context, a run's
+  goal) as every MCP answer does, its `text` and `framed` alike ([mcp.md](mcp.md#answers)), and its text part
+  names nobody and quotes no note (the preceding Text part). The texts as written are only in the answer's `_meta`,
+  which hosts do not give the model: `io.firefly.baton/as_written` maps the JSON Pointer (RFC 6901) of each such
+  `text` in the structured content (`/waiting_for_me/0/request/text/text`) to the text as written, and is `{}` when
+  the snapshot has none. Before it shows the snapshot, the board puts each text back where its pointer names a
+  string of the structured content, and ignores a pointer that names nothing else; it shows people the `text`, as
+  text nodes like every other, and never a frame (D1073).
 - Text the app passes back to the model (`ui/message` or follow-up prompts) is framed as R6.3 requires.
 - No `eval`, no inline event handlers, no external origins. The inlined script needs no nonce: the host's policy
   allows inline script (MCP Apps 2026-01-26).
@@ -151,13 +158,21 @@ render the app loses nothing but the interactivity.
 Component tests in the Angular workspace; a bridge test harness that plays the host side (initialize, tool calls,
 visibility changes); an axe scan of the rendered states; a size check; and the real-surface release check in Claude
 and ChatGPT (R38.16). On the server, the MCP tests of `baton_board` prove each rule of [The snapshot](#the-snapshot):
-the fields and their sources, the 64 KiB fit with long notes, that it renews no session, that titles of items the
-reader may not read are left out, that `first_time` ignores other members' records, that every `AuthoredText.text`
-carries its frame, and that `surface-disabled` carries `contact` only for an active member, as the organization's
-setting says. A component test proves the board shows a framed note without its frame, its later lines without
-their marks, and an unframed text as it is.
+the fields and their sources, the 64 KiB fit of the content as sent with long notes, that it renews no session,
+that titles of items the reader may not read are left out, that `first_time` ignores other members' records, that
+every `AuthoredText.text` carries its frame and no text as written reaches the structured content or the text part,
+that `_meta` gives each text as written by its pointer, and that `surface-disabled` carries `contact` only for an
+active member, as the organization's setting says. Component tests prove the board shows each text as written from
+`_meta`, never its frame, and puts nothing where a pointer names no string of the answer.
 
 ## Changelog
+
+### 2026-12-25: the snapshot's texts as written in `_meta`
+
+- **Changed:** a host without MCP Apps can call `baton_board` and hand its answer to the model, so its structured
+  content frames every `AuthoredText` again, and the texts as written move to the answer's `_meta`
+  (`io.firefly.baton/as_written`, by JSON Pointer), which hosts do not give the model. The board puts them back
+  before it shows the snapshot, and the 64 KiB fit measures the content as sent (D1073).
 
 ### 2026-12-25: the snapshot's authored text as written
 

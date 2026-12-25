@@ -29,7 +29,7 @@ import dataclasses
 import datetime as dt
 import json
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -67,7 +67,7 @@ from baton_server.handoffs.application.services import HandoffFilter
 from baton_server.identity.application.messages import GetMe, ListDevices
 from baton_server.identity.application.views import MeView
 from baton_server.inbox.application.commands import ListInbox, ListRequests
-from baton_server.integration.mcp.answers import ToolAnswer
+from baton_server.integration.mcp.answers import AS_WRITTEN_META, ToolAnswer, framed_for_agents, written_texts
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet, require_answer_fits
 from baton_server.integration.mcp.fallback import BoardView, Waiter, fallback_text, is_mine, parse_time, shown_sessions
@@ -131,14 +131,25 @@ def structured_size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str).encode())
 
 
-def fit(body: dict[str, Any], keys: Sequence[str], ceiling: int = STRUCTURED_LIMIT) -> dict[str, int]:
-    """Cuts the lists ``body[key]`` from their ends until ``body`` fits ``ceiling`` bytes, each time from the list
-    with the most bytes left, so every list keeps a share and its first entries in order; answers how many entries
-    each list lost. The lists are replaced, never changed in place."""
-    sizes = {key: [structured_size(item) for item in body[key]] for key in keys}
+def sent_size(value: Any) -> int:
+    """The bytes of ``value`` as the structured content sends it: each authored text in its frame, which can be
+    longer than the text as written (``framed_for_agents``)."""
+    return structured_size(framed_for_agents(value))
+
+
+def fit(
+    body: dict[str, Any],
+    keys: Sequence[str],
+    ceiling: int = STRUCTURED_LIMIT,
+    measure: Callable[[Any], int] = structured_size,
+) -> dict[str, int]:
+    """Cuts the lists ``body[key]`` from their ends until ``body`` fits ``ceiling`` bytes as ``measure`` counts them,
+    each time from the list with the most bytes left, so every list keeps a share and its first entries in order;
+    answers how many entries each list lost. The lists are replaced, never changed in place."""
+    sizes = {key: [measure(item) for item in body[key]] for key in keys}
     left = {key: sum(sizes[key]) for key in keys}
     kept = {key: len(sizes[key]) for key in keys}
-    total = structured_size(body)
+    total = measure(body)
     while total > ceiling:
         longest = max((key for key in keys if kept[key]), key=lambda key: left[key], default=None)
         if longest is None:
@@ -192,18 +203,18 @@ def fit_who(body: dict[str, Any]) -> Listing:
 
 
 def fit_snapshot(body: dict[str, Any], referenced: Collection[str]) -> dict[str, int]:
-    """The live board's snapshot within the ceiling: first the project's sessions and the claims nothing of the
-    reader's names, then, only if that is not enough, the reader's own lists (who waits on them last but one, the
-    oldest kept); a claim the reader's kept lists name stays in ``claims`` while they name it. Answers how many entries
-    each list lost."""
+    """The live board's snapshot within the ceiling, as it is sent (``sent_size``): first the project's sessions and
+    the claims nothing of the reader's names, then, only if that is not enough, the reader's own lists (who waits on
+    them last but one, the oldest kept); a claim the reader's kept lists name stays in ``claims`` while they name it.
+    Answers how many entries each list lost."""
     claims = cast("list[dict[str, Any]]", body["claims"])
     body["claims"] = [claim for claim in claims if claim["id"] in referenced]
     body["claims_more"] = [claim for claim in claims if claim["id"] not in referenced]
-    cut = fit(body, ("sessions", "claims_more"))
+    cut = fit(body, ("sessions", "claims_more"), measure=sent_size)
     body["claims"] = [*body["claims"], *body.pop("claims_more")]
     cut["claims"] = cut.pop("claims_more")
-    if structured_size(body) > STRUCTURED_LIMIT:
-        cut.update(fit(body, READER_LISTS))
+    if sent_size(body) > STRUCTURED_LIMIT:
+        cut.update(fit(body, READER_LISTS, measure=sent_size))
         kept_handoffs = cast("list[Mapping[str, Any]]", body["my_pending_handoffs"])
         named = {str(ref) for handoff in kept_handoffs for ref in cast("list[Any]", handoff.get("items") or [])}
         body["handoff_items"] = [entry for entry in body["handoff_items"] if entry["id"] in named]
@@ -587,8 +598,9 @@ class StatusTools(ToolSet):
         listed_sessions = Listing(len(body["sessions"]), read_sessions, sessions.get("next_cursor") is not None)
         listed_claims = Listing(len(body["claims"]), read_claims, page.next_cursor is not None)
         text = board_text(body, call.spec.text_budget, listed_sessions, listed_claims)
-        # The MCP App shows the snapshot's texts to people, so they stay as written; their frames are in ``framed``.
-        return ToolAnswer(body, text, position_meta(), as_written=True)
+        # The structured content leaves framed, as every answer does: a host without MCP Apps may hand it to the
+        # model. The MCP App shows people the texts as written, from _meta, which hosts do not give the model.
+        return ToolAnswer(body, text, {**position_meta(), AS_WRITTEN_META: written_texts(body)})
 
     async def _without_idle_direct(self, call: ToolCall, page: Mapping[str, Any]) -> dict[str, Any]:
         """The live sessions the board lists: a direct session (the person herself) only by getPresence's rule, a

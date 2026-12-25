@@ -2,8 +2,9 @@
 
 Hosts show the structured content to the model too, so every ``AuthoredText`` in it carries its frame in ``text`` as
 well as in ``framed``, and a session's run goal, a plain string, carries its frame in its place: text another person
-wrote reaches the model cleaned and framed as the text part has it, never as written. Only the live board's snapshot
-keeps the text as written, since the MCP App shows it to people.
+wrote reaches the model cleaned and framed as the text part has it, never as written. The live board's snapshot is
+framed too, since a host without MCP Apps can call ``baton_board``; the MCP App shows people the texts as written,
+which travel in the answer's ``_meta`` (``AS_WRITTEN_META``, ``written_texts``), the part hosts do not give the model.
 
 A refusal about the call's content (a conflict, a stale token, a forbidden action, arguments that break the input
 schema) is a tool result with ``isError: true`` whose structured content is ``{"problem": <the REST problem>}``,
@@ -53,6 +54,7 @@ WAYS_ON_BESIDE_RESERVED = (
 )
 WAYS_ON_RESERVED = "Wait for it (baton_claim with wait) or pick other work."
 AS_OF_META = "io.firefly.baton/as_of"
+AS_WRITTEN_META = "io.firefly.baton/as_written"
 
 
 AUTHORED_KEYS = frozenset({"text", "author", "framed"})
@@ -79,6 +81,35 @@ def framed_for_agents(value: Any) -> Any:
     if isinstance(value, list):
         return [framed_for_agents(item) for item in cast("list[Any]", value)]
     return value
+
+
+def written_texts(body: Mapping[str, Any]) -> dict[str, str]:
+    """Each string of ``body`` that ``framed_for_agents`` frames (an ``AuthoredText.text``, a session's run goal), as
+    written, by its JSON Pointer (RFC 6901) in the framed body: what the MCP App puts back before it shows people the
+    board, in the order the body has them."""
+    found: dict[str, str] = {}
+    _differing(body, framed_for_agents(body), "", found)
+    return found
+
+
+def _differing(written: Any, framed: Any, pointer: str, found: dict[str, str]) -> None:
+    if isinstance(written, str):
+        if written != framed:
+            found[pointer] = written
+    elif isinstance(written, Mapping):
+        mapping = cast("Mapping[str, Any]", written)
+        framed_mapping = cast("Mapping[str, Any]", framed)
+        for key, item in mapping.items():
+            _differing(item, framed_mapping[key], f"{pointer}/{_pointer_token(key)}", found)
+    elif isinstance(written, list):
+        framed_list = cast("list[Any]", framed)
+        for index, item in enumerate(cast("list[Any]", written)):
+            _differing(item, framed_list[index], f"{pointer}/{index}", found)
+
+
+def _pointer_token(key: str) -> str:
+    """A key as a JSON Pointer reference token: ``~`` as ``~0``, then ``/`` as ``~1`` (RFC 6901, section 3)."""
+    return key.replace("~", "~0").replace("/", "~1")
 
 
 def _with_framed_goal(body: dict[str, Any]) -> dict[str, Any]:
@@ -109,18 +140,17 @@ def fitted_frame(text: str, author: str, ceiling: int) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ToolAnswer:
-    """A tool's answer before it is checked against the tool's output schema. ``as_written`` keeps each
-    ``AuthoredText.text`` as its author wrote it, for the one answer the MCP App shows people (the board)."""
+    """A tool's answer before it is checked against the tool's output schema; its structured content leaves framed
+    (``framed_for_agents``)."""
 
     body: Mapping[str, Any]
     text: str
     meta: Mapping[str, Any] = field(default_factory=dict[str, Any])
-    as_written: bool = False
 
     def result(self) -> types.CallToolResult:
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=self.text)],
-            structured_content=dict(self.body) if self.as_written else framed_for_agents(self.body),
+            structured_content=framed_for_agents(self.body),
             is_error=False,
             _meta=dict(self.meta) if self.meta else None,
         )

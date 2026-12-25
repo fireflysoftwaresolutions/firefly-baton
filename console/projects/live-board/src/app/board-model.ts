@@ -46,6 +46,38 @@ export function readerOf(status: StatusResult | null, snapshot: BoardSnapshot | 
   return {memberId: member?.id ?? null, name: member?.display_name ?? null, sessionId: status?.session?.id ?? null};
 }
 
+/** The `_meta` key of `baton_board`'s answer that holds the texts as written (contracts/mcp-app.md, Text and safety). */
+export const AS_WRITTEN_META = 'io.firefly.baton/as_written';
+
+/**
+ * The snapshot as the board shows it. `baton_board`'s structured content frames every text a person or agent wrote,
+ * since a host without MCP Apps may hand it to the model; the texts as written travel in the answer's `_meta`, which
+ * hosts do not give the model, each by its JSON Pointer (RFC 6901) in the structured content. Each goes back only
+ * where its pointer names a string of the answer; the answer itself is not changed.
+ */
+export function withTextsAsWritten<T>(structured: T, meta: Readonly<Record<string, unknown>> | undefined): T {
+  const texts = meta?.[AS_WRITTEN_META];
+  if (!texts || typeof texts !== 'object') return structured;
+  const shown = structuredClone(structured);
+  for (const [pointer, text] of Object.entries(texts)) if (typeof text === 'string') putText(shown, pointer, text);
+  return shown;
+}
+
+function putText(root: unknown, pointer: string, text: string): void {
+  if (!pointer.startsWith('/')) return;
+  const tokens = pointer.slice(1).split('/').map((token) => token.replaceAll('~1', '/').replaceAll('~0', '~'));
+  const last = tokens.pop() as string;
+  const parent = tokens.reduce<unknown>((node, token) => childOf(node, token), root);
+  if (typeof childOf(parent, last) === 'string') (parent as Record<string, unknown>)[last] = text;
+}
+
+/** The value a pointer's token names in a node: an array's index or an object's own key, else undefined. */
+function childOf(node: unknown, token: string): unknown {
+  if (Array.isArray(node)) return /^(0|[1-9][0-9]*)$/.test(token) ? node[Number(token)] : undefined;
+  if (node !== null && typeof node === 'object' && Object.hasOwn(node, token)) return (node as Record<string, unknown>)[token];
+  return undefined;
+}
+
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
