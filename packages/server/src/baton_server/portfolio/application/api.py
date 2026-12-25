@@ -26,7 +26,7 @@ from baton_server.portfolio.application.bodies import (
 from baton_server.portfolio.application.imports import ImportHistory, PortfolioImports
 from baton_server.portfolio.application.milestones import MilestoneService, MilestoneView
 from baton_server.portfolio.application.moves import ProjectMoves
-from baton_server.portfolio.application.ports import NoteFacts, unique_places
+from baton_server.portfolio.application.ports import NoteFacts, SourceBindings, unique_places
 from baton_server.portfolio.application.services import EffectivePolicy, GrantRestored, PortfolioService, Resolution
 from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
 from baton_server.portfolio.application.sources import DocumentIdentity, SourceService
@@ -34,6 +34,7 @@ from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, 
 from baton_server.portfolio.domain.initiatives import Risk
 from baton_server.portfolio.domain.notes import NoteSection, section_key
 from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility, due_cutoff, is_overdue
+from baton_server.portfolio.domain.sources import Binding
 from baton_server.shared.kernel.errors import Forbidden, NotFound
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
 
@@ -129,6 +130,27 @@ class SourceBinding:
     """A folder's synced library (``Source.base_uri``): its claims share the library's scope (ADR 0031, D75)."""
     project_name: str | None = field(default=None, compare=False)
     """The project's name, for a refusal that names it; two answers for one binding are equal whatever it is."""
+    source: SourceRef | None = field(default=None, compare=False)
+    """The path's source as ``source_refs`` names it, from the same read: a check names its claims' source by it."""
+
+
+def _path_bindings(bound: SourceBindings, found: Mapping[str, Binding]) -> dict[str, SourceBinding]:
+    """Each path's binding with its project and its source, as one read of the source found them."""
+    source = bound.source
+    ref = SourceRef(source.id, source.kind.value, source.display_url, frozenset(b.project_id for b in bound.bindings))
+    answers: dict[str, SourceBinding] = {}
+    for path, binding in found.items():
+        project = bound.projects.get(binding.project_id)
+        if project is not None:
+            answers[path] = SourceBinding(
+                binding.project_id,
+                source.kind.value,
+                archived=project.access.status is ProjectStatus.ARCHIVED,
+                base_uri=source.base_uri,
+                project_name=project.name,
+                source=ref,
+            )
+    return answers
 
 
 @service
@@ -337,41 +359,27 @@ class PortfolioApi:
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> SourceBinding | None:
         """The project whose binding of the source covers ``path`` (longest prefix wins), None when no binding of
         the source covers it."""
-        found = await self._service.binding_of_path(org_id, source_id, path)
-        if found is None:
-            return None
-        binding, source = found
-        projects = await self._service.projects_by_id(org_id, [binding.project_id])
-        project = projects.get(binding.project_id)
-        if project is None:
-            return None
-        return SourceBinding(
-            binding.project_id,
-            source.kind.value,
-            archived=project.status is ProjectStatus.ARCHIVED,
-            base_uri=source.base_uri,
-            project_name=project.name,
-        )
+        return (await self.projects_of_paths(org_id, source_id, [path])).get(path)
 
     async def projects_of_paths(
         self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
     ) -> dict[str, SourceBinding]:
-        """``project_of_path`` for many paths of one source in one read of its bindings and one of their projects
-        (D949): each path's covering binding (longest prefix wins); a path no binding covers is absent."""
-        found = await self._service.bindings_of_paths(org_id, source_id, paths)
-        projects = await self._service.projects_by_id(org_id, {binding.project_id for binding, _ in found.values()})
-        answers: dict[str, SourceBinding] = {}
-        for path, (binding, source) in found.items():
-            project = projects.get(binding.project_id)
-            if project is not None:
-                answers[path] = SourceBinding(
-                    binding.project_id,
-                    source.kind.value,
-                    archived=project.status is ProjectStatus.ARCHIVED,
-                    base_uri=source.base_uri,
-                    project_name=project.name,
-                )
-        return answers
+        """``project_of_path`` for many paths of one source, from one read of the source, its bindings and their
+        projects (D949): each path's covering binding (longest prefix wins); a path no binding covers is absent."""
+        bound, found = await self._service.bindings_of_paths(org_id, source_id, paths)
+        return _path_bindings(bound, found) if bound is not None else {}
+
+    async def projects_of_paths_with_roles(
+        self, principal: Principal, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> tuple[dict[str, SourceBinding], dict[uuid.UUID, ProjectRole]]:
+        """``projects_of_paths`` in the caller's organization, and the caller's role on each project of those paths
+        that it may see (as ``roles`` answers it), from the same read of their projects (a check's paths)."""
+        bound, found = await self._service.bindings_of_paths(principal.org_id, source_id, paths)
+        if bound is None:
+            return {}, {}
+        answers = _path_bindings(bound, found)
+        rows = {answer.project_id: bound.projects[answer.project_id].access for answer in answers.values()}
+        return answers, await self._service.access.roles_on(principal, list(rows.values()))
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project with exactly one binding (a resource named by its project), else None."""

@@ -41,6 +41,7 @@ from baton_server.portfolio.application.ports import (
     ProjectHistory,
     ProjectQuery,
     ProjectRepository,
+    SourceBindings,
     SourceRepository,
     WorkInFlight,
 )
@@ -531,31 +532,21 @@ class PortfolioService:
         await self._existed(principal.org_id, project_id, moment)
         return await self._d.bindings.live_for_project(principal.org_id, project_id, moment=moment)
 
-    async def binding_of_path(
-        self, org_id: uuid.UUID, source_id: uuid.UUID, path: str
-    ) -> tuple[Binding, Source] | None:
-        """The live binding of the source whose prefix covers ``path`` (the longest one; ``""`` is the whole source)."""
-        source = await self._d.sources.get(org_id, source_id)
-        if source is None:
-            return None
-        binding = binding_for_path(await self._d.bindings.live_for_source(org_id, source_id), path or "/")
-        return (binding, source) if binding is not None else None
-
     async def bindings_of_paths(
         self, org_id: uuid.UUID, source_id: uuid.UUID, paths: Sequence[str]
-    ) -> dict[str, tuple[Binding, Source]]:
-        """For each of ``paths``, the live binding of the source whose prefix covers it (the longest one), with the
-        source and its bindings read once; a path no binding covers is absent (D949)."""
-        source = await self._d.sources.get(org_id, source_id)
-        if source is None:
-            return {}
-        bindings = await self._d.bindings.live_for_source(org_id, source_id)
-        found: dict[str, tuple[Binding, Source]] = {}
+    ) -> tuple[SourceBindings | None, dict[str, Binding]]:
+        """The source with its live bindings and their projects, in one read (None for an unknown source), and for
+        each of ``paths`` the live binding whose prefix covers it (the longest one); a path no binding covers is
+        absent (D949)."""
+        bound = await self._d.bindings.live_with_source(org_id, source_id)
+        if bound is None:
+            return None, {}
+        found: dict[str, Binding] = {}
         for path in dict.fromkeys(paths):
-            binding = binding_for_path(bindings, path or "/")
+            binding = binding_for_path(bound.bindings, path or "/")
             if binding is not None:
-                found[path] = (binding, source)
-        return found
+                found[path] = binding
+        return bound, found
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project bound to exactly one, else None."""
@@ -589,10 +580,9 @@ class PortfolioService:
         """Each known source with the projects its live bindings name, in the order asked; unknown ids are left out."""
         found: list[tuple[Source, frozenset[uuid.UUID]]] = []
         for source_id in dict.fromkeys(source_ids):
-            source = await self._d.sources.get(org_id, source_id)
-            if source is not None:
-                bindings = await self._d.bindings.live_for_source(org_id, source_id)
-                found.append((source, frozenset(binding.project_id for binding in bindings)))
+            bound = await self._d.bindings.live_with_source(org_id, source_id)
+            if bound is not None:
+                found.append((bound.source, frozenset(binding.project_id for binding in bound.bindings)))
         return found
 
     async def bind_source(
@@ -992,10 +982,11 @@ class PortfolioService:
         return stored or PolicyVersion.no_overrides(project.org_id, project.id, project.created_at)
 
     async def effective_policy(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> EffectivePolicy:
-        defaults = await self._defaults(org_id)
+        """The organization defaults and the project's overrides over them, both read in one statement."""
+        stored, overrides = await self._d.policies.current_documents(org_id, project_id)
+        defaults = stored or PolicyVersion.builtin_defaults(org_id, await self._d.clock.now())
         if project_id is None:
             return EffectivePolicy(dict(defaults.document), defaults.version, None)
-        overrides = await self._d.policies.current(org_id, project_id)
         if overrides is None:
             return EffectivePolicy(dict(defaults.document), defaults.version, 1)
         return EffectivePolicy(

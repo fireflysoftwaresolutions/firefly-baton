@@ -18,6 +18,7 @@ from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from pyfly.data.relational.upsert import insert_if_absent, upsert
 from sqlalchemy import Select, Table, and_, any_, delete, exists, func, insert, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 
 from baton_server.portfolio.adapters.persistence.models import (
@@ -38,6 +39,7 @@ from baton_server.portfolio.adapters.persistence.models import (
 )
 from baton_server.portfolio.application.ports import (
     BindingRepository,
+    BoundProject,
     BoundSource,
     CorpusRepository,
     DeliveryPolicyRepository,
@@ -47,11 +49,13 @@ from baton_server.portfolio.application.ports import (
     InitiativeQuery,
     InitiativeRepository,
     NoteRepository,
+    PolicyDocument,
     PolicyRepository,
     ProjectAccessRow,
     ProjectHistory,
     ProjectQuery,
     ProjectRepository,
+    SourceBindings,
     SourceRepository,
 )
 from baton_server.portfolio.domain.access import ProjectGrant
@@ -666,6 +670,54 @@ class SqlBindings(Repository[SourceBindingModel, tuple[uuid.UUID, uuid.UUID]], B
             .order_by(SourceBindingModel.path_prefix, SourceBindingModel.id)
         )
         return [_binding(row[0], row[1].normalized_url) for row in rows]
+
+    async def live_with_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceBindings | None:
+        """The source, its live bindings by ``(path_prefix, id)`` and the access row and name of each project they
+        bind, in one statement: a check's paths need all three, and their claims' views the source again."""
+        rows = (
+            await self._require_session().execute(
+                select(
+                    SourceModel,
+                    SourceBindingModel,
+                    ProjectModel.id,
+                    ProjectModel.name,
+                    ProjectModel.team_id,
+                    ProjectModel.visibility,
+                    ProjectModel.status,
+                )
+                .select_from(SourceModel)
+                .outerjoin(
+                    SourceBindingModel,
+                    and_(
+                        SourceBindingModel.org_id == SourceModel.org_id,
+                        SourceBindingModel.source_id == SourceModel.id,
+                        SourceBindingModel.unbound_at.is_(None),
+                    ),
+                )
+                .outerjoin(
+                    ProjectModel,
+                    and_(
+                        ProjectModel.org_id == SourceBindingModel.org_id,
+                        ProjectModel.id == SourceBindingModel.project_id,
+                    ),
+                )
+                .where(SourceModel.org_id == org_id, SourceModel.id == source_id)
+                .order_by(SourceBindingModel.path_prefix, SourceBindingModel.id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        if not rows:
+            return None
+        source = _source(rows[0][0])
+        bindings = [_binding(row[1], source.normalized_url) for row in rows if row[1] is not None]
+        projects = {
+            project_id: BoundProject(
+                ProjectAccessRow(project_id, team_id, Visibility(visibility), ProjectStatus(status)), name
+            )
+            for _, _, project_id, name, team_id, visibility, status in rows
+            if project_id is not None
+        }
+        return SourceBindings(source, bindings, projects)
 
     async def add(self, binding: Binding) -> None:
         """``BindingOverlap`` when ``source_bindings_disjoint`` refuses the prefix (23P01)."""
@@ -1440,6 +1492,23 @@ class SqlPolicies(Repository[PolicyModel, tuple[uuid.UUID, uuid.UUID]], PolicyRe
         )
         found = await self._versions(org_id, [row] if row is not None else [])
         return found[0] if found else None
+
+    async def current_documents(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[PolicyDocument | None, PolicyDocument | None]:
+        """The highest stored version of the organization defaults and of ``project_id``'s overrides in one statement
+        (an effective policy needs both), without their reasons."""
+        scope = PolicyModel.project_id.is_(None)
+        if project_id is not None:
+            scope = or_(scope, PolicyModel.project_id == project_id)
+        rows = await self._require_session().execute(
+            select(PolicyModel.project_id, PolicyModel.version, PolicyModel.document)
+            .where(PolicyModel.org_id == org_id, scope)
+            .order_by(PolicyModel.project_id, PolicyModel.version.desc())
+            .ext(distinct_on(PolicyModel.project_id))
+        )
+        found = {row.project_id: PolicyDocument(row.version, row.document) for row in rows}
+        return found.get(None), (found.get(project_id) if project_id is not None else None)
 
     async def add(self, version: PolicyVersion) -> None:
         """Insert a version; ``StaleVersion`` with the stored version when ``(project, version)`` was stored

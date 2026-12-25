@@ -6,15 +6,18 @@ keeps disjoint, grants, note sections and policies whose versions are checked, a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime as dt
 import secrets
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
 from pyfly.context import ApplicationContext
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 from baton_server.journal.adapters.persistence import TextRepository
 from baton_server.journal.domain.entries import StoredText
@@ -30,13 +33,16 @@ from baton_server.portfolio.adapters.persistence.portfolio import (
 )
 from baton_server.portfolio.application.ports import (
     BindingRepository,
+    BoundProject,
     DeliveryPolicyRepository,
     DuplicateRecord,
     GrantRepository,
     InitiativeQuery,
     InitiativeRepository,
     NoteRepository,
+    PolicyDocument,
     PolicyRepository,
+    ProjectAccessRow,
     ProjectHistory,
     ProjectQuery,
     ProjectRepository,
@@ -79,6 +85,21 @@ texts = TextRepository()
 async def portfolio(baton: Any) -> AsyncIterator[ApplicationContext]:
     async with slice_of(baton, *REPOSITORIES, pool_size=4) as context:
         yield context
+
+
+@contextlib.contextmanager
+def captured() -> Iterator[list[str]]:
+    """The statements sent while the block runs."""
+    sent: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool) -> None:
+        sent.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
 
 
 def settings(org: Any) -> TransactionSettings:
@@ -266,6 +287,67 @@ async def test_bindings_of_one_source_never_overlap(portfolio: Any, organization
     assert [bound.binding.path_prefix for bound in of_project] == ["services/web", "services/api/v2"]
 
 
+async def test_a_source_reads_with_its_live_bindings_and_their_projects_in_one_statement(
+    portfolio: Any, organization: Any
+) -> None:
+    """A check's paths need the source, its live bindings and their projects: one statement answers all three, a
+    binding once unbound left out, and a source with no live binding still answers with none."""
+    bindings, sources = SqlBindings(), SqlSources()
+    web = project_of(organization, f"{organization.slug}/web", name="Web")
+    docs = project_of(organization, f"{organization.slug}/docs", name="Docs")
+    url = f"github.com/{organization.slug}/{secrets.token_hex(4)}"
+    alone = Source(uuid.uuid4(), organization.id, SourceKind.GIT, url, f"https://{url}", T0)
+
+    def binding(project: uuid.UUID, prefix: str, minute: int) -> Binding:
+        return Binding(
+            uuid.uuid4(), organization.id, project, organization.source_id, prefix, T0 + dt.timedelta(minutes=minute)
+        )
+
+    async def build() -> None:
+        await projects.add(web)
+        await projects.add(docs)
+        await sources.ensure(alone)
+        await bindings.add(binding(web.id, "services/web", 0))
+        await bindings.add(binding(organization.project_id, "services/api", 1))
+        unbound = binding(docs.id, "docs", 2)
+        await bindings.add(unbound)
+        unbound.unbound_at = T0 + dt.timedelta(days=1)
+        await bindings.save(unbound)
+
+    await in_unit(settings(organization), build)
+    with captured() as sent:
+        found = await in_unit(
+            settings(organization), lambda: bindings.live_with_source(organization.id, organization.source_id)
+        )
+    without = await in_unit(settings(organization), lambda: bindings.live_with_source(organization.id, alone.id))
+    unknown = await in_unit(settings(organization), lambda: bindings.live_with_source(organization.id, uuid.uuid4()))
+
+    assert found is not None
+    assert without is not None
+    assert sum(1 for statement in sent if "baton.source" in statement or "baton.projects" in statement) == 1
+    assert (found.source.id, found.source.normalized_url) == (
+        organization.source_id,
+        f"github.com/{organization.slug}/repo",
+    )
+    assert [(b.path_prefix, b.project_id) for b in found.bindings] == [
+        ("services/api", organization.project_id),
+        ("services/web", web.id),
+    ]
+    assert found.projects == {
+        organization.project_id: BoundProject(
+            ProjectAccessRow(
+                organization.project_id, organization.team_id, Visibility.ORGANIZATION, ProjectStatus.ACTIVE
+            ),
+            "Repo",
+        ),
+        web.id: BoundProject(
+            ProjectAccessRow(web.id, organization.team_id, Visibility.ORGANIZATION, ProjectStatus.ACTIVE), "Web"
+        ),
+    }
+    assert (without.source.id, list(without.bindings), dict(without.projects)) == (alone.id, [], {})
+    assert unknown is None
+
+
 async def test_a_grant_is_put_replaced_and_removed(portfolio: Any, organization: Any) -> None:
     grants = SqlGrants()
     grant = ProjectGrant(
@@ -409,6 +491,45 @@ async def test_policy_versions_list_newest_first_and_a_taken_version_is_stale(
         await in_unit(
             settings(organization), lambda: policies.add(dataclasses.replace(stored_current, id=uuid.uuid4()))
         )
+
+
+async def test_the_current_defaults_and_overrides_of_a_project_read_in_one_statement(
+    portfolio: Any, organization: Any
+) -> None:
+    """An effective policy is the organization's highest defaults version under the project's highest overrides:
+    one statement reads both, another project's overrides never among them."""
+    policies = SqlPolicies()
+    other = project_of(organization, f"{organization.slug}/other")
+    creator = Attribution(organization.id, TrustLevel.DEVICE_CLI, member_id=organization.member_id)
+
+    async def version(project: uuid.UUID | None, n: int) -> PolicyVersion:
+        document = {"lease_minutes": 10 * n, "of": str(project)}
+        reason = await stored(organization, "reason", f"v{n}")
+        return PolicyVersion(
+            organization.id, project, n, document, T0, id=uuid.uuid4(), reason=reason, created_by=creator, stored=True
+        )
+
+    never = await in_unit(
+        settings(organization), lambda: policies.current_documents(organization.id, organization.project_id)
+    )
+
+    async def add_all() -> None:
+        await projects.add(other)
+        for project, n in ((None, 2), (None, 3), (organization.project_id, 2), (other.id, 2), (other.id, 5)):
+            await policies.add(await version(project, n))
+
+    await in_unit(settings(organization), add_all)
+    with captured() as sent:
+        both = await in_unit(
+            settings(organization), lambda: policies.current_documents(organization.id, organization.project_id)
+        )
+    defaults_only = await in_unit(settings(organization), lambda: policies.current_documents(organization.id, None))
+
+    defaults = PolicyDocument(3, {"lease_minutes": 30, "of": "None"})
+    assert never == (None, None)
+    assert both == (defaults, PolicyDocument(2, {"lease_minutes": 20, "of": str(organization.project_id)}))
+    assert defaults_only == (defaults, None)
+    assert sum(1 for statement in sent if "baton.policies" in statement) == 1
 
 
 async def test_a_delivery_policy_reads_back_with_the_digest_of_its_document(portfolio: Any, organization: Any) -> None:

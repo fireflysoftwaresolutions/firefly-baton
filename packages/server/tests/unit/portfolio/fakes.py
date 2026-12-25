@@ -10,12 +10,15 @@ from typing import Any
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.milestones import MilestoneNameTaken
 from baton_server.portfolio.application.ports import (
+    BoundProject,
     BoundSource,
     DuplicateRecord,
     InitiativeQuery,
     NoteFacts,
+    PolicyDocument,
     ProjectAccessRow,
     ProjectQuery,
+    SourceBindings,
 )
 from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.corpus import AliasConflict, CorpusEntry, DocumentAlias
@@ -122,9 +125,10 @@ class MemorySources:
 
 
 class MemoryBindings:
-    def __init__(self, sources: MemorySources) -> None:
+    def __init__(self, sources: MemorySources, projects: MemoryProjects | None = None) -> None:
         self.rows: dict[uuid.UUID, Binding] = {}
         self._sources = sources
+        self._projects = projects
 
     async def get(self, org_id: uuid.UUID, binding_id: uuid.UUID) -> Binding | None:
         return copy.deepcopy(self.rows.get(binding_id))
@@ -142,6 +146,21 @@ class MemoryBindings:
         self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: Any = None
     ) -> Sequence[Binding]:
         return [copy.deepcopy(b) for b in self.rows.values() if b.source_id == source_id and b.live]
+
+    async def live_with_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceBindings | None:
+        source = self._sources.rows.get(source_id)
+        if source is None:
+            return None
+        bindings = sorted(await self.live_for_source(org_id, source_id), key=lambda b: (b.path_prefix, b.id))
+        stored = self._projects.rows if self._projects is not None else {}
+        projects = {
+            project.id: BoundProject(
+                ProjectAccessRow(project.id, project.team_id, project.visibility, project.status), project.name
+            )
+            for binding in bindings
+            if (project := stored.get(binding.project_id)) is not None
+        }
+        return SourceBindings(source, bindings, projects)
 
     async def add(self, binding: Binding) -> None:
         for other in self.rows.values():
@@ -339,6 +358,16 @@ class MemoryPolicies:
     ) -> PolicyVersion | None:
         mine = [v for v in self.rows if v.project_id == project_id]
         return max(mine, key=lambda v: v.version, default=None)
+
+    async def current_documents(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[PolicyDocument | None, PolicyDocument | None]:
+        defaults = await self.current(org_id, None)
+        overrides = await self.current(org_id, project_id) if project_id is not None else None
+        return (
+            PolicyDocument(defaults.version, defaults.document) if defaults is not None else None,
+            PolicyDocument(overrides.version, overrides.document) if overrides is not None else None,
+        )
 
     async def add(self, version: PolicyVersion) -> None:
         if any(v.project_id == version.project_id and v.version == version.version for v in self.rows):

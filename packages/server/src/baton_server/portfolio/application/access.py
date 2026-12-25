@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -76,8 +76,19 @@ class ProjectAccess:
             remembered.roles = await self._read_roles(principal)
         return dict(remembered.roles)
 
+    async def roles_on(self, principal: Principal, rows: Collection[ProjectAccessRow]) -> dict[uuid.UUID, ProjectRole]:
+        """``roles`` restricted to the projects of ``rows``, computed from those rows: a caller that read some
+        projects' rows already (a check, with its paths' bindings) reads no row of every project."""
+        remembered = _remembered.get()
+        if remembered is not None and remembered.principal == principal:
+            every = await self.roles(principal)
+            return {row.id: every[row.id] for row in rows if row.id in every}
+        return await self._roles_of(principal, rows)
+
     async def _read_roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
-        rows = await self._projects.access_rows(principal.org_id)
+        return await self._roles_of(principal, await self._projects.access_rows(principal.org_id))
+
+    async def _roles_of(self, principal: Principal, rows: Iterable[ProjectAccessRow]) -> dict[uuid.UUID, ProjectRole]:
         teams: Mapping[uuid.UUID, str] = {}
         grants: dict[uuid.UUID, ProjectRole] = {}
         if principal.member_id is not None:

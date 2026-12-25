@@ -42,6 +42,7 @@ from baton_server.coordination.application.ports import (
     PathProject,
     Projects,
     SessionLeases,
+    SourceInfo,
 )
 from baton_server.coordination.application.visibility import readable_projects
 from baton_server.coordination.domain.claims import (
@@ -214,6 +215,8 @@ class CheckResult:
     viewer_refused: bool = False
     """An auto-claim of a viewer of the project (D200, ADR 0048): it claimed nothing and answers as a refused claim
     does, denied where the policy enforces and warned where it advises (``VIEWER_REFUSAL``)."""
+    sources: Mapping[uuid.UUID, SourceInfo] = field(default_factory=dict[uuid.UUID, SourceInfo], compare=False)
+    """The sources the check read with its paths' bindings: the views of the claims it met name them as read."""
 
 
 VIEWER_REFUSAL = "You view this project, so you cannot claim in it."
@@ -1224,10 +1227,11 @@ class ClaimService:
         enforcement = Enforcement.ADVISE
         claimed: list[ClaimResult] = []
         viewer_refused = False
+        sources: Mapping[uuid.UUID, SourceInfo] = {}
         if paths:
             if source_id is None:
                 raise ValidationFailed("A check of paths names its source.", errors=[("/source", "required")])
-            path_answers, enforcement, claimed, viewer_refused = await self._check_paths(
+            path_answers, enforcement, claimed, viewer_refused, sources = await self._check_paths(
                 principal, source_id, branch, paths, mode, auto_claim, reason, own_branch, now
             )
             answers.extend(path_answers)
@@ -1240,7 +1244,7 @@ class ClaimService:
             answers.append(check_resource(probe, candidates, caller=caller, mode=mode or probe.mode, now=now))
         await self._journal_meetings(principal, answers)
         lost = await self._lost(principal, held_tokens, now)
-        return CheckResult(tuple(answers), lost, tuple(claimed), now, enforcement, viewer_refused)
+        return CheckResult(tuple(answers), lost, tuple(claimed), now, enforcement, viewer_refused, sources)
 
     async def _journal_meetings(self, principal: Principal, answers: Sequence[PathCheck]) -> None:
         """``claim.met`` (contention, D830): each claim of another session that a check met in conflict, journaled
@@ -1286,15 +1290,15 @@ class ClaimService:
         reason: str | None,
         own_branch: str | None,
         now: dt.datetime,
-    ) -> tuple[list[PathCheck], Enforcement, list[ClaimResult], bool]:
+    ) -> tuple[list[PathCheck], Enforcement, list[ClaimResult], bool, Mapping[uuid.UUID, SourceInfo]]:
         """The answer per path, each under the policy of the project whose binding covers it (D949), the check's
-        enforcement, what ``auto_claim`` claimed, and whether a viewer's auto-claim claimed nothing because a viewer
-        never claims (ADR 0048). A path no binding covers, or in a project the caller may not see, answers
+        enforcement, what ``auto_claim`` claimed, whether a viewer's auto-claim claimed nothing because a viewer
+        never claims (ADR 0048), and the source as read with its bindings. A path no binding covers, or in a project
+        the caller may not see, answers
         not_coordinated and changes no other path's answer. Where paths conflict or a claim is refused, the projects
         of those paths decide the enforcement (enforce when one of them enforces); otherwise the first coordinated
         path's project does."""
-        found = await self._projects.projects_of_paths(principal.org_id, source_id, paths)
-        roles = await self._projects.project_roles(principal, {project.project_id for project in found.values()})
+        found, roles = await self._projects.projects_and_roles_of_paths(principal, source_id, paths)
         groups: dict[uuid.UUID, tuple[PathProject, list[str]]] = {}
         for path in dict.fromkeys(paths):
             project = found.get(path)
@@ -1321,7 +1325,8 @@ class ClaimService:
             final = Enforcement.ENFORCE if Enforcement.ENFORCE in contested else Enforcement.ADVISE
         else:
             final = first or Enforcement.ADVISE
-        return checks, final, claimed, refused_any
+        sources = {project.source.id: project.source for project in found.values() if project.source is not None}
+        return checks, final, claimed, refused_any, sources
 
     async def _own_branch(
         self, principal: Principal, source_id: uuid.UUID, own_branch: str | None

@@ -314,9 +314,11 @@ class ClaimViews:
         *,
         now: dt.datetime | None = None,
         moment: AsOf | None = None,
+        sources: Mapping[uuid.UUID, SourceInfo] | None = None,
     ) -> list[ClaimView]:
         """Views of ``claims`` for ``principal``: one reference read, one queue read per scope, one item read. As of
-        ``moment``, the queues are read as they stood then and ``now`` defaults to its commit time."""
+        ``moment``, the queues are read as they stood then and ``now`` defaults to its commit time. ``sources`` are
+        sources already read in this unit with their live bindings (a check's), named as given."""
         if not claims:
             return []
         if now is None and moment is not None:
@@ -327,13 +329,13 @@ class ClaimViews:
         humans = await self._items.human_ids(
             principal.org_id, [claim.item_id for claim in claims if claim.item_id is not None]
         )
-        sources = await self._sources(principal.org_id, claims)
+        named = await self._sources(principal.org_id, claims, sources or {})
         parked_in = await self._parked_projects(principal, claims)
         carried = await self._carried(principal, claims)
         indexed = {scope: WaitingQueue(queue) for scope, queue in queues.items()}
         empty = WaitingQueue(())
         return [
-            self._view(principal, claim, book, indexed.get(claim.scope, empty), humans, at, sources, parked_in, carried)
+            self._view(principal, claim, book, indexed.get(claim.scope, empty), humans, at, named, parked_in, carried)
             for claim in claims
         ]
 
@@ -365,10 +367,13 @@ class ClaimViews:
                 found[project_id] = {"id": encode("prj", project_id), "name": project.name}
         return found
 
-    async def _sources(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[uuid.UUID, SourceInfo]:
-        """Each source the claims name, read once with the projects its live bindings name now: a claim names its
-        source only while its project binds it, so a binding removed after the claim stops naming it, even as of a
-        past moment (the claim row's source id alone is never enough)."""
+    async def _sources(
+        self, org_id: uuid.UUID, claims: Sequence[Claim], known: Mapping[uuid.UUID, SourceInfo]
+    ) -> dict[uuid.UUID, SourceInfo]:
+        """Each source the claims name, read once with the projects its live bindings name now (or as ``known``
+        gives it, read so in this unit): a claim names its source only while its project binds it, so a binding
+        removed after the claim stops naming it, even as of a past moment (the claim row's source id alone is never
+        enough)."""
         if self._projects is None:
             return {}
         wanted = dict.fromkeys(
@@ -378,7 +383,10 @@ class ClaimViews:
         )
         found: dict[uuid.UUID, SourceInfo] = {}
         for source_id in wanted:
-            if source_id is not None and (info := await self._projects.source(org_id, source_id)) is not None:
+            if source_id is None:
+                continue
+            info = known.get(source_id) or await self._projects.source(org_id, source_id)
+            if info is not None:
                 found[source_id] = info
         return found
 
@@ -572,7 +580,10 @@ class ClaimViews:
         found = {claim.id: claim for answer in result.paths for claim in answer.claims}
         found.update((lost.successor.id, lost.successor) for lost in result.lost if lost.successor is not None)
         claims = list(found.values())
-        views = {view.claim.id: view for view in await self.views(principal, claims, now=result.checked_at)}
+        views = {
+            view.claim.id: view
+            for view in await self.views(principal, claims, now=result.checked_at, sources=result.sources)
+        }
         granted = {claimed.claim.patterns[0].text: claimed for claimed in result.claimed if claimed.claim.patterns}
         results: list[PathResultView] = []
         conflicting = False

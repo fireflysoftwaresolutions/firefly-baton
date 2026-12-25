@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from baton_server.coordination.domain.claims import Claim, ClaimState, ResourceKind
@@ -377,6 +377,9 @@ class PathProject:
     name: str | None = None
     """The project's name, as the answers that name a parked claim's project print it (D413); None where the port's
     reader does not say."""
+    source: SourceInfo | None = field(default=None, compare=False)
+    """The path's source, read with its binding: the claims a check meets there name it without another read; None
+    where the port's reader does not say."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,6 +413,13 @@ class Projects(Protocol):
     ) -> Mapping[str, PathProject]:
         """Each path's project and policy, in one read of the source's bindings (D949); a path no binding covers is
         absent."""
+        ...
+
+    async def projects_and_roles_of_paths(
+        self, principal: Principal, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> tuple[Mapping[str, PathProject], Mapping[uuid.UUID, ProjectRole]]:
+        """``projects_of_paths`` in the caller's organization and ``project_roles`` of the projects found, from one
+        read of those projects (a check's paths)."""
         ...
 
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None: ...

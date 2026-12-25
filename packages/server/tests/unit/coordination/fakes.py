@@ -476,6 +476,12 @@ class MemoryClaims:
             return None
         return self.roles.get(principal.member_id or uuid.UUID(int=0), ProjectRole.CONTRIBUTOR)
 
+    async def projects_and_roles_of_paths(
+        self, principal: Principal, source_id: uuid.UUID, paths: Sequence[str]
+    ) -> tuple[Mapping[str, PathProject], Mapping[uuid.UUID, ProjectRole]]:
+        found = await self.projects_of_paths(principal.org_id, source_id, paths)
+        return found, await self.project_roles(principal, {project.project_id for project in found.values()})
+
     async def project_roles(
         self, principal: Principal, project_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, ProjectRole]:

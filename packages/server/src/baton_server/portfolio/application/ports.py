@@ -94,6 +94,24 @@ class BoundSource:
     source: Source
 
 
+@dataclass(frozen=True, slots=True)
+class BoundProject:
+    """A project a source's live binding names: who may see it (its access row) and its name."""
+
+    access: ProjectAccessRow
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceBindings:
+    """A source with its live bindings by ``(path_prefix, id)`` and the projects they bind, as one statement reads
+    them."""
+
+    source: Source
+    bindings: Sequence[Binding]
+    projects: Mapping[uuid.UUID, BoundProject]
+
+
 class SourceRepository(Protocol):
     async def get(self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: AsOf | None = None) -> Source | None: ...
     async def find(
@@ -160,6 +178,10 @@ class BindingRepository(Protocol):
     async def live_for_source(
         self, org_id: uuid.UUID, source_id: uuid.UUID, *, moment: AsOf | None = None
     ) -> Sequence[Binding]: ...
+    async def live_with_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceBindings | None:
+        """The source, its live bindings and the projects they bind, in one read; None for an unknown source."""
+        ...
+
     async def add(self, binding: Binding) -> None:
         """Raises ``BindingOverlap`` (portfolio.domain.sources) when the exclusion constraint refuses the prefix."""
         ...
@@ -276,11 +298,26 @@ class InitiativeRepository(Protocol):
     async def save_section(self, section: InitiativeSection, *, based_on: int) -> None: ...
 
 
+@dataclass(frozen=True, slots=True)
+class PolicyDocument:
+    """A stored policy version's number and document: what an effective policy is made of."""
+
+    version: int
+    document: Mapping[str, Any]
+
+
 class PolicyRepository(Protocol):
     async def current(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, *, moment: AsOf | None = None
     ) -> PolicyVersion | None:
         """The highest stored version of the organization defaults (``None``) or of a project's overrides."""
+        ...
+
+    async def current_documents(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[PolicyDocument | None, PolicyDocument | None]:
+        """The highest stored version of the organization defaults and of ``project_id``'s overrides (None for the
+        organization alone), in one read; None for one never stored."""
         ...
 
     async def add(self, version: PolicyVersion) -> None:

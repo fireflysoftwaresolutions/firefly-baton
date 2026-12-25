@@ -94,7 +94,7 @@ class Harness:
             PortfolioDeps(
                 projects=self.projects,
                 sources=self.sources,
-                bindings=MemoryBindings(self.sources),
+                bindings=MemoryBindings(self.sources, self.projects),
                 grants=MemoryGrants(),
                 notes=self.notes,
                 initiatives=self.initiatives,
