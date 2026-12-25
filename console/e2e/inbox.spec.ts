@@ -311,7 +311,7 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toHaveText('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');
     // The sheet moves on to the next item that waits (D167), its heading focused so a screen reader names it.
-    await expect(page).toHaveURL(new RegExp(`${following}$`));
+    await expect(page).toHaveURL((url) => url.pathname === following);
     await expect(detail.locator('.sheet-head h2')).toBeFocused();
   });
 
