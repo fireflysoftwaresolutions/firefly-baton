@@ -304,3 +304,85 @@ def test_an_operator_chosen_directory_other_users_can_write_is_refused(
     monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(shared))
     with pytest.raises(ValueError, match=r"PROMETHEUS_MULTIPROC_DIR .*metrics is writable by other users"):
         share_across_workers(2)
+
+
+OPEN_FOLDER_REFUSED = r"PROMETHEUS_MULTIPROC_DIR .*open is writable by other users without the sticky bit"
+
+
+def _shared_folder(path: Path) -> Path:
+    """A folder like ``/tmp``: anyone can add a name to it, and only a name's owner can remove or replace it."""
+    path.mkdir()
+    path.chmod(0o1777)
+    return path
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners, modes and links")
+def test_an_operator_chosen_link_is_refused_and_the_files_where_it_leads_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another local user plants the chosen name in a shared folder as a link to an owner-only directory of the
+    server's user: followed, the start would check that directory and delete its ``.db`` files."""
+    target = tmp_path / "app-data"
+    target.mkdir(mode=0o700)
+    (target / "orders.db").write_text("the application's database")
+    link = _shared_folder(tmp_path / "shared") / "baton-metrics"
+    link.symlink_to(target)
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(link))
+
+    with pytest.raises(ValueError, match=r"PROMETHEUS_MULTIPROC_DIR .*baton-metrics is a symbolic link"):
+        share_across_workers(2)
+
+    assert (target / "orders.db").read_text() == "the application's database"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners, modes and links")
+def test_an_operator_chosen_directory_in_a_folder_others_can_write_is_refused_and_its_files_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the sticky bit any user can rename the chosen directory away and put a link of theirs in its place."""
+    open_folder = tmp_path / "open"
+    open_folder.mkdir()
+    open_folder.chmod(0o777)
+    chosen = open_folder / "metrics"
+    chosen.mkdir(mode=0o700)
+    (chosen / "worker_1.db").write_text("counts")
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(chosen))
+
+    with pytest.raises(ValueError, match=OPEN_FOLDER_REFUSED):
+        share_across_workers(2)
+
+    assert (chosen / "worker_1.db").read_text() == "counts"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners, modes and links")
+def test_a_link_on_the_chosen_path_is_checked_where_it_leads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    open_folder = tmp_path / "open"
+    open_folder.mkdir()
+    open_folder.chmod(0o777)
+    (open_folder / "metrics").mkdir(mode=0o700)
+    alias = tmp_path / "alias"
+    alias.symlink_to(open_folder)
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(alias / "metrics"))
+
+    with pytest.raises(ValueError, match=OPEN_FOLDER_REFUSED):
+        share_across_workers(2)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX owners, modes and links")
+def test_a_directory_of_this_user_in_a_shared_folder_reached_through_a_link_of_its_own_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As ``/tmp/baton-metrics`` on macOS, where ``/tmp`` is root's link to the shared ``/private/tmp``: nobody else can
+    replace the link or the directory, so the start empties the directory of the last start's files."""
+    shared = _shared_folder(tmp_path / "shared")
+    chosen = shared / "metrics"
+    chosen.mkdir(mode=0o700)
+    (chosen / "worker_1.db").write_text("counts")
+    (chosen / "notes.txt").write_text("kept")
+    alias = tmp_path / "tmp"
+    alias.symlink_to(shared)
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(alias / "metrics"))
+
+    assert share_across_workers(2) == str(alias / "metrics")
+
+    assert sorted(entry.name for entry in chosen.iterdir()) == ["notes.txt"]

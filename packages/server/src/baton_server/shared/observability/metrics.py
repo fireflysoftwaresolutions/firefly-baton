@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import contextlib
+import fnmatch
 import math
 import os
 import re
@@ -253,6 +254,11 @@ HEALTH_FILE_PREFIX: Final = "worker-health-"
 (:mod:`~baton_server.shared.observability.worker_health`)."""
 _DIRECTORY_PREFIX: Final = "baton-metrics-"
 """The start of the name of a server's workers' directory, followed by its launcher's pid and a random end."""
+_LEFT_BY_A_STOPPED_SERVER: Final = ("*.db", f"{HEALTH_FILE_PREFIX}*", f".{HEALTH_FILE_PREFIX}*")
+"""The files a stopped server's workers leave in an operator-chosen directory: their metric files, and their health
+files with those a worker was writing when it stopped."""
+_LINKS_FOLLOWED: Final = 40
+"""The most symbolic links an operator-chosen path may pass through, as Linux resolves at most."""
 
 _GAUGES: dict[str, Gauge] = {}
 """Every baton gauge, created once per process: prometheus_client registers a name once in its process-global
@@ -274,16 +280,12 @@ def share_across_workers(workers: int) -> str | None:
 
     When the operator sets ``PROMETHEUS_MULTIPROC_DIR``, that directory serves, made owner-only when it does not exist,
     and the files a stopped server left in it are removed first: their counts would add to the new workers', and their
-    workers' health would count for the new replica. A directory another user owns or can write is refused
-    (:func:`_refuse_unless_own`)."""
+    workers' health would count for the new replica. A directory another user owns or can write is refused, and so is
+    a path that is a symbolic link or that another user could replace on the way (:func:`_empty_chosen`)."""
     chosen = os.environ.get(MULTIPROCESS_DIRECTORY)
     if chosen:
         directory = Path(chosen)
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _refuse_unless_own(directory)
-        for pattern in ("*.db", f"{HEALTH_FILE_PREFIX}*", f".{HEALTH_FILE_PREFIX}*"):
-            for stale in directory.glob(pattern):
-                stale.unlink(missing_ok=True)
+        _empty_chosen(directory)
         return str(directory)
     if workers <= 1:
         return None
@@ -295,23 +297,121 @@ def share_across_workers(workers: int) -> str | None:
     return made
 
 
-def _refuse_unless_own(directory: Path) -> None:
-    """Refuse an operator-chosen directory that another user owns or can write: another user could read its metric
-    files, or add files whose counts the scrape sums. On Windows file modes say nothing of this, and nothing is
-    checked."""
+def _empty_chosen(directory: Path) -> None:
+    """Make the operator-chosen ``directory`` owner-only when it does not exist, check it, and remove the files a
+    stopped server left in it.
+
+    The path is checked before anything is made and again after (:func:`_refuse_replaceable`), then the directory is
+    opened without following a link, checked on that descriptor (:func:`_open_own`), and emptied through it, so the
+    directory checked is the one emptied, never one a link leads to. On Windows file modes say nothing of another
+    user's reach, nothing is checked, and the files are removed by name."""
     if os.name == "nt":
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for pattern in _LEFT_BY_A_STOPPED_SERVER:
+            for stale in directory.glob(pattern):
+                stale.unlink(missing_ok=True)
         return
-    status = directory.stat()
+    _refuse_replaceable(directory)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    descriptor = _open_own(directory, _refuse_replaceable(directory))
+    try:
+        for name in os.listdir(descriptor):
+            if any(fnmatch.fnmatchcase(name, pattern) for pattern in _LEFT_BY_A_STOPPED_SERVER):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _refuse_replaceable(directory: Path) -> Path:
+    """Walk the chosen path from the root as the system resolves it, link by link, and refuse it when its last
+    component is a symbolic link, or when another user could replace a folder or a link on the way: one that belongs
+    to a user other than root or this one, or a folder that others can write without the sticky bit. A link another
+    user planted in a shared folder such as ``/tmp`` would lead the start to empty a directory never meant for
+    metrics, and could lead the workers elsewhere after the check.
+
+    Returns the directory's path without links; when a folder on the way does not exist yet, the rest of the path
+    follows the last folder that does."""
+    names = list(reversed(Path.cwd().joinpath(directory).parts))
+    walked = Path(names.pop())
+    _refuse_writable_by_others(directory, walked, os.stat(walked))
+    links = 0
+    while names:
+        name = names.pop()
+        if name == "..":
+            walked = walked.parent
+            continue
+        here = walked / name
+        try:
+            status = os.lstat(here)
+        except FileNotFoundError:
+            return here.joinpath(*reversed(names))
+        if stat.S_ISLNK(status.st_mode):
+            if not names:
+                raise ValueError(
+                    f"{MULTIPROCESS_DIRECTORY} {directory} is a symbolic link: choose the directory itself, or leave "
+                    "it unset"
+                )
+            links += 1
+            if links > _LINKS_FOLLOWED:
+                raise ValueError(
+                    f"{MULTIPROCESS_DIRECTORY} {directory} passes through more than {_LINKS_FOLLOWED} symbolic links"
+                )
+            _refuse_another_owner(directory, here, status)
+            target = Path(os.readlink(here)).parts
+            if target and target[0] == os.sep:  # an absolute link starts again from the root
+                walked, target = Path(os.sep), target[1:]
+            names.extend(reversed(target))
+            continue
+        if not names:
+            return here
+        _refuse_another_owner(directory, here, status)
+        _refuse_writable_by_others(directory, here, status)
+        walked = here
+    return walked
+
+
+def _refuse_another_owner(directory: Path, here: Path, status: os.stat_result) -> None:
+    if status.st_uid not in (0, os.getuid()):
+        raise ValueError(
+            f"{MULTIPROCESS_DIRECTORY} {directory}: {here} belongs to another user, who could replace it: choose a "
+            "path whose folders and links are this user's or root's, or leave it unset"
+        )
+
+
+def _refuse_writable_by_others(directory: Path, here: Path, status: os.stat_result) -> None:
+    if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not status.st_mode & stat.S_ISVTX:
+        raise ValueError(
+            f"{MULTIPROCESS_DIRECTORY} {directory}: {here} is writable by other users without the sticky bit (mode "
+            f"{stat.S_IMODE(status.st_mode):o}), so they could replace what it holds: choose another, or leave it unset"
+        )
+
+
+def _open_own(directory: Path, path: Path) -> int:
+    """Open the chosen directory at ``path``, its path without links, without following a link, and refuse it when
+    another user owns it or can write it: another user could read its metric files, or add files whose counts the
+    scrape sums. Returns the open descriptor."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        raise ValueError(
+            f"{MULTIPROCESS_DIRECTORY} {directory} cannot be opened as a directory without following a link: "
+            f"{error.strerror}"
+        ) from error
+    status = os.fstat(descriptor)
     if status.st_uid != os.getuid():
+        os.close(descriptor)
         raise ValueError(
             f"{MULTIPROCESS_DIRECTORY} {directory} belongs to another user: choose a directory of this user's, or "
             "leave it unset"
         )
     if status.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        os.close(descriptor)
         raise ValueError(
             f"{MULTIPROCESS_DIRECTORY} {directory} is writable by other users (mode {stat.S_IMODE(status.st_mode):o}): "
             "make it 0700, or leave it unset"
         )
+    return descriptor
 
 
 def _remove_directories_of_gone_launchers(temporary: Path) -> None:

@@ -95,7 +95,9 @@ worker, `baton-server` keeps every worker's values in a directory of its own, wh
 removes as it stops, and the worker that answers the scrape reads them all. The directory is in the system's
 temporary directory (`/tmp` in the image), so keep it writable; set `PROMETHEUS_MULTIPROC_DIR` to choose another, one
 for each replica, which `baton-server` empties at each start. It makes that directory owner-only (`0700`) when it is
-missing, and refuses to start when another user owns it or can write to it. Counters and histograms add up every
+missing, and refuses to start when another user owns it or can write to it, when the path is a symbolic link, or when
+another user could replace a folder or link on the way (one that belongs to a user other than root, or a folder others
+can write without the sticky bit that `/tmp` has). Counters and histograms add up every
 worker's counts,
 those of workers that have stopped included, so `rate()` reads no reset when a worker is replaced. Each gauge is one
 series, with the replica's value:
