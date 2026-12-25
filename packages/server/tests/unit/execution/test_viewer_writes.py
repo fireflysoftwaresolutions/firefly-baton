@@ -204,6 +204,22 @@ async def test_a_viewer_withdraws_no_decision() -> None:
     assert world.state.decisions[decision].state is DecisionState.OPEN
 
 
+async def test_runs_built_without_the_initiatives_readers_change_no_decision_asked_in_an_initiative() -> None:
+    """Whether the caller only views an initiative's projects is the initiatives' readers' to say: without them the
+    runs fail closed, as asking in an initiative does, and never let a viewer through."""
+    world = World()
+    session = await session_of(world)
+    decision = await guided_for_ana(world, session)
+    asked = world.state.decisions[decision]
+    asked.project_id, asked.initiative_id = None, uuid.uuid4()
+    caller = writing(session_principal(session), "POST", f"/v1/decisions/{decision}:withdraw")
+
+    with pytest.raises(RuntimeError, match="built without the initiatives' readers"):
+        await world.runs.withdraw_decision(caller, decision, "the survey moved to another team")
+
+    assert world.state.decisions[decision].state is DecisionState.OPEN
+
+
 async def test_a_viewer_ends_no_lane() -> None:
     world = World()
     session = await session_of(world)

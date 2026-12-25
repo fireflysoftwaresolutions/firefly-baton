@@ -1409,11 +1409,9 @@ class RunService:
         if decision.initiative_id is None:
             await self._sessions.refuse_marked_viewer(principal, decision.project_id)
             return
-        if (
-            principal.viewer_refused
-            and self._initiatives is not None
-            and await self._initiatives.views_only(principal, decision.initiative_id)
-        ):
+        if self._initiatives is None:
+            raise RuntimeError("the runs were built without the initiatives' readers")
+        if principal.viewer_refused and await self._initiatives.views_only(principal, decision.initiative_id):
             raise Forbidden(
                 "You view this initiative's projects, so you cannot change it.",
                 extensions={"role": ProjectRole.VIEWER.value},
