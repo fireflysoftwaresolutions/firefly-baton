@@ -38,7 +38,7 @@ RUN = uuid.UUID(int=5101)
 ACTIVITY = uuid.UUID(int=5201)
 TEAM_A, TEAM_B = uuid.UUID(int=5301), uuid.UUID(int=5302)
 SUPPRESSED = "fewer than 3 people"
-GROUPINGS = ("day", "item", "project", "kind_of_work")
+GROUPINGS = ("day", "item", "project", "kind_of_work", "agent_kind")
 
 
 def at(day: int, hour: int, minute: int = 0, *, month: int = 11) -> dt.datetime:
@@ -146,8 +146,8 @@ def project(harness: Harness) -> str:
 async def test_a_team_read_beside_its_project_read_never_gives_xavis_minutes(payments: Harness) -> None:
     """AB-103: Lea reads her team (Ana, Ben, Cara and Lea) and the project. The project's November 2 cell is
     whole (227 agent minutes over 4 people); the team holds part of it, and Xavi's 47 minutes are its rest, so the
-    team's total and its day, item, project and kind of work groups carry no number. With Xavi at 53 minutes the
-    team's figures are the same."""
+    team's total and its day, item, project, kind of work and agent kind groups carry no number. With Xavi at 53
+    minutes the team's figures are the same."""
     payments.members.teams[TEAM] = [ANA, BEN, CARA, LEA]
     await beside_xavi(payments)
 
@@ -161,6 +161,7 @@ async def test_a_team_read_beside_its_project_read_never_gives_xavis_minutes(pay
         ("item", "PAY-1"),
         ("project", "acme/payments"),
         ("kind_of_work", "backend"),
+        ("agent_kind", "none"),
     }
     assert withheld_for_lea(team)
     assert never_gives(47.0, whole, team)
@@ -274,7 +275,8 @@ async def test_a_team_that_worked_its_items_alone_keeps_its_numbers(payments: Ha
 
 
 async def test_a_team_export_decides_as_the_team_read(payments: Harness) -> None:
-    """C-SN-08: the team's export of November answers its days and items with the team read's figures and reasons."""
+    """C-SN-08: the team's export of November answers its total, days, items and agent kinds with the team read's
+    figures and reasons."""
     await alone_then_beside_xavi(payments)
 
     team = await read(payments, LEA, "team", encode("team", TEAM))
@@ -287,13 +289,15 @@ async def test_a_team_export_decides_as_the_team_read(payments: Harness) -> None
         for row in exported.rows
     ]
     assert rows == [
+        ("total", "2026-11", None, None, SUPPRESSED),
         ("day", "2026-11-02", 60.0, 180.0, None),
         ("day", "2026-11-03", None, None, SUPPRESSED),
         ("item", "PAY-1", None, None, SUPPRESSED),
+        ("agent_kind", "none", None, None, SUPPRESSED),
     ]
-    assert rows == [
-        (group, key, team[group, key].wall_minutes, team[group, key].agent_minutes, team[group, key].suppressed)
-        for group, key in (("day", "2026-11-02"), ("day", "2026-11-03"), ("item", "PAY-1"))
+    read_keys = (("total", ""), ("day", "2026-11-02"), ("day", "2026-11-03"), ("item", "PAY-1"), ("agent_kind", "none"))
+    assert [row[2:] for row in rows] == [
+        (team[key].wall_minutes, team[key].agent_minutes, team[key].suppressed) for key in read_keys
     ]
 
 

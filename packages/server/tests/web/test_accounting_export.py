@@ -4,7 +4,8 @@ the accounting view shows her, and none over fewer than 3 people."""
 import datetime as dt
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from typing import Any
 
 import pytest
 
@@ -45,13 +46,16 @@ async def web() -> AsyncIterator[Web]:
 
 
 async def worked(harness: Harness, member: uuid.UUID, day: int, minutes: int) -> None:
+    """A session of the member's Claude Code in the project on November ``day``, active ``minutes`` from 09:00."""
     start = dt.datetime(2026, 11, day, 9, 0, tzinfo=dt.UTC)
+    agent = uuid.uuid4()
+    harness.members.agents[agent] = "claude-code"
     await harness.intervals.add(
         ActiveInterval(
             uuid.uuid4(),
             ORG,
             uuid.uuid4(),
-            uuid.uuid4(),
+            agent,
             member,
             WorkContext(harness.project, None, None, None),
             start,
@@ -61,44 +65,73 @@ async def worked(harness: Harness, member: uuid.UUID, day: int, minutes: int) ->
     )
 
 
+Row = tuple[str, str, tuple[object, object, object]]
+"""A group (total, day, item or agent kind), its key, and its wall minutes, agent minutes and suppressed reason."""
+
+
+def figures(found: Mapping[str, object]) -> tuple[object, object, object]:
+    return (found.get("wall_minutes"), found.get("agent_minutes"), found.get("suppressed"))
+
+
+def exported(web: Web, project: str) -> list[Row]:
+    """Lea's export of the project's November, read through the contract and parsed as JSON."""
+    answered = web.client.get(f"/v1/accounting/export?scope=project&id={project}&month=2026-11", headers=bearer("lea"))
+    answer(answered, "accountingExport", 200)
+    rows = json.loads(answered.body)["rows"]
+    assert all((row["scope"], row["id"]) == ("project", project) for row in rows)
+    return [(row["group"], row["key"], figures(row)) for row in rows]
+
+
+def viewed(web: Web, project: str) -> list[Row]:
+    """What Lea's time reads of the project's November show her: its total, then its days, items and agent kinds."""
+
+    def read(group_by: str = "") -> dict[str, Any]:
+        path = f"/v1/accounting/time?scope=project&id={project}&month=2026-11{group_by and '&group_by=' + group_by}"
+        return answer(web.client.get(path, headers=bearer("lea")), "accountingTime", 200)
+
+    rows: list[Row] = [("total", "2026-11", figures(read()))]
+    for group_by in ("day", "item", "agent_kind"):
+        rows += [(group_by, group["key"], figures(group)) for group in read(group_by)["groups"]]
+    return rows
+
+
 async def test_a_months_json_export_holds_the_views_figures_and_none_over_fewer_than_three_people(web: Web) -> None:
-    """AC-130 (in part: the export has no row of the period's total, which the view shows): Ana, Ben and Cara worked
-    in Payments on November 3 and only Ana and Ben on November 10. Lea's export of November parses as JSON; its day
-    rows are the view's figures by day: November 3 with its minutes, November 10 "fewer than 3 people" and no
-    number."""
+    """AC-130: Ana, Ben and Cara worked in Payments on November 3 and only Ana and Ben on November 10, with Claude
+    Code. Lea's export of November parses as JSON and holds the totals the accounting view shows her, row for row: the
+    month's total, each day, the item and the agent kind. November 3 carries its minutes; November 10, which covers
+    two people, carries "fewer than 3 people" and no number, and so do the total, the item and Claude Code, which
+    hold it."""
     harness = web.harness
     for member, minutes in ((ANA, 60), (BEN, 30), (CARA, 20)):
         await worked(harness, member, 3, minutes)
     for member in (ANA, BEN):
         await worked(harness, member, 10, 45)
     project = encode("prj", harness.project)
-    period = "&month=2026-11"
 
-    exported = web.client.get(f"/v1/accounting/export?scope=project&id={project}{period}", headers=bearer("lea"))
-    answer(exported, "accountingExport", 200)
-    rows = json.loads(exported.body)["rows"]
-    view = answer(
-        web.client.get(f"/v1/accounting/time?scope=project&id={project}&group_by=day{period}", headers=bearer("lea")),
-        "accountingTime",
-        200,
-    )
+    rows = exported(web, project)
 
-    days = {row["key"]: row for row in rows if row["group"] == "day"}
-    shown = {group["key"]: group for group in view["groups"]}
-    assert set(days) == set(shown)
-    for key, row in days.items():
-        group = shown[key]
-        assert (row["wall_minutes"], row["agent_minutes"], row["suppressed"]) == (
-            group.get("wall_minutes"),
-            group.get("agent_minutes"),
-            group.get("suppressed"),
-        ), key
-    assert (days["2026-11-03"]["wall_minutes"], days["2026-11-03"]["agent_minutes"]) == (60.0, 110.0)
-    assert (days["2026-11-10"]["wall_minutes"], days["2026-11-10"]["suppressed"]) == (None, SUPPRESSED)
-    assert all(row["scope"] == "project" and row["id"] == project for row in rows)
-    # the withheld November 10 covers two people, so the total is withheld, and the one item row, which would be it
-    assert (view["wall_minutes"], view["suppressed"]) == (None, SUPPRESSED)
-    assert [(row["key"], row["wall_minutes"]) for row in rows if row["group"] == "item"] == [("none", None)]
+    assert rows == viewed(web, project)
+    assert rows == [
+        ("total", "2026-11", (None, None, SUPPRESSED)),
+        ("day", "2026-11-03", (60.0, 110.0, None)),
+        ("day", "2026-11-10", (None, None, SUPPRESSED)),
+        ("item", "none", (None, None, SUPPRESSED)),
+        ("agent_kind", "claude-code", (None, None, SUPPRESSED)),
+    ]
+
+
+async def test_a_months_export_holds_its_total_with_its_number_when_every_cell_covers_three_people(web: Web) -> None:
+    """Ana, Ben and Cara worked in Payments on November 3 only: Lea's export of November holds the month's total with
+    its minutes, as her time read shows it."""
+    harness = web.harness
+    for member, minutes in ((ANA, 60), (BEN, 30), (CARA, 20)):
+        await worked(harness, member, 3, minutes)
+    project = encode("prj", harness.project)
+
+    rows = exported(web, project)
+
+    assert rows == viewed(web, project)
+    assert rows[0] == ("total", "2026-11", (60.0, 110.0, None))
 
 
 async def test_a_months_total_over_three_people_answers_its_number_with_no_suppressed_reason(web: Web) -> None:

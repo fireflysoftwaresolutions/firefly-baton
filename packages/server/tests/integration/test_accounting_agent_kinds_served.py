@@ -53,15 +53,15 @@ async def prompt(
     assert answer.status_code in (200, 201), answer.text
 
 
-async def test_a_lead_reads_each_agent_kinds_total_over_three_people_from_the_hooks_sessions_on_postgresql(
+async def payments_month(
     baton: Any,
     application: Running,
     organization: Organization,
     issue: Callable[..., Any],
     start_session: Callable[..., Any],
-) -> None:
-    """AC-129 on PostgreSQL 17: Lea reads Payments' month grouped by agent kind and gets Claude Code's and Codex's
-    totals, 5 wall minutes and 15 agent minutes each over all three people, within the project's 5 and 30."""
+) -> tuple[str, str]:
+    """Ana's, Ben's and Cara's Claude Code and Codex sessions, each with one prompt, moved to a final day: answers the
+    month they fall in and a token of Lea, their lead."""
     ana = Member(organization.member_id, organization.device_id, organization.agent_id)
     people = [ana, await add_member(baton, organization, "Ben"), await add_member(baton, organization, "Cara")]
     lea = await add_member(baton, organization, "Lea")
@@ -86,15 +86,28 @@ async def test_a_lead_reads_each_agent_kinds_total_over_three_people_from_the_ho
             start,
             start + dt.timedelta(minutes=5),
         )
+    return f"{start:%Y-%m}", await issue(organization, member=lea)
 
-    async with http(await issue(organization, member=lea)) as rest:
+
+async def test_a_lead_reads_each_agent_kinds_total_over_three_people_from_the_hooks_sessions_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """AC-129 on PostgreSQL 17: Lea reads Payments' month grouped by agent kind and gets Claude Code's and Codex's
+    totals, 5 wall minutes and 15 agent minutes each over all three people, within the project's 5 and 30."""
+    month, leas = await payments_month(baton, application, organization, issue, start_session)
+
+    async with http(leas) as rest:
         read = await rest.get(
             f"{application.url}/v1/accounting/time",
             params={
                 "scope": "project",
                 "id": encode("prj", organization.project_id),
                 "group_by": "agent_kind",
-                "month": f"{start:%Y-%m}",
+                "month": month,
             },
         )
     figures = checked(read, "accountingTime", 200)
@@ -108,4 +121,33 @@ async def test_a_lead_reads_each_agent_kinds_total_over_three_people_from_the_ho
     assert figures["groups"] == [
         {"key": "claude-code", "wall_minutes": 5.0, "agent_minutes": 15.0, "suppressed": None},
         {"key": "codex", "wall_minutes": 5.0, "agent_minutes": 15.0, "suppressed": None},
+    ]
+
+
+async def test_a_leads_export_holds_the_months_total_and_each_agent_kinds_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """AC-130 on PostgreSQL 17: Lea's JSON export of the same month holds the totals her time read shows: the month's
+    5 wall and 30 agent minutes over all three people, and Claude Code's and Codex's, from the hooks' sessions."""
+    month, leas = await payments_month(baton, application, organization, issue, start_session)
+    project = encode("prj", organization.project_id)
+
+    async with http(leas) as rest:
+        answered = await rest.get(
+            f"{application.url}/v1/accounting/export", params={"scope": "project", "id": project, "month": month}
+        )
+    rows = checked(answered, "accountingExport", 200)["rows"]
+
+    assert [
+        (row["group"], row["key"], row["wall_minutes"], row["agent_minutes"], row["suppressed"])
+        for row in rows
+        if row["group"] in ("total", "agent_kind")
+    ] == [
+        ("total", month, 5.0, 30.0, None),
+        ("agent_kind", "claude-code", 5.0, 15.0, None),
+        ("agent_kind", "codex", 5.0, 15.0, None),
     ]

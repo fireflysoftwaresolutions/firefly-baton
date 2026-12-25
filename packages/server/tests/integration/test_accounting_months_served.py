@@ -623,7 +623,11 @@ async def test_xavis_minutes_are_never_a_shown_day_minus_a_shown_item_of_one_exp
         *(("item", key, minutes, suppressed) for key, minutes, suppressed in items),
     ]
     rows = exported.json()["rows"]
-    assert [(row["group"], row["key"], row["agent_minutes"], row["suppressed"]) for row in rows] == expected
+    assert [(row["group"], row["key"], row["agent_minutes"], row["suppressed"]) for row in rows] == [
+        ("total", "2026-11", None, withheld),
+        *expected,
+        ("agent_kind", "claude-code", None, withheld),
+    ]
     read = [
         (group_by, group["key"], group.get("agent_minutes"), group.get("suppressed"))
         for group_by, answer in reports.items()

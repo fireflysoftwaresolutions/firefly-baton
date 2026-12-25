@@ -10127,7 +10127,10 @@ paths:
         part of each cell may be shown as accountingTime decides (D1060), so no day row minus an item row, nor a row
         minus a row of another scope''s export or time read, shows the time of fewer than 3 people other than the
         reader (D1048), and others'' time of a day only once the 7-day replay bound has passed after it (D1019); the
-        estimates only once the month is final. Breaking change from from and to (ADR 0058).'
+        estimates only once the month is final. The time rows (AccountingExportRow) are the totals accountingTime
+        shows the reader for the month: one row of its total (group total, keyed by the month), and one row per day,
+        per item and per agent kind, each with the figures and the suppressed reason accountingTime answers for it
+        (R36.6, AC-130). Breaking change from from and to (ADR 0058).'
       parameters:
       - name: scope
         in: query
@@ -10150,9 +10153,7 @@ paths:
                 properties:
                   rows:
                     type: array
-                    items:
-                      type: object
-                      properties: {}
+                    items: {$ref: '#/components/schemas/AccountingExportRow'}
                 required: [rows]
                 additionalProperties: false
         '401': {$ref: '#/components/responses/Unauthorized'}
@@ -14393,6 +14394,32 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
   schemas:
+    AccountingExportRow:
+      type: object
+      properties:
+        scope:
+          type: string
+          enum: [member, team, project]
+        id: {type: string, description: The scope's id as the request sent it; member 'me'}
+        group:
+          type: string
+          enum: [total, day, item, agent_kind]
+          description: 'total: the month''s total, keyed by the month (YYYY-MM); day, item and agent_kind: a group of
+            accountingTime''s group_by of that name, keyed as there. The total comes first, then the days, the items
+            and the agent kinds, each by key'
+        key: {type: string}
+        wall_minutes:
+          type: [number, 'null']
+        agent_minutes:
+          type: [number, 'null']
+        suppressed:
+          type: [string, 'null']
+          description: 'Null when the row carries its number; otherwise "fewer than 3 people" or "the day is not
+            final", with the reader''s own share in the minutes (null when the reader has none)'
+      required: [scope, id, group, key, wall_minutes, agent_minutes, suppressed]
+      additionalProperties: false
+      description: 'One row of a month''s time in an accountingExport, with the figures accountingTime shows the reader
+        for it (R36.6)'
     AccountingTime:
       type: object
       properties:

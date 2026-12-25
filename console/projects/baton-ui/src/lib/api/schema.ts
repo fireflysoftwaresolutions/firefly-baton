@@ -3777,7 +3777,7 @@ export interface paths {
         };
         /**
          * Export time and estimates as JSON for one calendar month and a scope (R36.6; CSV next release)
-         * @description The month's time as accountingTime answers it and its estimates as accountingEstimates answers them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day, each day and item row carrying a number only when every cell (day, item, project and kind of work) it covers is empty, the reader's own, or covers at least 3 people, and, for a team or a member other than the reader, when its part of each cell may be shown as accountingTime decides (D1060), so no day row minus an item row, nor a row minus a row of another scope's export or time read, shows the time of fewer than 3 people other than the reader (D1048), and others' time of a day only once the 7-day replay bound has passed after it (D1019); the estimates only once the month is final. Breaking change from from and to (ADR 0058).
+         * @description The month's time as accountingTime answers it and its estimates as accountingEstimates answers them, under the same rules (D986, C-SN-07, C-SN-08): the time through the month's last ended day, each day and item row carrying a number only when every cell (day, item, project and kind of work) it covers is empty, the reader's own, or covers at least 3 people, and, for a team or a member other than the reader, when its part of each cell may be shown as accountingTime decides (D1060), so no day row minus an item row, nor a row minus a row of another scope's export or time read, shows the time of fewer than 3 people other than the reader (D1048), and others' time of a day only once the 7-day replay bound has passed after it (D1019); the estimates only once the month is final. The time rows (AccountingExportRow) are the totals accountingTime shows the reader for the month: one row of its total (group total, keyed by the month), and one row per day, per item and per agent kind, each with the figures and the suppressed reason accountingTime answers for it (R36.6, AC-130). Breaking change from from and to (ADR 0058).
          */
         get: operations["accountingExport"];
         put?: never;
@@ -5126,6 +5126,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description One row of a month's time in an accountingExport, with the figures accountingTime shows the reader for it (R36.6) */
+        AccountingExportRow: {
+            /** @enum {string} */
+            scope: "member" | "team" | "project";
+            /** @description The scope's id as the request sent it; member 'me' */
+            id: string;
+            /**
+             * @description total: the month's total, keyed by the month (YYYY-MM); day, item and agent_kind: a group of accountingTime's group_by of that name, keyed as there. The total comes first, then the days, the items and the agent kinds, each by key
+             * @enum {string}
+             */
+            group: "total" | "day" | "item" | "agent_kind";
+            key: string;
+            wall_minutes: number | null;
+            agent_minutes: number | null;
+            /** @description Null when the row carries its number; otherwise "fewer than 3 people" or "the day is not final", with the reader's own share in the minutes (null when the reader has none) */
+            suppressed: string | null;
+        };
         /** @description Active time (R36.1) under D21: per-person figures only to that person; totals shown to others need 3 contributors */
         AccountingTime: {
             scope: {
@@ -11737,6 +11754,7 @@ export interface components {
     };
     pathItems: never;
 }
+export type SchemaAccountingExportRow = components['schemas']['AccountingExportRow'];
 export type SchemaAccountingTime = components['schemas']['AccountingTime'];
 export type SchemaActivity = components['schemas']['Activity'];
 export type SchemaActivityPage = components['schemas']['ActivityPage'];
@@ -21310,7 +21328,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        rows: Record<string, never>[];
+                        rows: components["schemas"]["AccountingExportRow"][];
                     };
                 };
             };

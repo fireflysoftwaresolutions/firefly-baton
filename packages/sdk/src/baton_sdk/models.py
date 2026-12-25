@@ -138,6 +138,18 @@ Trust = Literal[
 ]
 
 
+class AccountingExportRow(TypedDict):
+    """One row of a month's time in an accountingExport, with the figures accountingTime shows the reader for it (R3..."""
+
+    scope: Literal["member", "team", "project"]
+    id: str
+    group: Literal["total", "day", "item", "agent_kind"]
+    key: str
+    wall_minutes: float | None
+    agent_minutes: float | None
+    suppressed: str | None
+
+
 class AccountingTimeScope(TypedDict):
     kind: Literal["session", "activity", "step", "item", "run", "member", "agent", "team", "project"]
     id: str

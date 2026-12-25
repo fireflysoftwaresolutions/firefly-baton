@@ -692,27 +692,29 @@ class AccountingService:
     # -- export --------------------------------------------------------------------------------------------------
 
     async def export(self, query: AccountingExport) -> ExportView:
-        """Time per day and per item of a member, team or project scope for one month, under the time report's rules
-        and with its decision (R36.6, C-SN-08): a day or an item carries a number only when every cell it covers may
-        be shown."""
+        """The totals the time report shows the reader for one month of a member, team or project scope (R36.6,
+        AC-130): the month's total, keyed by the month, then each day, item and agent kind, under the time report's
+        rules and with its one decision (C-SN-08), so a row carries a number only when the time read does."""
         principal = query.principal
         require_scope(principal, Scope.READ)
         scope = parse_enum(ScopeKind, query.scope, "/scope")
         if scope not in _EXPORT_SCOPES:
             raise ValidationFailed("Exports cover a member, a team or a project.", errors=[("/scope", "not exported")])
-        _, _, _, groups = await self._report(principal, scope, query.scope_id, query.month)
-        rows: list[dict[str, object]] = []
-        for by in (GroupBy.DAY, GroupBy.ITEM):
-            for group in groups[by]:
-                rows.append(
-                    {
-                        "scope": scope.value,
-                        "id": query.scope_id,
-                        "group": by.value,
-                        "key": group.key,
-                        "wall_minutes": group.figure.wall_minutes,
-                        "agent_minutes": group.figure.agent_minutes,
-                        "suppressed": group.figure.suppressed,
-                    }
-                )
+        month, _, total, groups = await self._report(principal, scope, query.scope_id, query.month)
+        totals = [
+            ("total", Group(month.key, total)),
+            *((by.value, group) for by in (GroupBy.DAY, GroupBy.ITEM, GroupBy.AGENT_KIND) for group in groups[by]),
+        ]
+        rows: list[dict[str, object]] = [
+            {
+                "scope": scope.value,
+                "id": query.scope_id,
+                "group": by,
+                "key": group.key,
+                "wall_minutes": group.figure.wall_minutes,
+                "agent_minutes": group.figure.agent_minutes,
+                "suppressed": group.figure.suppressed,
+            }
+            for by, group in totals
+        ]
         return ExportView(rows)

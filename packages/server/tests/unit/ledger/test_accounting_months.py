@@ -248,8 +248,8 @@ async def test_two_reads_on_december_22_around_bens_work_count_through_december_
 
 
 async def test_the_export_withholds_what_its_total_would_show_by_difference(payments: Harness) -> None:
-    """C-SN-08: the export's day rows withhold December 15, and its item row, which would be the withheld total,
-    is withheld too; December 14 keeps its number."""
+    """C-SN-08: the export's day rows withhold December 15, and its item row and its agent kind row, which would each
+    be the withheld total, are withheld too, as the total is; December 14 keeps its number."""
     await ab101(payments)
     payments.clock.current = at(23, 10)
 
@@ -258,9 +258,11 @@ async def test_the_export_withholds_what_its_total_would_show_by_difference(paym
     )
 
     assert [(row["group"], row["key"], row["wall_minutes"], row["suppressed"]) for row in view.rows] == [
+        ("total", "2026-12", None, SUPPRESSED),
         ("day", "2026-12-14", 105.0, None),
         ("day", "2026-12-15", None, SUPPRESSED),
         ("item", payments.item, None, SUPPRESSED),
+        ("agent_kind", "none", None, SUPPRESSED),
     ]
 
 
@@ -385,15 +387,17 @@ async def test_xavis_minutes_are_never_a_shown_day_minus_a_shown_item(payments: 
 
     rows = [(row["group"], row["key"], row["agent_minutes"], row["suppressed"]) for row in exported.rows]
     assert rows == [
+        ("total", "2026-11", None, SUPPRESSED),
         ("day", "2026-11-02", None, SUPPRESSED),
         ("day", "2026-11-03", None, SUPPRESSED),
         ("item", "PAY-1", 180.0, None),
         ("item", "PAY-3", None, SUPPRESSED),
         ("item", "PAY-4", None, SUPPRESSED),
         ("item", "PAY-5", None, SUPPRESSED),
+        ("agent_kind", "none", None, SUPPRESSED),
     ]
     read = [(group_by, g.key, g.figure.agent_minutes) for group_by, v in by.items() for g in v.groups]
-    assert read == [(group, key, minutes) for group, key, minutes, _ in rows]
+    assert read == [(group, key, minutes) for group, key, minutes, _ in rows if group in by]
     assert {(v.total.agent_minutes, v.total.suppressed) for v in by.values()} == {(None, SUPPRESSED)}
     shown = [
         minutes
