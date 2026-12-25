@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from pyfly.container import service
@@ -20,6 +20,7 @@ from baton_server.inbox.application.ports import (
     Directory,
     PersonLoad,
     RequesterLoads,
+    RequestSubject,
     RequestSubjects,
     StepLedger,
     StepMarks,
@@ -164,12 +165,13 @@ class InboxBodies:
         takers = [v.item.taken_by_member_id for v in views if v.item.taken_by_member_id is not None]
         authors = [v.item.reason.author_member_id for v in views if v.item.reason and v.item.reason.author_member_id]
         book = await self._references.book(org_id, members=[*takers, *authors])
-        marks = await self._step_marks(org_id, views)
+        subjects = await self._approval_subjects(org_id, views)
+        marks = await self._step_marks(org_id, subjects)
         bodies = [
             {
                 "id": encode("inb", view.item.id),
                 "kind": view.item.kind.value,
-                "ref": view.item.ref_id,
+                "ref": _item_ref(view.item.ref_id, subjects.get(view.item.id)),
                 "project": {"id": encode("prj", view.item.project_id), "key": view.project_key}
                 if view.item.project_id is not None and view.project_key is not None
                 else None,
@@ -189,9 +191,11 @@ class InboxBodies:
                 body["marks"] = marks[view.item.id]
         return bodies
 
-    async def _step_marks(self, org_id: uuid.UUID, views: Sequence[InboxItemView]) -> dict[uuid.UUID, list[Any]]:
-        """``InboxItem.marks`` of the approval items of run steps, by the item's id: one read of their requests'
-        subjects and one of the steps' marks for the whole page; no other item has the key."""
+    async def _approval_subjects(
+        self, org_id: uuid.UUID, views: Sequence[InboxItemView]
+    ) -> dict[uuid.UUID, RequestSubject]:
+        """What the approval items of a page approve, by the item's id: an approval item is stored under its request
+        (the request its actions answer), so one read of those requests' subjects serves the whole page."""
         approvals = {
             view.item.id: decode(view.item.ref_id, "req")
             for view in views
@@ -201,19 +205,27 @@ class InboxBodies:
         }
         if not approvals:
             return {}
-        if self._marks is None or self._subjects is None:
-            raise RuntimeError("the inbox was built without the marks of run steps")
-        subjects = await self._subjects.subjects(org_id, set(approvals.values()))
+        if self._subjects is None:
+            raise RuntimeError("the inbox was built without its requests' subjects")
+        found = await self._subjects.subjects(org_id, set(approvals.values()))
+        return {item: found[request] for item, request in approvals.items() if request in found}
+
+    async def _step_marks(
+        self, org_id: uuid.UUID, subjects: Mapping[uuid.UUID, RequestSubject]
+    ) -> dict[uuid.UUID, list[Any]]:
+        """``InboxItem.marks`` of the approval items of run steps, by the item's id: one read of the steps' marks for
+        the whole page; no other item has the key."""
         steps: dict[uuid.UUID, uuid.UUID] = {}
         projects: dict[uuid.UUID, uuid.UUID | None] = {}
-        for item, request in approvals.items():
-            found = subjects.get(request)
-            step = _step_of(found.subject_ref) if found is not None else None
-            if found is not None and step is not None:
+        for item, found in subjects.items():
+            step = _step_of(found.subject_ref)
+            if step is not None:
                 steps[item] = step
                 projects[step] = found.project_id
         if not steps:
             return {}
+        if self._marks is None:
+            raise RuntimeError("the inbox was built without the marks of run steps")
         marks = await self._marks.steps_marks(org_id, projects)
         return {item: list(marks.get(step, [])) for item, step in steps.items()}
 
@@ -227,6 +239,19 @@ class InboxBodies:
 REQUEST = "request"
 REQUEST_PREFIX = "req_"
 STEP_SUBJECT = "step:"
+RESULT_SUBJECT = "result:"
+
+
+def _item_ref(stored: str, subject: RequestSubject | None) -> str:
+    """``InboxItem.ref``, what the item is about: an approval item names what its request approves,
+    ``step:<stp_ id>`` for a run step and the result's ``res_`` id for a result; any other item, or an approval of
+    anything else, names what it was stored under."""
+    about = subject.subject_ref if subject is not None else None
+    if about is not None and about.startswith(STEP_SUBJECT):
+        return about
+    if about is not None and about.startswith(RESULT_SUBJECT):
+        return about.removeprefix(RESULT_SUBJECT)
+    return stored
 
 
 def _approved_step(request: Request) -> uuid.UUID | None:

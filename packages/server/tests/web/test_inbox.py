@@ -220,6 +220,18 @@ def test_a_request_answers_201_in_the_contracts_shape_with_its_senders_whole_att
     assert created["project"] == encode("prj", web.harness.project)
 
 
+def test_an_approval_item_of_a_result_names_the_result_it_approves(web: Web) -> None:
+    """A result's approval item names the result (InboxItem.ref, res_ id), which the console opens with getResult;
+    its request stays what the item's actions answer."""
+    result = encode("res", uuid.UUID(int=4))
+    asked = answer(
+        ask(web, kind="approval", subject=f"result:{result}", text="Approve commit 7e8f9a0"), "createRequest", 201
+    )
+    inbox = answer(web.client.get("/v1/inbox", headers=bearer("ben")), "listInbox", 200)
+    (item,) = [item for item in inbox["items"] if item["kind"] == "approval"]
+    assert (item["ref"], asked["subject"]) == (result, f"result:{result}")
+
+
 def test_a_request_and_the_requests_read_as_of_a_moment_answer_their_state_then(web: Web) -> None:
     created = answer(ask(web), "createRequest", 201)
     web.harness.history.take(3)
@@ -469,6 +481,8 @@ async def test_a_former_member_of_the_project_reads_its_step_approval_request_wi
 
 
 async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:
+    """An approval item names what it approves (InboxItem.ref): step:<stp_ id> for a run step, as the console reads
+    it to open the step, with the step's marks."""
     web.harness.facts.steps[STEP] = state(web.harness)
     web.harness.ledger.producers[STEP] = {BEN}
     source_changed: dict[str, object] = {
@@ -478,11 +492,11 @@ async def test_an_approval_item_carries_its_steps_marks(web: Web) -> None:
         "result": {"id": encode("res", uuid.UUID(int=4)), "kind": "finding", "title": "EU card fees"},
     }
     web.marks.found[STEP] = [source_changed]
-    (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    assert len((await web.harness.api.open_step_approval_requests(ORG, STEP)).opened) == 1
     answer(ask(web, who="ben", to_member=encode("mbr", ANA)), "createRequest", 201)
     inbox = answer(web.client.get("/v1/inbox", headers=bearer("ana")), "listInbox", 200)
     by_kind = {item["kind"]: item for item in inbox["items"]}
-    assert by_kind["approval"]["ref"] == encode("req", request_id)
+    assert by_kind["approval"]["ref"] == f"step:{encode('stp', STEP)}"
     assert by_kind["approval"]["marks"] == [source_changed]
     assert "marks" not in by_kind["request"]
     assert web.marks.asked == [{STEP: web.harness.project}]
