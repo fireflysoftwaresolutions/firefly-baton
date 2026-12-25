@@ -578,9 +578,9 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
 | `--as-of <position or time>` on every read command, except the reads of the present: `baton inbox`, `baton project overview` and `baton team show` take none (D832, D833), and argparse refuses it with exit 2 | `as_of` |
 
 `baton run start` and `baton playbook start` print the run's `calibration` (R28.9) on the line after the run: "Runs
-like this took 1.4 times their estimates (last 20); suggested estimate: 84 min." with the suggestion only when the run
-has an estimate, "Calibration hidden: fewer than 3 people ran this kind of work." when it is suppressed, and nothing
-when no run was counted. `--json` prints the answer as it is.
+like this took 1.4 times their estimates (last full block of 20 runs); suggested estimate: 84 min." with the
+suggestion only when the run has an estimate, "Calibration hidden: fewer than 3 people ran this kind of work." when
+it is suppressed, and nothing when no run was counted. `--json` prints the answer as it is.
 
 ## CLI commands of plans, the board, projects and teams
 

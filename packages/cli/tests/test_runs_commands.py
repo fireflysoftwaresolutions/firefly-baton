@@ -96,7 +96,7 @@ CALIBRATED = {"project": PROJECT, "kind_of_work": "desk-research", "runs_counted
     [
         (
             {**CALIBRATED, "median_ratio": 1.4, "suggested_minutes": 84},
-            "Runs like this took 1.4 times their estimates (last 20); suggested estimate: 84 min.",
+            "Runs like this took 1.4 times their estimates (last full block of 20 runs); suggested estimate: 84 min.",
         ),
         (
             {**CALIBRATED, "median_ratio": None, "suggested_minutes": None, "suppressed": "fewer than 3 people"},
@@ -146,7 +146,7 @@ def test_a_started_playbook_prints_its_calibration_without_a_suggestion(baton: B
     assert code == 0
     assert out.splitlines()[:2] == [
         f"Started {RUN} from baton/market-research.",
-        "Runs like this took 1.25 times their estimates (last 20).",
+        "Runs like this took 1.25 times their estimates (last full block of 20 runs).",
     ]
 
 

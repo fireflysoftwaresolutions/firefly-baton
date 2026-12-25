@@ -79,7 +79,7 @@ def _calibration(run: Any) -> str:
     suggestion = f"; suggested estimate: {suggested} min" if suggested is not None else ""
     return (
         f"Runs like this took {calibration['median_ratio']:g} times their estimates "
-        f"(last {calibration['runs_counted']}){suggestion}."
+        f"(last full block of {calibration['runs_counted']} runs){suggestion}."
     )
 
 
