@@ -285,7 +285,6 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
   test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
     // The sheet names the carried run by its goal, and after the answer it opens the next item that waits, Ben's
     // commit to approve.
-    test.skip(realServer, unseeded('Claude chat of Lea’s in Payments'));
     await world('full', 'lea', ['inb_handoff']);
     await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -304,10 +303,15 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     await pick.getByRole('radio', {name: /Claude Cowork/}).check();
     await expect(detail.locator('.outcome')).toContainText('When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it.');
     await pick.getByRole('radio', {name: /Claude Code on lea-mbp/}).check();
+    // The item after the handoff in the list: the fixture's approval, or whatever the real server's fuller inbox lists.
+    const handoff = `/inbox/${await realId(page, 'inb_handoff')}`;
+    const waiting = await page.getByRole('region', {name: 'Waiting for you'}).getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+    const following = realServer ? waiting[waiting.indexOf(handoff) + 1] : '/inbox/inb_approval';
+    expect(waiting).toContain(handoff);
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toHaveText('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');
     // The sheet moves on to the next item that waits (D167), its heading focused so a screen reader names it.
-    await expect(page).toHaveURL(/\/inbox\/inb_approval$/);
+    await expect(page).toHaveURL(new RegExp(`${following}$`));
     await expect(detail.locator('.sheet-head h2')).toBeFocused();
   });
 

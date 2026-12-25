@@ -164,6 +164,20 @@ def test_the_live_agents_work_in_claude_chatgpt_claude_code_and_codex(seeded: Se
     assert (sheet["host_kind"], sheet["agent"]["label"]) == ("mcp:chatgpt", "ChatGPT")
 
 
+def test_a_chat_runs_its_session_on_its_connector_as_a_chat_starts_it(seeded: Seeded) -> None:
+    """A chat opens its session with the MCP tool baton_session, which stays on the connector; a REST start on the
+    same connector token is a cloud start (Claude Code on the web), which the console names "… on the web"."""
+    world = seeded.world
+    chats = [seed for seed in SESSIONS if AGENT_BY_KEY[seed.agent].device is None]
+    seen = {}
+    for seed in chats:
+        person = AGENT_BY_KEY[seed.agent].person
+        session = world.api(person).call("getSession", path={"sessionId": world.sessions[seed.key]}).expect(200).json()
+        seen[seed.key] = (session["device"]["kind"], session["surface"])
+    surfaces = {"mcp:claude-ai": "claude.ai", "mcp:chatgpt": "ChatGPT"}
+    assert seen == {seed.key: ("connector", surfaces[AGENT_BY_KEY[seed.agent].host_kind]) for seed in chats}
+
+
 def test_every_session_works_at_a_source_and_a_part_of_it(seeded: Seeded) -> None:
     world = seeded.world
     for seed in SESSIONS:

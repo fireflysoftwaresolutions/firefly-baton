@@ -26,6 +26,7 @@ harness's own tests.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -40,10 +41,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from e2e.harness.api import Answer, Api
+from e2e.harness.api import PROBLEM_MEDIA_TYPE, Answer, Api
 from e2e.harness.console import Console, Platform, device_login
 from e2e.harness.errors import FeatureMissingError
 from e2e.harness.keycloak import Keycloak, Person
+from e2e.harness.mcp_client import ToolAnswer, connect
 from e2e.harness.paths import REPO_ROOT
 from e2e.harness.postgres import BatonDatabase, PostgresEndpoint
 from e2e.harness.processes import free_port
@@ -1255,14 +1257,17 @@ def _start_session(world: DemoWorld, seed: SessionSeed) -> Answer:
     place: dict[str, Any] = {"source": world.sources[seed.source]}
     if seed.part is not None:
         place["part"] = {"kind": seed.part[0], "label": seed.part[1]}
-    body: dict[str, Any] = {
-        "host_kind": agent.host_kind,
-        "host_session_id": seed.key,
-        "agent_label": agent.label,
-        "project": world.projects[seed.project],
-        "place": place,
-    }
-    answer = Api(world.server_url, token=token).call("startSession", body=body)
+    if agent.device is None:
+        answer = _start_chat(world, seed, token, place)
+    else:
+        body: dict[str, Any] = {
+            "host_kind": agent.host_kind,
+            "host_session_id": seed.key,
+            "agent_label": agent.label,
+            "project": world.projects[seed.project],
+            "place": place,
+        }
+        answer = Api(world.server_url, token=token).call("startSession", body=body)
     if answer.status in {200, 201}:
         started = answer.json()
         world.sessions[seed.key] = str(started["session"]["id"])
@@ -1271,6 +1276,40 @@ def _start_session(world: DemoWorld, seed: SessionSeed) -> Answer:
         else:
             world.session_tokens[seed.key] = token
     return answer
+
+
+# The name a chat host gives itself over MCP (clientInfo.name), from which the server reads its host kind.
+CHAT_CLIENT_NAMES = {"mcp:claude-ai": "Claude", "mcp:chatgpt": "ChatGPT"}
+
+
+def _start_chat(world: DemoWorld, seed: SessionSeed, token: str, place: dict[str, Any]) -> Answer:
+    """A chat opens its session as Claude or ChatGPT does, with the MCP tool baton_session on its connector token:
+    the session stays on the connector. A REST startSession on a connector token is a cloud start instead (Claude
+    Code on the web, contracts/hooks.md "Cloud sessions"). The tool keeps the session token to the server, so the
+    chat's later calls go on its connector token. Answered as startSession would, 201 or the tool's problem."""
+    agent = AGENT_BY_KEY[seed.agent]
+    arguments = {
+        "host_session_id": seed.key,
+        "agent_label": agent.label,
+        "project": world.projects[seed.project],
+        "place": place,
+    }
+
+    async def opened() -> ToolAnswer:
+        url = f"{world.server_url}/mcp"
+        async with connect(
+            url, version="2025-11-25", token=token, client_name=CHAT_CLIENT_NAMES[agent.host_kind]
+        ) as mcp:
+            return await mcp.call("baton_session", arguments)
+
+    tool = asyncio.run(opened())
+    body = dict(tool.structured or {})
+    if tool.is_error:
+        found = body.get("problem")
+        problem: dict[str, Any] = found if isinstance(found, dict) else {"detail": tool.text}
+        status = int(problem.get("status", 400))
+        return Answer("baton_session", status, httpx.Headers(), problem, PROBLEM_MEDIA_TYPE)
+    return Answer("baton_session", 201, httpx.Headers(), body, "application/json")
 
 
 def _live_session(world: DemoWorld, seed: SessionSeed) -> dict[str, Any] | None:
