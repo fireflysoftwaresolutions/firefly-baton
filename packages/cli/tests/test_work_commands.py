@@ -208,6 +208,8 @@ def test_work_assign_on_a_step_finds_its_run_once_and_sends_the_steps_version(ba
 
 
 def test_work_take_says_who_has_the_request_and_who_was_passed_over(baton: Baton, api: ApiServer) -> None:
+    """AC-305 (in part: Ben's words when he asks with baton work take): "Cara Diaz has your request. Lea Park is
+    away until Jan 5.", the request id beside the unit."""
     api.answer(
         "takeItem",
         {

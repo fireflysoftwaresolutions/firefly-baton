@@ -7,6 +7,7 @@ every machine whatever its time zone.
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, cast
@@ -168,3 +169,16 @@ def fields(value: object, *keys: str) -> dict[str, Any]:
 
 def lines(*parts: str) -> str:
     return "\n".join(part for part in parts if part)
+
+
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+"""The months as a sentence names them, whatever the computer's locale."""
+
+
+def day(value: object) -> str:
+    """A date as people read it in a sentence: ``2027-01-05`` is "Jan 5". A value that is no date stays as it is."""
+    try:
+        found = dt.date.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    return f"{MONTHS[found.month - 1]} {found.day}"

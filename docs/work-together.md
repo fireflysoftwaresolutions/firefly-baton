@@ -52,8 +52,9 @@ baton work take DOC-iiab92aqj10l --note "I can write it this week."
 ```
 
 baton gives it to you at once when nobody holds it and the plan is open to take (`You have DOC-… now.`). Otherwise it
-asks whoever decides: the unit's accountable, else the plan's owner, else a maintainer
-(`Lea Park has your request to take DAT-… (req_…)`). The decider sees the request in their inbox and answers it:
+asks whoever decides: the unit's accountable, else the plan's owner, else a maintainer, skipping one who is away
+(`Asked to take DAT-… (request req_…): Cara Lind has your request. Lea Park is away until Jan 5.`). The decider sees
+the request in their inbox and answers it:
 
 ```bash
 baton work requests

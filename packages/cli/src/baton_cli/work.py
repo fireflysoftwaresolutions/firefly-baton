@@ -494,17 +494,16 @@ def work_take(context: Context, options: argparse.Namespace) -> int:
     if result["outcome"] == "taken":
         text = f"You have {result['unit']['id']} now."
     else:
-        decider = render.name(result.get("decider"))
         request = (result.get("request") or {}).get("id", "")
-        text = f"{decider} has your request to take {result['unit']['id']} ({request})."
-    skipped = [
-        f"{render.name(entry['member'])} is {'away' if entry['reason'] == 'away' else 'not on the project'}"
-        + (f" until {entry.get('until')}" if entry.get("until") else "")
-        + "."
-        for entry in result.get("passed_over") or []
-    ]
+        said = [f"{render.name(result.get('decider'))} has your request."] + [
+            f"{render.name(entry['member'])} is {'away' if entry['reason'] == 'away' else 'not on the project'}"
+            + (f" until {render.day(entry.get('until'))}" if entry.get("until") else "")
+            + "."
+            for entry in result.get("passed_over") or []
+        ]
+        text = f"Asked to take {result['unit']['id']} (request {request}): " + " ".join(said)
     warnings = [warning["text"] for warning in result.get("warnings") or []]
-    context.emit(result, render.lines(text, *skipped, *warnings))
+    context.emit(result, render.lines(text, *warnings))
     return DONE
 
 
