@@ -618,7 +618,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
 | 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles, connector watermarks, identity providers turned off or removed, revoked identity links, removed domains, service accounts turned off, legal hold changes, and project grant and team membership changes (the `grant` and `team` lines) | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89, AB-93 |
 | 38 | TM-38 | A git event runs in the session its hint names even when that session works in another repository: a commit recorded under the wrong repository, an enforce claim check run against the wrong repository's claims, and a commit of a repository baton does not coordinate journaled with its path names in a work project; in a repository split between projects by path prefixes, a commit or a check decided under another path's project's policy | High | Low | C-AI-13 (in part), C-AI-11, C-AI-12 | Software architect, AI | AB-97 to AB-99 |
-| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, or one time report's total minus its shown groups give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101 |
+| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, or one time report's total minus its shown groups give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102 |
 
 ## Analyses by topic
 
@@ -1491,6 +1491,42 @@ its groups (C-SN-08).
 | 1 | Medium | Two estimates reports, or one report read before and after a step finishes, show a withheld person's time by difference (above) | C-SN-07, D986 as refined: one calendar month in the organization's time zone, numbers only once it ended, rows the same whatever the filters, fixed blocks of 20 samples | Software architect (contract), Backend engineer |
 | 2 | Medium | One time report read with `group_by` shows a withheld group's time as the total minus the shown groups; two reads over overlapping periods show a withheld slice's time | C-SN-08: the same month partition, figures through the last ended day, and the total numbered only when the withheld groups together are none, the reader's own, or cover at least 3 people; the export under the same rule | Software architect (contract), Backend engineer |
 | 3 | Low | Even under both rules, a row whose work spans months differs from a month's time report by its time in the other months | C-SN-07's last clause: numbered only when its time in each month is empty, the reader's own, or covers at least 3 people | Backend engineer |
+
+### Accounting by month as built (reviewed 2026-12-25)
+
+The release review of the month partition as built (84a42148, 26326824, 69e05460, 706b148b, 2c03e4a0; ADR 0058),
+with the trace walk down to who did the work (78681957), the run steps' assignment rule (2fddc723), past sessions
+withheld (1f1d493d), a check's roles read with its paths (afb05d26), cloud sessions (46c6cfa9, 31d8e170, 09df8746,
+aa5ed87e), pushed commits under row-level security (e8af0393), request summaries (53b0d70a), import map handles
+(4d509122, 4cc5f034) and `repo.path` at session start (c3b5a881).
+
+**The estimates report holds; the time report and the export still show a withheld group across groupings.**
+
+- Estimates. One calendar month, numbers only once it is final, rows decided over the whole project whatever the
+  filters, and fixed blocks of 20 samples hold as C-SN-07 states them. A step is sampled at the later of its first
+  close and its run's end (`execution/adapters/persistence/execution.py`, `_sampled`), so a step whose run outlives
+  its month joins the month the run ends; a reopened step keeps its first close (revision 0084).
+- Run start against estimates. A run start's calibration is the last block of 20 done runs, the estimates report's
+  kind row a block of steps and runs. The two blocks differ, but a run start shows only a median ratio and a count,
+  so no figure of one can be subtracted from the other. Accepted.
+- Time report and export, across groupings. `time_report` (`ledger/domain/accounting.py`) decides the total over
+  every grouping and each group against the total, never a group against the groups of another grouping. A probe on
+  the domain function with AB-102's layout: November 2 shows 227 agent minutes over 4 people, PAY-1 180 over 3, and
+  227 - 180 = 47 is Xavi's time on PAY-3, which the same answer withholds. The export answers days and items in one
+  read; two time reports grouped by day and by item do the same. Agent minutes subtract exactly when the sessions
+  differ, wall minutes when the work does not overlap in time.
+- Elsewhere. The walk down reaches sessions, agents and people only through edges the project filter lets through,
+  and a restricted session is still described as restricted; createRun decides its steps' holders in the session the
+  caller owns; a cloud session only lowers trust (`cloud_reported`) and reaches the member's own cloud devices, and
+  the CLI keeps its token user-only, per server; `pushed_commits` has forced row-level security and in-tenant keys,
+  and its definer function returns organization ids only, as `baton_due_organizations` does; a check's roles come
+  from the same access rows `roles` reads; the import resolves handles before its admin check, but its refusal names
+  only what `listMembers` shows any member.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | One export, or two time reports grouped differently, show a withheld group's time as a shown group minus a shown group of another grouping inside it (above, AB-102) | C-SN-08's clause across groupings: decide each group against the numbered groups of every other grouping that lie inside it, as `numbered_rows` decides a row against its inner rows, over the cells a day, an item, a project and a kind of work share. Test first: AB-102 | Software architect (rule), Backend engineer |
+| 2 | Info | A past sessions page says when it left out another member's ended session, so a reader learns that one existed under the filters it sent, never whose or how many | None: the contract's fixed sentence (R51.6) | none |
 
 ### Cross-tenant access
 
