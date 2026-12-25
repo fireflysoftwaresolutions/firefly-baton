@@ -253,10 +253,22 @@ def test_a_sign_in_that_names_its_organization_skips_the_chooser(chooser: Choose
     assert chooser.world.pending.rows == {}
 
 
-def test_a_sign_in_that_names_an_organization_without_the_person_is_refused(chooser: Chooser) -> None:
+def test_a_sign_in_that_names_an_organization_without_the_person_is_refused_naming_it(chooser: Chooser) -> None:
     response = _callback(chooser, "organization=northwind")
-    assert response.headers["location"] == "/sign-in?problem=membership-inactive"
+    assert response.headers["location"] == "/sign-in?problem=membership-inactive&org=northwind"
     assert_only_the_login_cookie_cleared(response)
+
+
+def test_a_slug_no_organization_has_asks_for_an_invitation_naming_the_slug_as_sent(chooser: Chooser) -> None:
+    response = _callback(chooser, "organization=nowhere-inc")
+    assert response.headers["location"] == "/sign-in?problem=invitation-required&org=nowhere-inc"
+    assert_only_the_login_cookie_cleared(response)
+
+
+def test_a_sign_in_no_organization_admits_asks_for_an_invitation_naming_none(chooser: Chooser) -> None:
+    chooser.world.state.members.clear()
+    response = _callback(chooser)
+    assert response.headers["location"] == "/sign-in?problem=invitation-required"
 
 
 def test_an_organization_parameter_that_is_not_a_slug_is_refused(chooser: Chooser) -> None:

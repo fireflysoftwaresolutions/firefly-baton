@@ -113,7 +113,10 @@ _GONE = "The sign-in expired or was used already; start again."
 class SignInRefused(Forbidden):
     """A callback that opens no console session for a reason ``sign_in.refused`` journals: the console's problem
     slug and fixed words, the reason word, and the member baton itself knows the refusal concerns (the attempt's
-    member, the member a checked identity links to, or with ``email_of_member`` the member who holds the email)."""
+    member, the member a checked identity links to, or with ``email_of_member`` the member who holds the email).
+    ``organization`` is the slug the console's redirect names (openapi ``consoleCallback``): the organization the
+    person chose, as sent, the deployment's only one, or the one that invited them; None when baton found it by
+    searching the deployment or the sign-in was for none."""
 
     def __init__(
         self,
@@ -122,10 +125,12 @@ class SignInRefused(Forbidden):
         slug: ProblemType,
         reason: RefusalReason,
         member_id: uuid.UUID | None = None,
+        organization: str | None = None,
     ) -> None:
         super().__init__(message, slug=slug)
         self.reason = reason
         self.member_id = member_id
+        self.organization = organization
 
 
 def refused_by_provider(failure: ProviderStepFailed) -> SignInRefused:

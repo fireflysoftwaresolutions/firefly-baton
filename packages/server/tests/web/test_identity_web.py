@@ -377,7 +377,7 @@ def test_a_sign_in_without_an_invitation_is_asked_for_one(sign_in: SignIn) -> No
     attempt = sign_in.world.attempts.rows[state]
     sign_in.world.provider.claims = sign_in.world.claims(attempt.nonce, email="stranger@example.org")
     response = sign_in.client.get(f"/auth/callback?code=c1&state={state}", follow_redirects=False)
-    assert response.headers["location"].split("&")[0] == "/sign-in?problem=invitation-required"
+    assert response.headers["location"] == "/sign-in?problem=invitation-required&org=acme", "the only organization"
     assert_only_the_login_cookie_cleared(response)
 
 

@@ -77,6 +77,7 @@ from baton_server.identity.application.messages import (
     StartConsoleLogin,
     UpdateMe,
 )
+from baton_server.identity.application.org_sign_in import SignInRefused
 from baton_server.identity.application.outbound import ClientNetwork
 from baton_server.identity.application.views import ChosenView, MeView, PendingSignInView, SignedInView, TestedView
 from baton_server.identity.domain.console import PENDING_LIFETIME, LoginStart, organization_slug
@@ -228,7 +229,8 @@ class AuthController:
         try:
             signed: SignedInView | PendingSignInView | TestedView = await _send(self._buses, command)
         except PyFlyException as refused:
-            return self._sign_in_failed(refused.code)
+            named = refused.organization if isinstance(refused, SignInRefused) else None
+            return self._sign_in_failed(refused.code, organization=named)
         if isinstance(signed, TestedView):
             response = self._tested(signed)
         elif isinstance(signed, PendingSignInView):
@@ -318,11 +320,13 @@ class AuthController:
             query = {"problem": tested.problem or ProblemType.EXPIRED_TOKEN.value}
         return RedirectResponse(f"{TESTED_PAGE}?{urlencode(query)}", status_code=302, headers=NO_STORE)
 
-    def _sign_in_failed(self, slug: str | None) -> Response:
+    def _sign_in_failed(self, slug: str | None, *, organization: str | None = None) -> Response:
         """No session cookie, and the login cookie goes: a refused callback ends the sign-in this browser started (a
-        new start sets a new one); the console shows the text of the slug (openapi ``consoleCallback``)."""
+        new start sets a new one); the console shows the text of the slug, and names ``organization``, the slug of
+        the organization the refusal may name, when there is one (openapi ``consoleCallback``)."""
         problem = _SIGN_IN_PROBLEM_OF.get(slug or "", ProblemType.ACCESS_DENIED.value)
-        response = RedirectResponse("/sign-in?" + urlencode({"problem": problem}), status_code=302, headers=NO_STORE)
+        query = {"problem": problem} if organization is None else {"problem": problem, "org": organization}
+        response = RedirectResponse("/sign-in?" + urlencode(query), status_code=302, headers=NO_STORE)
         clear_login_cookie(response, self._properties)
         return response
 

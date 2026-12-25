@@ -1013,14 +1013,14 @@ class StartConsoleLoginHandler(CommandHandler[StartConsoleLogin, LoginStart]):
                     login_hint=command.login_hint,
                 ),
             )
-        # An unknown slug behaves as none, so a slug cannot be probed (decision 4).
-        named = command.organization if signs is None or org_id is not None else None
+        # The slug is kept as sent, known or not: the callback answers an unknown one as an organization that has not
+        # invited the person, so a slug cannot be probed (openapi consoleCallback).
         return await _in_unit(
             resolver,
             lambda: self._logins.start(
                 command.return_to,
                 step_up=command.step_up,
-                organization=named,
+                organization=command.organization,
                 org_id=org_id,
                 login_hint=command.login_hint,
             ),
@@ -1126,6 +1126,7 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
                 "The identity provider refused the sign-in.",
                 slug=ProblemType.ACCESS_DENIED,
                 reason=RefusalReason.PROVIDER_ERROR,
+                organization=await self._chosen(attempt, command.request_id),
             )
             await self._refused(attempt, refused, command.request_id)
             raise refused
@@ -1146,7 +1147,7 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         if command.replaces_cookie and command.replaces_cookie.isascii() and 20 <= len(command.replaces_cookie) <= 200:
             cookie_hash = secret_hash(command.replaces_cookie)
             replaced = await _in_unit(resolver, lambda: self._console_sessions.resolve(cookie_hash), read_only=True)
-        org_id = await self._organization_for(attempt, claims, replaced, command.request_id)
+        org_id, nameable = await self._organization_for(attempt, claims, replaced, command.request_id)
         if org_id is None:
             return await _in_unit(resolver, lambda: self._logins.hold(attempt, claims))
         replaces = replaced[1] if replaced is not None and replaced[0] == org_id else None
@@ -1159,6 +1160,8 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         except SignInRefused as refused:
             # A deployment provider refusal goes to the organization whose rule refused it (ADR 0051 decision 1).
             await self._refused(attempt, refused, command.request_id, org_id=org_id)
+            if nameable:
+                refused.organization = await self._slug_of(org_id, command.request_id)
             raise
 
     async def _taken(self, request_id: str, state: str, browser: str | None) -> LoginAttempt:
@@ -1193,6 +1196,7 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
             signed = await _in_unit(unit, lambda: complete(under_way, claims, replaces=replaces))
         except SignInRefused as refused:
             await self._refused(attempt, refused, command.request_id)
+            refused.organization = await self._chosen(attempt, command.request_id)
             raise
         return SignedInView(signed.cookie, signed.csrf, signed.return_to, signed.session.expires_at)
 
@@ -1209,6 +1213,20 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         member = await _in_unit(unit, lambda: self._logins.browser_member(org_id, found), read_only=True)
         if member != member_id:
             raise Unauthorized(_GONE_ATTEMPT)
+
+    async def _chosen(self, attempt: LoginAttempt, request_id: str) -> str | None:
+        """The organization the person chose for this sign-in, as a refusal names it: the slug consoleLogin named, as
+        sent, or the organization the attempt is bound to (its own provider, reached by its slug or the email's
+        domain, or the session a step-up renews); None when they chose none."""
+        if attempt.organization is not None:
+            return attempt.organization
+        return await self._slug_of(attempt.org_id, request_id) if attempt.org_id is not None else None
+
+    async def _slug_of(self, org_id: uuid.UUID, request_id: str) -> str | None:
+        """``org_id``'s slug, read in its own read-only unit (the refused unit rolled back)."""
+        unit = TransactionSettings.system(org_id, request_id)
+        organization = await _in_unit(unit, lambda: self._organizations.get(org_id), read_only=True)
+        return organization.slug if organization is not None else None
 
     async def _replaced_session(self, org_id: uuid.UUID, command: CompleteConsoleLogin) -> uuid.UUID | None:
         """The live console session of the browser, in ``org_id``, that a step-up renews."""
@@ -1273,30 +1291,38 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         claims: IdTokenClaims,
         replaced: tuple[uuid.UUID, uuid.UUID] | None,
         request_id: str,
-    ) -> uuid.UUID | None:
-        """The organization to sign in to (D160), or None for the chooser: the one the login named; a deployment's
-        only one; the person's one active membership; for a step-up, the organization of the session it renews; with
-        several active memberships, the chooser. Without any, the one organization that admits the person through an
-        open invitation or its auto-join group, each asked in a read-only unit bound to it."""
+    ) -> tuple[uuid.UUID | None, bool]:
+        """The organization to sign in to (D160), or None for the chooser, and whether a refusal there may name it
+        (openapi ``consoleCallback``): the one the login named; a deployment's only one; the person's one active
+        membership; for a step-up, the organization of the session it renews; with several active memberships, the
+        chooser. Without any, the one organization that admits the person through an open invitation or its
+        auto-join group, each asked in a read-only unit bound to it. A refusal names the organization the person
+        chose, the only one and the admitting one, never one found among their memberships. A slug no organization
+        has, and a sign-in no organization admits, ask for an invitation."""
         resolver = TransactionSettings.resolver(request_id)
         if attempt.org_id is not None:
-            return attempt.org_id
+            return attempt.org_id, True
         slug = attempt.organization
         if slug is not None:
             named = await _in_unit(resolver, lambda: self._organizations.get_by_slug(slug), read_only=True)
             if named is None:
-                raise Forbidden("No organization here has that name.", slug=ProblemType.ACCESS_DENIED)
-            return named.id
+                raise SignInRefused(
+                    "You have no invitation to this organization; ask an admin.",
+                    slug=ProblemType.INVITATION_REQUIRED,
+                    reason=RefusalReason.NOT_A_MEMBER,
+                    organization=slug,
+                )
+            return named.id, True
         organizations = await _in_unit(resolver, self._organizations.list_ids, read_only=True)
         if len(organizations) == 1:
-            return organizations[0]
+            return organizations[0], True
         memberships = await _in_unit(resolver, lambda: self._logins.memberships(claims), read_only=True)
         held = {membership.org_id for membership in memberships}
         if len(held) == 1:
-            return next(iter(held))
+            return next(iter(held)), False
         if held:
             stepping_up = attempt.max_age_seconds is not None and replaced is not None
-            return replaced[0] if stepping_up and replaced is not None and replaced[0] in held else None
+            return (replaced[0] if stepping_up and replaced is not None and replaced[0] in held else None), False
         admitting: list[uuid.UUID] = []
         for org_id in organizations:
 
@@ -1306,13 +1332,17 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
             if await _in_unit(TransactionSettings.system(org_id, request_id), admits, read_only=True):
                 admitting.append(org_id)
         if len(admitting) == 1:
-            return admitting[0]
+            return admitting[0], True
         if admitting:
             raise Forbidden(
                 "Several organizations here have invited you; sign in with the organization named.",
                 slug=ProblemType.ACCESS_DENIED,
             )
-        raise Forbidden("No organization here has invited you; ask an admin.", slug=ProblemType.ACCESS_DENIED)
+        raise SignInRefused(
+            "No organization here has invited you; ask an admin.",
+            slug=ProblemType.INVITATION_REQUIRED,
+            reason=RefusalReason.NOT_A_MEMBER,
+        )
 
 
 @query_handler
