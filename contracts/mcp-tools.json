@@ -9040,8 +9040,14 @@
         "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
        ]
       },
+      "goal": {
+       "type": "string",
+       "maxLength": 2000,
+       "description": "The run's goal as its owner wrote it (\"Refunds split\"), the name the console gives a carried run (D997)"
+      },
       "headline": {
-       "type": "string"
+       "type": "string",
+       "description": "The run's progress line, as Run.headline holds it (\"2 of 5 steps\"), never its name"
       }
      },
      "required": [

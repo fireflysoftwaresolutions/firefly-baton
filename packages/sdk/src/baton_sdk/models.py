@@ -4470,6 +4470,7 @@ class SessionProject(TypedDict):
 
 class SessionRun(TypedDict):
     id: str
+    goal: NotRequired[str]
     headline: str
 
 

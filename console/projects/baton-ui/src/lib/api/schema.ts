@@ -10126,6 +10126,9 @@ export interface components {
             run?: {
                 /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
                 id: string;
+                /** @description The run's goal as its owner wrote it ("Refunds split"), the name the console gives a carried run (D997) */
+                goal?: string;
+                /** @description The run's progress line, as Run.headline holds it ("2 of 5 steps"), never its name */
                 headline: string;
             } | null;
             claims_held: number;

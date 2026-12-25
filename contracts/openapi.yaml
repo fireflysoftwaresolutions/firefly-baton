@@ -22991,7 +22991,10 @@ components:
               type: string
               pattern: ^run_[0-9a-hjkmnp-tv-z]{26}$
               examples: [run_01jfb0q4z6x8n2m4k6h8g0f2d4]
-            headline: {type: string}
+            goal: {type: string, maxLength: 2000, description: 'The run''s goal as its owner wrote it ("Refunds split"),
+                the name the console gives a carried run (D997)'}
+            headline: {type: string, description: 'The run''s progress line, as Run.headline holds it ("2 of 5 steps"),
+                never its name'}
           required: [id, headline]
           additionalProperties: false
         claims_held: {type: integer}
