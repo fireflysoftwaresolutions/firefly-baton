@@ -62,7 +62,7 @@ describe('members model', () => {
     expect(workingWords(0)).toBe('none');
   });
 
-  it('gives git path claims to the successor’s latest coding session, never a chat (F5)', () => {
+  it('gives git path claims to the successor’s latest coding session, never a chat', () => {
     const sessions = [
       session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'mcp:claude-ai', label: 'Claude'}, host_kind: 'mcp:claude-ai', device: {id: 'dev_c', name: 'claude.ai', kind: 'connector'}, state: 'active', started_at: '2026-12-21T09:30:00Z'}),
       session({id: 'old', member: lea, state: 'idle', started_at: '2026-12-21T08:00:00Z'}),
