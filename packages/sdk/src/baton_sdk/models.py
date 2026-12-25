@@ -1485,6 +1485,8 @@ class GitEventCommit(TypedDict):
 
 
 class GitEventPush(TypedDict):
+    """push.intent only (contracts/hooks.md "Pushed commits"): the ref being pushed and its commits"""
+
     remote_ref: NotRequired[str]
     commits: NotRequired[list[str]]
 
