@@ -1710,10 +1710,97 @@ by difference.**
 
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | Medium | An item's `spent_minutes`, read on two days, differs by the time worked in between, and when the first retained month moves forward by that month's time on the item; either is one person's time when fewer than 3 people worked it, which the time report withholds (TM-39) | D1081: spent time sums only whole cells as C-SN-08 numbers them (others' time through the last day the replay bound has passed, a cell only when it may be shown) and the reader's own time; the contract's description states that rule. Test first: this section's probe on the unit harness and on PostgreSQL 17 | Software architect (rule, contract), Backend engineer |
-| 2 | Low | An operator-chosen `PROMETHEUS_MULTIPROC_DIR` that is a symbolic link is checked and emptied at its target; another local user who planted it in a shared folder deletes the server user's `*.db` files there, and can repoint it after the check | Refuse a link (`lstat`), and a path whose parent folders another user can replace; open the directory with `O_NOFOLLOW` and check and empty it through that descriptor. Test first: a chosen path that is a link stops the start and deletes nothing | SRE |
+| 1 | Medium | An item's `spent_minutes`, read on two days, differs by the time worked in between, and when the first retained month moves forward by that month's time on the item; either is one person's time when fewer than 3 people worked it, which the time report withholds (TM-39) | Fixed in 889f5b93 (D1081, re-checked below): spent time sums only whole cells as C-SN-08 numbers them (others' time through the last day the replay bound has passed, a cell only when it may be shown) and the reader's own time; the contract's description states that rule | Software architect (rule, contract), Backend engineer |
+| 2 | Low | An operator-chosen `PROMETHEUS_MULTIPROC_DIR` that is a symbolic link is checked and emptied at its target; another local user who planted it in a shared folder deletes the server user's `*.db` files there, and can repoint it after the check | Fixed in 6bced035 (re-checked below): the start refuses a link (`lstat`) and a path whose folders or links another user can replace, opens the directory with `O_NOFOLLOW`, and checks and empties it through that descriptor | SRE |
 | 3 | Info | The accounting reads take the floor and the intervals in two read committed statements; a cleanup that starts after the cutoff crossed a month's start and commits between them cuts that month's first minutes from one answer | None: the window is the read's own duration at one moment a month, the cut is at most a few minutes of an interval, and the next read is refused | none |
 | 4 | Info | After `SIGTTIN` the running workers keep their share by the old count until `SIGHUP`, so the replica can give a key its budget plus one share per added worker | None: bounded, temporary, and monitor.md says to send `SIGHUP` | none |
+
+### Last privacy and hardening fixes re-checked (2026-12-25)
+
+The re-check of the fixes for the preceding section's Medium and Low findings and of the estimates samples it asked for,
+with the security changes of the same range: an item's spent time in whole cells (889f5b93, D1081, ADR 0058 point 7), a
+chosen metrics directory behind a link refused (6bced035), estimates rows reaching before the first retained month
+withheld (e7345870 and 2cea3022, D1083, D1087), and the accounting cells decided in a worker thread (d7aa9eb7, D1084).
+Entry points: every `WorkItem` body (REST and MCP, `spent_minutes`), `getAccountingTime`, `getAccountingEstimates`, the
+accounting export, and `baton-server serve` with `PROMETHEUS_MULTIPROC_DIR`. The probes ran through the services on an
+export of HEAD (d7aa9eb7).
+
+**Both findings are fixed; no read of the range gives one person's time by difference.**
+
+- Spent time (889f5b93). `spent` (`ledger/domain/accounting.py`) cuts an item's time once into the time report's cells
+  (day, item, project, kind of work), counts a cell only when `_part_may_show` lets the time report show it, counts
+  others' time only on days the 7-day replay bound has passed (`settled`), and adds the reader's own time in every other
+  cell. `AccountingService.spent_minutes` reads from the first retained month, and `LedgerApi.spent_minutes`, the only
+  source of `WorkItem.spent_minutes`, answers through it. The preceding section's probe on HEAD: with Ana, Ben, and Cara
+  on PAY-1 on November 2 and Xavi alone for 47 minutes on November 3, Lea reads nothing on November 3 and 4 (no day is
+  final and none of the time is hers), 60 on November 10, 60 on November 11 once November 3 is final, and 60 on December
+  20, so the 60 and 107 pair no longer exists. Xavi's 47 minutes on November 2 in another kind of work, a cell of his
+  own, never count. With Lea's own 30 minutes beside Xavi's on November 3, she reads 30 at once and 90 once the days are
+  final: her own time and the shown cell. The retention month drop: with Xavi alone on PAY-1 in November and the three
+  in December, Lea reads 60 on December 20, on November 30 a year on and on December 2, so the 107 and 60 pair no longer
+  exists. When the month that drops holds a cell of 3 people (the three on November 16 for 47 minutes), the value falls
+  from 107 to 60 by that whole cell, which the time report shows as well, as C-SN-08 states for every read. Fixed;
+  C-SN-08 now names `spent_minutes`.
+- A spent value is the wall minutes of the union of its shown cells and the reader's own time, so when the reader's own
+  time in a withheld cell overlaps a shown cell of the same day, the value is less than their sum by the overlap. It
+  tells the reader how much of their own time the shown cell's people were also active, a cell of at least 3 people,
+  never one person's time; a reader in a cell of 3 learns about the other two what D1075 accepts. Info below.
+- Metrics directory (6bced035). `_refuse_replaceable` walks the chosen path from the root with `lstat` and refuses a
+  last component that is a symbolic link, more links than it follows, a folder or link on the way that belongs to a user
+  other than root or the server's, and a folder others can write without the sticky bit; `_open_own` opens the directory
+  with `O_DIRECTORY` and `O_NOFOLLOW` and checks owner and mode with `fstat`, and the start removes the stale files with
+  `unlink(name, dir_fd=…)`, which removes a link, never its target. The preceding section's probe on HEAD: the link
+  planted in a `1777` folder stops the start ("is a symbolic link") and `orders.db` stays. Variants: a directory under a
+  `0777` folder without the sticky bit and a `0777` directory of the server's user are refused; the server's own `0700`
+  directory in a sticky folder, a link of the server's user in the middle of the path, and `..` after that link serve; a
+  missing directory is made `0700`. A link another user owns needs a second account to probe, so that case rests on the
+  unit tests (`test_metrics_across_workers.py`, 14 passed on HEAD). Every folder on the path is then one only root or
+  the server's user can change, so the directory the workers write is the one checked. Fixed.
+- Estimates past retention (e7345870, 2cea3022). The read takes the first month the reads answer (`retained_from`),
+  reads the rows' and samples' time from it, and withholds a step, run or item whose run started before it, and a kind's
+  block when any sample's run did, "past retention" with no share of the reader's, whether the month is final or not.
+  The three criteria of the preceding section hold:
+  - No sample counted whose time starts before that month. `progress_runs.started_at` is `NOT NULL DEFAULT now()`, and
+    `record_activity` places each event at the server's time, so no time of a run's steps precedes the run's start; a
+    block with one sample whose run started before the month is withheld whole.
+  - Block boundaries that do not move. Blocks are numbered from the kind's first close over `progress_runs` and
+    `run_steps`, which neither retention path deletes (`baton_sessions_apply_retention` sets a run's `session_id` to
+    null, revision 0071), so a moving first month renumbers no block.
+  - Two reads across a moved boundary. A probe through the service reads November on December 20 with 3 months kept (the
+    reads answer from October 1), removes the intervals that ended before October 20, and reads again with 2 months kept
+    (from November 1): a block whose first sample's run started on October 15 reads 130 minutes, then "past retention";
+    a step of a run started on October 15 reads 55, then "past retention"; the same block with every run started on
+    November 2 reads 120 both times, and every other row reads the same both times.
+    `test_a_kinds_block_reaching_before_the_first_retained_month_never_reads_less_after_retention_on_postgresql` holds
+    it on PostgreSQL 17. Fixed.
+- `past_retention` counts a row whose run has no start as inside the retained months. Only the in-memory ports give one,
+  since the column is `NOT NULL`, so it cannot happen on a served read. Info below.
+- Off the event loop (d7aa9eb7). The time report, the estimates and spent time make every query on the event loop inside
+  the request's unit, then decide their cells with `asyncio.to_thread` in functions that take only values read before:
+  frozen `Span`s and `Planned` rows, the reader's member id, and label functions over dictionaries already read. None of
+  them awaits, opens a session, or reads the request's context, so no read moved off the request's transaction and no
+  principal or session state crosses threads, only immutable values; the request awaits the thread, so its unit stays
+  open until the answer, and a cancelled request leaves only a computation in memory to finish. The threads come from
+  the loop's default executor, which the journal's directory sink and the MCP bearer checks also use, and accounting
+  reads have no rate limit, so a reader who sends many heavy reads at once delays those behind them; before this change
+  the same reads held the whole event loop. Info below.
+- Intervals that carry work (found during this re-check; the Software architect filed it and the Backend engineer is
+  fixing it). The only producer of active intervals, the hook endpoint, records the session's project with no item and
+  no step (`integration/hooks/service.py`, `integration/hooks/gateways.py`), so on a served server `spent_minutes` is
+  absent and the estimates rows read no time; every unit and served test of this section inserts intervals with both
+  set. The fixes of this section hold for whatever the intervals carry, on two conditions that change must keep: an
+  interval takes the item and step running at its event's server time, so no step's time precedes its run's start, which
+  the past retention rule rests on; and a change of item or step starts a new interval (`place_event` does so for any
+  change of context), so each cell holds only its own time. The re-check of that change follows its commit.
+- `dev sec scan` on the working tree at the end of the re-check: gitleaks none found (25 in git-ignored files skipped),
+  osv-scanner no known vulnerabilities, Semgrep `p/default` no findings, Trivy no HIGH or CRITICAL findings, zizmor no
+  findings. Clean.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Info | An item's spent value is the union of its shown cells and the reader's own time, so it is less than their sum by the reader's own time that a shown cell of the same day also covers: how much of the reader's own time the cell's people were active | None: the cell covers at least 3 people, and a cell of 3 the reader is one of tells the reader what D1075 accepts | none |
+| 2 | Info | `past_retention` counts a row whose run has no start as inside the retained months | None: `progress_runs.started_at` is `NOT NULL`; only the in-memory ports give a row without one | none |
+| 3 | Info | The accounting reads decide their cells in the loop's default executor, shared with the journal's directory sink and the MCP bearer checks, and have no rate limit, so many heavy reads at once delay those | None: before d7aa9eb7 the same reads held the whole event loop; a bounded executor of their own if those delays show in the latency metrics | none |
 
 ### Cross-tenant access
 
