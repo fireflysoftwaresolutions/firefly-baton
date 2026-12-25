@@ -46,8 +46,8 @@
                 <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
               }
               <div class="actions">
-                <button type="button" class="btn" [btBusy]="!!busy()" (click)="answer('decline')">{{ busy() === 'decline' ? 'Declining…' : 'Decline' }}</button>
-                <button type="button" class="btn primary" aria-describedby="confirm-summary" [btBusy]="!!busy()" (click)="answer('approve')">{{ busy() === 'approve' ? words().approving : words().approve }}</button>
+                <button type="button" class="btn" [btBusy]="busy() === 'decline'" [disabled]="busy() === 'approve'" btWorking="Declining…" (click)="answer('decline')">{{ busy() === 'decline' ? 'Declining…' : 'Decline' }}</button>
+                <button type="button" class="btn primary" aria-describedby="confirm-summary" [btBusy]="busy() === 'approve'" [disabled]="busy() === 'decline'" [btWorking]="words().approving" (click)="answer('approve')">{{ busy() === 'approve' ? words().approving : words().approve }}</button>
               </div>
             </div>
           }

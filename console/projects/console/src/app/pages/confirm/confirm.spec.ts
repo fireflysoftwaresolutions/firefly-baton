@@ -205,6 +205,27 @@ describe('ConfirmPage', () => {
     expect(visibleText(element.querySelector('h1'))).toBe('Change approved');
   });
 
+  it('marks only the pressed answer as working, and disables the other until baton answers', async () => {
+    const held: TestRequest[] = [];
+    const reply = (request: TestRequest) => (request.request.method === 'POST' ? held.push(request) : request.flush(view()));
+    const {fixture, element} = await render(ID, reply);
+    await userEvent.click(button(element, 'Approve')!);
+    await settle(fixture, reply);
+    const [decline, approve] = [...element.querySelectorAll<HTMLButtonElement>('.actions button')];
+    const state = (one: HTMLButtonElement) => [visibleText(one), one.getAttribute('aria-busy'), one.disabled];
+    expect([state(decline), state(approve)]).toEqual([
+      ['Decline', null, true],
+      ['Approving…', 'true', false],
+    ]);
+    // baton refuses it: both answers are ready again.
+    held[0].flush(problem('unavailable', 503), {status: 503, statusText: 'Unavailable'});
+    await settle(fixture, reply);
+    expect([state(decline), state(approve)]).toEqual([
+      ['Decline', null, false],
+      ['Approve', null, false],
+    ]);
+  });
+
   it('reads the request again when Approve comes too late, and shows what it became', async () => {
     let reads = 0;
     const reply = (request: TestRequest) => {
