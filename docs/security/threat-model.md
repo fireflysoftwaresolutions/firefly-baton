@@ -618,7 +618,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
 | 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles, connector watermarks, identity providers turned off or removed, revoked identity links, removed domains, service accounts turned off, legal hold changes, and project grant and team membership changes (the `grant` and `team` lines) | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89, AB-93 |
 | 38 | TM-38 | A git event runs in the session its hint names even when that session works in another repository: a commit recorded under the wrong repository, an enforce claim check run against the wrong repository's claims, and a commit of a repository baton does not coordinate journaled with its path names in a work project; in a repository split between projects by path prefixes, a commit or a check decided under another path's project's policy | High | Low | C-AI-13 (in part), C-AI-11, C-AI-12 | Software architect, AI | AB-97 to AB-99 |
-| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, one time report's total minus its shown groups, a read of a team, a step, a run or an activity minus a read of its project, or an estimates row minus a time report group of its cells give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102, AB-103, AB-104 |
+| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, one time report's total minus its shown groups, a read of a team, a step, a run or an activity minus a read of its project, an estimates row minus a time report group of its cells, or an item's spent time read on two days give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102, AB-103, AB-104 |
 
 ## Analyses by topic
 
@@ -1627,10 +1627,93 @@ accounting export, `baton_standup`, the unauthenticated rate-limited paths, and 
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
 | 1 | Medium | An estimates row numbered beside other steps' time in its cell, or beside its own step's time after its close, less the time report's group of that cell gives one person's time (AB-104) | Fixed in f692bae5 (D1066, ADR 0058 point 6): a row is numbered only over whole cells | Software architect (rule), Backend engineer |
-| 2 | Low | Retention removes a final month's intervals one ended session (and one interval) at a time, so two reads of the same month a day apart near the organization's retention (13 months by default) differ by one session's time: Lea's November total of 227 agent minutes over 4 people becomes 180 over 3 once Xavi's session is removed, and 47 is his time | Answer an accounting read only for a month that starts after the retention cutoff, so no read sees a month while retention removes parts of it; test first: a read of a month past the cutoff is refused | Backend engineer |
+| 2 | Low | Retention removes a final month's intervals one ended session (and one interval) at a time, so two reads of the same month a day apart near the organization's retention (13 months by default) differ by one session's time: Lea's November total of 227 agent minutes over 4 people becomes 180 over 3 once Xavi's session is removed, and 47 is his time | Answer an accounting read only for a month that starts after the retention cutoff, so no read sees a month while retention removes parts of it; test first: a read of a month past the cutoff is refused. Fixed in 8182a424, 191ef544 and 1924c41a (D1078, re-checked below) | Backend engineer |
 | 3 | Low | In a cell of exactly 3 people that the reader is one of, agent minutes give the other two people's sum (D1063) and wall minutes how much of their time fell outside the reader's own; a reader who knows when the other two worked (one of them beside the reader all along, the other apart) gets each one's time. Not a regression: it holds for the project read's whole cell | Accepted under D1063 (D1075): it needs knowledge of others' hours the figures do not give, and C-SN-08 says so. Numbering only agent minutes where the reader is one of fewer than 4 people was the alternative | none |
-| 4 | Low | A shared rate budget of fewer tokens than the replica's workers gives 1 token per worker, so more than the budget; none does today (the smallest is 5, the default 4 workers), but the worker count is an operator setting | Refuse to start with more workers than the smallest shared budget, or give such a budget to one worker; C-BE-20 states the limit | Backend engineer |
-| 5 | Info | An operator-chosen `PROMETHEUS_MULTIPROC_DIR` is created with the process umask (commonly `0755`), or used as found, not owner-only, though `worker_health.py` says `share_across_workers` makes it so: other local users can read the workers' metric files, and write metric files the scrape adds up when the operator picked a directory others can write. Health files of other users are refused; metric files are not | Create a chosen directory owner-only, or refuse one another user can write | Backend engineer |
+| 4 | Low | A shared rate budget of fewer tokens than the replica's workers gives 1 token per worker, so more than the budget; none does today (the smallest is 5, the default 4 workers), but the worker count is an operator setting | Refuse to start with more workers than the smallest shared budget, or give such a budget to one worker; C-BE-20 states the limit. Fixed in 4b271cf9 and e28c60d7 (re-checked below) | Backend engineer |
+| 5 | Info | An operator-chosen `PROMETHEUS_MULTIPROC_DIR` is created with the process umask (commonly `0755`), or used as found, not owner-only, though `worker_health.py` says `share_across_workers` makes it so: other local users can read the workers' metric files, and write metric files the scrape adds up when the operator picked a directory others can write. Health files of other users are refused; metric files are not | Create a chosen directory owner-only, or refuse one another user can write. Fixed in 70ec0999 (re-checked below) | Backend engineer |
+
+### Retention, workers and rate limits re-checked (2026-12-25)
+
+The re-check of the fixes for the preceding Low and Info findings, with the security changes of the same range:
+accounting reads refuse a month retention is removing (8182a424), the activity retention floor (191ef544, revision
+0086), an item's spent time from the first retained month (1924c41a), an operator-chosen metrics directory (70ec0999),
+a replica's workers bounded by the smallest shared budget (4b271cf9), code entry as each worker's whole budget
+(a39c2e03, D1076), the supervisor's `SIGTTIN` bound and worker count (e28c60d7), Ctrl+C relayed by the supervisor
+(bdfe304a), the live board's texts framed (6bf6afef), the MCP answers within 64 KiB (9c6f9358, d7686558), and the
+install scripts' hash mismatch line (f6a5c084, 28143e4c). Entry points: `getAccountingTime`, `getAccountingEstimates`,
+the accounting export, every `WorkItem` body (REST and MCP, `spent_minutes`), the retention jobs, `baton-server serve`
+and its supervisor's signals, `PROMETHEUS_MULTIPROC_DIR`, `baton_board`, and the install scripts.
+
+**The accounting reads no longer see a month retention is cutting; an item's spent time still shows one person's time
+by difference.**
+
+- Month refusal and floor. `retained` (`ledger/domain/accounting.py`) refuses a month that starts before the cutoff
+  plus an interval's 5-minute tail; the cutoff is the furthest of `activity_retention_floors` and `now()` less
+  `retention_months`, read in the database's calendar. Both removal paths raise the floor in the unit that removes,
+  never lower it and never under a legal hold: `baton_sessions_apply_retention` before it chooses sessions, the hourly
+  `active_intervals` cleanup before each batch. The cleanup removes intervals whose last event is before the cutoff,
+  and an interval ends at most 5 minutes after its last event, so a month that starts at least the tail after the
+  floor keeps all of its time. The retention probe of the preceding section, run on HEAD (e28c60d7): Lea's November
+  reads 227 agent minutes over 4 people at 23:00 on November 30 a year and a month on, and from midnight on it answers
+  422 `past retention`, before and after Xavi's session is removed, so the 227 and 180 pair no longer exists. A longer
+  retention or a legal hold set later keeps the month refused (`test_accounting_months_served.py`, PostgreSQL 17).
+- The read takes the floor and the intervals in two statements of a read committed unit, so a cleanup that commits
+  between them, started within that read's own second after the cutoff crossed the month, could cut the first
+  minutes of the month from that one answer. Info below.
+- Spent time (1924c41a, D1078). `spent_minutes` now counts from the first month the accounting reads answer, so no
+  read sums a month retention is cutting. It is still a running total, numbered once 3 people ever worked the item,
+  so two reads differ by everything worked in between. A probe through the service on HEAD: Ana, Ben, and Cara work
+  PAY-1 on November 2; Lea reads 60 minutes on November 3 and 107 on November 4 after Xavi worked 47 minutes alone,
+  while her November time report withholds November 3 ("fewer than 3 people"). D1078's side effect is the same leak:
+  with Xavi alone on PAY-1 in November and the other three in December, Lea reads 107 on November 30 a year on and 60
+  on December 2, and 47 is Xavi's November, which November's item group withheld. Every `WorkItem` body carries the
+  field, so any reader of the project gets it. Not accepted under ADR 0058: C-SN-08 makes every shown number of a time
+  report out of whole cells, and spent time has to follow it (D1081). Medium below. The contract's description says "null for
+  fewer than 3 people other than the reader", while the code shows the reader's own share and counts the reader among
+  the 3; the fix corrects it.
+- Estimates samples (after the Backend engineer's rework of the estimates read). The samples of a kind's row still read
+  from 2000. The fix must show: samples from the first retained month, as `spent_minutes` now starts; no sample
+  counted whose time starts before that month, since part of its intervals may be gone; and block boundaries that
+  do not move when that month moves forward, so a final month's kind row is the same block in every read or refused.
+  Test first: a final month's kind row read, the first retained month moved past older samples, read again: the same
+  numbers, or 422.
+- Rate limits (a39c2e03, D1076). Code entry is each worker's whole budget, keyed by organization and console session:
+  with 4 workers one console session gets at most 20 approvals at once, then one every 30 seconds, against 20^8
+  (about 2.6 × 10^10) user codes that live minutes, and a user code locks after 5 failed approvals. Accepted, as
+  D1076 states. Sign-in starts, device codes, discovery, the journaled refusals, and the CSP report budgets stay
+  shared.
+- Worker bound (4b271cf9, e28c60d7). `refuse_workers_above` reads every shared `Limit` of `shared/web/security.py`
+  and the console reports' module; a search for `Limit(` finds no other. `serve` refuses a replica of more workers
+  than the smallest shared budget (5), and `SIGTTIN` adds no worker past it. After `SIGTTIN` the running workers keep
+  their larger share until `SIGHUP` replaces them, so a replica can give a key its budget plus one share per added
+  worker until then; monitor.md says to send `SIGHUP`. Accepted: bounded, temporary, and an operator action.
+- Metrics directory (70ec0999). A missing chosen directory is made `0700`; one another user owns, or that its group
+  or others can write, stops the start. The check uses `stat`, which follows a symbolic link, and the start then
+  empties the directory of `*.db` and health files. A probe on HEAD: a link in a `1777` folder pointing to a `0700`
+  directory of the server's user holding `orders.db` and `notes.txt`: `share_across_workers(4)` returned the link and
+  left only `notes.txt`. A link another user planted at a chosen path in a shared folder passes the check, and its
+  owner can point it elsewhere after the check. Low below. A chosen directory of the server's user that others can
+  read but not write is accepted: its files hold request counts, latencies and worker health, no personal data.
+- Supervisor Ctrl+C (bdfe304a). A worker of several takes `SIGINT` only as `SIGUSR2` from its supervisor until it
+  begins to stop; `SIGTERM` still stops a worker. Only a process of the same user can send either. Accepted.
+- Live board framing (6bf6afef). `baton_board`'s structured content frames every authored text, as every answer
+  does; the texts as written travel only in `_meta` under `io.firefly.baton/as_written` for the MCP App, which puts
+  each back at the JSON Pointer the server wrote. A host that gave `_meta` to a model would hand it unframed text,
+  as structured content did before this change; the change only narrows it. Accepted.
+- MCP answers within 64 KiB (9c6f9358, d7686558). The fits measure what is sent, each text in its frame, so a framed
+  text can no longer push an answer past the ceiling; `baton_who` stops reading claims at the same measure. Accepted.
+- Install scripts (f6a5c084, 28143e4c). uv's output goes to the `mktemp -d` folder the script already uses; a hash
+  mismatch still fails with exit 5 and keeps the current install, and only the last line changes. Accepted.
+- `dev sec scan` on the working tree at the end of the re-check: gitleaks none found (25 in git-ignored files
+  skipped), osv-scanner no known vulnerabilities, Semgrep `p/default` no findings, Trivy no HIGH or CRITICAL findings,
+  zizmor no findings. Clean.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | An item's `spent_minutes`, read on two days, differs by the time worked in between, and when the first retained month moves forward by that month's time on the item; either is one person's time when fewer than 3 people worked it, which the time report withholds (TM-39) | D1081: spent time sums only whole cells as C-SN-08 numbers them (others' time through the last day the replay bound has passed, a cell only when it may be shown) and the reader's own time; the contract's description states that rule. Test first: this section's probe on the unit harness and on PostgreSQL 17 | Software architect (rule, contract), Backend engineer |
+| 2 | Low | An operator-chosen `PROMETHEUS_MULTIPROC_DIR` that is a symbolic link is checked and emptied at its target; another local user who planted it in a shared folder deletes the server user's `*.db` files there, and can repoint it after the check | Refuse a link (`lstat`), and a path whose parent folders another user can replace; open the directory with `O_NOFOLLOW` and check and empty it through that descriptor. Test first: a chosen path that is a link stops the start and deletes nothing | SRE |
+| 3 | Info | The accounting reads take the floor and the intervals in two read committed statements; a cleanup that starts after the cutoff crossed a month's start and commits between them cuts that month's first minutes from one answer | None: the window is the read's own duration at one moment a month, the cut is at most a few minutes of an interval, and the next read is refused | none |
+| 4 | Info | After `SIGTTIN` the running workers keep their share by the old count until `SIGHUP`, so the replica can give a key its budget plus one share per added worker | None: bounded, temporary, and monitor.md says to send `SIGHUP` | none |
 
 ### Cross-tenant access
 
