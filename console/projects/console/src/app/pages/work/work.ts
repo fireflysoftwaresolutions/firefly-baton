@@ -598,7 +598,15 @@ export class WorkPage {
         const to = answer.take_request.to;
         const decider = to.member?.display_name ?? to.team?.name ?? 'The one who answers for it';
         const until = holder ? `it stays with ${assigneeWords(holder)}` : 'nobody has it';
-        this.toasts.show(`You asked to take “${move.card.title}”. ${decider} decides; until then ${until}.`);
+        // A decider skipped on the way (away, or without the role now) is named, so the mover knows why it went on (R56.3).
+        const skipped = (answer.take_request.take?.passed_over ?? []).map(({member, reason, until: back}) =>
+          reason === 'away' ? `${member.display_name} is away${back ? ` until ${shortDate(back)}` : ''}.` : `${member.display_name} no longer decides it.`,
+        );
+        this.toasts.show(
+          skipped.length
+            ? `You asked to take “${move.card.title}”. ${decider} has your request. ${skipped.join(' ')} Until then ${until}.`
+            : `You asked to take “${move.card.title}”. ${decider} decides; until then ${until}.`,
+        );
         return;
       }
       const after = this.board();

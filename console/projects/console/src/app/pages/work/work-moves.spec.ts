@@ -280,6 +280,17 @@ describe('WorkPage moves', () => {
     expect(visibleText(cardEl('DAT-5'))).toContain('Ben asks to take');
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('You asked to take “DE fee volumes”. Lea Park decides; until then it stays with Cara Lind.');
   });
+
+  it('names the decider who has the request and each decider skipped as away, with the day they are back (AC-305)', async () => {
+    const {fixture, element, drag, giveReason} = await render(boardOf([doc3, dat5]), ben);
+    await drag('DAT-5', 'Ready, Ben Okafor (you)');
+    await giveReason('I have the DE volumes open');
+    // Lea, a maintainer who decides, is away until Jan 5, so the request went to Raj, the other one.
+    const raj = {id: 'mbr_raj', display_name: 'Raj Mehta'};
+    const passedOver = {...takeDat5, to: {member: raj, team: null, agent: null}, take: {...takeDat5.take, decider_basis: 'maintainer', passed_over: [{member: lea, reason: 'away', until: '2027-01-05'}]}};
+    await serve(fixture, boardOf([doc3, dat5]), (request) => request.flush({item: {}, card: {...dat5, take_requested: true, take_requested_by: ben}, take_request: passedOver, warnings: []}));
+    expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('You asked to take “DE fee volumes”. Raj Mehta has your request. Lea Park is away until Jan 5. Until then it stays with Cara Lind.');
+  });
 });
 
 describe('WorkPage lanes', () => {
