@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1272" height="632" viewBox="0 0 1272 632" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Deployment provider callback · which organization</title>
+<desc id="dk-desc">A deployment provider sign-in goes to the organization it names, the deployment's only one, or the one a step-up renews, with the ID token in hand. Otherwise baton counts the listable memberships, those whose organization does not require its own provider: one, or none listable and a single membership, signs in there with the ID token, where a break-glass admin's second factor is checked; two or more go to the chooser; none listable among several memberships is refused provider-required.</desc>
+<rect width="1272" height="632" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">DEPLOYMENT PROVIDER CALLBACK · WHICH ORGANIZATION</text>
+<g transform="translate(64.0,100.0)">
+<path d="M208.0,64.0 L364.5,64.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="372.0,64.0 364.0,68.0 364.0,60.0" fill="#62645B"/>
+<rect x="262.3" y="52.0" width="55.3" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="290.0" y="68.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">sign in</text>
+<path d="M668.0,64.0 L896.5,64.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="904.0,64.0 896.0,68.0 896.0,60.0" fill="#62645B"/>
+<rect x="767.5" y="52.0" width="37.1" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="786.0" y="68.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">yes</text>
+<path d="M520.0,124.0 L520.0,188.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="520.0,196.0 516.0,188.0 524.0,188.0" fill="#62645B"/>
+<rect x="504.4" y="148.0" width="31.1" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="520.0" y="164.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">no</text>
+<path d="M684.0,256.0 L1012.0,256.0 Q1024.0,256.0 1024.0,244.0 L1024.0,111.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1024.0,104.0 1028.0,112.0 1020.0,112.0" fill="#62645B"/>
+<rect x="769.8" y="244.0" width="168.3" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="854.0" y="260.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">S = 1, or S = 0 and M = 1</text>
+<path d="M532.0,316.0 L532.0,412.0 Q532.0,424.0 544.0,424.0 L896.5,424.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="904.0,424.0 896.0,428.0 896.0,420.0" fill="#62645B"/>
+<rect x="693.7" y="412.0" width="48.6" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="718.0" y="428.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">S ≥ 2</text>
+<path d="M508.0,316.0 L508.0,412.0 Q508.0,424.0 496.0,424.0 L215.5,424.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="208.0,424.0 216.0,420.0 216.0,428.0" fill="#62645B"/>
+<rect x="312.8" y="412.0" width="90.5" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="358.0" y="428.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">S = 0, M ≥ 2</text>
+<rect x="0.0" y="24.0" width="208.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="104.0" y="58.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Deployment callback</text>
+<text x="104.0" y="80.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">ID token checked</text>
+<polygon points="520.0,4.0 668.0,64.0 520.0,124.0 372.0,64.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="520.0" y="58.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Organization fixed?</text>
+<text x="520.0" y="80.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">named, only one, step-up</text>
+<rect x="904.0" y="24.0" width="240.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="1024.0" y="58.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Sign in with the ID token</text>
+<text x="1024.0" y="80.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">break-glass: second factor</text>
+<polygon points="520.0,196.0 684.0,256.0 520.0,316.0 356.0,256.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="520.0" y="250.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Listable S</text>
+<text x="520.0" y="272.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">memberships, required left out</text>
+<rect x="904.0" y="384.0" width="240.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="1024.0" y="418.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Chooser over S</text>
+<text x="1024.0" y="440.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">a choice has no second factor</text>
+<rect x="0.0" y="384.0" width="208.0" height="80.0" rx="6.0" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1.5"/>
+<text x="104.0" y="418.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">provider-required</text>
+<text x="104.0" y="440.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">names no organization</text>
+</g>
+</g>
+</svg>

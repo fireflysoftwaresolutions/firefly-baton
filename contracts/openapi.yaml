@@ -286,8 +286,10 @@ paths:
         schema:
           type: string
           enum: [deployment]
-        description: 'Sign in through the deployment provider: a break-glass admin, or an organization that does not
-          require its own'
+        description: 'Sign in through the deployment provider: an organization that does not require its own, or a
+          break-glass admin, who names the organization too (provider=deployment&organization=<slug>), so the callback
+          reads the second factor from the ID token; the chooser never lists an organization that requires its
+          provider (ADR 0049 decision 4, D1108)'
       - name: organization
         in: query
         required: false
@@ -328,9 +330,13 @@ paths:
       tags: [auth]
       summary: Complete the console sign-in and set the session cookie
       description: 'Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the
-        direct session of R1.2. When the person has an active membership in several organizations of the deployment and
-        consoleLogin named none, it sets the pending sign-in cookie `__Host-baton_signin` instead and redirects to
-        `/choose-organization`, which calls listSignInOrganizations and chooseSignInOrganization (D160). A sign-in that
+        direct session of R1.2. When consoleLogin named no organization and the person has an active membership in
+        several organizations of the deployment that do not require their own provider, it sets the pending sign-in
+        cookie `__Host-baton_signin` instead and redirects to `/choose-organization`, which calls
+        listSignInOrganizations and chooseSignInOrganization (D160). Memberships of organizations that require their
+        provider are not counted (ADR 0049 decision 4, D1108): with one counted membership the person signs in there;
+        with none counted and one membership, there, where the requirement decides with the ID token in hand; with
+        none counted among several, provider-required naming no organization. A sign-in that
         fails (the provider refused, the state or PKCE check failed, no active membership in any organization) sets no
         cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive,
         invitation-required, expired-token, bad-request); the console shows the matching text. A sign-in whose
@@ -395,8 +401,11 @@ paths:
       tags: [auth]
       summary: The organizations a person signing in belongs to (D160)
       description: 'After consoleCallback, when the person has an active membership in several organizations of the
-        deployment, it sets the pending sign-in cookie __Host-baton_signin (5 minutes, no organization) and redirects to
-        /choose-organization, which reads this list. Without that cookie, 401.'
+        deployment that do not require their own provider, it sets the pending sign-in cookie __Host-baton_signin (5
+        minutes, no organization) and redirects to /choose-organization, which reads this list. The list leaves out
+        every organization that requires its provider, a break-glass admin''s included: a choice carries no second
+        factor, so a break-glass admin signs in with the organization named (ADR 0049 decision 4, D1108). Without that
+        cookie, 401.'
       responses:
         '200':
           description: Success
@@ -423,7 +432,8 @@ paths:
       summary: 'Finish the console sign-in in one of the person''s organizations (D160)'
       description: 'Creates the console session in that organization (__Host-baton_session, R1.2), clears the pending
         sign-in cookie and answers where the console goes next. An organization where the person holds no active
-        membership answers 403 membership-inactive.'
+        membership answers 403 membership-inactive; one that requires its own provider answers 403 provider-required,
+        break-glass admins included, because a choice carries no second factor (R61.8, D1108).'
       parameters:
       - name: slug
         in: path

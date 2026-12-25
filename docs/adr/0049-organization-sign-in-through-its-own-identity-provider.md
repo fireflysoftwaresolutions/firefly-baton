@@ -6,8 +6,10 @@
   Keymaker) reviewed the threat rows (M1757, answering M1698): his additions are in the table below, and three
   decisions changed with them (D308 to D310). Asked by the developer (sign-in with Entra ID, Google Workspace and other providers, set up by each
   organization, emulated with Keycloak) and the Business analyst (The Oracle) through R61 and OQ-110 to OQ-117 (M1686)
-- **Applies:** D283, D289 to D299, D303, D308 to D310, R16.9, R17.1, R17.7, R38.2 to R38.4, R61.1 to R61.12, UC-44, OQ-110 to OQ-117
-- **Revised:** 2026-12-22, decision 6 for D440 (the receiver of a member's open work when a mapping takes them out)
+- **Applies:** D283, D289 to D299, D303, D308 to D310, D1108, R16.9, R17.1, R17.7, R38.2 to R38.4, R61.1 to R61.12, UC-44, OQ-110 to OQ-117
+- **Revised:** 2026-12-22, decision 6 for D440 (the receiver of a member's open work when a mapping takes them out);
+  2026-12-25, decisions 4 and 9 for D1108 (the chooser leaves out every organization that requires its provider, and
+  a break-glass admin signs in with the organization named)
 - **Amends:** [ADR 0009](0009-identity-tokens-and-authentication.md) (decisions 1 and 8),
   [ADR 0024](0024-agent-held-tokens-and-step-up.md) (decision 1, the provider of a fresh sign-in),
   [ADR 0046](0046-fields-the-console-reads-and-connector-cleanup.md) (decision 13, the chooser)
@@ -144,6 +146,33 @@ deployment provider still signs them in (X does not require its provider, or the
 admins). The rules hold for one organization per deployment as for several: with one, a domain only picks between
 its provider and the deployment's.
 
+> **Amended** (2026-12-25, D1108): the chooser lists no organization that requires its provider, a break-glass
+> admin's included. A choice carries no ID token, so it cannot carry the second factor a break-glass sign-in needs
+> (decision 9), and listing such an organization led only to a refusal at the choice.
+>
+> - **Listable.** A membership of `baton_memberships_for_identity` is listable unless its organization requires its
+>   provider: `provider_id` is not null (the provider is on) and the sign-in policy is `required`, read under the
+>   tenant policy in that organization's read-only unit, only for memberships whose `provider_id` is not null.
+> - **The callback, with no organization fixed** (none named, several in the deployment, not a step-up that keeps
+>   its session's organization), counts S, the listable memberships, among M, all of them. One listable membership:
+>   that organization. Two or more: the chooser over S (a step-up keeps its session's organization when it is in
+>   S). None listable and one membership: that organization, with the ID token in hand, so decision 9 decides there
+>   (a named break-glass admin with a second factor gets a break-glass session; anyone else `provider-required`).
+>   None listable among several: `provider-required`, naming no organization. No membership: invitations and
+>   auto-join, as before. A refusal names only an organization the sign-in named, the deployment's only one or the
+>   one that invited the person, as `consoleCallback` says.
+> - **The choice** of an organization that is not listable, which only a crafted request can make, is still
+>   refused by decision 9 with `provider-required`, break-glass admins included.
+> - **Break-glass names the organization:** `consoleLogin?provider=deployment&organization=<slug>`. The login attempt
+>   binds the organization, so the callback opens it with the ID token in hand and reads the second factor there,
+>   the only place `amr` and `acr` are read (D308). The console's sign-in page keeps `?org=` on its button for the
+>   deployment's provider, and the operator's break-glass how-to gives the address.
+>
+> <picture>
+>   <source media="(prefers-color-scheme: dark)" srcset="../architecture/diagrams/sign-in-chooser-dark.svg">
+>   <img src="../architecture/diagrams/sign-in-chooser-light.svg" alt="A deployment provider sign-in goes to the organization it names, the deployment's only one, or the one a step-up renews, with the ID token in hand. Otherwise baton counts the listable memberships, whose organization does not require its own provider: one, or none listable and a single membership, signs in there with the ID token, where a break-glass admin's second factor is checked; two or more go to the chooser; none listable among several memberships is refused provider-required." width="100%">
+> </picture>
+
 ### 5. Who joins (R61.6)
 
 A person whose identity links to no member of X joins X only through one of these, as organization role `member`,
@@ -244,6 +273,12 @@ Reading groups from Microsoft Graph or Google's Directory API is the next releas
   sign-in is refused with `second-factor-required`. A break-glass console session lasts at most 1 hour, reaches only
   the sign-in settings, the members and the organization's reads, is journaled (`member.break_glass_signed_in`) and
   sends every admin a notice. A break-glass admin may stop requiring the provider, with a reason (UC-44 5x).
+
+> **Amended** (2026-12-25, D1108): the second factor is read only where the callback holds the deployment
+> provider's ID token for the organization: the sign-in named it, it is the deployment's only one, or it is the
+> person's only membership. A break-glass admin therefore names the organization
+> (`consoleLogin?provider=deployment&organization=<slug>`); the chooser never lists an organization that requires its
+> provider, and a choice of one is refused (decision 4).
 
 ### 10. Leaving the company without SCIM (D294, D297, D303, R61.10, OQ-114)
 
@@ -411,6 +446,9 @@ these two settings differ between the emulation and production.
 | | C. Any asymmetric algorithm the key set lists | No list to keep, but the provider would choose what baton verifies | Rejected |
 | The link id (D310) | A. A record id; redacted in logs and traces | The admin can copy a link again; possession grants nothing without the member's own two sign-ins | **Chosen** |
 | | B. A secret token shown once and stored as its SHA-256 | Defends a link whose use already needs its member, at the cost of revoking and recreating a lost one | Rejected |
+| The chooser and organizations that require their provider (D1108) | A. List none of them; the callback counts only listable memberships; a break-glass admin names the organization | The second factor is read in one place, where the ID token is; no schema change; a break-glass admin with several memberships must know the organization's address | **Chosen** |
+| | B. List a break-glass admin's required organizations; the pending sign-in keeps the second factor it saw, and the choice opens a break-glass session | No address to know, but a migration of `console_pending_sign_ins`, a second place that carries the break-glass judgment, and the choice's refusal of C-SSO-05 reversed | Rejected |
+| | C. List every membership, marking the required ones, whose choice redirects to that organization's provider | Guides ordinary members to their provider, but `SignInOrganization` and the chooser page change, and the chooser becomes a second router beside `consoleLogin` | Rejected |
 
 ## Threats
 
@@ -437,6 +475,11 @@ are in these rows; the [threat model](../security/threat-model.md) is his to upd
 | EP-26, EP-12 Keycloak realm | Elevation: Keycloak links a brokered user to another by email, or someone signs in with a Keycloak password | No password form, self-registration off, no email linking in first broker login, no email in the broker's ID token |
 | EP-29 identity links | Spoofing: someone else follows a member's link | The link names its member; it needs that member's old sign-in in the same browser and a provider sign-in; 7 days, once; an identity already linked to another member is refused; the link id is a record id, not a bearer secret, so it is not hashed, and request logs and traces redact it in `/link/<id>` and `link=` (D310); `Referrer-Policy: no-referrer` |
 | EP-3 step-up through Google | Elevation: a step-up without a new password | Accepted risk (decision 11) until a real Workspace shows `max_age` holds |
+| EP-3 `chooseSignInOrganization` (D1108) | Elevation: a choice opens a session in an organization that requires its provider without a second factor | The chooser does not list it; the choice's own check refuses it with `provider-required`, break-glass admins included |
+| EP-3 `/auth/callback`, the membership count (D1108) | Elevation and denial of service: a person with one ordinary and one required membership is sent to the chooser and offered the required one | The count reads only listable memberships, so she goes straight to the ordinary one; with none listable and one membership, the callback decides with the ID token in hand |
+| EP-3 `/auth/callback`, a refusal after the count (D1108) | Information disclosure: the refusal names an organization found by searching the deployment | With none listable, the refusal names no organization, as `consoleCallback` states |
+| EP-3 `consoleLogin?provider=deployment&organization=` (D1108) | Spoofing, elevation: a member who is no break-glass admin names a required organization to pass the requirement | Decision 9 at the callback: `provider-required` for anyone but a named break-glass admin, `second-factor-required` without the deployment provider's `amr` or `acr`; `sign_in.refused` journaled in that organization |
+| EP-3 break-glass reachability (D1108) | Denial of service: with the required organization out of the chooser, a break-glass admin cannot get in while the organization's provider is down | The named-organization address and the one-membership path keep the ID token; the sign-in page keeps `?org=` on the deployment provider's button; the operator's how-to gives the address |
 
 ## Research
 
