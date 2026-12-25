@@ -1755,7 +1755,8 @@ History                                         [‹] [Fri, Dec 18 ▾] [›]   
 
 - **The day control** takes the place of the time control on this view, first in the page actions: **Previous day**
   (an icon button, `chevron-left`), the day button (`calendar-clock` icon and the day, **Fri, Dec 18**; accessible name
-  **Standup day, Friday, December 18, 2026**) and **Next day** (`chevron-right`, absent on today rather than disabled).
+  **Standup day, Fri, Dec 18**, which holds the visible words so a speech user can say them (WCAG 2.5.3), and the full
+  date, **Friday, December 18, 2026**, as its description) and **Next day** (`chevron-right`, absent on today rather than disabled).
   The day button opens a popover (light dismiss): a native `date` input labelled **Day**, the quick picks **Today**
   and the previous weekday (**Fri, Dec 18**), and the line **Days start at 00:00 in CET, the time zone of EU fee
   launch.** (with All projects: **…in your time zone, CET.**); **Show this day** is its primary. The input's `min` is
