@@ -122,6 +122,8 @@ class ProjectReport:
     team: list[Person]
     coverage: JournalCoverage
     """The journal coverage of the window's commits (R13.7, R34.5, ADR 0057)."""
+    handoffs: int
+    """The window's handoffs the reader may see, as the standup lists them (R31.2, ADR 0029)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -449,9 +451,11 @@ class ReportService:
         days: int,
         moment: AsOf | None = None,
     ) -> ProjectReport:
-        """Health with its reason, progress, done, in progress, next, blockers, risks and team over N days (R31.3).
-        As of ``moment`` (ADR 0036), the N days up to the moment's commit time, with the items, the initiative's
-        projects and its risks as they stood then; who may see them is read as it is now."""
+        """Health with its reason, progress, done, in progress, next, blockers, risks, team and the count of handoffs
+        over N days (R31.3, AC-114): the handoffs proposed or decided in the window that the standup lists the reader,
+        so the count names no handoff the reader may not see (ADR 0029). As of ``moment`` (ADR 0036), the N days up
+        to the moment's commit time, with the items, the initiative's projects, its risks and the handoffs as they
+        stood then; who may see them is read as it is now."""
         require_scope(principal, Scope.READ)
         if not 1 <= days <= MAX_DAYS:
             raise ValidationFailed("days is 1 to 90.", errors=[("/days", "range")])
@@ -488,6 +492,7 @@ class ReportService:
         team_ids = {t.attribution.member_id for t in transitions if t.attribution.member_id is not None}
         people = await self._people(principal.org_id, team_ids)
         coverage = await self._sources.journal_coverage(principal, since, projects, moment=moment)
+        handoffs = await self._sources.handoffs_since(principal, since, projects, None, moment=moment)
         return ProjectReport(
             project_id,
             initiative_id,
@@ -502,6 +507,7 @@ class ReportService:
             [r for r in risks if r.status.value == "open"],
             sorted(people.values(), key=lambda p: p.display_name),
             coverage,
+            len(handoffs),
         )
 
     async def team(self, principal: Principal, team_id: uuid.UUID) -> TeamReport:
@@ -693,6 +699,7 @@ def project_markdown(report: ProjectReport, title: str) -> str:
             f"({round(coverage.share * 100)}%).",
             "",
         ]
+    lines += [f"Handoffs: {report.handoffs}.", ""]
     for label, values in (
         ("Done", report.done),
         ("In progress", report.in_progress),

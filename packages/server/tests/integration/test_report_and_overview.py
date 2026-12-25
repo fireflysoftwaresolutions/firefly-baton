@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from packages.server.tests.integration.conftest import Organization
+from packages.server.tests.integration.test_direct_record import checked
 from packages.server.tests.integration.test_live_as_of import session_in_project
 from packages.server.tests.integration.test_reports_as_of import item_in, rows_of, sent
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
@@ -36,9 +37,9 @@ async def test_the_14_day_report_counts_done_and_blocked_work_with_its_health_an
     issue: Callable[..., Any],  # noqa: F811
     baton: Any,
 ) -> None:
-    """AC-114 (in part: the report has no count of the window's handoffs): 12 items done and 3 blocked in the last
-    14 days give a report with those counts, health off track and its reason naming them; the overview lists the
-    project with its status, priority, Now count, latest status block and last session line."""
+    """AC-114: 12 items done, 3 blocked and 2 handoffs in the last 14 days give a report with those counts, as JSON
+    and as Markdown, health off track and its reason naming them; the overview lists the project with its status,
+    priority, Now count, latest status block and last session line."""
     await join_team(baton, organization)
     token = await issue(organization)
     ben = await add_member(baton, organization, "Ben")
@@ -67,11 +68,15 @@ async def test_the_14_day_report_counts_done_and_blocked_work_with_its_health_an
         await sent(rest, f"{url}/v1/sessions/{session}/status", {"text": STATUS})
         await sent(rest, f"{url}/v1/session-log", {"project": study, "outcome": "coded the last interviews"})
         report = await rest.get(f"{url}/v1/reports/project", params={"project": study, "days": 14})
+        markdown = await rest.get(
+            f"{url}/v1/reports/project", params={"project": study, "days": 14, "format": "markdown"}
+        )
         overview = await rest.get(f"{url}/v1/reports/overview")
-    assert (report.status_code, overview.status_code) == (200, 200), (report.text, overview.text)
+    assert overview.status_code == 200, overview.text
 
-    body = report.json()
-    assert (body["days"], body["progress"]["done"], len(body["blockers"])) == (14, 12, 3), body
+    body = checked(report, "reportProject", 200)
+    assert (body["days"], body["progress"]["done"], len(body["blockers"]), body.get("handoffs")) == (14, 12, 3, 2), body
+    assert "Handoffs: 2." in markdown.text.splitlines(), markdown.text
     assert sorted(body["done"]) == sorted(done)
     assert sorted(body["blockers"]) == sorted(blocked)
     assert body["health"] == "off_track"
@@ -80,3 +85,45 @@ async def test_the_14_day_report_counts_done_and_blocked_work_with_its_health_an
     assert (row["project"]["status"], row["project"]["priority"], row["now_count"]) == ("active", "normal", 1), row
     assert row["latest_status"]["text"]["text"] == STATUS
     assert row["last_session"]["outcome"]["text"] == "coded the last interviews"
+
+
+async def test_a_reports_handoffs_count_holds_only_the_windows_handoffs_the_standup_lists_its_reader(
+    application: Running,  # noqa: F811 - the fixtures imported above
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """A handoff is named only to its parties and admins (ADR 0029): Ana, a lead, handed work to Ben this week and 20
+    days ago, withdrawn the next day, and Ben handed work to Cara. Her 14-day report of the project counts her
+    handoff of this week alone: not the one before the window, nor Ben's, which names her nowhere, as her standup
+    lists them."""
+    await join_team(baton, organization)
+    ben, cara = await add_member(baton, organization, "Ben"), await add_member(baton, organization, "Cara")
+    url, study = application.url, encode("prj", organization.project_id)
+    anas, bens = await issue(organization), await issue(organization, member=ben)
+    sent_ids: list[str] = []
+    for token, receiver in ((anas, ben), (anas, ben), (bens, cara)):
+        async with http(token) as rest:
+            handoff = await sent(
+                rest,
+                f"{url}/v1/handoffs",
+                {
+                    "receiver": {"kind": "member", "member": encode("mbr", receiver.member_id)},
+                    "project": study,
+                    "context": {"current_state": "The interviews are coded.", "next_steps": "Check the ladder."},
+                },
+            )
+        sent_ids.append(str(handoff["id"]))
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE handoffs SET state = 'withdrawn', created_at = now() - interval '20 days', "
+            "decided_at = now() - interval '19 days', expires_at = now() - interval '19 days' "
+            "WHERE org_id = $1 AND id = $2",
+            organization.id,
+            decode(sent_ids[1], "hof"),
+        )
+
+    async with http(anas) as rest:
+        report = await rest.get(f"{url}/v1/reports/project", params={"project": study, "days": 14})
+
+    assert checked(report, "reportProject", 200)["handoffs"] == 1

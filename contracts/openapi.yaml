@@ -21682,6 +21682,13 @@ components:
             share is with_session over commits, rounded to two decimals, null when commits is 0. A commit a
             prefix-split repository records in two projects counts once in each. format=markdown adds the line
             "Journal coverage: 18 of 20 commits had a session (90%)." when commits is not 0'
+        handoffs:
+          type: integer
+          minimum: 0
+          description: 'The handoffs proposed or decided in the report''s window (its days before now, or before
+            as_of) in the projects of its scope, as the standup lists them (R31.2, AC-114): those the reader sent,
+            received or decided, and every one for an admin in the console, since a handoff is named only to its
+            parties and admins (ADR 0029). format=markdown adds the line "Handoffs: 2."'
       required: [scope, days, health, health_reason, progress]
       additionalProperties: false
     ProjectResolution:

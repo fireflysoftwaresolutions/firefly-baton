@@ -126,6 +126,7 @@ class ReportBodies:
                 "with_session": report.coverage.with_session,
                 "share": report.coverage.share,
             },
+            "handoffs": report.handoffs,
         }
 
     async def overview(self, principal: Principal, report: OverviewReport) -> Body:

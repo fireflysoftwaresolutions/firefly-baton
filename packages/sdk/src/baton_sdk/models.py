@@ -3783,6 +3783,7 @@ class ProjectReport(TypedDict):
     risks: NotRequired[list[Risk]]
     team: NotRequired[list[MemberRef]]
     journal_coverage: NotRequired[ProjectReportJournalCoverage]
+    handoffs: NotRequired[int]
 
 
 class ProjectResolution(TypedDict):
