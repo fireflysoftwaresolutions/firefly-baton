@@ -257,18 +257,55 @@ describe('WorkBoard', () => {
     }
   });
 
-  it('wraps a card title between words in the narrowest column, the room for Give to… kept beside its first line only', async () => {
+  it('wraps a card title between words in the narrowest column, a word as wide as a title line kept whole', async () => {
     const {fixture, board, cardEl, host} = await render();
     // A board narrower than its columns: each column at its floor, the narrowest a card gets at any width.
     board.style.width = '400px';
     const link = cardEl('T-1').querySelector('.wlink') as HTMLElement;
-    const full = (link.closest('.wtitle') as HTMLElement).clientWidth;
-    // A word that fits a whole line of the title, but not the first line beside Give to…
-    const word = wordOfWidth(link, full - 6);
+    const line = (cardEl('T-1').querySelector('.grab button') as HTMLElement).getBoundingClientRect().left - link.getBoundingClientRect().left;
+    // A word that fills a title line, which ends where Give to… begins, so it cannot follow the 4 on the first line.
+    const word = wordOfWidth(link, line - 2);
     host.cards.set(CARDS.map((one) => (one.id === 'T-1' ? {...one, title: `4 ${word}`} : one)));
     await fixture.whenStable();
     expect([linesOf(link, word), isCut(link)]).toEqual([1, false]);
     expect(Math.round(link.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(link).lineHeight))).toBe(2);
+  });
+
+  it('ends a card title’s box where Give to… begins, on every line, in the narrowest column and on a phone', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    host.cards.set(CARDS.map((one) => (one.id === 'T-1' ? {...one, title: 'Check the DE acquirer fee schedules against the published EU benchmarks'} : one)));
+    board.style.width = '400px';
+    await fixture.whenStable();
+    /** Whether the title wraps, how many square pixels its box shares with Give to…'s, and the gap between them. */
+    const measure = () => {
+      const link = cardEl('T-1').querySelector('.wlink') as HTMLElement;
+      const title = link.getBoundingClientRect();
+      const give = (cardEl('T-1').querySelector('.grab button') as HTMLElement).getBoundingClientRect();
+      const overlap = Math.max(0, Math.min(title.right, give.right) - Math.max(title.left, give.left)) * Math.max(0, Math.min(title.bottom, give.bottom) - Math.max(title.top, give.top));
+      return {wraps: Math.round(title.height / Number.parseFloat(getComputedStyle(link).lineHeight)) > 1, overlap: Math.round(overlap), gap: Math.round(give.left - title.right)};
+    };
+    // The title wraps, so the lines under its first are measured too.
+    expect(measure()).toEqual({wraps: true, overlap: 0, gap: 0});
+    await page.viewport(390, 844);
+    try {
+      board.style.width = '';
+      expect(measure()).toEqual({wraps: true, overlap: 0, gap: 0});
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  it('gives a card title the card’s whole line where no Give to… shows, as on a past moment', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    board.style.width = '400px';
+    host.readOnly.set(true);
+    await fixture.whenStable();
+    const link = cardEl('T-1').querySelector('.wlink') as HTMLElement;
+    const word = wordOfWidth(link, (link.closest('.wtitle') as HTMLElement).clientWidth - 2);
+    host.cards.set(CARDS.map((one) => (one.id === 'T-1' ? {...one, title: word} : one)));
+    await fixture.whenStable();
+    expect(cardEl('T-1').querySelector('.grab')).toBeNull();
+    expect(Math.round(link.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(link).lineHeight))).toBe(1);
   });
 
   it('breaks a word longer than a card’s line at the line’s end, so the title reads whole with no tip, the column unwidened', async () => {

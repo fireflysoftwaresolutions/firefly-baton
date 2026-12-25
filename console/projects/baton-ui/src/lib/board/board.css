@@ -49,8 +49,11 @@
   .wcard .grab{z-index:1}
   .wcard :is(.chips,footer) > *{position:relative;z-index:1}
 }
-/* Give to… sits beside the title's first line only: the lines under it take the card's whole width. */
-.wcard .wlink::before{content:"";float:right;inline-size:var(--space-8);block-size:1lh}
+/* Give to… sits in the card's top corner, and every line of the title ends where it begins: the title's button never
+   shares a box with it, so a press on Give to… always reaches it. The room is Give to…'s size (an icon button's: 44 px on
+   a phone) and inset past the card's padding. */
+.wcard{--give-size:var(--layout-control)}
+.wcard:has(> .grab) .wtitle{padding-inline-end:calc(var(--give-size) + var(--space-2) - var(--space-3))}
 .wcard .note{display:flex;align-items:flex-start;gap:var(--space-1);min-width:0;font:var(--type-caption)}
 .wcard .note bt-icon{margin-top:1px}
 .wcard > footer .due{min-width:0;font:var(--type-caption);color:var(--muted)}
@@ -61,6 +64,7 @@
 .wb[data-fits]{overflow-x:clip}
 .wb[data-fits] > .wb-heads{position:sticky;top:calc(var(--layout-header) + var(--layout-as-of,0px));z-index:2;background:var(--canvas)}
 @media (max-width:759px){
+  .wcard{--give-size:var(--layout-target-touch)}
   .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),calc(100vw - 2 * var(--margin) - var(--space-8)));scroll-snap-type:x mandatory;scroll-padding-inline:0}
   .wb-head,.wb-col{scroll-snap-align:start}
   /* One column on screen at a time: each cell names its column (its group's label already says it to a screen
