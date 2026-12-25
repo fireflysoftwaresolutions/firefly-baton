@@ -1,5 +1,6 @@
 import {Component, ElementRef, Injector, afterNextRender, computed, inject, input, output, signal, viewChild} from '@angular/core';
 import {FormField, form, maxLength, validate} from '@angular/forms/signals';
+import {BusyButton} from '../busy-button/busy-button';
 import {Icon} from '../icon/icon';
 import {FailureLine} from '../problem/failure-line';
 import type {Said} from '../problem/said';
@@ -17,7 +18,7 @@ export interface ReasonDialogResult {
  */
 @Component({
   selector: 'bt-reason-dialog',
-  imports: [FailureLine, FormField, Icon],
+  imports: [BusyButton, FailureLine, FormField, Icon],
   template: `
     <dialog #dialog [attr.aria-labelledby]="headingId" (close)="onClose()" (cancel)="onCancel($event)">
       <form class="dlg" novalidate (submit)="submit($event)">
@@ -87,15 +88,16 @@ export interface ReasonDialogResult {
           </section>
         } @else {
           <div class="actions">
-            <button type="button" class="btn" [attr.autofocus]="reasonLabel() ? null : ''" (click)="close()">{{ safeLabel() }}</button>
-            <!-- aria-disabled, not disabled, while it works: a disabled button drops keyboard focus to the page; submit() sends nothing while busy. -->
+            <!-- While the action works, the way out waits for baton's answer, and the action keeps focus (Busy buttons). -->
+            <button type="button" class="btn" [attr.autofocus]="reasonLabel() ? null : ''" [disabled]="busy()" (click)="close()">{{ safeLabel() }}</button>
             <button
               type="submit"
               class="btn"
               [class.danger]="tone() === 'danger'"
               [class.primary]="tone() === 'primary'"
               [disabled]="!ready()"
-              [attr.aria-disabled]="busy() ? 'true' : null"
+              [btBusy]="busy()"
+              [btWorking]="busyLabel()"
             >
               {{ busy() ? busyLabel() : actionLabel() }}
             </button>

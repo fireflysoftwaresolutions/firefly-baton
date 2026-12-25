@@ -166,6 +166,22 @@ describe('ReasonDialog', () => {
     expect(action().getAttribute('aria-disabled')).toBeNull();
   });
 
+  it('holds the safe button while the action works, and the action says it is busy without moving', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it.');
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    const before = action().getBoundingClientRect().width;
+    fixture.componentInstance.busy.set(true);
+    await fixture.whenStable();
+    const [safe, working] = [...dialog.querySelectorAll<HTMLButtonElement>('.actions button')];
+    expect([visibleText(safe), safe.disabled, visibleText(working), working.getAttribute('aria-busy'), working.getAttribute('aria-disabled')]).toEqual(['Keep claim', true, 'Working…', 'true', 'true']);
+    expect(Math.abs(working.getBoundingClientRect().width - before)).toBeLessThan(0.5);
+    fixture.componentInstance.busy.set(false);
+    await fixture.whenStable();
+    expect([safe.disabled, working.getAttribute('aria-busy')]).toEqual([false, null]);
+  });
+
   it('shows a refusal in place, above the actions, as an alert', async () => {
     const {fixture, dialog} = await openDialog();
     fixture.componentInstance.error.set('Only maintainers of Payments and organization admins can break claims.');
