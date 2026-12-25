@@ -28,7 +28,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -90,6 +90,35 @@ class Served:
         return self.log.read_text(errors="replace")[-3000:]
 
 
+HANGING_SERVER = '''"""baton-server whose workers hang once they have shut the application down. multiprocessing's spawn
+runs this script in every worker too, as __mp_main__: there, after the application's stop actions, a worker writes
+hung-<its pid> in BATON_TEST_HOOKS and holds its event loop for good, so only a kill ends it."""
+import functools
+import os
+import sys
+import threading
+from pathlib import Path
+
+from baton_server import main
+from baton_server.shared.web.shutdown import GracefulShutdown
+
+stop = GracefulShutdown.stop
+
+
+@functools.wraps(stop)
+async def stop_then_hang(self):
+    await stop(self)
+    (Path(os.environ["BATON_TEST_HOOKS"]) / f"hung-{os.getpid()}").touch()
+    threading.Event().wait()
+
+
+GracefulShutdown.stop = stop_then_hang
+
+if __name__ == "__main__":
+    sys.exit(main.main())
+'''
+
+
 @contextlib.contextmanager
 def started(
     database: BatonDatabase,
@@ -98,10 +127,13 @@ def started(
     drain_delay: float = 0.0,
     management_apart: bool = True,
     workers: int = 1,
+    arguments: Sequence[str] = ("-m", "baton_server.main"),
+    extra: Mapping[str, str] | None = None,
 ) -> Iterator[Served]:
-    """``baton-server`` as its own process on free loopback ports; killed if a test leaves it running. With
-    ``management_apart`` false the management server shares the public port, so it never takes the stop signals.
-    The process runs in a process group of its own, so killing the group at the end stops its workers too."""
+    """``baton-server`` as its own process on free loopback ports, started with ``arguments`` after the interpreter;
+    killed if a test leaves it running. With ``management_apart`` false the management server shares the public port,
+    so it never takes the stop signals. The process runs in a process group of its own, as a terminal runs a command
+    in the foreground, so killing the group at the end stops its workers too."""
     port = free_port()
     management = free_port() if management_apart else port
     url = f"http://127.0.0.1:{port}"
@@ -121,12 +153,13 @@ def started(
             "PYFLY_BATON_PUBLIC_URL": url,
             "PYFLY_BATON_SHUTDOWN_DRAIN_DELAY": str(drain_delay),
             "PYTHONUTF8": "1",
+            **(extra or {}),
         }
     )
     path = tmp_path / "baton-server.log"
     log = path.open("wb")
     process = subprocess.Popen(
-        [sys.executable, "-m", "baton_server.main"],
+        [sys.executable, *arguments],
         env=environment,
         stdout=log,
         stderr=subprocess.STDOUT,
@@ -343,4 +376,24 @@ async def test_with_several_workers_a_second_sigterm_while_a_request_is_in_fligh
     assert "a forced stop closes the open connections" in log  # the worker that held the request cut it
     assert "Traceback" not in log, served.logs()
     assert "unhandled_error" not in log, served.logs()
+    assert served.process.returncode == 0, served.logs()
+
+
+def test_with_several_workers_a_worker_still_running_after_a_forced_stop_is_killed(
+    database: BatonDatabase, tmp_path: Path
+) -> None:
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    script = tmp_path / "hanging_server.py"
+    script.write_text(HANGING_SERVER, encoding="utf-8")
+    environment = {"BATON_TEST_HOOKS": str(hooks)}
+    with started(database, tmp_path, workers=WORKERS, arguments=[str(script)], extra=environment) as served:
+        served.process.send_signal(signal.SIGTERM)
+        assert _until(lambda: len(list(hooks.glob("hung-*"))) == WORKERS, 10), served.logs()
+        assert served.process.poll() is None, "the replica did not wait for its hung workers"
+        served.process.send_signal(signal.SIGTERM)  # forces the stop, which no hung worker can take
+
+        stopped = _exits_within(served.process, EXIT_SECONDS)
+    assert stopped, f"baton-server still ran {EXIT_SECONDS:g} s after a second SIGTERM: {served.logs()}"
+    assert "workers still running after a forced stop are killed" in served.logs()
     assert served.process.returncode == 0, served.logs()
