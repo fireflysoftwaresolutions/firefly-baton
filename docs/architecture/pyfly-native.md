@@ -465,6 +465,11 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
   wraps each `@scheduled` method after `@post_construct`, keeping its pyfly attributes, so the scheduler and
   `baton-server job run` record every run's last success and last failure (ADR 0037, NFR-14); the
   `BatonScheduledJobStale` alert reads them.
+- **The event bus check in readiness only**: `shared/web/health.py`, `EventBusInReadiness`, a pyfly
+  `BeanPostProcessor` that replaces pyfly's `eda_health` bean with `EventBusReadiness` before the actuator registers
+  it. pyfly's check declares no probe group, so it would also run in liveness, and a database that stops answering
+  would fail liveness on every replica at once (ADR 0037 decision 1). The wrapper puts it in readiness only and bounds
+  its answer to 0.25 seconds, `UNKNOWN` past that, so readiness answers within 3 seconds while PostgreSQL does not.
 
 ## The needs of multipurpose work, time travel and resilience
 
@@ -556,6 +561,10 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-25: the event bus check in readiness only
+
+- **Added:** the `EventBusInReadiness` post-processor among [baton's extensions](#what-stays-as-batons-extension).
 
 ### 2026-12-24: the unit of work is pyfly's, and one organization per open unit
 
