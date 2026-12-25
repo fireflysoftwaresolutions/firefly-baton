@@ -4102,7 +4102,7 @@ class ResultDetails(TypedDict):
     parents: NotRequired[list[str]]
     paths_changed: NotRequired[int]
     author: NotRequired[str | None]
-    session_resolution: NotRequired[Literal["named", "only_live", "ambiguous", "none"]]
+    session_resolution: NotRequired[Literal["named", "only_live", "ambiguous", "none", "pushed"]]
     session_candidates: NotRequired[list[str]]
     url: NotRequired[str]
     number: NotRequired[int]

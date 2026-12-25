@@ -41,6 +41,7 @@ from sqlalchemy import (
     insert,
     literal,
     literal_column,
+    not_,
     or_,
     select,
     text,
@@ -94,6 +95,8 @@ from baton_server.ledger.domain.findings import (
 )
 from baton_server.ledger.domain.refs import WHO_NODES, Direction, NodeRef, NodeType, Relation
 from baton_server.ledger.domain.results import (
+    FIRST_COMMIT_KIND,
+    PUSHED,
     CheckOutcome,
     DatasetRef,
     Result,
@@ -193,6 +196,26 @@ def _result_values(result: Result) -> dict[str, Any]:
 
 def _live() -> ColumnElement[bool]:
     return ResultModel.state != SUPERSEDED
+
+
+def _brought_by_push(t: Any) -> ColumnElement[bool]:
+    """``Result.brought_by_push`` of a model's columns or a table's, never null: a commit whose session resolution is
+    ``pushed``, or a commit of the kind's first version with the shape a push gave it then."""
+
+    def field(name: str) -> ColumnElement[Any]:
+        return func.jsonb_extract_path_text(t.details, name)
+
+    first_shape = and_(
+        t.kind_ref.is_not_distinct_from(FIRST_COMMIT_KIND),
+        t.session_id.is_(None),
+        field("session_resolution").is_not_distinct_from("none"),
+        field("author").is_(None),
+        func.coalesce(func.jsonb_array_length(func.jsonb_extract_path(t.details, "parents")), 0) == 0,
+        func.coalesce(field("paths_changed"), "0") == "0",
+    )
+    return and_(
+        t.kind == ResultKind.COMMIT.value, or_(field("session_resolution").is_not_distinct_from(PUSHED), first_shape)
+    )
 
 
 def _prefix_range(prefix: str) -> tuple[str, str]:
@@ -330,6 +353,9 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
                 )
             if query.since is not None:
                 criteria.append(root.recorded_at >= query.since)
+            if query.brought_by_push is not None:
+                pushed = _brought_by_push(root)
+                criteria.append(pushed if query.brought_by_push else not_(pushed))
             return criteria
 
         if moment is not None:

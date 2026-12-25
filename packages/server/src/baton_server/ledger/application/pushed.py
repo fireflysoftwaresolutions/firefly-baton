@@ -3,7 +3,7 @@
 A ``push.intent`` batch queues them and answers without waiting: ``queue`` checks once that the pusher may record a
 commit result in the project, then one statement skips each commit with a live commit result or already queued and
 queues the others. ``record_queued`` records an organization's queued commits in a unit of their own, as unattributed
-commit results (no session, ``session_resolution: none``, no author), each once by the commit kind's natural key
+commit results (no session, ``session_resolution: pushed``, no author), each once by the commit kind's natural key
 (``commit:{repository}:{sha}``), and deletes their rows in the same unit: a unit that stops leaves its rows queued,
 and a commit recorded meanwhile is skipped. ``PushedCommitRecorder`` (``ledger.application.jobs``) runs it.
 """
@@ -20,15 +20,12 @@ from pyfly.container import service
 from baton_server.ledger.application.access import LedgerAccess, require_scope
 from baton_server.ledger.application.ports import PushedCommit, PushedCommitQueue, QueuedCommit, QueuedPush
 from baton_server.ledger.application.results import ResultService
-from baton_server.ledger.domain.results import Result, ResultDetails, ResultKind, ResultLinks
+from baton_server.ledger.domain.results import PUSHED, Result, ResultDetails, ResultKind, ResultLinks
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal, Scope
-
-UNATTRIBUTED = "none"
-"""The session resolution of a pushed commit: no session made it as far as baton knows."""
 
 
 def pushed_details(source_id: uuid.UUID, sha: str, branch: str) -> ResultDetails:
@@ -40,7 +37,7 @@ def pushed_details(source_id: uuid.UUID, sha: str, branch: str) -> ResultDetails
         parents=(),
         paths_changed=0,
         author=None,
-        session_resolution=UNATTRIBUTED,
+        session_resolution=PUSHED,
     )
 
 

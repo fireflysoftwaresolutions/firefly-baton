@@ -22298,13 +22298,14 @@ components:
             baton_result_record refuse it (422 validation), so no caller names another member as a commit''s author'
         session_resolution:
           type: string
-          enum: [named, only_live, ambiguous, none]
+          enum: [named, only_live, ambiguous, none, pushed]
           description: 'Commit only, set by baton on a commit a git hook records (R13.4): named, the session the
             agent host''s environment names, counted only when its source is the commit''s own source; a hint naming a
             session of another source is ignored (attribution.session); only_live, the only live session of the committing
             member on this device on the commit''s source and branch (attribution.session); ambiguous, more than one such
-            session, listed in session_candidates, and attribution.session is null; none, no such session, or a commit a
-            push named that no hook had recorded (contracts/hooks.md "Pushed commits"). recordResult and
+            session, listed in session_candidates, and attribution.session is null; none, no such session; pushed, a
+            commit a push named that no hook had recorded, nobody''s work in reports (contracts/hooks.md "Pushed
+            commits"; a result of commit@1 says none, with no author, parents or paths). recordResult and
             baton_result_record refuse it (422 validation)'
         session_candidates:
           type: array

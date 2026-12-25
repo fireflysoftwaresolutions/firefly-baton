@@ -141,6 +141,10 @@ def pull_request_number(url: str) -> int | None:
 # Fields whose stored form is a UUID and whose wire form is a TypeID with this prefix.
 COMMITTED: Final = "committed"
 """The path role of a commit's files in its ``result.recorded`` entry (``journal_paths.role``)."""
+PUSHED: Final = "pushed"
+"""The session resolution of a commit only a push brought to baton (hooks.md "Pushed commits")."""
+FIRST_COMMIT_KIND: Final = "baton:result-kind/commit@1"
+"""The commit kind's first version, which had no ``pushed`` resolution: a push recorded its commits as ``none``."""
 
 _ID_FIELDS: Final = {"repository": "src", "author": "mbr", "decision": "dec"}
 _TIME_FIELDS: Final = frozenset({"deployed_at", "expires_hint"})
@@ -159,7 +163,8 @@ class ResultDetails(ValueObject):
     paths_changed: int | None = None
     author: uuid.UUID | None = None
     session_resolution: str | None = None
-    """A commit the post-commit hook records: how its session was resolved (named, only_live, ambiguous, none)."""
+    """How a commit's session was resolved: named, only_live, ambiguous or none for one the post-commit hook records,
+    pushed for one only a push brought."""
     session_candidates: tuple[uuid.UUID, ...] = ()
     """An ambiguous commit's candidate sessions, oldest start first. Only baton sets these two (R13.4)."""
     url: str | None = None
@@ -454,12 +459,18 @@ class Result(AggregateRoot[uuid.UUID]):
 
     @property
     def brought_by_push(self) -> bool:
-        """A commit only a push brought to baton (hooks.md "Pushed commits"): no session, no author, and none of the
-        parents or paths a hook sends with a commit it saw made. Its member pushed it, which makes it nobody's work in
-        person reports; a commit a hook recorded outside any session keeps counting as its member's."""
+        """A commit only a push brought to baton (hooks.md "Pushed commits"): its session resolution says ``pushed``.
+        Its member pushed it, which makes it nobody's work in person reports; a commit a hook recorded outside any
+        session keeps counting as its member's, an empty first commit too. A commit of the commit kind's first
+        version, which had no ``pushed``, reads as pushed when it has the shape the push gave it then: no session,
+        resolution ``none``, no author, no parents and no paths."""
+        if self.kind is not ResultKind.COMMIT:
+            return False
         details = self.details
+        if details.session_resolution == PUSHED:
+            return True
         return (
-            self.kind is ResultKind.COMMIT
+            self.kind_ref == FIRST_COMMIT_KIND
             and self.session_id is None
             and details.session_resolution == "none"
             and details.author is None

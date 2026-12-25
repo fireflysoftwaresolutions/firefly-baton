@@ -3978,6 +3978,14 @@ of other principals expire within 24 hours, well inside the erasure window of AD
 
 ## Changelog
 
+### 2026-12-25: pushed commits marked as pushed
+
+- **Changed:** no table changes. A commit result a push brought holds `session_resolution: pushed` in its `details`
+  (registry document `baton:result-kind/commit@2`, which every start loads into each organization); a first-version
+  result (`commit@1`) with no session, `none`, no author, no parents and no paths reads as pushed too. A member's
+  standup leaves pushed commits out in its `results` query, beside the member filter and before its cap of 5,000
+  rows, so a first push of 5,000 commits or more cannot fill the window.
+
 ### 2026-12-25: a step keeps its first close, and the estimates read a month by it
 
 - **Added:** `run_steps.first_closed_at` (`timestamptz`, null), in `run_steps_history` too: when the step first

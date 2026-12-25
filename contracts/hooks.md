@@ -428,8 +428,9 @@ rule says, never because the hint was ignored or a path lies outside every prefi
 `coordinated: false` for the checkout and stops calling baton from its git hooks there.
 
 The server records how it resolved the session on the commit result of `commit.done`, in its `details` (the
-`ResultDetails` of [openapi.yaml](openapi.yaml), registry document `baton:result-kind/commit@1`), and so in the
-`details` of its `result.recorded` entry:
+`ResultDetails` of [openapi.yaml](openapi.yaml), registry document `baton:result-kind/commit@2`), and so in the
+`details` of its `result.recorded` entry; a commit only a push brought says `pushed`
+([Pushed commits](#pushed-commits)):
 
 | `session_resolution` | When | `attribution.session` | `session_candidates` | Result |
 | --- | --- | --- | --- | --- |
@@ -437,6 +438,7 @@ The server records how it resolved the session on the commit result of `commit.d
 | `only_live` | no usable hint, and exactly one live session of this member on this device has the commit's source and branch | that session | absent | attributed |
 | `ambiguous` | no usable hint, and two or more such sessions | `null` | their `ses_` ids, oldest start first; past 20, the 20 started last | `unattributed: true` |
 | `none` | no usable hint, and no such session | `null` | absent | `unattributed: true` |
+| `pushed` | no hook recorded the commit; a `push.intent` named it ([Pushed commits](#pushed-commits)) | `null` | absent | `unattributed: true` |
 
 - A candidate is a live session of the committing member, on the calling device, whose source is the commit's
   source and whose branch is the commit's branch: a session of the same member on another repository or another
@@ -461,11 +463,16 @@ within a few seconds and a first push of 10,000 unseen commits within about a mi
 until its result is recorded, so a server that stops loses none, and a replay records none twice. Each recorded
 commit result is:
 
-- **Unattributed:** no session, `session_resolution: none`, `author` null, whoever pushes it and whatever session the
-  hint names. A pushed commit is someone's work that no session recorded, never the pushing session's.
+- **Unattributed, and marked as pushed:** no session, `session_resolution: pushed`, `author` null, whoever pushes it
+  and whatever session the hint names, the session whose token sent the push included. A pushed commit is someone's
+  work that no session recorded, never the pushing session's.
 - **Brought by its pusher, nobody's work:** the result keeps the pusher as the member who recorded it and names no
   author, and reports never count it as the pusher's work: the standup lists it in an entry with no member, and
-  neither the pusher's own standup nor a project report's team counts it.
+  neither the pusher's own standup nor a project report's team counts it. Its marker decides it, never its shape: a
+  commit a hook recorded outside any session with no author, no parents and no paths (an empty first commit) is
+  still its member's work. A commit result of the commit kind's first version (`commit@1`), which had no `pushed`,
+  counts as pushed when it has the shape a push gave it then: no session, `session_resolution: none`, no author, no
+  parents and no paths.
 - **What the push knows:** `sha` and `branch` (`repo.branch`); `parents` empty, `paths_changed` 0 and no committed
   paths, since the event's paths are the whole push's, not one commit's.
 - **Its project:** the project that binds the source whole, else the project of the event's first path, in the order
@@ -697,6 +704,17 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: pushed commits marked as pushed
+
+- **Changed:** a commit only a push brought is recorded with `session_resolution: pushed`, in the commit kind's
+  second version (`baton:result-kind/commit@2`, the first version plus `pushed`), and every new commit result
+  follows that version. Reports tell a pushed commit by that marker, so an empty first commit a hook recorded
+  outside any session stays its member's work; a first-version commit result with a pushed commit's old shape still
+  counts as pushed. A member's standup leaves pushed commits out before it reads at most 5,000 results, so a first
+  push of 5,000 commits or more no longer hides the member's own work.
+- **Fixed:** a push or a `commit.done` sent with a session token records a commit of no session: the token's session
+  no longer stands in for one the hook did not find.
 
 ### 2026-12-25: Codex cloud tasks on the connector token
 

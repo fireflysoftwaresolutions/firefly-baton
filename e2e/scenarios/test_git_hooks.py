@@ -135,7 +135,8 @@ def test_a_pushed_commit_no_hook_recorded_is_recorded_once_unattributed_and_lowe
 ) -> None:
     """AC-124: Cara commits in a clone without baton hooks, and Ben pushes her commit with his own. The push names both:
     Ben's, which his post-commit recorded, stays the one result it was, and Cara's becomes one unattributed commit
-    result once baton's recorder of pushed commits has run, which the scenario runs now instead of waiting for it. The
+    result marked as pushed once baton's recorder of pushed commits has run, which the scenario runs now instead of
+    waiting for it. The
     same push sent again, as a retried push sends it, records nothing twice, and the project report's journal coverage
     counts one more commit and no more with a session."""
     project = acme.project().id
@@ -160,7 +161,7 @@ def test_a_pushed_commit_no_hook_recorded_is_recorded_once_unattributed_and_lowe
     caras_result = only(_commit_results(ben, project, caras), "commit result of Cara's commit")
     details = caras_result["payload"]["details"]
     assert caras_result["attribution"]["session"] is None
-    assert (details["session_resolution"], details.get("author"), details["branch"]) == ("none", None, "main")
+    assert (details["session_resolution"], details.get("author"), details["branch"]) == ("pushed", None, "main")
     assert [entry["id"] for entry in _commit_results(ben, project, bens)] == [recorded["id"]]
     after = _coverage(ben, project)
     assert (after["commits"], after["with_session"]) == (before["commits"] + 1, before["with_session"])

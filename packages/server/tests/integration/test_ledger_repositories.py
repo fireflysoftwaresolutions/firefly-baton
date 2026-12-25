@@ -337,6 +337,45 @@ async def test_results_are_listed_newest_first_within_what_the_reader_may_see_an
     assert (await run(organization, lambda: results.list(organization.id, nothing, PageRequest()))).items == []
 
 
+async def test_the_commits_a_push_brought_are_listed_or_left_out_by_their_marker_and_by_the_first_versions_shape(
+    baton: Any, ledger: Any, organization: Any
+) -> None:
+    """A commit a push brought says ``pushed``; one of the commit kind's first version, recorded before that marker,
+    has the shape a push gave it then. The query finds exactly the commits ``Result.brought_by_push`` names, and
+    leaves out only those: not an empty first commit a hook recorded outside any session, not a hooked commit of the
+    first version, not a commit an agent recorded with no resolution, not a file."""
+    second = "baton:result-kind/commit@2"
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.schema_documents (org_id, ref, namespace, kind, name, version, title, document, "
+            "digest) VALUES ($1, $2, 'baton', 'result-kind', 'commit', 2, 'commit', '{}', sha256('{}'::bytea))",
+            organization.id,
+            second,
+        )
+
+    def details(number: int, **fields: Any) -> ResultDetails:
+        return ResultDetails(repository=organization.source_id, sha=sha_of(number), **fields)
+
+    made = [
+        commit(organization, 21, kind_ref=second, details=details(21, session_resolution="pushed", paths_changed=0)),
+        commit(organization, 22, details=details(22, session_resolution="none", paths_changed=0)),
+        commit(organization, 23, kind_ref=second, details=details(23, session_resolution="none", paths_changed=0)),
+        commit(organization, 24, details=details(24, session_resolution="none", parents=(sha_of(22),))),
+        commit(organization, 25, kind_ref=second),
+        dataclasses.replace(a_file(organization, 26, "notes/pricing.md", sha_of(46)), recorded_at=T0),
+    ]
+    await add_all(organization, *made)
+    visible = ResultQuery(visible_projects=frozenset({organization.project_id}))
+
+    async def listed(pushed: bool) -> list[int]:
+        query = dataclasses.replace(visible, brought_by_push=pushed)
+        page = await run(organization, lambda: results.list(organization.id, query, PageRequest.of(50, None)))
+        return [result.id.int & 0xFF for result in page.items]
+
+    assert [result.id.int & 0xFF for result in made if result.brought_by_push] == [21, 22]
+    assert (await listed(True), await listed(False)) == ([22, 21], [25, 24, 23, 26])
+
+
 async def test_results_of_several_items_are_listed_in_one_read(baton: Any, ledger: Any, organization: Any) -> None:
     items = [uuid.uuid4() for _ in range(3)]
     async with baton.transaction("baton_app", organization.id) as connection:

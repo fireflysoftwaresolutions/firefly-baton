@@ -117,8 +117,8 @@ async def test_a_retried_push_queues_nothing_twice_and_the_recorder_records_each
     recorder = application.bean(PushedCommitRecorder)
     assert await recorder.record() == 2
     recorded = await commit_results(baton, organization)
-    unattributed = [(None, "none", None), ("entry",)]
-    assert (recorded[unseen], recorded[other], len(recorded[hooked])) == (unattributed, unattributed, 2)
+    pushed, hooked_late = [(None, "pushed", None), ("entry",)], [(None, "none", None), ("entry",)]
+    assert (recorded[unseen], recorded[other], len(recorded[hooked])) == (pushed, hooked_late, 2)
 
     await post(application, token, git_event(organization, "push.intent", "git-push-again", push=push))
     assert (await queued(baton, organization), await recorder.record()) == ([], 0)
@@ -131,7 +131,8 @@ async def test_a_pushed_commit_is_nobodys_work_in_the_standup_and_the_project_re
     """Ben pushes a commit no hook recorded: its result keeps Ben as the member who brought it to baton, but the
     standup lists it in an entry with no member, never in Ben's card or in Ben's own standup, and the project report
     does not count Ben in its team for it. The commits Ben's hook saw him make outside any session, with no author
-    baton knows, stay Ben's work: an empty commit on top of it, and a first commit that changes a path."""
+    baton knows, stay Ben's work: an empty commit on top of it, a first commit that changes a path, and an empty first
+    commit, which has every field a pushed commit has and is still no pushed commit."""
     ben = await add_member(baton, organization, "Ben")
     token = await issue(organization, member=ben)
     since = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
@@ -139,13 +140,13 @@ async def test_a_pushed_commit_is_nobodys_work_in_the_standup_and_the_project_re
     push = {"remote_ref": "refs/heads/main", "commits": [unseen]}
     await post(application, token, git_event(organization, "push.intent", "git-push-ben", push=push))
     assert await application.bean(PushedCommitRecorder).record() == 1
-    empty, first = secrets.token_hex(20), secrets.token_hex(20)
-    for sha, parents, paths in ((empty, [unseen], []), (first, [], None)):
+    empty, first, root = secrets.token_hex(20), secrets.token_hex(20), secrets.token_hex(20)
+    for sha, parents, paths in ((empty, [unseen], []), (first, [], None), (root, [], [])):
         made = git_event(organization, "commit.done", f"git-done-{sha}", commit={"sha": sha, "parents": parents})
         await post(application, token, made if paths is None else {**made, "paths": paths})
     async with baton.transaction("baton_app", organization.id) as connection:
         ids = {row["commit_sha"]: row["id"] for row in await connection.fetch("SELECT commit_sha, id FROM results")}
-    result, hooked = encode("res", ids[unseen]), [encode("res", ids[sha]) for sha in (empty, first)]
+    result, hooked = encode("res", ids[unseen]), [encode("res", ids[sha]) for sha in (empty, first, root)]
     project = encode("prj", organization.project_id)
     async with http(token) as rest:
         recorded = await rest.get(f"{application.url}/v1/results/{result}")
@@ -155,17 +156,51 @@ async def test_a_pushed_commit_is_nobodys_work_in_the_standup_and_the_project_re
             params={"since": since, "project": project, "member": encode("mbr", ben.member_id)},
         )
         report = await rest.get(f"{application.url}/v1/reports/project", params={"project": project, "days": 1})
-    for answer in (recorded, standup, own, report):
+        moment = own.headers["Baton-Journal-Position"]  # Ben's own standup as of a past moment reads the same
+        then = await rest.get(
+            f"{application.url}/v1/reports/standup",
+            params={"since": since, "project": project, "member": encode("mbr", ben.member_id), "as_of": moment},
+        )
+    for answer in (recorded, standup, own, report, then):
         assert answer.status_code == 200, answer.text
     entries = standup.json()["entries"]
     listing = [entry["member"] for entry in entries if result in entry["results"]]
-    in_own = [entry["member"] for entry in own.json()["entries"] if result in entry["results"]]
+    in_own = [ref for answer in (own, then) for entry in answer.json()["entries"] for ref in entry["results"]]
     ben_made = [(entry["member"] or {}).get("id") for ref in hooked for entry in entries if ref in entry["results"]]
     team = [person["id"] for person in report.json()["team"]]
     assert recorded.json()["attribution"]["member"]["id"] == encode("mbr", ben.member_id)
-    assert (listing, in_own) == ([None], [])
-    assert ben_made == [encode("mbr", ben.member_id)] * 2
+    assert (listing, sorted(in_own)) == ([None], sorted(hooked * 2))
+    assert ben_made == [encode("mbr", ben.member_id)] * 3
     assert encode("mbr", ben.member_id) not in team
+
+
+async def test_a_first_push_of_5000_commits_leaves_the_pushers_own_work_in_their_standup(
+    baton: Any, application: Running, organization: Organization, issue: Any
+) -> None:
+    """A member's standup reads at most 5,000 results: Ben's hook records a commit, then Ben's first push brings 5,000
+    commits no hook saw, newer than it. They are nobody's work, so they are left out before that cap, and Ben's own
+    standup still lists the commit he made."""
+    ben = await add_member(baton, organization, "Ben")
+    token = await issue(organization, member=ben)
+    since = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=1)).isoformat()
+    made = secrets.token_hex(20)
+    done = git_event(organization, "commit.done", "git-done-made", commit={"sha": made, "parents": []})
+    await post(application, token, done)
+    push = {"remote_ref": "refs/heads/main", "commits": [secrets.token_hex(20) for _ in range(5_000)]}
+    await post(application, token, git_event(organization, "push.intent", "git-push-first-5000", push=push))
+    recorder, recorded = application.bean(PushedCommitRecorder), 0
+    while taken := await recorder.record():
+        recorded += taken
+    async with baton.transaction("baton_app", organization.id) as connection:
+        made_id = await connection.fetchval("SELECT id FROM results WHERE commit_sha = $1", made)
+    member, project = encode("mbr", ben.member_id), encode("prj", organization.project_id)
+    async with http(token) as rest:
+        own = await rest.get(
+            f"{application.url}/v1/reports/standup", params={"since": since, "project": project, "member": member}
+        )
+    assert own.status_code == 200, own.text
+    listed = [ref for entry in own.json()["entries"] for ref in entry["results"]]
+    assert (recorded, listed) == (5_000, [encode("res", made_id)])
 
 
 async def test_a_push_sent_with_a_session_token_records_commits_of_no_session(

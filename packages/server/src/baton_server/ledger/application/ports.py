@@ -49,6 +49,8 @@ class ResultQuery:
     """Results of any of these items (a board page's cards, read at once)."""
     step_ids: frozenset[uuid.UUID] | None = None
     """Results of any of these run steps (the approval items of an inbox page, read at once)."""
+    brought_by_push: bool | None = None
+    """Only the commits a push brought (``Result.brought_by_push``), or with ``False`` none of them."""
 
 
 class ResultRepository(Protocol):

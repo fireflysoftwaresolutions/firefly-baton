@@ -9669,10 +9669,10 @@ export interface components {
              */
             author?: string | null;
             /**
-             * @description Commit only, set by baton on a commit a git hook records (R13.4): named, the session the agent host's environment names, counted only when its source is the commit's own source; a hint naming a session of another source is ignored (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session, or a commit a push named that no hook had recorded (contracts/hooks.md "Pushed commits"). recordResult and baton_result_record refuse it (422 validation)
+             * @description Commit only, set by baton on a commit a git hook records (R13.4): named, the session the agent host's environment names, counted only when its source is the commit's own source; a hint naming a session of another source is ignored (attribution.session); only_live, the only live session of the committing member on this device on the commit's source and branch (attribution.session); ambiguous, more than one such session, listed in session_candidates, and attribution.session is null; none, no such session; pushed, a commit a push named that no hook had recorded, nobody's work in reports (contracts/hooks.md "Pushed commits"; a result of commit@1 says none, with no author, parents or paths). recordResult and baton_result_record refuse it (422 validation)
              * @enum {string}
              */
-            session_resolution?: "named" | "only_live" | "ambiguous" | "none";
+            session_resolution?: "named" | "only_live" | "ambiguous" | "none" | "pushed";
             /** @description Commit only, present exactly when session_resolution is ambiguous: the live sessions of the committing member on this device on the commit's source and branch when the commit was recorded, oldest start first; past 20, the 20 started last. Bare ids, no names. The commit counts for none of them: its result stays unattributed (R13.7). recordResult and baton_result_record refuse it (422 validation) */
             session_candidates?: string[];
             /** Format: uri */

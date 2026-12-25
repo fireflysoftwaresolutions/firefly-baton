@@ -1074,13 +1074,15 @@ class ResultService:
     ) -> list[Contribution]:
         """Results recorded since a time in projects the caller may see, oldest page first (R31); as of ``moment``,
         those recorded by then. A commit only a push brought (``Result.brought_by_push``) is nobody's work: no member,
-        and never one of ``member_id``'s results."""
+        and never one of ``member_id``'s results, left out by the query before the ``TEAM_VIEW_LIMIT`` cap, so a push
+        of thousands of commits cannot crowd the member's own work out."""
         roles = await self._access.roles(principal)
         query = ResultQuery(
             visible_projects=frozenset(p for p in project_ids if p in roles),
             projectless=False,
             member_id=member_id,
             since=since,
+            brought_by_push=False if member_id is not None else None,
         )
         found: list[Result] = []
         cursor: str | None = None
@@ -1090,7 +1092,7 @@ class ResultService:
             if page.next_cursor is None:
                 break
             cursor = page.next_cursor
-        kept = [r for r in found[:TEAM_VIEW_LIMIT] if member_id is None or not r.brought_by_push]
+        kept = found[:TEAM_VIEW_LIMIT]
         finding_ids = [r.id for r in kept if r.kind is ResultKind.FINDING]
         findings = await self._findings.get().many(principal.org_id, finding_ids, moment=moment) if finding_ids else {}
         return [
