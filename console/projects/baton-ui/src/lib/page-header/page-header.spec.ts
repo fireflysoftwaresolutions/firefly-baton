@@ -42,14 +42,28 @@ describe('PageHeader', () => {
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
-  it('cuts a long context line instead of wrapping it', async () => {
+  it('cuts a long context line instead of wrapping it while its column is 36rem or wider', async () => {
     const {fixture, header} = await render();
-    fixture.componentInstance.width.set(420);
-    fixture.componentInstance.context.set('4 people and 5 agent sessions in EU fee launch, Fee pricing study and Payments, with 7 claims in 4 sources');
+    fixture.componentInstance.context.set(
+      '4 people and 5 agent sessions in EU fee launch, Fee pricing study and Payments, with 7 claims in 4 sources, 3 handoffs waiting, 2 requests to take work and 1 claim that lapses at 10:43 unless Ben keeps working on it',
+    );
     await fixture.whenStable();
     const context = header.querySelector('.context') as HTMLElement;
+    expect((header.querySelector('.titles') as HTMLElement).getBoundingClientRect().width).toBeGreaterThanOrEqual(576);
     expect(context.getBoundingClientRect().height).toBe(20);
     expect(context.scrollWidth).toBeGreaterThan(context.clientWidth);
+  });
+
+  it('wraps the context line to two whole lines on a wide screen when its column is narrower than 36rem, as a sheet beside the page makes it', async () => {
+    const {fixture, header} = await render();
+    fixture.componentInstance.width.set(420);
+    fixture.componentInstance.context.set('Cara’s claim lapses at 10:43, and 1 more lapses; Ben waits for 3 Fees by country');
+    await fixture.whenStable();
+    const context = header.querySelector('.context') as HTMLElement;
+    expect((header.querySelector('.titles') as HTMLElement).getBoundingClientRect().width).toBeLessThan(576);
+    expect(context.getBoundingClientRect().height).toBe(40);
+    expect(context.scrollWidth).toBeLessThanOrEqual(context.clientWidth);
+    expect(context.scrollHeight).toBeLessThanOrEqual(context.clientHeight);
   });
 
   describe('on a phone', () => {

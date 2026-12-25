@@ -139,7 +139,7 @@ main{grid-column:2;grid-row:3;min-width:0;max-width:calc(var(--layout-content-ma
   .span-3,.span-4,.span-6,.span-8{grid-column:1/-1}
 }
 .page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);flex-wrap:wrap;margin-bottom:var(--space-8)}
-.page-head .titles{flex:1 1 20rem;min-width:0;display:grid;gap:var(--space-1)}
+.page-head .titles{flex:1 1 20rem;min-width:0;display:grid;gap:var(--space-1);container:page-titles / inline-size}
 .page-head h1{font:var(--type-page);letter-spacing:var(--tracking-title)}
 /* The trail says the place (and the module, on an object page) above the title; separators are drawn in CSS so
    screen readers skip them. */
@@ -154,8 +154,10 @@ main{grid-column:2;grid-row:3;min-width:0;max-width:calc(var(--layout-content-ma
 .idline{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);font:var(--type-body);color:var(--muted)}
 .context{font:var(--type-body);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Touch has no hover to show a cut line whole: below 760 px the page header's context takes two balanced lines, and
-   only a line longer than that is cut, at the end of the second. */
+   only a line longer than that is cut, at the end of the second. A column narrower than 36rem beside the page's
+   controls, as a sheet open beside the page leaves it on a wide screen, takes the same two lines. */
 @media (max-width:759px){.page-head .context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;text-wrap:balance}}
+@container page-titles (width < 36rem){.page-head .context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;text-wrap:balance}}
 .page-actions{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
 .region + .region{margin-top:var(--space-8)}
 .region-head{display:flex;align-items:baseline;gap:var(--space-3);margin-bottom:var(--space-4);min-width:0}
