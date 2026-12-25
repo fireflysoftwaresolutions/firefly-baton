@@ -53,13 +53,13 @@ class EvidenceApproval:
 @dataclass(frozen=True, slots=True)
 class StepEvidence:
     """What the ledger holds for a run step, as its playbook's criteria read it (ADR 0034 decision 4): its live
-    results and the checks on them, its approvals newest first, and how many of its findings have no citation whose
-    latest fact check passed."""
+    results and the checks on them, its approvals newest first, and its findings that have no citation whose latest
+    fact check passed, by id in id order."""
 
     results: tuple[EvidenceResult, ...] = ()
     checks: tuple[EvidenceCheck, ...] = ()
     approvals: tuple[EvidenceApproval, ...] = ()
-    uncited_findings: int = 0
+    uncited_findings: tuple[uuid.UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

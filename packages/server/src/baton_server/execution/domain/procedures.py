@@ -19,7 +19,7 @@ from typing import Any, Final, cast
 
 from pyfly.domain import ValueObject
 
-from baton_protocol.ids import is_typeid
+from baton_protocol.ids import encode, is_typeid
 from baton_server.execution.domain.work import (
     DONE_OUTCOME,
     END,
@@ -351,8 +351,8 @@ class CheckFact(ValueObject):
 @dataclass(frozen=True, slots=True)
 class StepFacts(ValueObject):
     """The stored data a step's criteria are decided from: its live results and the checks on them, the approvals
-    given since it last started, the resource kinds of the claims its session still holds and how many of its
-    findings lack a citation whose latest fact check passed; ``earlier`` holds other steps' results by key.
+    given since it last started, the resource kinds of the claims its session still holds and its findings that lack
+    a citation whose latest fact check passed (their ids); ``earlier`` holds other steps' results by key.
     ``approvals``: for each role the step's approvals name, how many of the members who approved count toward it
     (D848), each toward one role only (``approvals_counted``, D859); ``approvers``: those members."""
 
@@ -361,7 +361,7 @@ class StepFacts(ValueObject):
     approvals: tuple[tuple[str, int], ...] = ()
     approvers: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     open_claim_kinds: frozenset[str] = field(default_factory=frozenset[str])
-    uncited_findings: int = 0
+    uncited_findings: tuple[uuid.UUID, ...] = ()
     earlier: tuple[tuple[str, tuple[ResultFact, ...]], ...] = ()
     forward: tuple[tuple[str, str], ...] = ()
     """The forward outcome of each step a ``step_closed`` criterion names without an outcome, by key."""
@@ -456,9 +456,11 @@ def _criterion_need(criterion: Criterion, run: ProgressRun, facts: StepFacts) ->
         held = sorted(set(criterion.get("resource_kinds", ())) & facts.open_claim_kinds)
         return Need(kind, f"no open {', '.join(held)} claims", statement) if held else None
     if kind == FINDINGS_CITED:
-        if facts.uncited_findings == 0:
+        if not facts.uncited_findings:
             return None
-        return Need(kind, f"{facts.uncited_findings} findings cited with a passed fact check", statement)
+        named = ", ".join(encode("res", finding) for finding in facts.uncited_findings)
+        noun = "finding" if len(facts.uncited_findings) == 1 else "findings"
+        return Need(kind, f"{noun} {named} cited with a passed fact check", statement)
     if kind == CRITERION:
         return Need(kind, str(criterion.get("text")), statement)
     return None

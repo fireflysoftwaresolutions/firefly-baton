@@ -724,9 +724,9 @@ class ResultService:
         approvals = (await self._approvals.for_targets(org_id, TargetKind.STEP, [step_id])).get(step_id, [])
         finding_ids = [r.id for r in results if r.kind is ResultKind.FINDING]
         findings = await self._findings.get().many(org_id, finding_ids) if finding_ids else {}
-        uncited = sum(
-            1
-            for result_id in finding_ids
+        uncited = tuple(
+            result_id
+            for result_id in sorted(finding_ids)
             if not any(
                 citation.latest_outcome is CitationOutcome.UNCHANGED
                 for citation in (findings[result_id].citations if result_id in findings else ())

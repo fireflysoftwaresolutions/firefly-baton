@@ -211,7 +211,7 @@ AC-211	named	[e2e] A changed or missing source fails the fact check
 AC-212	named	[e2e] A report from several people traces every finding and the ones its approver wrote
 AC-213	named	An analysis keeps its notebook as a URI and a hash
 AC-214	named	[e2e] The market research playbook starts with its steps assigned by capability
-AC-215	open	A step closes only with its required evidence
+AC-215	named	A step closes only with its required evidence
 AC-216	named	A new playbook version leaves running runs on theirs
 AC-217	named	An agent without the capability cannot be assigned
 AC-218	named	[e2e] A chat agent does research through MCP alone

@@ -661,20 +661,20 @@ async def test_a_steps_evidence_holds_its_results_their_checks_approvals_and_unc
         (own.check.id, "peer_review", report.result.id, True, False),
         (peer.check.id, "peer_review", report.result.id, True, True),
     }
-    assert (evidence.approvals, evidence.uncited_findings) == ((), 1)
+    assert (evidence.approvals, evidence.uncited_findings) == ((), (finding.finding.id,))
     await approve(harness, BEN, BENS_SESSION, evidence=[peer.check.id])
     moved = fact_check_of(finding, (0, "changed", {"observed_quote": "The market for heat pumps grew 9 percent."}))
     await harness.service.record_check(
         RecordCheck(principal(BEN), finding.finding.id, None, "failed", kind="fact_check", evidence=moved)
     )
-    assert (await harness.api.step_evidence(ORG, STEP, harness.project)).uncited_findings == 1
+    assert (await harness.api.step_evidence(ORG, STEP, harness.project)).uncited_findings == (finding.finding.id,)
     covered = fact_check_of(finding, (0, "unchanged", {}), (1, "unchanged", {}))
     await harness.service.record_check(
         RecordCheck(principal(BEN), finding.finding.id, None, "passed", kind="fact_check", evidence=covered)
     )
     after = await harness.api.step_evidence(ORG, STEP, harness.project)
     assert [(a.verdict, a.member_id) for a in after.approvals] == [("approved", BEN)]
-    assert after.uncited_findings == 0
+    assert after.uncited_findings == ()
     assert await harness.api.step_evidence(ORG, uuid.UUID(int=5), harness.project) == type(evidence)()
 
 
