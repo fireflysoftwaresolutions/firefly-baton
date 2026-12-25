@@ -124,7 +124,7 @@ export class RunView {
   readonly steers = input<boolean | null>(null);
   /** A past moment the reader looks at (AC-265). */
   readonly past = input(false);
-  /** The step the address names (?step=8): expanded, scrolled under the header, its row focused. */
+  /** The step the address names (?step=8): expanded, scrolled under the header, its row focused, once a visit. */
   readonly focus = input<number | null>(null);
   /** Where a result's trace opens (History), with ?from=result:<id>. */
   readonly traceLink = input<readonly string[] | null>(null);
@@ -157,6 +157,8 @@ export class RunView {
    * The steps the fold held when the reader began looking at this run in the present: a live update never moves a
    * step that closes into it (docs/design/run-view.md, Live updates). Another run, or a past moment, folds afresh.
    */
+  /** The run and step the address's ?step= last focused, so the focus applies once for each. */
+  private focusedStep: {readonly run: string; readonly step: number} | null = null;
   private readonly foldedAtVisit = linkedSignal<{run: Run; past: boolean}, ReadonlySet<string>>({
     source: () => ({run: this.run(), past: this.past()}),
     computation: ({run, past}, previous) =>
@@ -224,14 +226,20 @@ export class RunView {
       const known = this.longNotes();
       if (cut.size !== known.size || [...cut].some((id) => !known.has(id))) this.longNotes.set(cut);
     });
-    // ?step= opens its step (and the fold that holds it), then moves focus to its row under the sticky header.
+    // ?step= opens its step (and the fold that holds it), then moves focus to its row under the sticky header, once
+    // for each run and step the address names: a live re-read of the run leaves focus where the reader moved it, such
+    // as on Move step n after her own close.
     effect(() => {
       const focus = this.focus();
       const run = this.run();
-      if (focus === null) return;
+      if (focus === null) {
+        this.focusedStep = null;
+        return;
+      }
       untracked(() => {
         const target = run.steps.find((one) => one.number === focus);
-        if (!target) return;
+        if (!target || (this.focusedStep?.run === run.id && this.focusedStep.step === focus)) return;
+        this.focusedStep = {run: run.id, step: focus};
         if (this.fold()?.steps.some((one) => one.id === target.id)) this.foldOpen.set(true);
         if (this.openFold()?.steps.some((one) => one.id === target.id)) this.leftOpen.set(true);
         afterNextRender(

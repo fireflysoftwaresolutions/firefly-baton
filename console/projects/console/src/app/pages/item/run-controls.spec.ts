@@ -16,12 +16,14 @@ import {RunControls} from './run-controls';
   template: `
     <!-- The controls first, so their inputs are set before the view reads their state. -->
     <bt-run-controls #controls [run]="run()" [results]="results()" projectName="EU fee launch" [view]="view" (changed)="changes = changes + 1" />
-    <bt-run-view #view [run]="run()" [reader]="'mbr_lea'" [asks]="[]" [results]="results()" [controls]="controls.state()" [carry]="controls.banner()" (act)="controls.act($event)" (carryRun)="controls.openCarry($event)" />
+    <bt-run-view #view [run]="run()" [reader]="'mbr_lea'" [asks]="[]" [results]="results()" [focus]="focus()" [controls]="controls.state()" [carry]="controls.banner()" (act)="controls.act($event)" (carryRun)="controls.openCarry($event)" />
   `,
 })
 class Host {
   readonly run = signal<Run>(run());
   readonly results = signal<readonly Result[]>([]);
+  /** The step the address names (?step=). */
+  readonly focus = signal<number | null>(null);
   readonly controls = viewChild.required<RunControls>('controls');
   changes = 0;
 }
@@ -272,6 +274,36 @@ describe('RunControls', () => {
     expect(dialog.open).toBe(false);
     expect(visibleText(element.querySelector<HTMLElement>('#step-6 [role="alert"]')!)).toBe(said);
     expect(document.activeElement).toBe(focus === 'its row' ? element.querySelector('#step-6 > details > summary') : button('Move step 6, Fact check'));
+  });
+
+  it('keeps focus on Move step 6 after her own close on ?step=6, when the Run tab reads the run again', async () => {
+    const {button, transitions, settle, element, host} = await render(running());
+    // The address names step 6: the visit opens on its row.
+    host.focus.set(6);
+    await settle();
+    expect(document.activeElement).toBe(element.querySelector('#step-6 > details > summary'));
+    button('Close step 6…')!.click();
+    await settle();
+    const dialog = element.querySelector<HTMLDialogElement>('bt-close-step-dialog dialog')!;
+    dialog.querySelector<HTMLInputElement>('input[name="close-glyph"][value="✓"]')!.click();
+    const text = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    text.value = 'Checked 3 findings against their sources: NL, DE and FR hold.';
+    text.dispatchEvent(new Event('input'));
+    dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settle();
+    transitions()[0].flush({...running().steps[5], state: 'done'});
+    await settle();
+    const closed = withSix({state: 'done', outcome: 'done', ended_at: '2026-12-21T09:44:00Z', marks: [], assignee: running().steps[5].assignee});
+    answer(`/v1/runs/${RUN}`, closed);
+    await settle();
+    expect(dialog.open).toBe(false);
+    expect(document.activeElement).toBe(button('Move step 6, Fact check'));
+    // The Run tab reads the run again after the close, and again on each live event: focus stays where she is.
+    host.run.set(closed);
+    await settle();
+    host.run.set({...closed});
+    await settle();
+    expect(document.activeElement).toBe(button('Move step 6, Fact check'));
   });
 
   it('carries an orphaned run into a live session of hers in its project, listing her others apart, and says a refusal in the dialog (AC-456)', async () => {

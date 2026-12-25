@@ -244,6 +244,23 @@ describe('RunView', () => {
     expect(document.activeElement).toBe(step(3).querySelector('summary'));
   });
 
+  it('moves focus to the step’s row again when the address names the step anew, after it named none', async () => {
+    const {fixture, step} = await render((host) => host.focus.set(6));
+    const settle = async () => {
+      await fixture.whenStable();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    };
+    await settle();
+    const elsewhere = step(7).querySelector('summary') as HTMLElement;
+    elsewhere.focus();
+    fixture.componentInstance.focus.set(null);
+    await settle();
+    expect(document.activeElement).toBe(elsewhere);
+    fixture.componentInstance.focus.set(6);
+    await settle();
+    expect(document.activeElement).toBe(step(6).querySelector('summary'));
+  });
+
   it('offers Show the whole note only when three lines cut the last checkpoint’s note', async () => {
     const short = await render();
     expect(short.step(6).querySelector('.whole-note')).toBeNull();
