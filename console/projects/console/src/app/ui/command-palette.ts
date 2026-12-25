@@ -19,7 +19,8 @@ function hitLink(hit: SearchHit, projectKey: string | null): string | null {
     case 'item':
       return `/items/${encodeURIComponent(base)}`;
     case 'plan':
-      return `/plans/${encodeURIComponent(base)}${anchor ? '#' + anchor : ''}`;
+      // A requirement is in the plan's text; the plan's own page shows Who does what when it holds work.
+      return anchor ? `/plans/${encodeURIComponent(base)}/text#${anchor}` : `/plans/${encodeURIComponent(base)}`;
     case 'comment':
       // A comment's ref is its item's id, # and the comment's id (SearchHit.ref): the item opens at the comment.
       return anchor && ITEM_ID.test(base) ? `/items/${encodeURIComponent(base)}#${anchor}` : null;

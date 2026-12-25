@@ -225,12 +225,13 @@ describe('ItemPage', () => {
     expect(spokenText(row.querySelector('.end a')!)).toBe('Trace DE fees, finding RS-ii8vx2k4m9pq/de-fees');
   });
 
-  it('lists the done-when criteria with the words a screen reader needs and links requirement anchors to the plan', async () => {
+  it('lists the done-when criteria with the words a screen reader needs and links requirement anchors to the plan’s text, where they are', async () => {
     const fixture = await render();
     const items = [...fixture.nativeElement.querySelectorAll('.criteria li')] as HTMLElement[];
     expect(items.map((item) => spokenText(item))).toEqual(['Done: Refund amounts keep the original currency (P-ii8hmdz02jjq#R4.3)', 'Not done: Webhook retries are idempotent']);
     const anchor = items[0].querySelector('a') as HTMLAnchorElement;
-    expect(anchor.getAttribute('href')).toBe('/plans/P-ii8hmdz02jjq#R4.3');
+    // The plan's own page shows Who does what for a plan that holds work; its text is at /text.
+    expect(anchor.getAttribute('href')).toBe('/plans/P-ii8hmdz02jjq/text#R4.3');
     expect(visibleText(fixture.nativeElement.querySelector('.criteria-done'))).toBe('1 of 2 done.');
   });
 

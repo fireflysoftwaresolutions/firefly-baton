@@ -15,6 +15,7 @@ class Host {
 }
 
 const comment = (ref: string, title: string): SearchHit => ({kind: 'comment', ref, title, snippet: 'rounding differs for JPY', project: 'prj_01jfb0q4z6x8n2m4k6h8g0f2d4', rank: 0.9});
+const plan = (ref: string, title: string): SearchHit => ({kind: 'plan', ref, title, snippet: 'fee caps hold in the tests', project: 'prj_01jfb0q4z6x8n2m4k6h8g0f2d4', rank: 0.8});
 
 /** Opens the palette, types the query, answers its search with `hits`, and returns the Work options and a way to choose one. */
 async function searchFor(query: string, hits: SearchHit[]) {
@@ -70,5 +71,12 @@ describe('CommandPalette', () => {
     expect(work.map(([label]) => label)).toEqual(['Comment on DOC-ii8w0c8hd2lm · comment', 'Comment on RS-ii8w0a1mzk3d · comment']);
     await choose('Comment on RS-ii8w0a1mzk3d · comment');
     expect(opened).toEqual(['/items/RS-ii8w0a1mzk3d#cmt_01jfb0q4z6x8n2m4k6h8g0f2d6']);
+  });
+
+  it('opens a requirement the search finds in its plan’s text, where its anchor is, and a plan at its own page', async () => {
+    const {choose, opened} = await searchFor('fee caps', [plan('P-ii8w0plan01#R2.1', 'R2.1 The fee caps hold'), plan('P-ii8w0plan01', 'EU fee launch plan')]);
+    await choose('R2.1 The fee caps hold · plan');
+    await choose('EU fee launch plan · plan');
+    expect(opened).toEqual(['/plans/P-ii8w0plan01/text#R2.1', '/plans/P-ii8w0plan01']);
   });
 });

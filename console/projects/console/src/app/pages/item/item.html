@@ -125,7 +125,7 @@
                 @for (criterion of criteria(); track $index) {
                   <li [class.met]="criterion.checked">
                     <bt-icon [name]="criterion.checked ? 'circle-check' : 'circle'" />
-                    <span dir="auto"><span class="vh">{{ criterion.checked ? 'Done:' : 'Not done:' }} </span>@for (part of criterionParts(criterion.text.text); track $index) {@if (part.kind === 'requirement') {<a class="anchor" [routerLink]="['/plans', part.plan]" [fragment]="part.anchor">{{ part.text }}</a>} @else {<ng-container>{{ part.text }}</ng-container>}}</span>
+                    <span dir="auto"><span class="vh">{{ criterion.checked ? 'Done:' : 'Not done:' }} </span>@for (part of criterionParts(criterion.text.text); track $index) {@if (part.kind === 'requirement') {<a class="anchor" [routerLink]="['/plans', part.plan, 'text']" [fragment]="part.anchor">{{ part.text }}</a>} @else {<ng-container>{{ part.text }}</ng-container>}}</span>
                   </li>
                 }
               </ul>

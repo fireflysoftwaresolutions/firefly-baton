@@ -1,6 +1,24 @@
+import type {Locator} from '@playwright/test';
 import {expect, expectAccessible, realServer, signIn, test} from './support.ts';
 
 const LAUNCH = '/plans/P-ii8w0plan01';
+
+/**
+ * The page scrolled to the anchor: it starts just below the sticky top bar, where the reader sees it whole, or as
+ * near to it as the page can scroll when the anchor is close to the page's end.
+ */
+async function expectLandedOn(anchor: Locator): Promise<void> {
+  await expect(anchor).toBeAttached();
+  const where = () =>
+    anchor.evaluate((element) => {
+      const bar = document.querySelector('header.top')!.getBoundingClientRect().bottom;
+      const top = element.getBoundingClientRect().top;
+      const atTheEnd = window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 1;
+      if (top < bar - 1) return `under the top bar, at ${top} px above its edge at ${bar} px`;
+      return top <= bar + 48 || (atTheEnd && top < window.innerHeight) ? 'landed' : `not scrolled to: at ${top} px, the page at ${window.scrollY} px`;
+    });
+  await expect.poll(where).toBe('landed');
+}
 
 test.describe('Plans and their text', () => {
   test.skip(realServer, 'The plan flows run on the fixture world until the server seeds the same moment.');
@@ -73,6 +91,20 @@ test.describe('Plans and their text', () => {
     await expect(page).toHaveURL(/\/plans\/P-ii8w0plan01\/text#R2\.1$/);
     await expect(row).toBeInViewport();
     await expect(row.getByRole('link', {name: 'Trace R2.1'})).toHaveAttribute('href', /from=plan(%3A|:)P-ii8w0plan01%23R2\.1/);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('lands on the requirement a link names, from a fresh load and from a work item’s criterion, below the top bar (AC-103)', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/inbox');
+    // A fresh load of a link to a row of the launch plan's requirements table: the plan's text loads after the navigation.
+    await page.goto('/plans/P-ii8w0plan01/text#R2.1');
+    await expectLandedOn(page.locator('tr#R2\\.1'));
+    // Refunds API's criterion links to R4.3 of the Refunds spec: the link opens the plan's text, where R4.3 is.
+    await page.goto('/items/T-ihu5cyodam75');
+    await page.getByRole('link', {name: 'P-ii8hmdz02jjq#R4.3'}).click();
+    await expect(page).toHaveURL(/\/plans\/P-ii8hmdz02jjq\/text#R4\.3$/);
+    await expectLandedOn(page.locator('li#R4\\.3'));
     expect(consoleErrors).toEqual([]);
   });
 
