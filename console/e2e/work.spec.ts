@@ -54,6 +54,21 @@ test.describe('Work board, teams and choosing an organization', () => {
     expect(await board.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   });
 
+  test('colors a phone’s browser bar as the page: its paper in light, its charcoal in dark', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    // The theme color the browser picks for the scheme, beside the page's own canvas.
+    const bar = () =>
+      page.evaluate(() => ({
+        picked: [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].filter((meta) => !meta.media || matchMedia(meta.media).matches).map((meta) => meta.content),
+        canvas: getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim(),
+      }));
+    await page.emulateMedia({colorScheme: 'light'});
+    expect(await bar()).toEqual({picked: ['#f3f1eb'], canvas: '#f3f1eb'});
+    await page.emulateMedia({colorScheme: 'dark'});
+    expect(await bar()).toEqual({picked: ['#10110f'], canvas: '#10110f'});
+  });
+
   test('names the column in each cell on a phone, and keeps the lane’s name in view as it scrolls sideways', async ({page, world, isMobile}) => {
     test.skip(!isMobile, 'A desktop shows the column heads above every lane.');
     await world('full', 'lea');
