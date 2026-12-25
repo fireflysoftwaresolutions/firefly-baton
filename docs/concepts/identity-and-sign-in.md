@@ -44,7 +44,8 @@ When someone starts to sign in, baton picks one provider, in this order:
 
 The sign-in page always answers with a redirect, never with a list, so typing an email reveals nothing about which
 domains use which provider. **Sign in with … instead** on the sign-in page asks for the deployment's provider
-directly; an organization that requires its own provider accepts that only from its break-glass admins.
+directly; an organization that requires its own provider accepts that only from its break-glass admins, who name the
+organization in the sign-in address ([Sign in as a break-glass admin](../how-to/sign-in-as-a-break-glass-admin.md)).
 
 A sign-in through organization A's provider opens a console session in A only, so a provider that one organization
 runs can never sign anyone in to another. A sign-in through the deployment's provider opens the organization the

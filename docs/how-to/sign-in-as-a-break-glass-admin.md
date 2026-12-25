@@ -18,12 +18,17 @@ there, and gives a short console session that reaches only what fixes sign-in.
 
 ## Sign in
 
-1. Open the console's sign-in page without an organization in its address, such as
-   `https://baton.example.org/sign-in`, and select **Sign in with** the deployment's provider (**… instead** when
-   the page asks for your work email). The address `https://baton.example.org/auth/login?provider=deployment`
-   goes there directly.
+1. Open the address that names both the deployment's provider and your organization by its slug, such as
+   `https://baton.example.org/auth/login?provider=deployment&organization=acme` for Acme.
+
+   baton reads the second factor only while it holds the deployment provider's ID token for the organization it
+   opens: when the sign-in names that organization, when it is the deployment's only organization, or when it is
+   your only membership. A sign-in that names none, such as **Sign in with … instead** on the sign-in page, sends a
+   member of several organizations to the organization chooser, which leaves out every organization that requires
+   its own provider, because a choice carries no ID token and so no second factor. Naming the organization always
+   works, so use this address whatever your memberships.
 2. Sign in at the deployment's provider, and complete its second step, such as a one-time code.
-3. baton opens a break-glass console session.
+3. baton opens a break-glass console session in the organization you named.
 
 If the provider signed you in without a second factor, the page says "Break-glass sign-in needs a second factor":
 sign in again and finish the second step. Anyone who is not a break-glass admin reads "Acme signs in through Acme
