@@ -783,6 +783,27 @@ async def test_a_replay_counts_nothing_before_the_buffered_start_of_the_session_
     ]
 
 
+async def test_a_replayed_session_end_adds_no_active_time() -> None:
+    """A session's end is no work, live or replayed: Ana's laptop replays a prompt buffered ten minutes ago and her
+    session's end buffered five minutes ago, each with its time. The prompt counts; the end adds nothing, and ends the
+    session."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    now = world.clock.advance(hours=1)
+    end = {
+        **event("session.end", seq=2),
+        "client": {"seq": 2, "idempotency_key": "buffered:2", "time": format_time(now - dt.timedelta(minutes=5))},
+    }
+
+    await world.hooks.replay(
+        device_principal("ana"), replay_batch(ana.session_id, buffered(1, now - dt.timedelta(minutes=10)), end)
+    )
+
+    assert [counted[:2] for counted in world.ledger.counted] == [(ana.session_id, now - dt.timedelta(minutes=10))]
+    assert not world.state.sessions[ana.session_id].live
+
+
 @DEVICELESS
 @pytest.mark.parametrize("hinted", [True, False], ids=["hinted", "left-out"])
 async def test_a_deviceless_callers_commit_is_never_its_members_laptop_sessions(
