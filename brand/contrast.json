@@ -4256,49 +4256,49 @@
     {
       "theme": "dark",
       "what": "link on canvas",
-      "fg": "#facc8a",
+      "fg": "#e9d6b8",
       "bg": "#10110f",
-      "ratio": 12.68,
+      "ratio": 13.32,
       "min": 4.5
     },
     {
       "theme": "dark",
       "what": "link on surface",
-      "fg": "#facc8a",
+      "fg": "#e9d6b8",
       "bg": "#1a1b17",
-      "ratio": 11.6,
+      "ratio": 12.18,
       "min": 4.5
     },
     {
       "theme": "dark",
       "what": "link on raised",
-      "fg": "#facc8a",
+      "fg": "#e9d6b8",
       "bg": "#1f201c",
-      "ratio": 10.98,
+      "ratio": 11.53,
       "min": 4.5
     },
     {
       "theme": "dark",
       "what": "link on sunken",
-      "fg": "#facc8a",
+      "fg": "#e9d6b8",
       "bg": "#131412",
-      "ratio": 12.38,
+      "ratio": 13,
       "min": 4.5
     },
     {
       "theme": "dark",
       "what": "link on hover",
-      "fg": "#facc8a",
+      "fg": "#e9d6b8",
       "bg": "#272725",
-      "ratio": 10.03,
+      "ratio": 10.53,
       "min": 4.5
     },
     {
       "theme": "dark",
       "what": "link on selected",
-      "fg": "#facc8a",
+      "fg": "#e9d6b8",
       "bg": "#2f302b",
-      "ratio": 8.91,
+      "ratio": 9.36,
       "min": 4.5
     },
     {

@@ -20,8 +20,8 @@
     },
     {
       "path": "contrast.json",
-      "sha256": "7c416d3ead805cfd1a6aa3005f258c7d274fb5cc2fc1966495d7d7345bd510f5",
-      "bytes": 173394
+      "sha256": "a054920dfd9383b9cc95d420c67b58ce7233046cbd33586dbca9188be5f99481",
+      "bytes": 173392
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -950,7 +950,7 @@
     },
     {
       "path": "index.html",
-      "sha256": "918daffd5b6af69820b9f666a986e75950c5dcc2a9ee712250dce3f29306d64f",
+      "sha256": "a5551ebe9e8f24f0ccef464e2b1bcb4003dd04c0c068e39dca1fdb8c3c468632",
       "bytes": 169684
     },
     {
@@ -1070,12 +1070,12 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "5483851fe2f449eaee2ca7e71b364a26e9fb014ab2b744191b009b9887a86a46",
+      "sha256": "a2f854c64ad6e82b2d882311ea5fe53d68e52dbaae2effacc2284879eee2b1f2",
       "bytes": 29224
     },
     {
       "path": "tokens.json",
-      "sha256": "db260868795d181aaa0f46b58bce767f3d2dab4cac597437a5749f2c74900bd1",
+      "sha256": "954f6940d970e0d2ba7ad043bf8ff852b527ff1b309cfd61d6f630a617f9326a",
       "bytes": 40834
     },
     {

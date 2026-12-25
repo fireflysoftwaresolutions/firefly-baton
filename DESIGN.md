@@ -164,6 +164,8 @@ Paper and charcoal neutrals carry the page; state hues come only with a label, a
   amber keeps one meaning.
 - **Text** (#272820, #f3f1eb) and **Muted** (#62645b, #bfb8ab): the only two text colors.
 - **Line** (#d8d4ca, #2e2f2a): card edges and dividers. **Field border** (#7a7b74, #767672): buttons and fields, 3:1.
+- **Link** (#855414, #e9d6b8): text links and text buttons, always underlined. In dark it is a low-chroma sand, not a
+  light amber, so a link never reads as a holder beside an amber claim pill.
 
 ### Primary
 
