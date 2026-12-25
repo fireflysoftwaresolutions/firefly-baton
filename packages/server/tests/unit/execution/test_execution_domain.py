@@ -271,6 +271,18 @@ def test_an_activity_keeps_when_it_last_started_or_resumed() -> None:
     assert seen == [START, START, at(minutes=30), at(minutes=30)]
 
 
+def test_an_activity_runs_at_a_time_only_from_its_last_start_or_resume() -> None:
+    """A session event counts to the activity that ran at its time: started at 9:00, paused at 9:10 and resumed at
+    9:30, the activity runs at 9:05 no more, since it resumed later, nor at 9:20, in its pause; it runs from 9:30."""
+    activity, _ = Activity.start(
+        org_id=ORG, activity_id=uuid.uuid4(), session_id=uuid.uuid4(), item_id=uuid.uuid4(), title="refunds", now=START
+    )
+    activity.transition("pause", at(minutes=10))
+    activity.transition("resume", at(minutes=30))
+
+    assert [activity.runs_at(at(minutes=minutes)) for minutes in (5, 20, 30, 31)] == [False, False, True, True]
+
+
 def test_a_running_activity_records_a_checkpoint_of_its_own() -> None:
     activity, _ = Activity.start(
         org_id=ORG, activity_id=uuid.uuid4(), session_id=uuid.uuid4(), item_id=uuid.uuid4(), title="survey", now=START

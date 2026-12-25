@@ -456,6 +456,36 @@ async def test_an_activity_reads_back_when_it_last_started_or_resumed(
     assert seen == [T0, T0 + dt.timedelta(minutes=30), T0 + dt.timedelta(minutes=30)]
 
 
+async def test_a_running_activity_stored_without_its_last_resume_runs_only_from_its_rows_last_change(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    """An activity stored before activities kept their last start or resume has none: it started at T0 and may have
+    been paused and resumed since, at a time nobody kept. Read back while it runs, it runs from its row's last change,
+    which comes no earlier than that resume, and not before, so a pause it may have had never counts to it."""
+    session = session_of(organization)
+    activities = SqlActivities()
+    item = await work_item(baton, organization)
+    activity, _ = Activity.start(
+        org_id=organization.id, activity_id=uuid.uuid4(), session_id=session.id, item_id=item, title="Fix", now=T0
+    )
+
+    async def add() -> None:
+        await sessions.add(session)
+        await activities.add(activity)
+
+    await in_unit(settings(organization), add)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        changed: dt.datetime = await connection.fetchval(
+            "UPDATE activities SET running_since = NULL WHERE org_id = $1 AND id = $2 RETURNING sys_from_at",
+            organization.id,
+            activity.id,
+        )
+    stored = await in_unit(settings(organization), lambda: activities.get(organization.id, activity.id))
+    assert stored is not None
+
+    assert [stored.runs_at(changed - dt.timedelta(microseconds=1)), stored.runs_at(changed)] == [False, True]
+
+
 async def run_with_steps(org: Any, session: Session) -> ProgressRun:
     goal = await stored(org, "goal", "Ship the importer")
     note = await stored(org, "evidence", "tests pass")

@@ -961,6 +961,7 @@ def _activity_of(model: ActivityModel, active_ms: Any) -> Activity:
         active_ms=int(active_ms),
         resumed_at=None,
         running_since=model.running_since,
+        changed_at=model.sys_from_at,
     )
 
 

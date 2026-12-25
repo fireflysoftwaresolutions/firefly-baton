@@ -539,7 +539,8 @@ library (lazy imports for everything else).
   granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). Each replayed
   event but `session.end` counts to the session's active time (R36.1) at its `client.time`, never later than the
   replay's arrival: to the session's current activity, its item and its step when that activity is running and
-  started no later than that time, else to the session's project alone, as the data model's `active_intervals` says.
+  running since no later than that time (its last start or resume, so a time in a pause before that resume counts to
+  the project), else to the session's project alone, as the data model's `active_intervals` says.
   One with no `client.time`, or older than the 7-day replay bound, adds none, so a final month never changes; one
   outside its session's life adds none either, so a replay cannot count time its session never had: before the
   session's start (for a session the replay created, before the start its device buffered) or after its end, the
@@ -712,6 +713,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: a replayed event buffered in a pause counts to the project
+
+- **Changed:** a replayed event counts to the session's activity only when that activity has been running since no
+  later than its `client.time`, its last start or resume; one buffered while the activity was paused counts to the
+  session's project, though the activity resumed before the replay arrived.
 
 ### 2026-12-25: a replayed event counts only within its session's life
 

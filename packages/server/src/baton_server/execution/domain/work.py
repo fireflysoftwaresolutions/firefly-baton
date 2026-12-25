@@ -68,6 +68,10 @@ class Activity(AggregateRoot[uuid.UUID]):
     running_since: dt.datetime | None = None
     """When it last started or resumed, kept while it is paused or ended, and stored (``activities.running_since``):
     ``resumed_at`` is this run's own clock, None once read back, so its active time is only the ledger's intervals."""
+    changed_at: dt.datetime | None = None
+    """When its stored row last changed (``sys_from_at``), read back only. An activity stored before
+    ``running_since`` was kept has none, and while it runs it has run at least since its row last changed, which comes
+    no earlier than its last start or resume."""
 
     @classmethod
     def start(
@@ -125,11 +129,14 @@ class Activity(AggregateRoot[uuid.UUID]):
         return self._event(type_, target.value if type_ == "activity.ended" else None)
 
     def runs_at(self, at: dt.datetime) -> bool:
-        """Whether a session event at ``at`` counts to this activity (R36.1): it is running and started no later than
-        ``at``. A paused activity's time stops, as its own active time does. One that started after ``at`` did not run
-        then: it started after a replayed event's buffered time, or its unit committed while a live event's was open,
-        when its step's run may not have started either."""
-        return self.state is ActivityState.RUNNING and self.started_at <= at
+        """Whether a session event at ``at`` counts to this activity (R36.1): it is running, and running since no
+        later than ``at``, its last start or resume. A paused activity's time stops, as its own active time does, and
+        a pause before its last resume stays stopped: a replayed event buffered then counts to the project. One that
+        started or resumed after ``at`` did not run then: after a replayed event's buffered time, or in a unit that
+        committed while a live event's was open, when its step's run may not have started either. An activity stored
+        before its last resume was kept runs from its row's last change, so a pause it may have had never counts."""
+        since = self.running_since if self.running_since is not None else self.changed_at
+        return self.state is ActivityState.RUNNING and since is not None and since <= at
 
 
 class StepState(StrEnum):

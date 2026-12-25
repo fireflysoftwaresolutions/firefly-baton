@@ -126,21 +126,30 @@ async def test_a_chats_tool_calls_inside_its_activity_count_to_the_activity_its_
     assert found[-1][1:3] == (last_call + dt.timedelta(minutes=5), last_call)
 
 
-async def test_a_chats_resume_counts_to_its_project_on_postgresql(
+async def test_a_chats_start_and_its_resume_count_to_its_project_on_postgresql(
     baton: Any, application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
-    """Tom's chat opens its session, and later resumes it by its handle: the resume is a tool call of the session
-    and counts, though the opening start does not."""
+    """Tom's chat opens its session, and later resumes it by its handle: both are tool calls of the session and
+    count, so its project's interval runs from the start to 5 minutes after the resume."""
     tom = await add_member(baton, organization, "Tom")
     chat = await issue(organization, kind=TokenKind.CONNECTOR, member=await connector_of(baton, organization, tom))
     project = encode("prj", organization.project_id)
     async with connected(application.url, chat, VERSION) as client:
         session = (await tool(client, "baton_session", {"project": project}))["session"]["id"]
         await tool(client, "baton_session", {"resume": session})
+    session_id = decode(session, "ses")
+    async with baton.transaction("baton_app", organization.id) as connection:
+        row = await connection.fetchrow(
+            "SELECT started_at, last_heartbeat_at FROM sessions WHERE org_id = $1 AND id = $2",
+            organization.id,
+            session_id,
+        )
+    started, resumed = row["started_at"], row["last_heartbeat_at"]
+    assert started < resumed
 
-    found = await stretches(baton, organization, decode(session, "ses"))
-
-    assert [context for _, _, _, context in found] == [(organization.project_id, None, None, None)]
+    assert await stretches(baton, organization, session_id) == [
+        (started, resumed + dt.timedelta(minutes=5), resumed, (organization.project_id, None, None, None))
+    ]
 
 
 async def test_a_call_with_a_session_token_counts_to_the_activity_it_runs_on_postgresql(
@@ -184,7 +193,8 @@ async def test_replayed_hook_events_count_at_their_buffered_times_within_the_rep
     activity = await desk.start(human, step)
     async with baton.transaction("baton_app", organization.id) as connection:
         await connection.execute(
-            "UPDATE activities SET started_at = started_at - interval '3 hours' WHERE org_id = $1 AND id = $2",
+            "UPDATE activities SET started_at = started_at - interval '3 hours', "
+            "running_since = running_since - interval '3 hours' WHERE org_id = $1 AND id = $2",
             organization.id,
             activity,
         )
@@ -329,4 +339,65 @@ async def test_a_replay_naming_an_ended_session_writes_no_interval_outside_its_l
 
     assert await stretches(baton, organization, desk.session_id) == [
         (inside, inside + dt.timedelta(minutes=5), inside, (organization.project_id, None, None, None))
+    ]
+
+
+async def test_a_prompt_buffered_while_its_activity_was_paused_counts_to_the_project_on_postgresql(
+    baton: Any, organization: Organization, desk_of: Callable[..., Any]
+) -> None:
+    """Ana paused her activity on the research step and resumed it half an hour ago, before her laptop's replay
+    arrived. The prompt the laptop buffered an hour ago, inside the pause, counts to her session's project alone,
+    though the activity runs again by the time the replay arrives; the one ten minutes ago counts to the activity, its
+    task and its step."""
+    desk: Desk = await desk_of(organization)
+    human, item = await desk.item("Map the heat pump subsidies")
+    run, (step,) = await desk.run("Compare the regional programmes")
+    activity = await desk.start(human, step)
+    for event in ("pause", "resume"):
+        await desk.post(f"/v1/activities/{encode('act', activity)}/transitions", {"event": event})
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+        await connection.execute(
+            "UPDATE activities SET started_at = $3, running_since = $4 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            activity,
+            now - dt.timedelta(hours=3),
+            now - dt.timedelta(minutes=30),
+        )
+        await connection.execute(
+            "UPDATE progress_runs SET started_at = started_at - interval '3 hours' WHERE org_id = $1 AND id = $2",
+            organization.id,
+            run,
+        )
+        await connection.execute(
+            "UPDATE sessions SET started_at = started_at - interval '4 hours' WHERE org_id = $1 AND id = $2",
+            organization.id,
+            desk.session_id,
+        )
+        await connection.execute(
+            "UPDATE devices SET install_id_hash = $3 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            organization.device_id,
+            bytes.fromhex(INSTALL),
+        )
+    paused, resumed = now - dt.timedelta(hours=1), now - dt.timedelta(minutes=10)
+
+    await desk.post(
+        "/v1/replay",
+        {
+            "install_id_hash": INSTALL,
+            "sessions": [
+                {
+                    "local_key": "laptop",
+                    "server_session": encode("ses", desk.session_id),
+                    "events": [buffered(1, paused), buffered(2, resumed)],
+                }
+            ],
+        },
+    )
+
+    tail = dt.timedelta(minutes=5)
+    assert await stretches(baton, organization, desk.session_id) == [
+        (paused, paused + tail, paused, (organization.project_id, None, None, None)),
+        (resumed, resumed + tail, resumed, (organization.project_id, item, activity, step)),
     ]

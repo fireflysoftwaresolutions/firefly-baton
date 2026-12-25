@@ -2100,9 +2100,11 @@ than the replay's arrival, and none without that time or outside its session's l
 a session the replay created, before the start its device buffered) or after its end, the arrival standing for the
 end of a live session (`Session.lived_at`). The heartbeat itself adds none. An event counts to the
 session's activity running at its server time (a replayed event's, at its buffered time), with that activity's
-item, and its step only from the step's run's start: the session's current activity when it is running and started
-no later than the event, else the session's project alone. An event older than the 7-day replay bound adds none, so
-a final month never changes.
+item, and its step only from the step's run's start: the session's current activity when it is running and running
+since no later than the event (`activities.running_since`, its last start or resume, so a replayed event buffered in a
+pause before that resume counts to the project; an activity stored before revision 0087 has none and runs from its
+row's `sys_from_at`, which comes no earlier than its last resume), else the session's project alone. An event older
+than the 7-day replay bound adds none, so a final month never changes.
 
 An event extends its session's open interval (`upper(period) = last_event + 5 min`) when it arrives before that
 bound, a chat's call with one `UPDATE` by primary key (D1097), otherwise opens a new one; a change of item, activity
@@ -3990,6 +3992,13 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: an event counts to an activity from its last start or resume
+
+- **Changed:** an event counts to the session's activity only when that activity has been running since no later
+  than the event, by `activities.running_since`; an activity stored before revision 0087 has none and runs from its
+  row's `sys_from_at`. A replayed event buffered while the activity was paused counts to the project. No schema
+  change.
 
 ### 2026-12-25: a replayed event counts only within its session's life
 
