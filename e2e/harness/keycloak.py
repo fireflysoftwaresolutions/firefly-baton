@@ -88,7 +88,7 @@ def pkce_pair() -> tuple[str, str]:
 
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
-# The origin an imported realm names until ``point_realm_at`` gives it the server's own.
+# The origin an imported realm names when its caller gives no public URL of the server.
 PLACEHOLDER_ORIGIN = "http://127.0.0.1:9"
 # ``${NAME}``, or ``${FIRST,FALLBACK,…}``, of which Keycloak's import takes the first name that is set. Keycloak's own
 # message keys (``${username}``) and mapper templates (``${CLAIM.sub}``) do not match.
@@ -340,18 +340,6 @@ class Keycloak:
         with self._admin_client() as admin:
             admin.delete(f"/{realm}").raise_for_status()
 
-    def point_realm_at(self, realm: str, public_url: str) -> None:
-        """Make the baton realm serve the baton server at ``public_url``: the audience of the ``baton-mcp`` scope."""
-        with self._admin_client() as admin:
-            scopes = admin.get(f"/{realm}/client-scopes").raise_for_status().json()
-            scope = next(item for item in scopes if item["name"] == "baton-mcp")
-            for mapper in scope.get("protocolMappers", []):
-                if mapper["protocolMapper"] == "oidc-audience-mapper":
-                    mapper["config"]["included.custom.audience"] = f"{public_url}/mcp"
-                    admin.put(
-                        f"/{realm}/client-scopes/{scope['id']}/protocol-mappers/models/{mapper['id']}", json=mapper
-                    ).raise_for_status()
-
     def create_client(self, realm: str, representation: Mapping[str, Any]) -> str:
         with self._admin_client() as admin:
             answer = admin.post(f"/{realm}/clients", json=dict(representation))
@@ -364,12 +352,6 @@ class Keycloak:
         if not found:
             raise AssertionError(f"realm {realm} has no client {client_id}")
         return str(found[0]["id"])
-
-    def update_client(self, realm: str, client_id: str, changes: Mapping[str, Any]) -> None:
-        uuid = self.client_uuid(realm, client_id)
-        with self._admin_client() as admin:
-            current = admin.get(f"/{realm}/clients/{uuid}").raise_for_status().json()
-            admin.put(f"/{realm}/clients/{uuid}", json={**current, **changes}).raise_for_status()
 
     def regenerate_secret(self, realm: str, client_id: str) -> str:
         uuid = self.client_uuid(realm, client_id)

@@ -173,7 +173,6 @@ def without_countdown(value: Any) -> Any:
     return value
 
 
-MOVING = frozenset({"seconds_remaining", "instance"})
 COUNTDOWN = re.compile(r" \(in \d+ min\)")
 PATH_SCOPE = ("read", "claims", "handoffs", "inbox")
 

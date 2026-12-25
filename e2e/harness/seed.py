@@ -374,7 +374,6 @@ STATE_AFTER = {
 
 ITEM_TYPE = {"research": "research", "writing": "writing", "analysis": "analysis", "software": "software"}
 CAPABILITY = {"research": "research", "writing": "writing", "analysis": "data", "software": "code"}
-SOURCE_OF = {"research": "benchmarks", "writing": "report", "analysis": "orders", "software": "engine"}
 
 
 @dataclass(frozen=True)

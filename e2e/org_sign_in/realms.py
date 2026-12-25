@@ -47,12 +47,9 @@ REALMS = REPO_ROOT / "deploy" / "keycloak"
 
 TENANT_ACME = "0f6a3c52-4b1d-4e8e-9a35-6a1c2b3d4e5f"
 TENANT_OTHER = "7d2e9b40-1c55-4f0a-8b6e-2f9d1e3c4a7b"
-# One multi-tenant app registration: the same application (client) id in both tenants.
-ENTRA_APPLICATION = "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60"
 # Entra sends group object ids; the people of the requirements call them by their display names.
 SG_PAYMENTS = "2b0d4f6e-8a1c-4e3b-9d5f-7c6a8b9e0f12"
 SG_LEDGER = "4c3e5a7b-9d1f-4a2c-8e6b-0f1a2b3c4d5e"
-GOOGLE_CLIENT = "204816537312-baton.apps.googleusercontent.com"
 
 REALM_FILES = {
     "operator": "realm-operator.json",
