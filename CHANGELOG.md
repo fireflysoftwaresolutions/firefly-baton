@@ -6,8 +6,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ## Unreleased
 
 The first release of firefly baton. To move a deployment of an earlier build to it, follow
-[Upgrade a deployment](docs/operations/upgrade.md): run the migrations at a time of low traffic, and run
-`alembic upgrade head` again if revision `0046` reports that its tables were busy for 30 seconds.
+[Upgrade a deployment](docs/operations/upgrade.md), with two differences:
+
+- **Stop every replica of the earlier build before you run the migrations.** Revision `0089` removes the copy of
+  each member's sign-in issuer and subject that earlier builds still read, so an earlier build cannot read members
+  once it has run. If `0089` stops naming members with a sign-in subject and no identity of the deployment
+  provider, link or correct those members, then run `alembic upgrade head` again: it drops nothing until every
+  member is linked.
+- **Run the migrations at a time of low traffic.** Revisions such as `0046`, `0089`, and `0090` wait for a moment
+  when no request uses their tables. A revision that finds them busy for 30 seconds stops with
+  `found … busy for 30 seconds; run alembic upgrade again`; nothing is lost, so run `alembic upgrade head` again.
 
 ### Added
 
@@ -33,6 +41,11 @@ The first release of firefly baton. To move a deployment of an earlier build to 
   sending heartbeats**, when the holder's agent was last seen, and when the claim lapses by itself.
 - **Handoffs.** Pass claims, items, and runs to a teammate or to your own next session with five context notes; the
   receiver accepts with new claims, keeps them parked for their next session, or declines with a reason.
+- **Decisions.** Ask a person to choose between 2 to 4 options, with the one you recommend, in a run, a project,
+  or a cross-project initiative, and say when you need the answer. In auto mode baton takes the recommendation at
+  once; in guided mode the decision waits in the person's inbox. A decision asked in an initiative names it in the
+  inbox and on its sheet, and whoever reads one of the initiative's projects reads it; people who only view those
+  projects cannot answer or withdraw it.
 - **Projects, sources, milestones, and teams.** Projects with their sources (document libraries, folders, datasets,
   research corpora, and repositories), milestones with due dates, teams with leads, and project members and viewers.
 - **Playbooks and runs.** Versioned procedures for market research, a document, a data analysis, or a code change,
@@ -50,9 +63,20 @@ The first release of firefly baton. To move a deployment of an earlier build to 
   trace behind each), **Project settings** (members, sources, claim rules, and agent lessons), and **Organization**
   (people, teams, agents and devices, sign-in, data requests, and work types and playbooks). Every page has a light
   and a dark theme.
+- **Runs from the console.** Start a run from Work's header. On a run's page, start a ready step; close an open
+  step with how it went and what shows it; block, unblock, or reopen it, or skip an optional one, with a reason;
+  and carry an orphaned run into one of your live sessions in its project. A refused control says why in one
+  sentence, and a failure the console has no words for offers **Copy details** for your admin.
+- **Buttons say what they are doing.** While baton works on a request, the button you pressed reads as its work,
+  such as **Archiving…**, **Approving…**, or **Handing over…**, for screen readers too; it keeps its width and the
+  keyboard focus, and another press sends nothing. The other way out of the same choice, such as **Cancel** or
+  **Reject…**, waits until baton answers, and Escape keeps a busy dialog open.
+- **The console says what an answer means.** When baton answers with a status and no details, the console says
+  what that status means, such as "Someone changed this while you were reading. Reload the page to see the
+  current version.", instead of saying that baton did not answer.
 - **Claude and ChatGPT.** A remote MCP server at `/mcp` for claude.ai, Claude Desktop, Cowork, and ChatGPT. People
   sign in with their organization account, which a Keycloak realm passes on to baton, or use a 30-day connector
-  token; chat hosts list the 21 tools people use in chat, and `/mcp/all` lists every tool.
+  token; chat hosts list the 22 tools people use in chat, and `/mcp/all` lists every tool.
 - **Claude Code and Codex.** Hooks that start a baton session, brief the agent, and check each edit against live claims
   before it happens, plus git hooks for commits and pushes. If baton is unreachable, work continues and the events
   replay later.
@@ -93,6 +117,11 @@ The first release of firefly baton. To move a deployment of an earlier build to 
 - **Invitations from a terminal.** Admins invite people by email with `baton invite add`, list open invitations with
   `baton invite ls`, and revoke one with `baton invite revoke`; a person joins when they sign in to the console with
   the invited address.
+- **Tokens, delegations, and service accounts from a terminal.** `baton token ls` lists your tokens with their
+  kind, scopes, last use, and end, never a secret, and `baton token revoke` ends one with a reason. `baton
+  delegation grant` lets a service account's program act for you in the projects you name for 1 to 30 days, and
+  the program gets its token with `baton delegation token`. Admins create, disable, and enable service accounts
+  and issue their tokens with `baton service-account`. A secret prints once, alone on standard output.
 - **Your data.** Each person asks for a JSON copy of the personal data baton holds about them, ready within an hour
   with a notice in their inbox and a `processing` section that says where each category comes from, how long it is
   kept, and who receives it, and downloads it once. The copy holds every category of the processing notice: their
@@ -186,3 +215,19 @@ The first release of firefly baton. To move a deployment of an earlier build to 
   sessions from this device. It ends no session on the server, so a token a host already holds works until it
   expires; to stop them at once, end them first with `baton session ls` and `baton session end`, as the logout help
   says.
+- **Only the person grants delegations and revokes tokens and devices.** An agent's credential, a session,
+  connector, or delegated token, cannot let a service account act for its member, revoke the member's delegations
+  or other tokens, or revoke any of the member's devices, the one it runs on included: it answers 403
+  `person-required`, which names the console page and the command to use. From the `baton` command these changes
+  go through a person confirmation. Signing out still revokes the calling token, and the device token its own
+  device, at once.
+- **A person confirmation names what it changes.** The summary a person approves names each target, such as a
+  device, a token, a delegation's service account, a project, a run, or a step, instead of its id. A name a person
+  or an agent chose shows in « », such as `Revoke token (device, «ana-mbp»)`, and can never close its quotes, so
+  it cannot pass for baton's own words. When names would make the summary longer than 500 characters, every target
+  shows as its id.
+- **Every request is traced, and its log lines name the caller.** The server traces every request whatever sampled
+  flag its caller sends, in the image or run any other way, and does not apply a sampler that
+  `OTEL_TRACES_SAMPLER` names: the start logs a warning, and sampling belongs in an OpenTelemetry Collector. Each
+  request is one server span, and its log lines carry the caller's member or service account id and the
+  correlation id the caller gets back in `X-Correlation-Id`.
