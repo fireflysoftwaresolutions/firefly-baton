@@ -259,12 +259,15 @@ export function buildItemsWorld(): ItemsWorld {
     reason: reason ? text(person, reason) : null,
     entry: `jre_${REFUNDS_ITEM}_${version}`,
   });
+  /** The change as a sub-agent of its session made it: the attribution names the lane after the agent. */
+  const withLane = (change: ChangelogEntry, label: string): ChangelogEntry => ({...change, attribution: {...change.attribution, lane: {id: 'lan_ana_refund_paths', label}}});
   const changelog = new Map<string, ChangelogEntry[]>([
     [
       REFUNDS_ITEM,
       [
         entry(14, -4, 'lea', 'item.changed', {changed: ['labels']}),
-        entry(12, -44, 'ana', 'item.transitioned', {from: 'ready', to: 'in_progress'}, 'Starting the handler split'),
+        // Ana's sub-agent made it, under a label longer than the line shows whole.
+        withLane(entry(12, -44, 'ana', 'item.transitioned', {from: 'ready', to: 'in_progress'}, 'Starting the handler split'), 'Split the refund handler and check every partial refund path against the API contract'),
         entry(9, -60 * 20, 'lea', 'item.assigned', {changed: ['assignee']}),
         entry(1, -60 * 24 * 20, 'lea', 'item.created', {}),
       ],
