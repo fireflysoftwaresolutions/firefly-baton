@@ -351,7 +351,8 @@ export class ClaimDetail {
     const first = holderFirst(claim);
     if (failure.unreachable) return 'baton did not answer, so the claim is still held. Try again in a moment.';
     if (failure.status === 403) return `Only maintainers of ${this.projectName()} and organization admins can break claims.`;
-    if (!failure.problem) return 'baton could not break the claim. Try again in a moment.';
+    // No problem detail: the status says what happened when it has one meaning (an empty 404 or 412).
+    if (!failure.problem) return saidFor(failure, 'baton could not break the claim. Try again in a moment.', {project: this.projectName(), now: this.clock.now(), zone: this.zone});
     switch (problemSlug(failure.problem)) {
       case 'claim-no-longer-held':
         return `This claim ended before you broke it${await this.howItEnded(claim)}. Nothing was broken.`;

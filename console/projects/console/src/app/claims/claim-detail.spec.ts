@@ -125,6 +125,24 @@ describe('ClaimDetail', () => {
     expect([...dialog.querySelectorAll('button')].map((one) => visibleText(one))).toEqual(['Copy details', 'Keep claim', 'Break claim']);
   });
 
+  it('says what an empty 404 or 412 to a break means, not that baton could not break the claim', async () => {
+    const {fixture, element, button} = await render(anaApi, {holderState: 'stale'});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it');
+    await settle(fixture);
+    const breakAnswered = async (status: number, statusText: string) => {
+      (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+      await settle(fixture);
+      http().expectOne('/v1/claims/clm_api:break').flush(null, {status, statusText});
+      await settle(fixture);
+      return visibleText(dialog.querySelector('[role=alert]'));
+    };
+    expect(await breakAnswered(404, 'Not Found')).toBe('This no longer exists, or you cannot see it.');
+    expect(await breakAnswered(412, 'Precondition Failed')).toBe('Someone changed this while you were reading. Reload the page to see the current version.');
+  });
+
   it('lists what a break does in an advise project: the token, the files, the waiter’s own request, the handoff', async () => {
     const {fixture, element, button} = await render({...anaApi, carried_by: 'hof_refunds'}, {handoff: handoffTo({id: 'mbr_lea', display_name: 'Lea Park'})});
     button('Break claim…')!.click();
