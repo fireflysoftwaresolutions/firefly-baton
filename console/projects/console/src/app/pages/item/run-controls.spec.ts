@@ -162,9 +162,11 @@ describe('RunControls', () => {
     expect(document.activeElement).toBe(move);
   });
 
-  // Someone moved step 6 first: its session ended (unverified, no moves), or it was blocked (Unblock stays).
+  // Someone moved step 6 first: its session ended (unverified, no moves), it was blocked (Unblock stays), or it was
+  // closed (Reopen stays, and the row keeps its place out of the fold).
   it.each<{now: string; said: string; focus: 'its row' | 'Move step 6'; moved: Partial<Step>}>([
     {now: 'unverified', said: 'Step 6 is unverified now.', focus: 'its row', moved: {state: 'unverified'}},
+    {now: 'done', said: 'Step 6 is done now: it closed at 10:44.', focus: 'Move step 6', moved: {state: 'done', outcome: 'done', ended_at: '2026-12-21T09:44:00Z', marks: []}},
     {now: 'blocked', said: 'Step 6 is blocked now: it is yours, since 10:43.', focus: 'Move step 6', moved: {state: 'blocked', started_at: '2026-12-21T09:43:00Z', needs: [{type: 'decision', detail: 'Lea’s decision on Italy'}]}},
   ])('gives focus to $focus when a refused close finds step 6 $now', async ({said, focus, moved}) => {
     const {button, transitions, settle, element, host} = await render(running());

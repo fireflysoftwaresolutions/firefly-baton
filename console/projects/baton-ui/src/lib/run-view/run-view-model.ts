@@ -119,12 +119,13 @@ function closedCounts(steps: readonly Step[]): string {
 
 /**
  * The fold (D422): the closed steps before the first open one, in one row; with every step closed, all but the
- * last. A step that needs attention stays out of it. Null when nothing folds.
+ * last. A step that needs attention stays out of it. Null when nothing folds. `within`, the ids the fold held when the
+ * visit began, keeps a step that closed since in its place: the fold grows only on the next visit.
  */
-export function foldOf(run: Run): Fold | null {
+export function foldOf(run: Run, within?: ReadonlySet<string>): Fold | null {
   const firstOpen = run.steps.findIndex((one) => !isClosed(one));
   const before = firstOpen < 0 ? run.steps.slice(0, -1) : run.steps.slice(0, firstOpen);
-  const steps = before.filter((one) => isClosed(one) && !staysOut(one, run));
+  const steps = before.filter((one) => isClosed(one) && !staysOut(one, run) && (!within || within.has(one.id)));
   if (!steps.length) return null;
   return {steps, label: `${stepNumbers(steps)} · ${closedCounts(steps)}`};
 }

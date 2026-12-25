@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked} from '@angular/core';
+import {ChangeDetectionStrategy, Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, afterRenderEffect, computed, effect, inject, input, linkedSignal, output, signal, untracked} from '@angular/core';
 import {NgTemplateOutlet} from '@angular/common';
 import {RouterLink} from '@angular/router';
 import type {AuthoredText, Result, Run, Step} from '../api';
@@ -151,7 +151,28 @@ export class RunView {
   protected readonly counts = computed(() => statusCounts(this.run()));
   protected readonly nowLine = computed(() => nowWords(this.run()));
   protected readonly ended = computed(() => endedLine(this.run(), this.now(), this.zone));
-  protected readonly fold = computed(() => foldOf(this.run()));
+  /**
+   * The steps the fold held when the reader began looking at this run in the present: a live update never moves a
+   * step that closes into it (docs/design/run-view.md, Live updates). Another run, or a past moment, folds afresh.
+   */
+  private readonly foldedAtVisit = linkedSignal<{run: Run; past: boolean}, ReadonlySet<string>>({
+    source: () => ({run: this.run(), past: this.past()}),
+    computation: ({run, past}, previous) =>
+      previous && !past && !previous.source.past && previous.source.run.id === run.id ? previous.value : new Set(foldOf(run)?.steps.map((one) => one.id)),
+  });
+  protected readonly fold = computed(() => foldOf(this.run(), this.foldedAtVisit()));
+  /**
+   * The steps shown open by default at any read of this visit in the present: a live update never collapses one under
+   * the reader, as when a step closes while she looks at it, so its refusal and its moves stay in view. The next
+   * visit, another run, or a past moment opens afresh.
+   */
+  private readonly openedAtVisit = linkedSignal<{run: Run; past: boolean; focus: number | null}, ReadonlySet<string>>({
+    source: () => ({run: this.run(), past: this.past(), focus: this.focus()}),
+    computation: ({run, past, focus}, previous) => {
+      const kept = previous && !past && !previous.source.past && previous.source.run.id === run.id ? previous.value : [];
+      return new Set([...kept, ...run.steps.filter((one) => expandedByDefault(one, run, focus)).map((one) => one.id)]);
+    },
+  });
   protected readonly openFold = computed(() => leftOpenFold(this.run()));
   protected readonly produced = computed(() => [...this.results()].sort((a, b) => b.recorded_at.localeCompare(a.recorded_at) || a.id.localeCompare(b.id)));
   protected readonly producedTitle = computed(() => producedHeading(this.results(), this.run()));
@@ -224,7 +245,7 @@ export class RunView {
   }
 
   protected isOpen(step: Step): boolean {
-    return this.toggled().get(step.id) ?? expandedByDefault(step, this.run(), this.focus());
+    return this.toggled().get(step.id) ?? this.openedAtVisit().has(step.id);
   }
 
   protected onToggle(step: Step, event: Event): void {

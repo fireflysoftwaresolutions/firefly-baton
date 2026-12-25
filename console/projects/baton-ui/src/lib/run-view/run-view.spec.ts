@@ -29,6 +29,8 @@ const awaitingApproval = () =>
     progress: {done: 5, counted: 6, skipped: 2, running: [8], active_minutes: 300},
     steps: run().steps.map((one) => (one.number === 6 || one.number === 7 ? {...one, state: 'done' as const, marks: [], last_checkpoint: null} : one.number === 8 ? {...one, state: 'running' as const, needs: [{type: 'approval', detail: '1 approval by Lea Park'}]} : one)),
   });
+/** The same run after step 6 closed: step 7 is the first open step. */
+const sixClosed = () => run({steps: run().steps.map((one) => (one.number === 6 ? {...one, state: 'done' as const, outcome: 'done', ended_at: '2026-12-21T09:44:00Z', marks: [], needs: []} : one))});
 const leasAsk: StepAsk = {step: 'stp_01jfb0q4z6x8n2m4k6h8g0s008', kind: 'approval', inbox: 'inb_01jfb0q4z6x8n2m4k6h8g0ap08', askedAt: '2026-12-21T09:31:00Z'};
 
 async function render(setup?: (host: Host) => void) {
@@ -118,6 +120,42 @@ describe('RunView', () => {
     expect([...six.querySelectorAll('.marks li')].map((li) => visibleText(li as HTMLElement))).toEqual(['Source changed DE fees', 'Source missing FR fees']);
     expect((step(7).querySelector('details') as HTMLDetailsElement).open).toBe(false);
     await expectNoAxeViolations(element);
+  });
+
+  it('keeps a step that closes during the visit in its place, and folds it on the next visit', async () => {
+    const {fixture, element, step} = await render();
+    const six = step(6);
+    // A live update reads step 6 closed: step 7 is the first open step now.
+    fixture.componentInstance.run.set(sixClosed());
+    await fixture.whenStable();
+    expect(step(6)).toBe(six);
+    expect(element.querySelector('.fold')!.contains(six)).toBe(false);
+    expect(visibleText(element.querySelector('.fold-label') as HTMLElement)).toBe('Steps 1 to 5 · 3 done, 2 skipped');
+    const next = await render((host) => host.run.set(sixClosed()));
+    expect(next.element.querySelector('.fold')!.contains(next.step(6))).toBe(true);
+    expect(visibleText(next.element.querySelector('.fold-label') as HTMLElement)).toBe('Steps 1 to 6 · 4 done, 2 skipped');
+  });
+
+  it('keeps a step open that closes while the reader sees it open, and shows it closed on the next visit', async () => {
+    const {fixture, step} = await render();
+    const opened = (number: number, of = step) => (of(number).querySelector('details') as HTMLDetailsElement).open;
+    expect(opened(6)).toBe(true);
+    fixture.componentInstance.run.set(sixClosed());
+    await fixture.whenStable();
+    expect(opened(6)).toBe(true);
+    const next = await render((host) => host.run.set(sixClosed()));
+    expect(opened(6, next.step)).toBe(false);
+  });
+
+  it.each([
+    {when: 'another run', change: (host: Host) => host.run.set({...sixClosed(), id: 'run_01jfb0q4z6x8n2m4k6h8g0f2b2'})},
+    {when: 'a past moment', change: (host: Host) => (host.past.set(true), host.run.set(sixClosed()))},
+  ])('folds and opens steps afresh for $when', async ({change}) => {
+    const {fixture, element, step} = await render();
+    change(fixture.componentInstance);
+    await fixture.whenStable();
+    expect(visibleText(element.querySelector('.fold-label') as HTMLElement)).toBe('Steps 1 to 6 · 4 done, 2 skipped');
+    expect((step(6).querySelector('details') as HTMLDetailsElement).open).toBe(false);
   });
 
   it('says met and missing in words for screen readers, never by the icon alone', async () => {
