@@ -9980,8 +9980,14 @@ paths:
         than 3 people other than the reader (D1048, D1060). group_by week answers 422
         validation: weeks do not nest in months. An ended day counts others'' time only once the 7-day replay bound
         has passed after its end (D1019): a younger day is a group of the reader''s own time with suppressed "the day
-        is not final", and the total and the other groups count only the reader''s own time of such days. Breaking
-        change from from, to and tz (ADR 0058).'
+        is not final", and the total and the other groups count only the reader''s own time of such days. A group of
+        agent_kind (R36.2, AC-129) holds, in each cell, the scope''s part of the sessions whose agent is of that kind:
+        an agent''s host_kind is fixed when it registers, so the kinds split every cell into parts that never overlap
+        and never move. It carries a number only when, in every cell it touches, the scope''s part may be shown and
+        each agent kind''s part of that cell is empty, the reader''s own, or covers at least 3 people; otherwise it has
+        suppressed "fewer than 3 people" and the reader''s own share. So the total less the shown agent kinds, or a day
+        less them, gives only parts of cells that may be shown, and never one kind''s part covering fewer than 3 people
+        other than the reader. Breaking change from from, to and tz (ADR 0058).'
       parameters:
       - name: scope
         in: query
@@ -9999,8 +10005,9 @@ paths:
         required: false
         schema:
           type: string
-          enum: [day, item, project, kind_of_work]
-        description: day is a day of the organization's time zone (EC-33)
+          enum: [day, item, project, kind_of_work, agent_kind]
+        description: day is a day of the organization's time zone (EC-33); agent_kind is the host_kind of the
+          session's agent (claude-code, codex, direct, mcp:<host>), keyed by it
       - {$ref: '#/components/parameters/AccountingMonth'}
       responses:
         '200':

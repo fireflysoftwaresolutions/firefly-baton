@@ -298,8 +298,13 @@ class AccountingService:
             rest = await self._rest(principal, spans, month.start, end, final, now)
         days = calendar_days(month.start, end, month.zone)
         labels = await self._labels(principal, [*spans, *rest])
+        kinds = await self._directory.agent_kinds(principal.org_id, {span.agent_id for span in spans if span.agent_id})
+
+        def agent_kind(span: Span) -> str:
+            return (kinds.get(span.agent_id) if span.agent_id is not None else None) or "none"
+
         total, groups = await asyncio.to_thread(
-            self._decided, spans, rest, found, days, labels, final, principal.member_id
+            self._decided, spans, rest, found, days, labels, agent_kind, final, principal.member_id
         )
         return month, end, total, groups
 
@@ -310,13 +315,14 @@ class AccountingService:
         found: Sequence[Span],
         days: Sequence[tuple[str, dt.datetime, dt.datetime]],
         labels: Mapping[GroupBy, Callable[[Span], str]],
+        agent_kind: Callable[[Span], str],
         final: dt.datetime,
         reader_member_id: uuid.UUID | None,
     ) -> tuple[Figure, dict[GroupBy, list[Group]]]:
-        """A time report's total and groups from its cells, each younger day a group of the reader's own time. It is
-        Python over all of the read's time, so it runs in a worker thread and leaves the event loop to the short
-        requests sharing the worker."""
-        total, groups = time_report(month_cells(spans, days, labels, rest=rest), reader_member_id)
+        """A time report's total and groups from its cells, each younger day a group of the reader's own time, and its
+        groups of agent kind. It is Python over all of the read's time, so it runs in a worker thread and leaves the
+        event loop to the short requests sharing the worker."""
+        total, groups = time_report(month_cells(spans, days, labels, rest=rest), reader_member_id, agent_kind)
         young = day_parts(found, [day for day in days if day[1] >= final])
         groups[GroupBy.DAY] = sorted(
             [group for group in groups[GroupBy.DAY] if group.key not in {key for key, _ in young}]

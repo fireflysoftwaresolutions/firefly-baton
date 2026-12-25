@@ -65,6 +65,11 @@ class GroupBy(StrEnum):
     ITEM = "item"
     PROJECT = "project"
     KIND_OF_WORK = "kind_of_work"
+    AGENT_KIND = "agent_kind"
+
+
+CELL_GROUPINGS: Final = (GroupBy.DAY, GroupBy.ITEM, GroupBy.PROJECT, GroupBy.KIND_OF_WORK)
+"""The groupings whose groups are unions of whole cells; an agent kind splits a cell into parts."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +164,7 @@ class Span:
     item_id: uuid.UUID | None = None
     project_id: uuid.UUID | None = None
     step_id: uuid.UUID | None = None
+    agent_id: uuid.UUID | None = None
 
     @property
     def length(self) -> dt.timedelta:
@@ -181,6 +187,7 @@ def clip(intervals: Iterable[ActiveInterval], start: dt.datetime, end: dt.dateti
                     interval.context.item_id,
                     interval.context.project_id,
                     interval.context.step_id,
+                    interval.agent_id,
                 )
             )
     return spans
@@ -491,6 +498,8 @@ class Cell:
                 return self.project
             case GroupBy.KIND_OF_WORK:
                 return self.kind_of_work
+            case GroupBy.AGENT_KIND:
+                raise ValueError("An agent kind splits a cell; it keys no cell.")
 
 
 def month_cells(
@@ -682,7 +691,16 @@ def withheld(spans: Sequence[Span], reader_member_id: uuid.UUID | None, reason: 
     return Figure(share.wall_minutes, share.agent_minutes, share.contributors, reason)
 
 
-def time_report(cells: Sequence[Cell], reader_member_id: uuid.UUID | None) -> tuple[Figure, dict[GroupBy, list[Group]]]:
+def _by_agent_kind(spans: Iterable[Span], agent_kind: Callable[[Span], str]) -> dict[str, list[Span]]:
+    parts: dict[str, list[Span]] = {}
+    for span in spans:
+        parts.setdefault(agent_kind(span), []).append(span)
+    return parts
+
+
+def time_report(
+    cells: Sequence[Cell], reader_member_id: uuid.UUID | None, agent_kind: Callable[[Span], str] | None = None
+) -> tuple[Figure, dict[GroupBy, list[Group]]]:
     """A month's total and its groups under every grouping the reads offer (C-SN-08), from its cells.
 
     A cell may be shown when it is the reader's alone or covers at least 3 people; a read narrower than a cell (a
@@ -693,19 +711,36 @@ def time_report(cells: Sequence[Cell], reader_member_id: uuid.UUID | None) -> tu
     number is made of whole cells and the reader's own time: no sum or difference of shown numbers, of one read, of
     reads grouped differently or of reads of two scopes, gives the time of fewer than 3 people. Since the cells are
     days, a group of the running month also grows from one day's read to the next only by cells that may be shown.
-    Anything else is withheld: "fewer than 3 people" and the reader's own share."""
+    Anything else is withheld: "fewer than 3 people" and the reader's own share.
 
-    def shown(members: Sequence[tuple[Cell, bool]]) -> Figure:
-        part = [span for cell, _ in members for span in cell.spans]
+    With ``agent_kind``, the host kind of a span's agent, the groups of agent kind (R36.2) split each cell's part by
+    kind: an agent's kind is fixed when it registers, so the kinds part every cell for good. A kind's group carries
+    a number only when, in every cell it touches, the cell's part may be shown and so may each kind's part of it on
+    its own, so the total, or a day, less the shown kinds gives only parts that may be shown: never a kind's part
+    of fewer than 3 people beside a kind of 3."""
+
+    def shown(members: Sequence[tuple[Sequence[Span], bool]]) -> Figure:
+        part = [span for spans, _ in members for span in spans]
         if _may_show(part, reader_member_id) and all(may for _, may in members):
             return figure(part, reader_member_id)
         return withheld(part, reader_member_id)
 
+    def grouped(buckets: Mapping[str, Sequence[tuple[Sequence[Span], bool]]]) -> list[Group]:
+        return [Group(key, shown(members)) for key, members in sorted(buckets.items(), key=lambda b: b[0])]
+
     decided = [(cell, _part_may_show(cell.spans, cell.rest, reader_member_id)) for cell in cells]
     groups: dict[GroupBy, list[Group]] = {}
-    for by in GroupBy:
-        buckets: dict[str, list[tuple[Cell, bool]]] = {}
+    for by in CELL_GROUPINGS:
+        buckets: dict[str, list[tuple[Sequence[Span], bool]]] = {}
         for cell, may in decided:
-            buckets.setdefault(cell.key(by), []).append((cell, may))
-        groups[by] = [Group(key, shown(members)) for key, members in sorted(buckets.items(), key=lambda b: b[0])]
-    return shown(decided), groups
+            buckets.setdefault(cell.key(by), []).append((cell.spans, may))
+        groups[by] = grouped(buckets)
+    if agent_kind is not None:
+        kinds: dict[str, list[tuple[Sequence[Span], bool]]] = {}
+        for cell, may in decided:
+            parts = _by_agent_kind(cell.spans, agent_kind)
+            split = may and all(_may_show(part, reader_member_id) for part in parts.values())
+            for kind, part in parts.items():
+                kinds.setdefault(kind, []).append((part, split))
+        groups[GroupBy.AGENT_KIND] = grouped(kinds)
+    return shown([(cell.spans, may) for cell, may in decided]), groups

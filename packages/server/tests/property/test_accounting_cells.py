@@ -43,6 +43,7 @@ OUTSIDER = uuid.UUID(int=200)
 ITEMS = ("PAY-1", "PAY-2", "PAY-3")
 PROJECTS = ("acme/payments", "acme/research")
 KINDS = ("review", "writing")
+AGENT_KINDS = ("claude-code", "codex")
 NOVEMBER = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
 DAYS = calendar_days(NOVEMBER, NOVEMBER + dt.timedelta(days=2), zone("UTC"))
 
@@ -59,6 +60,8 @@ class Work:
     start: int
     minutes: int
     other_minutes: int
+    agent: int = 0
+    """The kind of the session's agent, in ``AGENT_KINDS``."""
 
     def span(self, session: int, minutes: int) -> Span:
         start = NOVEMBER + dt.timedelta(days=self.day, minutes=self.start)
@@ -70,6 +73,7 @@ class Work:
             uuid.UUID(int=self.item + 1),
             uuid.UUID(int=self.project + 1),
             uuid.UUID(int=self.kind + 1),
+            uuid.UUID(int=1001 + self.agent),
         )
 
     @property
@@ -87,6 +91,7 @@ work = st.builds(
     start=st.integers(0, 600),
     minutes=st.integers(1, 90),
     other_minutes=st.integers(1, 90),
+    agent=st.integers(0, len(AGENT_KINDS) - 1),
 )
 LABELS = {
     GroupBy.ITEM: lambda s: ITEMS[s.item_id.int - 1] if s.item_id is not None else "none",
@@ -95,16 +100,30 @@ LABELS = {
 }
 
 
+def agent_kind(span: Span) -> str:
+    return AGENT_KINDS[span.agent_id.int - 1001] if span.agent_id is not None else "none"
+
+
 def numbers(spans: list[Span], reader: uuid.UUID) -> list[tuple[str, str, Figure]]:
-    total, groups = time_report(month_cells(spans, DAYS, LABELS), reader)
+    total, groups = time_report(month_cells(spans, DAYS, LABELS), reader, agent_kind)
     return [
         ("total", "", total),
         *((by.value, group.key, group.figure) for by, found in groups.items() for group in found),
     ]
 
 
+CODEX_ALONE_BESIDE_CLAUDE_CODE = [
+    Work(0, 0, 0, 0, 0, 0, 30, 50, agent=1),
+    Work(1, 0, 0, 0, 0, 40, 20, 70, agent=1),
+    *(Work(member, 1, 0, 0, 1, 10 * member, 30, 30, agent=0) for member in (2, 3, 4)),
+]
+"""Codex alone in a cell of two people on November 2, and Claude Code in a cell of three on November 3: the Codex
+total covers the hidden cell, and the Claude Code total, shown, never does."""
+
+
 @settings(max_examples=400, deadline=None)
 @given(st.lists(work, min_size=1, max_size=14), st.sampled_from((*PEOPLE[:2], OUTSIDER)))
+@example(CODEX_ALONE_BESIDE_CLAUDE_CODE, OUTSIDER)
 def test_others_time_in_a_cell_that_may_not_be_shown_never_moves_a_number(
     stretches: list[Work], reader: uuid.UUID
 ) -> None:
@@ -121,6 +140,42 @@ def test_others_time_in_a_cell_that_may_not_be_shown_never_moves_a_number(
     ]
 
     assert numbers(second, reader) == numbers(first, reader)
+
+
+ONE_CODEX_BESIDE_THREE_CLAUDE_CODES = [
+    *(Work(member, 0, 0, 0, 0, 10 * member, 60, 50, agent=0) for member in (2, 3, 4)),
+    Work(2, 0, 0, 0, 0, 100, 45, 15, agent=1),
+]
+"""One cell of three people with Claude Code, one of whom also used Codex: the cell may be shown, its Codex part
+may not, so neither kind's total may hold it."""
+
+
+@settings(max_examples=400, deadline=None)
+@given(st.lists(work, min_size=1, max_size=14), st.sampled_from((*PEOPLE[:2], OUTSIDER)))
+@example(ONE_CODEX_BESIDE_THREE_CLAUDE_CODES, OUTSIDER)
+def test_others_time_in_a_cell_whose_agent_kinds_may_not_each_be_shown_never_moves_an_agent_kinds_number(
+    stretches: list[Work], reader: uuid.UUID
+) -> None:
+    """R36.2: a cell that may be shown is still split by agent kind, and a kind's part of fewer than 3 people, not the
+    reader's alone, may not be shown. Others' time in a cell with such a part never moves a number of agent kind, so
+    the total, or a day, less the shown kinds never gives that part: the cell counts only in groups that hold it
+    whole."""
+    parts: dict[tuple[tuple[int, int, int, int], int], set[uuid.UUID]] = {}
+    for stretch in stretches:
+        parts.setdefault((stretch.cell, stretch.agent), set()).add(PEOPLE[stretch.member])
+    unsplit = {cell for (cell, _), found in parts.items() if len(found) < 3 and not found <= {reader}}
+    first = [stretch.span(n, stretch.minutes) for n, stretch in enumerate(stretches)]
+    second = [
+        stretch.span(n, stretch.other_minutes)
+        if stretch.cell in unsplit and PEOPLE[stretch.member] != reader
+        else stretch.span(n, stretch.minutes)
+        for n, stretch in enumerate(stretches)
+    ]
+
+    def kinds(spans: list[Span]) -> list[tuple[str, str, Figure]]:
+        return [number for number in numbers(spans, reader) if number[0] == GroupBy.AGENT_KIND.value]
+
+    assert kinds(second) == kinds(first)
 
 
 @settings(max_examples=400, deadline=None)
@@ -170,6 +225,7 @@ class Scoped:
     inside: bool
     other_member: int | None
     other_inside: bool | None
+    agent: int = 0
 
     def span(self, session: int, member: uuid.UUID) -> Span:
         day, item, kind = self.cell
@@ -182,6 +238,7 @@ class Scoped:
             uuid.UUID(int=item + 1),
             uuid.UUID(int=1),
             uuid.UUID(int=kind + 1),
+            uuid.UUID(int=1001 + self.agent),
         )
 
 
@@ -198,6 +255,7 @@ def scoped_months(draw: st.DrawFn) -> list[Scoped]:
         inside=st.booleans(),
         other_member=st.none() | st.integers(0, len(PEOPLE) - 1),
         other_inside=st.none() | st.booleans(),
+        agent=st.integers(0, len(AGENT_KINDS) - 1),
     )
     return draw(st.lists(stretch, min_size=1, max_size=16))
 
@@ -206,7 +264,7 @@ def scoped_numbers(month: list[tuple[Span, bool]], reader: uuid.UUID) -> dict[tu
     """The wall and agent minutes of every number a read of the scope shows: its total and its groups."""
     inside = [span for span, within in month if within]
     outside = [span for span, within in month if not within]
-    total, groups = time_report(month_cells(inside, DAYS, LABELS, rest=outside), reader)
+    total, groups = time_report(month_cells(inside, DAYS, LABELS, rest=outside), reader, agent_kind)
     found = [("total", "", total), *((by.value, group.key, group.figure) for by, at in groups.items() for group in at)]
     return {
         (by, key): (shown.wall_minutes, shown.agent_minutes)

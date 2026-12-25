@@ -128,7 +128,7 @@ AC-125	named	Carried claims survive the sender's session end
 AC-126	named	A decline returns the claims to a live sender
 AC-127	named	A pending handoff reminds
 AC-128	named	[e2e] Handing off to one's own next session
-AC-129	open	A person's time is theirs
+AC-129	named	A person's time is theirs
 AC-130	open	Exports are valid JSON
 AC-132	named	A team assignment waits in every member's inbox until taken
 AC-133	named	An unanswered request expires

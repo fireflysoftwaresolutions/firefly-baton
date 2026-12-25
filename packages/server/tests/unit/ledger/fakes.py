@@ -535,9 +535,14 @@ class FakeLedgerDirectory:
     retention: int = 13
     legal_hold: bool = False
     teams: dict[uuid.UUID, list[uuid.UUID]] = dataclasses.field(default_factory=dict[uuid.UUID, list[uuid.UUID]])
+    agents: dict[uuid.UUID, str] = dataclasses.field(default_factory=dict[uuid.UUID, str])
+    """Each registered agent's host kind."""
 
     async def active_members(self, org_id: uuid.UUID) -> int:
         return self.members
+
+    async def agent_kinds(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {agent_id: self.agents[agent_id] for agent_id in agent_ids if agent_id in self.agents}
 
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return self.teams.get(team_id, [])

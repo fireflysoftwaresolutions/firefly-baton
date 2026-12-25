@@ -320,6 +320,11 @@ class IdentityDirectory(Directory):
     async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None:
         return (await self._identity.agent_members(org_id, [agent_id])).get(agent_id)
 
+    async def agent_kinds(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {
+            agent_id: agent.host_kind for agent_id, agent in (await self._identity.agents(org_id, agent_ids)).items()
+        }
+
     async def time_zone(self, org_id: uuid.UUID) -> str | None:
         return (await self._identity.organization(org_id)).time_zone
 
