@@ -216,14 +216,13 @@ export class DefinitionPage {
   private readonly stepUp = inject(StepUp);
   protected readonly withdrawNotice = signal<string | null>(null);
   /** Withdrawing needs a sign-in under 15 minutes old (D116, D128): the admin's for the organization's documents, a maintainer's for her project's playbook. */
-  private readonly projectKey = computed(() => {
+  private readonly projectName = computed(() => {
     const id = this.asPlaybook()?.playbook.summary.project;
-    const key = id ? this.projects.all().find((one) => one.id === id)?.key : null;
-    return key ? (key.split('/').pop() ?? key) : null;
+    return id ? (this.projects.all().find((one) => one.id === id)?.name ?? null) : null;
   });
-  protected readonly withdrawNeedsStepUp = computed(() => (this.projectKey() ? !this.session.freshSignIn() : !this.session.freshForAdmin()));
+  protected readonly withdrawNeedsStepUp = computed(() => (this.projectName() ? !this.session.freshSignIn() : !this.session.freshForAdmin()));
   protected readonly withdrawWhy = computed(() => {
-    const project = this.projectKey();
+    const project = this.projectName();
     return project ? `changes to ${possessive(project)} playbooks, which every new run in it follows` : `changes to ${possessive(this.organization())} definitions, which every new item and run follows`;
   });
   protected readonly lastSignIn = computed(() => {

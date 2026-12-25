@@ -116,7 +116,7 @@ describe('The definition editor opens', () => {
       '/v1/playbooks/org/vendor-due-diligence': {summary: {ref: vendorDoc.ref}, digest: 'd', document: vendorDoc},
     });
     const element = fixture.nativeElement as HTMLElement;
-    expect(visibleText(element.querySelector('h1'))).toBe('Publish a playbook for market-study-eu');
+    expect(visibleText(element.querySelector('h1'))).toBe('Publish a playbook for Market study');
     expect(JSON.parse(documentField(fixture).value).steps).toEqual(vendorDoc.steps);
   });
 });
@@ -289,11 +289,15 @@ describe('The checked editor (AC-272)', () => {
     });
     reviewButton(fixture).click();
     await fixture.whenStable();
-    expect(visibleText(dialogOf(fixture).querySelector('h1'))).toBe('Publish Vendor due diligence for market-study-eu?');
+    expect(visibleText(dialogOf(fixture).querySelector('h1'))).toBe('Publish Vendor due diligence for Market study?');
+    expect(visibleText(dialogOf(fixture))).toContain('Members of Market study can start it from their agents');
     const publish = await writeReason(fixture, 'Our studies check each vendor before a contract.');
     publish.click();
     const [post] = http().match((request) => request.method === 'POST' && request.url === '/v1/schemas/playbook/vendor-due-diligence/versions');
     expect(post.request.body).toEqual({document: JSON.parse(documentField(fixture).value), project: 'prj_market', reason: 'Our studies check each vendor before a contract.'});
+    post.flush({ref: 'org:playbook/vendor-due-diligence@3', namespace: 'org', kind: 'playbook', name: 'vendor-due-diligence', version: 3, title: 'Vendor due diligence', digest: 'd', published_at: '2026-12-21T09:42:05Z'});
+    await fixture.whenStable();
+    expect(TestBed.inject(Toasts).message()?.text).toBe('Published Vendor due diligence for Market study. Its members can start it now.');
   });
 });
 
@@ -474,7 +478,7 @@ describe('Publishing needs a fresh sign-in (AC-273)', () => {
     await fixture.whenStable();
     (await writeReason(fixture, 'Our studies check each vendor before a contract.')).click();
     await fixture.whenStable();
-    expect(visibleText(dialogOf(fixture).querySelector('.step-up'))).toContain('baton asks for this before changes to market-study-eu’s playbooks, which every new run in it follows.');
+    expect(visibleText(dialogOf(fixture).querySelector('.step-up'))).toContain('baton asks for this before changes to Market study’s playbooks, which every new run in it follows.');
     expect(http().match((request) => request.method === 'POST' && request.url.endsWith('/versions'))).toEqual([]);
   });
 });

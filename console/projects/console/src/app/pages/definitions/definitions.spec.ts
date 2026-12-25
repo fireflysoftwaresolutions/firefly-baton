@@ -695,6 +695,34 @@ describe('Withdraw a version (AC-274)', () => {
     expect(http().match((request) => request.url.endsWith(':withdraw'))).toEqual([]);
   });
 
+  it('names a project playbook’s project by its name when its maintainer must sign in again to withdraw', async () => {
+    TestBed.configureTestingModule({providers: consoleProviders()});
+    const signedIn = TestBed.inject(ConsoleSession).load();
+    const base = me('member');
+    answer('/v1/me', {...base, principal: {...base.principal, signed_in_at: '2026-12-21T09:02:00Z'}});
+    await signedIn;
+    await withProjects(project('acme/market-study-eu', 'Market study', {id: 'prj_market'}));
+    const page = {
+      '/v1/playbooks/org/vendor-due-diligence': {...vendor, summary: {...vendor.summary, project: 'prj_market'}},
+      '/v1/item-types/research': research,
+      '/v1/schemas/playbook/vendor-due-diligence/versions': {items: [version('org:playbook/vendor-due-diligence@2', 2, {name: 'vendor-due-diligence'}), version('org:playbook/vendor-due-diligence@1', 1, {name: 'vendor-due-diligence'})], next_cursor: null},
+    };
+    const fixture = TestBed.createComponent(DefinitionPage);
+    fixture.componentRef.setInput('kind', 'playbook');
+    fixture.componentRef.setInput('namespace', 'org');
+    fixture.componentRef.setInput('name', 'vendor-due-diligence');
+    await serve(fixture, page);
+    const element = fixture.nativeElement as HTMLElement;
+    (element.querySelectorAll('.versions .row-item')[1].querySelector('button') as HTMLButtonElement).click();
+    await serve(fixture, page);
+    const dialog = element.querySelector('bt-reason-dialog dialog') as HTMLDialogElement;
+    typeInto(dialog.querySelector('textarea'), 'Version 1 skipped the vendor profile.');
+    await fixture.whenStable();
+    (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('.step-up'))).toContain('baton asks for this before changes to Market study’s playbooks, which every new run in it follows.');
+  });
+
   it('offers a member no withdrawal', async () => {
     const fixture = await openBrief('member');
     const element = fixture.nativeElement as HTMLElement;

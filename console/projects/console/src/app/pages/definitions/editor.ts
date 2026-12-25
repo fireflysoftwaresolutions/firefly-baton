@@ -105,7 +105,7 @@ export class DefinitionEditor {
   private readonly forProject = computed(() => this.base()?.kind === 'playbook' && !!this.base()?.project);
   protected readonly needsStepUp = computed(() => (this.forProject() ? !this.session.freshSignIn() : !this.session.freshForAdmin()));
   protected readonly stepUpWhy = computed(() =>
-    this.forProject() ? `changes to ${possessive(this.projectKey())} playbooks, which every new run in it follows` : `changes to ${possessive(this.organization())} definitions, which every new item and run follows`,
+    this.forProject() ? `changes to ${possessive(this.projectName())} playbooks, which every new run in it follows` : `changes to ${possessive(this.organization())} definitions, which every new item and run follows`,
   );
   protected readonly lastSignIn = computed(() => {
     const at = this.session.signedInAt();
@@ -164,7 +164,7 @@ export class DefinitionEditor {
   private readonly documentTitle = computed(() => String(this.document()?.['title'] ?? this.base()?.title ?? ''));
   protected readonly reviewHeading = computed(() => {
     if (this.kind() === 'new-type') return `Add the type ${this.name() ?? ''} (${this.prefix() ?? ''})?`;
-    if (this.kind() === 'new-playbook') return `Publish ${this.documentTitle()} for ${this.projectKey()}?`;
+    if (this.kind() === 'new-playbook') return `Publish ${this.documentTitle()} for ${this.projectName()}?`;
     return `Publish version ${this.next()} of ${this.base()?.title ?? ''}?`;
   });
   protected readonly actionLabel = computed(() => (this.kind() === 'new-type' ? 'Add type' : this.kind() === 'new-playbook' ? 'Publish the playbook' : `Publish version ${this.next()}`));
@@ -176,7 +176,7 @@ export class DefinitionEditor {
       case 'new-type':
         return [`Items get ids like ${this.prefix() ?? ''}-ii8w2k4m9pqa. The prefix never changes once you add it.`];
       case 'new-playbook':
-        return [`Members of ${this.projectKey()} can start it from their agents, or with baton playbook start ${String(this.document()?.['name'] ?? '')}.`, 'A published version cannot be edited; a wrong one is withdrawn by a fixed one.'];
+        return [`Members of ${this.projectName()} can start it from their agents, or with baton playbook start ${String(this.document()?.['name'] ?? '')}.`, 'A published version cannot be edited; a wrong one is withdrawn by a fixed one.'];
       case 'type':
         return [`New ${this.lowerTitle()} items use version ${this.next()} from now on: ${this.changes().join(' ')}`, this.affects(), kept];
       default:
@@ -188,15 +188,15 @@ export class DefinitionEditor {
   protected readonly isNew = computed(() => this.kind() === 'new-type' || this.kind() === 'new-playbook');
   /** The version this publishes: the next one, or 1 for a new definition. */
   protected readonly next = computed(() => (this.base()?.version ?? 0) + 1);
-  protected readonly projectKey = computed(() => {
+  /** The playbook's project as people name it, as Work types' Publish a playbook for Market study… does. */
+  protected readonly projectName = computed(() => {
     const id = this.base()?.project ?? this.project();
-    const key = id ? this.projects.all().find((one) => one.id === id)?.key : null;
-    return key ? (key.split('/').pop() ?? key) : 'the project';
+    return (id ? this.projects.all().find((one) => one.id === id)?.name : null) ?? 'the project';
   });
   protected readonly heading = computed(() => {
     const base = this.base();
     if (this.kind() === 'new-type') return `Add the type ${this.name() ?? ''}`;
-    if (this.kind() === 'new-playbook') return `Publish a playbook for ${this.projectKey()}`;
+    if (this.kind() === 'new-playbook') return `Publish a playbook for ${this.projectName()}`;
     return base ? `Publish version ${this.next()} of ${base.title}` : this.kind() === 'type' ? 'Publish a new version' : 'Publish a playbook version';
   });
   protected readonly context = computed(() => {
@@ -314,7 +314,7 @@ export class DefinitionEditor {
       case 'new-type':
         return `Added ${this.name() ?? base.title}. New items can use it now.`;
       case 'new-playbook':
-        return `Published ${String(document['title'] ?? base.title)} for ${this.projectKey()}. Its members can start it now.`;
+        return `Published ${String(document['title'] ?? base.title)} for ${this.projectName()}. Its members can start it now.`;
       case 'type':
         return `Published version ${this.next()} of ${base.title}. New ${this.lowerTitle()} items use it.`;
       default:
