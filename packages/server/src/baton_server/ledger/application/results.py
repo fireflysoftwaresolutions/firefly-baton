@@ -416,6 +416,47 @@ class ResultService:
             await self._edges(org_id, result.project_id, entry_of(entries, fact, result.id), edges)
         return result
 
+    async def record_many(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        producer: Attribution,
+        made: Sequence[tuple[Result, list[EntryDraft]]],
+    ) -> list[Result]:
+        """Store many new results of one project and producer, as ``record`` stores each with no superseded result,
+        no inputs and no further items: a result whose natural key has a live result is skipped, and the others are
+        recorded with their entries in one journal call and their trace edges in one write. Answers those recorded."""
+        if any(result.item_id is not None and result.activity_id is None for result, _ in made):
+            raise ValueError("a result of a work item is recorded one at a time, with its item's edge")
+        added = await self._results.add_many_unless_live([result for result, _ in made])
+        kept = [(result, events) for result, events in made if result.id in added]
+        if not kept:
+            return []
+        entries = await self._record(org_id, project_id, [event for _, events in kept for event in events], producer)
+        now = await self._clock.now()
+        recorded = {entry.subject_id: entry.id for entry in entries if entry.type == "result.recorded"}
+        edges: list[TraceEdge] = []
+        for result, _ in kept:
+            entry_id = recorded[str(result.id)]
+            node = result.node
+            links = [
+                (node, Relation.WAS_GENERATED_BY, NodeRef.of(node_type, linked))
+                for linked, node_type in (
+                    (result.step_id, NodeType.STEP),
+                    (result.activity_id, NodeType.ACTIVITY),
+                    (result.session_id, NodeType.SESSION),
+                )
+                if linked is not None
+            ]
+            if result.member_id is not None:
+                links.append((node, Relation.WAS_ATTRIBUTED_TO, NodeRef.of(NodeType.MEMBER, result.member_id)))
+            for from_ref, relation, to_ref in links:
+                check_edge(from_ref, relation, to_ref)
+                edges.append(TraceEdge(uuid7(), org_id, from_ref, relation, to_ref, entry_id, now, project_id))
+        if edges:
+            await self._graph.add(edges)
+        return [result for result, _ in kept]
+
     async def get(self, query: GetResult) -> ResultView:
         require_scope(query.principal, Scope.READ)
         result = await self._result(query.principal, query.result_id, query.moment)

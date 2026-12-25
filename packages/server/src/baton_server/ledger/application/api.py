@@ -27,6 +27,7 @@ from baton_server.ledger.application.ports import (
     TraceEdge,
     TraceGraph,
 )
+from baton_server.ledger.application.pushed import PushedCommits
 from baton_server.ledger.application.results import ResultService, acts_as_person
 from baton_server.ledger.application.views import (
     Contribution,
@@ -105,8 +106,10 @@ class LedgerApi:
         bodies: LedgerBodies,
         approvals: ApprovalRepository | None = None,
         references: References | None = None,
+        pushed: PushedCommits | None = None,
     ) -> None:
-        """``approvals`` and ``references`` answer ``step_approvals`` (the Run view's steps)."""
+        """``approvals`` and ``references`` answer ``step_approvals`` (the Run view's steps); ``pushed`` queues the
+        commits a push names."""
         self._results = results
         self._accounting = accounting
         self._intervals = intervals
@@ -115,12 +118,23 @@ class LedgerApi:
         self._bodies = bodies
         self._approvals = approvals
         self._references = references
+        self._pushed = pushed
 
     # -- results -------------------------------------------------------------------------------------------------
 
     async def record_result(self, command: RecordResult) -> ResultView:
         """A result the hook endpoints observed (a commit from the git hooks), as ``recordResult`` records it."""
         return await self._results.record_result(command)
+
+    async def queue_pushed_commits(
+        self, principal: Principal, *, project_id: uuid.UUID, source_id: uuid.UUID, branch: str, shas: Sequence[str]
+    ) -> int:
+        """The commits a ``push.intent`` batch names, queued unless a live commit result or the queue has them, and
+        recorded by ``PushedCommitRecorder`` shortly after as the caller's unattributed commit results
+        (contracts/hooks.md "Pushed commits"). Answers how many were queued."""
+        if self._pushed is None:
+            raise RuntimeError("the ledger was built without its pushed commit queue")
+        return await self._pushed.queue(principal, project_id=project_id, source_id=source_id, branch=branch, shas=shas)
 
     async def record_merge(
         self,

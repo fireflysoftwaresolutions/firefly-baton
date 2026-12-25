@@ -155,6 +155,7 @@ DEFINER_FUNCTIONS = {
     ("baton_sign_in_route", "baton_resolver"),
     ("baton_memberships_for_identity", "baton_resolver"),
     ("baton_due_organizations", "baton_resolver"),
+    ("baton_pushed_commit_organizations", "baton_resolver"),  # the recorder of pushed commits (0085)
     ("baton_search_documents", "baton_search"),
     ("baton_search_titles", "baton_search"),
     ("baton_journal_paths_containing", "baton_search"),
@@ -233,6 +234,7 @@ async def test_lookup_roles_read_through_select_only_policies(baton: Any) -> Non
             "verified_domains",  # routing an email to its organization's provider (baton_sign_in_route)
             "identity_providers",  # the same, and each membership's provider state (baton_memberships_for_identity)
             "member_identities",  # the deployment provider identities the chooser lists
+            "pushed_commits",  # the organizations with a queued commit (baton_pushed_commit_organizations)
         },
         "search_read": {"search_documents", "journal_paths", "journal_entries"},  # journal_entries: imported checks
     }

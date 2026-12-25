@@ -77,6 +77,13 @@ class LedgerRecords(HookLedger):
             )
         )
 
+    async def queue_pushed_commits(
+        self, principal: Principal, *, project_id: uuid.UUID, source_id: uuid.UUID, branch: str, shas: Sequence[str]
+    ) -> None:
+        await self._ledger.get().queue_pushed_commits(
+            principal, project_id=project_id, source_id=source_id, branch=branch, shas=shas
+        )
+
 
 @component
 class IdentityCommitAuthors(CommitAuthors):

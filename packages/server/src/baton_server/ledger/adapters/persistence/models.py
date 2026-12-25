@@ -232,3 +232,16 @@ class CheckCitationOutcomeModel(Base):
     http_status: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class PushedCommitModel(Base):
+    __tablename__ = "pushed_commits"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "source_id", "sha"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    sha: Mapped[str] = mapped_column(Text(collation="C"), primary_key=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    branch: Mapped[str] = mapped_column(Text)
+    pushed_by: Mapped[Any] = mapped_column(JSONB)
+    queued_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

@@ -63,6 +63,11 @@ class ResultRepository(Protocol):
         """Insert the result unless a live one has its natural key (``ON CONFLICT DO NOTHING``); True if added."""
         ...
 
+    async def add_many_unless_live(self, results: Sequence[Result]) -> set[uuid.UUID]:
+        """Insert each result unless a live one has its natural key, as ``add_unless_live`` does one; answers the ids
+        of those added."""
+        ...
+
     async def save(self, result: Result, *, based_on: int) -> None: ...
     async def many(
         self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
@@ -104,6 +109,60 @@ class ResultRepository(Protocol):
     ) -> Mapping[DatasetRef, Result]:
         """The newest live ``dataset_version`` result of each dataset (``details.dataset`` equal: namespace, name and
         partition), newest by ``(recorded_at, id)``; datasets without one are absent (R44.5)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PushedCommit:
+    """A commit a push named: its sha, and the natural key its commit result has (``commit:{repository}:{sha}``)."""
+
+    sha: str
+    natural_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class QueuedPush:
+    """The commits one ``push.intent`` batch names, with what each is recorded with: the source, the project, the
+    branch and the pusher's attribution (contracts/hooks.md "Pushed commits")."""
+
+    org_id: uuid.UUID
+    source_id: uuid.UUID
+    project_id: uuid.UUID
+    branch: str
+    pushed_by: Attribution
+    commits: Sequence[PushedCommit]
+
+
+@dataclass(frozen=True, slots=True)
+class QueuedCommit:
+    """A queued commit, as the recorder takes it."""
+
+    source_id: uuid.UUID
+    sha: str
+    project_id: uuid.UUID
+    branch: str
+    pushed_by: Attribution
+
+
+class PushedCommitQueue(Protocol):
+    """The commits pushes named that wait for their commit results (``pushed_commits``, data-model.md "Ledger")."""
+
+    async def queue(self, push: QueuedPush) -> int:
+        """One statement: each commit of the push that has no live result of its natural key and is not queued yet is
+        queued; answers how many were."""
+        ...
+
+    async def take(self, org_id: uuid.UUID, limit: int) -> list[QueuedCommit]:
+        """The organization's recorder lock for the unit (``baton:pushed-commits:<org>``, waiting for another unit
+        that holds it), then at most ``limit`` of its queued commits, oldest first."""
+        ...
+
+    async def remove(self, org_id: uuid.UUID, commits: Sequence[QueuedCommit]) -> None:
+        """Delete the queued rows of these commits."""
+        ...
+
+    async def organizations(self) -> list[uuid.UUID]:
+        """The organizations with a queued commit (``baton_pushed_commit_organizations()``), in a resolver unit."""
         ...
 
 

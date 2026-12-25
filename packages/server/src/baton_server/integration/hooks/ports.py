@@ -45,6 +45,13 @@ class HookLedger(Protocol):
         work the result belongs to (R33.2), through which the ledger finds its work item."""
         ...
 
+    async def queue_pushed_commits(
+        self, principal: Principal, *, project_id: uuid.UUID, source_id: uuid.UUID, branch: str, shas: Sequence[str]
+    ) -> None:
+        """``pre-push``: the commits ``push.intent`` names that baton has not recorded, queued and recorded shortly
+        after the batch answers as unattributed commit results (hooks.md "Pushed commits"); one queued once."""
+        ...
+
 
 class CommitAuthors(Protocol):
     async def member_of(self, org_id: uuid.UUID, author_email_sha256: str) -> uuid.UUID | None:

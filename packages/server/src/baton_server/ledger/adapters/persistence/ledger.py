@@ -18,8 +18,10 @@ the edges written by then (``trace_edges`` and ``checks`` are insert-only: their
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 from pyfly.container import repository
@@ -56,6 +58,7 @@ from baton_server.ledger.adapters.persistence.models import (
     CheckModel,
     CitationModel,
     FindingModel,
+    PushedCommitModel,
     ResultModel,
     TraceEdgeModel,
 )
@@ -68,6 +71,9 @@ from baton_server.ledger.application.ports import (
     ImportedChecks,
     IntervalQuery,
     IntervalStore,
+    PushedCommitQueue,
+    QueuedCommit,
+    QueuedPush,
     ResultQuery,
     ResultRepository,
     TraceEdge,
@@ -115,6 +121,8 @@ RETRACTS = literal_column(f"'{Relation.RETRACTS.value}'")
 EDGE = "edge"
 """The ``to_type`` of a ``baton:retracts`` edge, whose ``to_id`` is the retracted edge's id."""
 RESULT_TYPEID = "res"
+RESULTS_PER_INSERT = 500
+"""Rows per insert of several results: PostgreSQL binds at most 32,767 values per statement."""
 
 
 def _table(model: type[Any]) -> Table:
@@ -242,6 +250,21 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
             .returning(ResultModel.id)
         )
         return (await self._require_session().execute(statement)).scalar_one_or_none() is not None
+
+    async def add_many_unless_live(self, results: Sequence[Result]) -> set[uuid.UUID]:
+        """``add_unless_live`` of each, in statements of at most 500 rows (each row binds about 25 values)."""
+        added: set[uuid.UUID] = set()
+        session = self._require_session()
+        for start in range(0, len(results), RESULTS_PER_INSERT):
+            chunk = results[start : start + RESULTS_PER_INSERT]
+            statement = (
+                pg_insert(ResultModel)
+                .values([{**_result_values(result), "version": result.version} for result in chunk])
+                .on_conflict_do_nothing(index_elements=["org_id", "natural_key"], index_where=_live())
+                .returning(ResultModel.id)
+            )
+            added.update((await session.execute(statement)).scalars())
+        return added
 
     async def save(self, result: Result, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
         values_ = {name: value for name, value in _result_values(result).items() if name not in ("org_id", "id")}
@@ -1393,3 +1416,93 @@ class SqlImportedChecks(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]],
             raise ValueError(f"{len(wanted)} targets: a read of imported checks takes at most {IMPORTED_TARGETS_MAX}")
         rows = await self._require_session().execute(_IMPORTED_CHECKS, {"targets": wanted})
         return {row.target: (bool(row.hash_checked), bool(row.link_checked)) for row in rows}
+
+
+# -- pushed commits -----------------------------------------------------------------------------------------------
+_QUEUE_UNSEEN = text(
+    "INSERT INTO baton.pushed_commits (org_id, source_id, sha, project_id, branch, pushed_by) "
+    "SELECT CAST(:org_id AS uuid), CAST(:source_id AS uuid), named.sha, CAST(:project_id AS uuid), :branch, "
+    "       CAST(:pushed_by AS jsonb) "
+    "  FROM unnest(CAST(:shas AS text[]), CAST(:keys AS text[])) AS named (sha, natural_key) "
+    " WHERE NOT EXISTS (SELECT 1 FROM baton.results r "
+    "                    WHERE r.org_id = CAST(:org_id AS uuid) AND r.natural_key = named.natural_key "
+    "                      AND r.state <> 'superseded') "
+    "ON CONFLICT (org_id, source_id, sha) DO NOTHING"
+)
+_REMOVE_QUEUED = text(
+    "DELETE FROM baton.pushed_commits p "
+    " USING unnest(CAST(:sources AS uuid[]), CAST(:shas AS text[])) AS taken (source_id, sha) "
+    ' WHERE p.org_id = CAST(:org_id AS uuid) AND p.source_id = taken.source_id AND p.sha = taken.sha COLLATE "C"'
+)
+_QUEUED_ORGANIZATIONS = text("SELECT id FROM baton.baton_pushed_commit_organizations() AS queued (id) ORDER BY id")
+
+
+def _pushed_by(attribution: Attribution) -> str:
+    """The pusher's attribution as ``pushed_by`` keeps it: its ids as text and its trust, never a name."""
+    values = attribution_columns(attribution)
+    return json.dumps({name: str(value) if isinstance(value, uuid.UUID) else value for name, value in values.items()})
+
+
+def _pusher(org_id: uuid.UUID, stored: Mapping[str, Any]) -> Attribution:
+    columns = {
+        name: uuid.UUID(value) if name.endswith("_id") and isinstance(value, str) else value
+        for name, value in stored.items()
+    }
+    found = attribution_of(org_id, SimpleNamespace(**columns))
+    if found is None:
+        raise ValueError("a queued commit keeps its pusher's trust")
+    return found
+
+
+@repository
+class SqlPushedCommits(Repository[PushedCommitModel, tuple[uuid.UUID, uuid.UUID, str]], PushedCommitQueue):
+    """The commits pushes named that wait for their results (``pushed_commits``)."""
+
+    async def queue(self, push: QueuedPush) -> int:
+        if not push.commits:
+            return 0
+        outcome = await self._require_session().execute(
+            _QUEUE_UNSEEN,
+            {
+                "org_id": push.org_id,
+                "source_id": push.source_id,
+                "project_id": push.project_id,
+                "branch": push.branch,
+                "pushed_by": _pushed_by(push.pushed_by),
+                "shas": [commit.sha for commit in push.commits],
+                "keys": [commit.natural_key for commit in push.commits],
+            },
+        )
+        return int(getattr(outcome, "rowcount", 0) or 0)
+
+    async def take(self, org_id: uuid.UUID, limit: int) -> list[QueuedCommit]:
+        session = self._require_session()
+        await session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(literal(f"baton:pushed-commits:{org_id}"), 0)))
+        )
+        rows = await session.scalars(
+            select(PushedCommitModel)
+            .where(PushedCommitModel.org_id == org_id)
+            .order_by(PushedCommitModel.queued_at, PushedCommitModel.source_id, PushedCommitModel.sha)
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        return [
+            QueuedCommit(row.source_id, row.sha, row.project_id, row.branch, _pusher(org_id, row.pushed_by))
+            for row in rows
+        ]
+
+    async def remove(self, org_id: uuid.UUID, commits: Sequence[QueuedCommit]) -> None:
+        if not commits:
+            return
+        await self._require_session().execute(
+            _REMOVE_QUEUED,
+            {
+                "org_id": org_id,
+                "sources": [commit.source_id for commit in commits],
+                "shas": [commit.sha for commit in commits],
+            },
+        )
+
+    async def organizations(self) -> list[uuid.UUID]:
+        return list((await self._require_session().execute(_QUEUED_ORGANIZATIONS)).scalars())

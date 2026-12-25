@@ -14,6 +14,7 @@ import pytest
 
 from e2e.harness.gitrepo import GitRepository
 from e2e.harness.hosts import HookTable
+from e2e.harness.server import ServerSettings, run_job
 from e2e.harness.world import Acme, Seat
 from e2e.scenarios.steps import (
     claim,
@@ -130,12 +131,13 @@ def _coverage(seat: Seat, project_id: str) -> dict[str, Any]:
 
 @pytest.mark.criteria("AC-124")
 def test_a_pushed_commit_no_hook_recorded_is_recorded_once_unattributed_and_lowers_the_coverage(
-    acme: Acme, ben: Seat
+    acme: Acme, ben: Seat, baton_settings: ServerSettings
 ) -> None:
     """AC-124: Cara commits in a clone without baton hooks, and Ben pushes her commit with his own. The push names both:
     Ben's, which his post-commit recorded, stays the one result it was, and Cara's becomes one unattributed commit
-    result. The same push sent again, as a retried push sends it, records nothing twice, and the project report's
-    journal coverage counts one more commit and no more with a session."""
+    result once baton's recorder of pushed commits has run, which the scenario runs now instead of waiting for it. The
+    same push sent again, as a retried push sends it, records nothing twice, and the project report's journal coverage
+    counts one more commit and no more with a session."""
     project = acme.project().id
     bens, caras = secrets.token_hex(20), secrets.token_hex(20)
     paths = ["docs/pricing-survey.md", "docs/pricing-notes.md"]
@@ -153,6 +155,7 @@ def test_a_pushed_commit_no_hook_recorded_is_recorded_once_unattributed_and_lowe
             key=f"git-push-{bens}-{attempt}",
         )
         assert ben.api.call("postGitEvent", body=pushed).expect(200).json()["decision"] == "allow"
+    run_job(baton_settings, "PushedCommitRecorder.record")
 
     caras_result = only(_commit_results(ben, project, caras), "commit result of Cara's commit")
     details = caras_result["payload"]["details"]

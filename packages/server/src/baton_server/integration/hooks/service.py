@@ -784,29 +784,19 @@ class HookService:
     async def _pushed_commits(
         self, principal: Principal, event: Mapping[str, Any], source: GitSource, names: Sequence[str], branch: str
     ) -> None:
-        """Each commit ``push.intent`` names that has no live commit result in its source, recorded as an unattributed
-        commit result (hooks.md "Pushed commits"): no session and no author, whoever pushes it, in the project that
-        binds the source whole, else the project of the event's first covered path. The commit kind's natural key
-        (``commit:{repository}:{sha}``) keeps one result per commit, so a commit a hook recorded, and every batch and
-        retry of one push, records nothing again."""
+        """The commits ``push.intent`` names that have no live commit result in its source, queued for the ledger to
+        record shortly after the batch answers, as unattributed commit results (hooks.md "Pushed commits"): no session
+        and no author, whoever pushes it, in the project that binds the source whole, else the project of the event's
+        first covered path. One statement skips the commits recorded or queued already, so a commit a hook recorded,
+        and every batch and retry of one push, queues nothing again, and the batch never waits for the recording."""
         pushed: list[Any] = (event.get("push") or {}).get("commits") or []
         commits = list(dict.fromkeys(sha for sha in pushed if isinstance(sha, str)))
         project_id = _policy_project(None, source, names)
-        if project_id is None:
+        if project_id is None or not commits:
             return
-        for sha in commits:
-            await self._ledger.record_commit(
-                principal,
-                session=None,
-                project_id=project_id,
-                source_id=source.source_id,
-                branch=branch,
-                sha=sha,
-                parents=[],
-                paths_changed=0,
-                author_member_id=None,
-                session_resolution=SessionResolution.NONE.value,
-            )
+        await self._ledger.queue_pushed_commits(
+            principal, project_id=project_id, source_id=source.source_id, branch=branch, shas=commits
+        )
 
     # -- outage replay -------------------------------------------------------------------------------------------
 

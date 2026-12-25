@@ -7,11 +7,16 @@ This times the batch alone: ``/v1/git-events`` ``push.intent`` events built as t
 10,000 files a new commit creates in the data set's monorepo, sent one after the other to a server of its own on the
 NFR-6 data set, with no other request on that server. Each batch's server time, read from the server's access log,
 must be under the hook's 1.5 seconds. ``test_large_push`` measures the whole push under the NFR-6 load.
+
+A first push to an empty remote also names up to 10,000 commits, each new to baton, and baton records each one no
+hook recorded (contracts/hooks.md "Pushed commits"): that batch is held to the same 1.5 seconds, and every commit it
+named is recorded once.
 """
 
 from __future__ import annotations
 
 import asyncio
+import secrets
 import time
 import uuid
 from collections.abc import Iterator
@@ -28,6 +33,11 @@ pytestmark = pytest.mark.perf
 
 PATHS = 10_000
 BATCHES = 5
+COMMITS = 10_000
+"""The most commits one push names (contracts/hooks.md "Git hooks"): a first push to an empty remote."""
+FIRST_PUSHES = 2
+RECORDED_WITHIN_SECONDS = 120.0
+"""How long the measurement waits for the named commits' results once their batch answered."""
 HOOK_BATCH_BUDGET_MS = 1_500
 """What the git hook waits for each batch (baton_cli.hook.git_hook.BATCH_BUDGET)."""
 STARTUP_SECONDS = 180.0
@@ -97,4 +107,56 @@ def test_a_push_batch_of_10000_paths_is_answered_within_the_hooks_wait(quiet: tu
     assert not late, (
         f"{len(late)} of {BATCHES} batches of {PATHS:,} paths took the hook's {HOOK_BATCH_BUDGET_MS:,} ms or more: "
         f"server times {[round(each) for each in server_ms]} ms"
+    )
+
+
+def test_a_first_push_naming_10000_unseen_commits_is_answered_within_the_hooks_wait(
+    nfr6_database: BatonDatabase, quiet: tuple[str, str, str, Path]
+) -> None:
+    """The first batch of a push to an empty remote: 10,000 new files and the 10,000 commits that made them, none of
+    them known to baton. Each such batch answers within the hook's 1.5 seconds, and every commit it named is then
+    recorded once as a commit result."""
+    url, token, remote, log = quiet
+    (monorepo,) = nfr6_database.fetch(MONOREPO, ORG)
+    measured: list[str] = []
+    named: list[str] = []
+    with httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=600) as client:
+        for run in range(1 + FIRST_PUSHES):
+            attempt = uuid.uuid4().hex
+            transaction = f"perf-first-push-{attempt}"
+            branch = f"first-push-{attempt[:8]}"
+            commits = [secrets.token_hex(20) for _ in range(COMMITS)]
+            event = push_batch(remote, branch, attempt)
+            event["push"] = {"remote_ref": f"refs/heads/{branch}", "commits": commits}
+            answer = client.post(
+                "/v1/git-events",
+                json=event,
+                headers={"X-Transaction-Id": transaction, "Idempotency-Key": f"git:{attempt}:0"},
+            )
+            assert answer.status_code == 200, answer.text[:300]
+            if run:
+                measured.append(transaction)
+                named.extend(commits)
+    server_ms = server_times(log, measured)
+    keys = [f"commit:{monorepo['source_id']}:{sha}" for sha in named]
+    deadline = time.monotonic() + RECORDED_WITHIN_SECONDS
+    while (recorded := recorded_once(nfr6_database, keys)) < len(keys) and time.monotonic() < deadline:
+        time.sleep(1)
+    late = [round(each) for each in server_ms if each >= HOOK_BATCH_BUDGET_MS]
+    assert (late, recorded) == ([], len(keys)), (
+        f"{len(late)} of {FIRST_PUSHES} batches naming {COMMITS:,} unseen commits took the hook's "
+        f"{HOOK_BATCH_BUDGET_MS:,} ms or more: server times {[round(each) for each in server_ms]} ms; "
+        f"{recorded:,} of the {len(keys):,} named commits recorded once"
+    )
+
+
+def recorded_once(database: BatonDatabase, keys: list[str]) -> int:
+    """How many of the commit keys have exactly one live commit result in the organization."""
+    return int(
+        database.fetchval(
+            "SELECT count(*) FROM (SELECT natural_key FROM baton.results WHERE org_id = $1 AND kind = 'commit' "
+            "AND state <> 'superseded' AND natural_key = ANY($2::text[]) GROUP BY natural_key HAVING count(*) = 1) k",
+            ORG,
+            keys,
+        )
     )

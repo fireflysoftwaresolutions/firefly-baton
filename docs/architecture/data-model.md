@@ -115,7 +115,7 @@ The diagram shows the aggregates and their main references; the DDL below is com
 | `baton_owner` | yes (migrations only) | Owns schemas `baton` and `pyfly`, every table, sequence and function except the lookup and search functions; runs Alembic; owner of the journal's `SECURITY DEFINER` functions and triggers | Owner; `NOBYPASSRLS`. RLS is `FORCE`d, so the owner obeys the tenant policy too: its definer functions act only on the organization the caller set, and data migrations run once per organization (see [Migrations](#migrations)) |
 | `baton_app` | yes | The server's runtime role | `USAGE` on schemas `baton`, `pyfly` and `extensions`; `SELECT, INSERT, UPDATE, DELETE` on state tables; `SELECT, INSERT` only on `journal_chains`, `journal_entries`, `journal_paths`, `journal_checkpoints`; `SELECT` only on `journal_heads` (heads move through `baton_journal_lock_head` and the chain guard, never by the role); `SELECT, INSERT` and `UPDATE (body, salt, erased_at)` on `texts`; no `TRUNCATE` anywhere; `USAGE, SELECT` on sequences; `EXECUTE` on the definer functions listed for it; no `TEMPORARY` on the database; `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION` |
 | `baton_readonly` | yes | Auditor tooling, verification jobs, reporting replicas | `SELECT` on the tables of `baton` (never on journal partitions directly), except `identity_provider_tests.arrived`, the administrator's claims: every other column of that table only (0051); obeys RLS (sets `baton.org_id`); `default_transaction_read_only = on`; no writes |
-| `baton_resolver` | no | Owns the cross-organization lookups (`baton_resolve_token`, `baton_resolve_console_session`, `baton_organization_by_slug`, `baton_due_organizations`, `baton_organizations`, `baton_sign_in_route`, `baton_memberships_for_identity`) | `SELECT` only, on `organizations`, `tokens`, `console_sessions`, `verified_domains`, `identity_providers` (its `org_id`, `id` and `status` only, 0051), `member_identities`, `members`, `sessions`, `claims`, `handoffs`, `requests`, `journal_heads`, `journal_checkpoints`, through a `resolver_read` policy on each (`FOR SELECT TO baton_resolver USING (true)`) |
+| `baton_resolver` | no | Owns the cross-organization lookups (`baton_resolve_token`, `baton_resolve_console_session`, `baton_organization_by_slug`, `baton_due_organizations`, `baton_organizations`, `baton_sign_in_route`, `baton_memberships_for_identity`, `baton_pushed_commit_organizations`) | `SELECT` only, on `organizations`, `tokens`, `console_sessions`, `verified_domains`, `identity_providers` (its `org_id`, `id` and `status` only, 0051), `member_identities`, `members`, `sessions`, `claims`, `handoffs`, `requests`, `journal_heads`, `journal_checkpoints`, `pushed_commits` (0085), through a `resolver_read` policy on each (`FOR SELECT TO baton_resolver USING (true)`) |
 | `baton_search` | no | Owns the search functions (`baton_search_documents`, `baton_journal_paths_containing`), `baton_imported_checks` (0054) and `baton_member_payload_entries` (0069), which filter the organization themselves | `SELECT` only, on `search_documents`, `journal_paths` and `journal_entries`, through a `search_read` policy on each (`FOR SELECT TO baton_search USING (true)`); see [Search](#search) for why |
 | `baton_backup` | yes | Physical backups and WAL archiving | `REPLICATION`; no table privileges |
 
@@ -1962,6 +1962,25 @@ CREATE INDEX results_file_hash_ix ON results (org_id, file_hash, recorded_at DES
 CREATE INDEX results_session_ix ON results (org_id, session_id, recorded_at, id) WHERE session_id IS NOT NULL;
 CREATE INDEX results_dataset_ix ON results (org_id, dataset_key, recorded_at DESC, id) WHERE dataset_key IS NOT NULL;   -- a dataset's results, newest first (0033)
 
+-- The commits a push.intent batch named that had no live commit result, waiting for the recorder (0085,
+-- contracts/hooks.md "Pushed commits"). The batch queues them in one statement and answers; the recorder records
+-- them as commit results and deletes their rows in the same unit, so a stopped unit leaves them queued.
+CREATE TABLE pushed_commits (
+  org_id     uuid NOT NULL,
+  source_id  uuid NOT NULL,
+  sha        text COLLATE "C" NOT NULL CHECK (sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'),
+  project_id uuid NOT NULL,                  -- the project its result is recorded in
+  branch     text NOT NULL CHECK (char_length(branch) <= 255),
+  pushed_by  jsonb NOT NULL CHECK (jsonb_typeof(pushed_by) = 'object' AND pg_column_size(pushed_by) <= 2048),
+      -- the pusher's attribution columns (member_id, agent_id, device_id, device_label, session_id, lane_id,
+      -- service_account_id, on_behalf_member_id, trust): ids and the trust, never a name
+  queued_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, source_id, sha),      -- every batch and retry of a push queues a commit once
+  FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
+  FOREIGN KEY (org_id, source_id) REFERENCES sources (org_id, id)
+);
+CREATE INDEX pushed_commits_queue_ix ON pushed_commits (org_id, queued_at, source_id, sha);   -- oldest first
+
 CREATE TABLE checks (
   org_id        uuid NOT NULL,
   id            uuid NOT NULL,
@@ -2672,6 +2691,7 @@ validates its arguments, returns the minimum, and is granted only as the table s
 | `baton_resolve_token(p_hash bytea)` | `baton_resolver`, definer | `(org_id, token_id, kind, expires_at, revoked_at, grace_until)` or no row | The organization is unknown until the token is found | `baton_app` |
 | `baton_resolve_console_session(p_hash bytea)` | `baton_resolver`, definer | `(org_id, console_session_id, member_id, expires_at, idle_expires_at, ended_at)` | Same, for the cookie | `baton_app` |
 | `baton_due_organizations()` | `baton_resolver`, definer | `setof uuid`: organizations with a due session lease, stale heartbeat, maximum hold, lock lease, parked claim lapse, waiter, handoff expiry or reminder, or request | System jobs iterate organizations | `baton_app` |
+| `baton_pushed_commit_organizations()` | `baton_resolver`, definer | `setof uuid`: organizations with a queued pushed commit, in id order (0085) | The recorder of pushed commits iterates organizations every second | `baton_app` |
 | `baton_organizations()` | `baton_resolver`, definer | `setof uuid`, every organization in id order | Daily jobs (retention, checkpoints) and data migrations run once per organization | `baton_app`, `baton_owner` |
 | `baton_organization_by_slug(p_slug text)` | `baton_resolver`, definer | `uuid` | The device approval page and the bootstrap name an organization | `baton_app` |
 | `baton_runner_environments_for_issuer(p_issuer text)` | `baton_resolver`, definer | `setof (org_id uuid, id uuid)`: the enabled runner environments whose `issuer` equals `p_issuer` exactly; nothing for an issuer that is not `https://…` | The runner token exchange (`exchangeToken`) must find the environments of a workload token's issuer before it knows the organization; it then sets `baton.org_id` and reads the full rows under the tenant policy | `baton_app` |
@@ -3421,6 +3441,8 @@ both.
 | Calibration (R28.9) | the count of the done runs of a project and kind of work with an estimate and an active time, then those runs `ORDER BY ended_at DESC, id DESC OFFSET <the count mod 20> LIMIT 20`: the last complete block, none under 20 | `progress_runs_calibration_ix` | On PostgreSQL 17 as `baton_app`, 5,000 done runs of one project and kind of work beside 15,832 other runs of the organization: the count 0.79 ms (a `Seq Scan` of the table, 542 buffers), the block 0.59 ms (an `Index Scan` that reads 21 rows, then an Incremental Sort of runs with the same `ended_at`), about 1.4 ms a run start (medians over loopback). The count grows with the done runs (50,000: 9.9 ms, a parallel `Seq Scan`); the block stays under 40 rows (0.45 ms). A covering partial index (`ended_at DESC, id DESC` with the two times and the owner, done runs with both times) makes both index-only (0.59 and 0.36 ms at 5,000; the count 3.1 ms at 50,000): not added, since a run starts rarely |
 | Estimates by month (C-SN-07) | a month's steps: `run_steps` joined to their runs in the reader's projects, `coalesce(first_closed_at, closed_at)` in the month, each a sample of the month only when its run is done and ended before the month's end; its done runs by `ended_at`; per kind of work with work in it, the count of the project's samples before the month's end (the steps of done runs of the kind, each at `greatest(coalesce(first_closed_at, closed_at), ended_at)` of its run, and the done runs of the kind at `ended_at`, `UNION ALL`), then those samples `ORDER BY` that time, steps first, id `OFFSET` the last complete block `LIMIT 20` | the project's runs (`progress_runs_project_id_ix`), each run's steps (`run_steps (org_id, run_id, number)`), `progress_runs_calibration_ix` | On PostgreSQL 17 as `baton_app`, 8,000 runs and 24,000 steps in two organizations: the month's steps 3.1 ms (a hash join over the project's 4,000 runs), its runs 0.2 ms, a kind's count 4.4 ms and its block 4.3 ms. They grow with the project's runs, as the calibration's count does. The sample time keeps the plans: on that set, a kind's count 2.9 ms and its block 3.1 ms, `run_steps` read in a Seq Scan as before, since the organization holds half its rows; on 24,000 runs and 72,000 steps in six organizations of four projects each, a Nested Loop from `progress_runs_calibration_ix` into each run's steps, the count 1.1 ms and the block 1.2 ms, as before |
 | Live stream read | `live_events WHERE org_id = $o AND id > $last ORDER BY id LIMIT 500` | `live_events_pkey` | Index Scan, 0.14 ms |
+| Pushed commits queued (every `push.intent` batch that names commits) | one `INSERT … SELECT` from `unnest(shas, natural keys)` of the commits with no live result (`NOT EXISTS` on `results`), `ON CONFLICT (org_id, source_id, sha) DO NOTHING` | `results_natural_uq`; `pushed_commits_pkey` | On PostgreSQL 17 as `baton_app`, 10,000 named commits beside 30,000 commit results of the organization: the skip 13 ms (a Hash Anti Join over the organization's results, read through `results_project_ix`); the whole batch over HTTP 280 to 340 ms, and 165 to 190 ms when it names the same commits again |
+| Pushed commits recorded (`PushedCommitRecorder.record`, every second) | per unit, the organization's advisory lock, then `pushed_commits WHERE org_id = $o ORDER BY queued_at, source_id, sha LIMIT 500` | `pushed_commits_queue_ix` | The read 0.8 ms (Bitmap Index Scan); a unit of 500 about 1.2 to 1.5 s, so 10,000 commits are recorded in 24 to 31 s, most of it the journal's one insert per entry and the commit |
 | Token resolution | `baton_resolve_token($hash)` | `tokens_hash_uq` | 0.16 ms |
 | Documents claims (kind `doc`) | `doc_uri = ANY($ancestor_uris) OR (doc_uri ~>=~ $folder AND doc_uri ~<~ $folder_next)` | `claims_doc_ix` (`text_pattern_ops`) | Written with the pattern operators, which are leakproof; `LIKE 'prefix%'` is not, and under the tenant policy would not use the index. No companion index for synced folders (D75): a library's path, document and part claims share the library's scope and compare their candidates by `scope_key` on `claims_scope_live_ix`; no query filters on `doc_uri` |
 | `as_of` point read (one claim, item, run or handoff) | current row by primary key, else `<t>_history` by `(org_id, id, sys_to_at)` with the 30-second window of [Journal positions and history tables](#journal-positions-and-history-tables) | primary key, `<t>_history` point index | Not yet measured; budget in [overview.md](overview.md#performance-budgets). The performance suite seeds a year of history |
@@ -3834,7 +3856,9 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   Revision 0083 takes the same locks with the same retries, then adds `claims.doc_display_uri` (nullable, in history
   too, so only the catalog changes). Revision 0084 locks `run_steps` and `run_steps_history` in `ACCESS EXCLUSIVE`
   mode with the same `NOWAIT` retries, then adds `run_steps.first_closed_at` (nullable, in history too, so only the
-  catalog changes) and builds no index.
+  catalog changes) and builds no index. Revision 0085 locks `projects` and `sources` in `SHARE ROW EXCLUSIVE` mode,
+  which the new table's foreign keys need, with the same `NOWAIT` retries, then creates `pushed_commits`, its index
+  and `baton_pushed_commit_organizations()`; it writes no row of an existing table.
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3900,6 +3924,22 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   with `schema_translate_map={None: "pyfly"}`; the stores run with `create_table=False`.
 
 ## Backup, recovery and TLS
+
+### 2026-12-25: a push's unseen commits wait in a queue
+
+- **Added:** `pushed_commits`, the commits a `push.intent` batch names that have no live commit result, keyed by
+  organization, source and sha, with the project, the branch and the pusher's attribution; its index
+  `pushed_commits_queue_ix`; and `baton_pushed_commit_organizations()`, owned by `baton_resolver`, read through a
+  `resolver_read` policy on the table. Revision 0085, expand only: it locks `projects` and `sources` in
+  `SHARE ROW EXCLUSIVE` mode with `NOWAIT`, retried every 50 ms for at most 30 seconds, for the table's foreign keys.
+- **Changed:** a batch no longer records the commits it names. One statement queues each commit that has neither a
+  live commit result (`results_natural_uq`) nor a queued row (`ON CONFLICT DO NOTHING` on the key), and the batch
+  answers; on PostgreSQL 17 a batch naming 10,000 unseen commits ran 30 s and ended at the transaction timeout
+  before, and now answers in about 300 ms.
+  The recorder (`PushedCommitRecorder.record`, every second on every replica) records an organization's queued
+  commits in units of 500, each under the organization's advisory lock (`baton:pushed-commits:<org>`): one insert of
+  the results `ON CONFLICT DO NOTHING` on `results_natural_uq`, one journal call for their entries, one write of
+  their edges, then the delete of their rows. A replay records nothing twice, and a stopped unit leaves its rows.
 
 - **Backups.** Physical base backups daily and continuous WAL archiving (pgBackRest or WAL-G) to storage outside
   the database host, encrypted; recovery point at most 5 minutes (`archive_timeout = 60s`), recovery time at most

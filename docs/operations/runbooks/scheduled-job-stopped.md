@@ -48,6 +48,7 @@ What falls behind depends on the job:
 | Jobs | What falls behind while they do not succeed |
 | --- | --- |
 | `ClaimSweeper.sweep`, `ClaimSweeper.warn`, `SessionSweeper.sweep`, `HandoffTimers.sweep`, `TakeRequestTimer.pass_on` | Ended claims, due sessions and due handoffs change late, the ten-minute claim warnings and handoff reminders are late, and take requests wait to pass to their next decider. Each grant still expires ended claims before it decides ([The sweeper stopped](sweeper-stopped.md)) |
+| `PushedCommitRecorder.record` | The commits pushes named that no hook recorded wait in `pushed_commits` and are not recorded as commit results, so journal coverage counts them late. None is lost: the next run records each once |
 | `SignInHourly.run`, `ConnectorTokenExpiryNotices.run`, `SecretEndingNotices.run`, `DomainChecks.run` | Notices to members and admins are late: the suspension window, ending connector tokens, ending client secrets, and missing domain records. A member whose suspension window ended is suspended late, identity links past their 7 days are not expired, and domains are not looked up again |
 | `SecretReseal.run` | After a rotation of the secret store's key, stored client secrets stay sealed under the old key, so the old key cannot leave the ring yet ([Rotate keys and tokens](../rotate-keys-and-tokens.md#the-secret-stores-key-ring)) |
 | `RegisteredClientCleanup.run` | Registered connector clients are not cleaned up and come closer to the realm's client cap |
