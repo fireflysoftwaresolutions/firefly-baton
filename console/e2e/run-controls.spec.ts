@@ -61,6 +61,30 @@ test.describe('The run controls', () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test('AC-453: a second Start a run is refused, names the run her console session runs, and opens it', async ({page, world}) => {
+    await world('run-controls', 'lea');
+    await signIn(page, '/projects/acme/eu-fee-launch/work');
+    const startRun = async (goal: string) => {
+      await page.getByRole('button', {name: 'Start a run…'}).click();
+      const dialog = page.getByRole('dialog', {name: 'Start a run in EU fee launch?'});
+      await dialog.getByLabel('What is it for?').fill(goal);
+      await dialog.getByRole('button', {name: 'Start the run'}).click();
+      return dialog;
+    };
+    await startRun('DE fee check');
+    await expect(page).toHaveURL(/\/runs\/run_01jfb0q4z6x8n2m4k6h8g0dfc1$/);
+
+    // Her console sign-in session runs DE fee check now: baton refuses a second run in it.
+    await page.goto('/projects/acme/eu-fee-launch/work');
+    const refused = await startRun('NL fee check');
+    await expect(refused.getByRole('alert')).toHaveText('Your console session already runs DE fee check. Carry it into a session of EU fee launch first, then start this one. Open DE fee check');
+    await refused.getByRole('link', {name: 'Open DE fee check'}).click();
+    await expect(refused).toBeHidden();
+    await expect(page).toHaveURL(/\/runs\/run_01jfb0q4z6x8n2m4k6h8g0dfc1$/);
+    await expect(page.getByRole('heading', {level: 1, name: 'DE fee check'})).toBeVisible();
+    // The browser logs the refused request (409) itself; the page shows nothing else.
+  });
+
   test('AC-453: a carry into her Claude Code session after it moved to Payments is refused, says why, and leaves Fee table refresh orphaned', async ({page, world}) => {
     await world('run-controls-stale', 'lea');
     await signIn(page, FEE_REFRESH);
