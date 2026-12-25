@@ -5118,6 +5118,14 @@
      },
      "description": "Claims parked for this member that this session adopted at its start, with their new tokens (D65); the text names them on its first line, and counts.adopted_claims_pending gives those still being adopted"
     },
+    "agent_notices": {
+     "type": "array",
+     "maxItems": 5,
+     "items": {
+      "$ref": "#/$defs/AgentNotice"
+     },
+     "description": "The changes of work the session's agent is consulted or informed on (R54.3, R37.6) whose journal entries fall after the start of that agent's previous session and up to this start; empty for an agent's first session. The newest 5, newest first; counts.agent_notices says how many more. Derived from the journal at each start, so nothing is queued and none reaches the person's inbox for the agent. The text lists them after the handoffs, one line each, within its limit (ADR 0057)"
+    },
     "counts": {
      "type": "object",
      "properties": {},
@@ -14164,6 +14172,89 @@
    ],
    "additionalProperties": false,
    "description": "The inputs the approver wrote, as recorded with the approval (ADR 0032 decision 5); the inputs are those of ApproverInputs when the approval was written"
+  },
+  "Calibration": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind_of_work": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "runs_counted": {
+     "type": "integer"
+    },
+    "median_ratio": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "suggested_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "suppressed": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "const": "fewer than 3 people"
+    }
+   },
+   "required": [
+    "runs_counted"
+   ],
+   "additionalProperties": false,
+   "description": "R28.9 with the 3-person minimum of D21"
+  },
+  "AgentNotice": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "consulted",
+      "informed"
+     ],
+     "description": "The role the session's agent holds on the work: consulted when the work started, informed when it changed state or responsible (R54.3)"
+    },
+    "ref": {
+     "type": "string",
+     "description": "The work it is about, an item's human id (DOC-ihu5cyodam75) or a step's stp_ id"
+    },
+    "summary": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "baton's words, such as \"DOC-ihu5cyodam75 moved to in review (Ben Okafor)\": the title, names and states through sanitize_inline(), never a reason or a comment"
+    },
+    "at": {
+     "type": "string",
+     "format": "date-time",
+     "description": "The time of the change's journal entry"
+    }
+   },
+   "required": [
+    "kind",
+    "ref",
+    "summary",
+    "at"
+   ],
+   "additionalProperties": false,
+   "description": "A change of work the session's agent is consulted or informed on, read from the journal (ADR 0057)"
   }
  }
 }

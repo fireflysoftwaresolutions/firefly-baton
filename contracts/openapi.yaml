@@ -14455,6 +14455,26 @@ components:
         direct: the direct record of a console sign-in or of the CLI outside an agent is the person herself (ADR 0017
         decision 4, D726), so no answer lists it as an Agent, no write takes it as a holder, and distribution never
         proposes it'
+    AgentNotice:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [consulted, informed]
+          description: 'The role the session''s agent holds on the work: consulted when the work started, informed when
+            it changed state or responsible (R54.3)'
+        ref:
+          type: string
+          description: The work it is about, an item's human id (DOC-ihu5cyodam75) or a step's stp_ id
+        summary:
+          type: string
+          maxLength: 300
+          description: 'baton''s words, such as "DOC-ihu5cyodam75 moved to in review (Ben Okafor)": the title, names and
+            states through sanitize_inline(), never a reason or a comment'
+        at: {type: string, format: date-time, description: The time of the change's journal entry}
+      required: [kind, ref, summary, at]
+      additionalProperties: false
+      description: A change of work the session's agent is consulted or informed on, read from the journal (ADR 0057)
     AgentPage:
       type: object
       properties:
@@ -15278,6 +15298,15 @@ components:
           items: {$ref: '#/components/schemas/Claim'}
           description: Claims parked for this member that this session adopted at its start, with their new tokens (D65);
             the text names them on its first line, and counts.adopted_claims_pending gives those still being adopted
+        agent_notices:
+          type: array
+          maxItems: 5
+          items: {$ref: '#/components/schemas/AgentNotice'}
+          description: 'The changes of work the session''s agent is consulted or informed on (R54.3, R37.6) whose
+            journal entries fall after the start of that agent''s previous session and up to this start; empty for an
+            agent''s first session. The newest 5, newest first; counts.agent_notices says how many more. Derived from
+            the journal at each start, so nothing is queued and none reaches the person''s inbox for the agent. The
+            text lists them after the handoffs, one line each, within its limit (ADR 0057)'
         counts:
           type: object
           properties: {}

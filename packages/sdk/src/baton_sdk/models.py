@@ -214,6 +214,15 @@ class Agent(TypedDict):
     device: NotRequired[DeviceRef | None]
 
 
+class AgentNotice(TypedDict):
+    """A change of work the session's agent is consulted or informed on, read from the journal (ADR 0057)"""
+
+    kind: Literal["consulted", "informed"]
+    ref: str
+    summary: str
+    at: str
+
+
 class AgentPage(TypedDict):
     items: list[Agent]
     next_cursor: str | None
@@ -607,6 +616,7 @@ class Briefing(TypedDict):
     recent_decisions: NotRequired[list[Decision]]
     accepted_handoffs: NotRequired[list[Handoff]]
     adopted_claims: NotRequired[list[Claim]]
+    agent_notices: NotRequired[list[AgentNotice]]
     counts: dict[str, object]
     ttl_ms: NotRequired[Literal[30000]]
 

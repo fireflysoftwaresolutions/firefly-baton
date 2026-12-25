@@ -7,6 +7,7 @@ export type ActivityPage = components['schemas']['ActivityPage'];
 export type ActivityStart = components['schemas']['ActivityStart'];
 export type ActivityTransition = components['schemas']['ActivityTransition'];
 export type Agent = components['schemas']['Agent'];
+export type AgentNotice = components['schemas']['AgentNotice'];
 export type AgentPage = components['schemas']['AgentPage'];
 export type AgentRef = components['schemas']['AgentRef'];
 export type AgentUpdate = components['schemas']['AgentUpdate'];

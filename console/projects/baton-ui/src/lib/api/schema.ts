@@ -5211,6 +5211,23 @@ export interface components {
             /** @description The device or connector it runs on (kind local, cloud or connector; R46.9, D528); null only for an integrating system's agent that runs on no device. baton finds an agent by its person or service account, its host_kind and this device or connector, never by its label: parallel sessions of one host on one device are one agent, the same host on two devices two agents */
             device?: components["schemas"]["DeviceRef"] | null;
         };
+        /** @description A change of work the session's agent is consulted or informed on, read from the journal (ADR 0057) */
+        AgentNotice: {
+            /**
+             * @description The role the session's agent holds on the work: consulted when the work started, informed when it changed state or responsible (R54.3)
+             * @enum {string}
+             */
+            kind: "consulted" | "informed";
+            /** @description The work it is about, an item's human id (DOC-ihu5cyodam75) or a step's stp_ id */
+            ref: string;
+            /** @description baton's words, such as "DOC-ihu5cyodam75 moved to in review (Ben Okafor)": the title, names and states through sanitize_inline(), never a reason or a comment */
+            summary: string;
+            /**
+             * Format: date-time
+             * @description The time of the change's journal entry
+             */
+            at: string;
+        };
         AgentPage: {
             items: components["schemas"]["Agent"][];
             /** @description Opaque cursor of the next page; null on the last page */
@@ -5630,6 +5647,8 @@ export interface components {
             accepted_handoffs?: components["schemas"]["Handoff"][];
             /** @description Claims parked for this member that this session adopted at its start, with their new tokens (D65); the text names them on its first line, and counts.adopted_claims_pending gives those still being adopted */
             adopted_claims?: components["schemas"]["Claim"][];
+            /** @description The changes of work the session's agent is consulted or informed on (R54.3, R37.6) whose journal entries fall after the start of that agent's previous session and up to this start; empty for an agent's first session. The newest 5, newest first; counts.agent_notices says how many more. Derived from the journal at each start, so nothing is queued and none reaches the person's inbox for the agent. The text lists them after the handoffs, one line each, within its limit (ADR 0057) */
+            agent_notices?: components["schemas"]["AgentNotice"][];
             /** @description Entries beyond those shown, per list: beyond 5, and beyond 3 for live_sessions (D649) */
             counts: Record<string, never>;
             /** @constant */
@@ -11666,6 +11685,7 @@ export type SchemaActivityPage = components['schemas']['ActivityPage'];
 export type SchemaActivityStart = components['schemas']['ActivityStart'];
 export type SchemaActivityTransition = components['schemas']['ActivityTransition'];
 export type SchemaAgent = components['schemas']['Agent'];
+export type SchemaAgentNotice = components['schemas']['AgentNotice'];
 export type SchemaAgentPage = components['schemas']['AgentPage'];
 export type SchemaAgentRef = components['schemas']['AgentRef'];
 export type SchemaAgentUpdate = components['schemas']['AgentUpdate'];
