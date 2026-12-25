@@ -4126,6 +4126,9 @@ paths:
       operationId: listBindings
       tags: [projects]
       summary: List the project's source bindings
+      description: 'The project''s live bindings, oldest first: by when each was bound, then by id. The first is the
+        source a session that names only this project works in (startSession, D1141), so binding another source later
+        never moves those sessions (D1150)'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -4148,7 +4151,7 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-sort:
-      - {key: path_prefix, order: asc}
+      - {key: created_at, order: asc}
       - {key: id, order: asc}
       x-baton-authorization:
         scopes: [read]
@@ -7565,11 +7568,12 @@ paths:
         caller may not see, the repository gives no project; the session answers coordinated false unless project or
         place names one. A session at the root of a repository split by prefixes gets no project from it. The project
         is fixed at the start: a later change of directory moves no session. A start that names a project and neither
-        a place nor repo.remote works in the project''s first bound source, the first one listBindings lists (D1141):
-        its place is that source with no part, as baton_session gives it, so its edit intents are checked against the
-        claims there and it answers coordinated true. A project with no source yet gives a session with no place;
-        a start that names no project, no place and no repository that gives one answers coordinated false. A
-        resumed session keeps the place it has unless the start names one. A cloud session (R38.8, D30, AC-163)
+        a place nor repo.remote works in the project''s first bound source, its oldest live binding''s, the first one
+        listBindings lists (D1141, D1150): its place is that source with no part, as baton_session gives it, so its
+        edit intents are checked against the claims there and it answers coordinated true. A project with no source
+        yet gives a session with no place: it answers coordinated true, and nothing checks its edit intents, since
+        the project has no source whose paths a claim could hold. A start that names no project, no place and no repository that gives
+        one answers coordinated false. A resumed session keeps the place it has unless the start names one. A cloud session (R38.8, D30, AC-163)
         starts from a hook that authenticates with the member''s connector token (BATON_TOKEN in the cloud
         environment) or that sends host.cloud true: its trust is cloud_reported and its enforcement cap advise, so its
         edit intents warn and never deny, even in an enforce project, and its records carry trust cloud_reported. Its

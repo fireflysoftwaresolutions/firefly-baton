@@ -472,9 +472,10 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
   its answer to 0.25 seconds, `UNKNOWN` past that, so readiness answers within 3 seconds while PostgreSQL does not.
 - **Request ids in log lines**: `shared/observability/log_context.py`, two `OncePerRequestFilter`s. pyfly's logging
   adds the active span's ids and structlog's context variables only; `RequestLogContextFilter` binds the correlation
-  id (a plain token only) and sets it on the server span, and `CallerLogContextFilter` binds the caller's member or
-  service account id after sign-in. Both clear what they bound when the request ends; names, emails and tokens never
-  reach a log line (AC-148).
+  id (a plain token only) and sets it on the server span, and `CallerLogContextFilter` binds, after sign-in, the
+  member id the caller acts as and, for a service account, its id too, so a delegated program's lines carry both.
+  `RequestLogContextFilter` clears what both bound once the access log line is written; names, emails and tokens
+  never reach a log line (AC-148).
 
 ## The needs of multipurpose work, time travel and resilience
 
@@ -569,7 +570,8 @@ handler and the table above is corrected.
 
 ### 2026-12-25: request ids in log lines
 
-- **Added:** the two log context filters among [baton's extensions](#what-stays-as-batons-extension).
+- **Added:** the two log context filters among [baton's extensions](#what-stays-as-batons-extension); a delegated
+  program's lines carry its member id and its service account id.
 
 ### 2026-12-25: the event bus check in readiness only
 

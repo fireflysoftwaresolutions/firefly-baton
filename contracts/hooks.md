@@ -186,10 +186,12 @@ with the same key revokes the session token issued under it and returns a new on
 shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The CLI keeps only the newest token.
 
 **Where a started session works.** A `SessionStartRequest` that names a project and neither a `place` nor a
-`repo.remote` (an SDK program's or another API client's) works in the project's first bound source, the first one
-`listBindings` lists, as `baton_session` does (D1141): its place is that source with no part, so its `edit.intent`
-events are checked against the claims there and its answer is `coordinated: true`. A project with no source yet
-gives a session with no place; a start that names no project, no place and no repository that gives one answers
+`repo.remote` (an SDK program's or another API client's) works in the project's first bound source, its oldest live
+binding's, the first one `listBindings` lists, as `baton_session` does (D1141, D1150): its place is that source with
+no part, so its `edit.intent` events are checked against the claims there and its answer is `coordinated: true`.
+Binding another source later never moves where such sessions work. A project with no source yet gives a session with
+no place: it answers `coordinated: true`, and nothing checks its edit intents, since the project has no source whose
+paths a claim could hold. A start that names no project, no place and no repository that gives one answers
 `coordinated: false`. A resumed session keeps its place unless the start names one.
 
 | Operation | Method and path | Body | Answer |
@@ -519,7 +521,8 @@ other process, and watches that one.
 The heartbeat keeps a session live but adds no active time. Each hook event but `session.end` counts to its
 session's active time (R36.1) at its server time, in the activity, item and step the session runs then, as the data
 model's `active_intervals` says, and so does every `startSession`: a hook's `session.start`, the CLI's own start
-(`baton session start`) and a start that resumes a live host session, at the session's renewal in the start's unit.
+(`baton session start`) and a start that resumes a live host session, each at its server time, the time it renews the
+session.
 
 After a network failure the CLI skips the network for 30 seconds (calls answer in under 50 ms from the buffer) and
 then sends one probe (`GET /v1/meta`); success ends the outage and starts the replay (NFR-4, UC-11). The CLI process
@@ -552,11 +555,12 @@ library (lazy imports for everything else).
   that outage start, the CLI's later calls that bring no start and no server session included (R8.12, D456). It records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
   and `outage: true`, never grants or extends a claim, and reports each replayed edit that falls inside a claim
   granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). Each replayed
-  event but `session.end`, and the buffered `start` as every start, counts to the session's active time (R36.1) at
-  its `client.time`, never later than the replay's arrival: to the session's current activity, its item and its step
-  when that activity is running and
-  running since no later than that time (its last start or resume, so a time in a pause before that resume counts to
-  the project), else to the session's project alone, as the data model's `active_intervals` says.
+  event but `session.end`, and the buffered `start` of a session the replay starts or resumes, counts to the
+  session's active time (R36.1) at its `client.time`, never later than the replay's arrival (a replay that names its
+  `server_session` counted that session's start when it reached the server): to the session's current activity, its
+  item and its step when that activity is running and running since no later than that time (its last start or
+  resume, so a time in a pause before that resume counts to the project), else to the session's project alone, as the
+  data model's `active_intervals` says.
   One with no `client.time`, or older than the 7-day replay bound, adds none, so a final month never changes; one
   outside its session's life adds none either, so a replay cannot count time its session never had: before the
   session's start (for a session the replay created, before the start its device buffered) or after its end, the
@@ -668,9 +672,9 @@ the reads with a Markdown form take `--markdown`.
 | `baton team create <name> [--lead <member>]…`, `baton team set <team> [--name "…"] [--archive]` | `createTeam`, `updateTeam` (admins with `baton login --admin`) |
 | `baton team add <team> <member> [--lead]`, `baton team remove <team> <member> --reason "…" [--work-to <member>]` | `addTeamMember`, `removeTeamMember` (admins with an admin token; a lead uses the console, D143); `remove` first shows `previewTeamMemberRemoval` |
 | `baton invite ls`, `baton invite add <email> [--role member\|auditor\|admin] [--team <team> [--team-role lead\|member\|viewer]]`, `baton invite revoke <inv_ id or email>` | `listInvitations`, `createInvitation`, `deleteInvitation` (admins with `baton login --admin`, outside any agent session; `add --team` reads `listTeams`; a 409 `invitation-open` names the open invitation, which `ls` shows with who invited) |
-| `baton token ls [--kind <kind>] [--admin]`, `baton token revoke <tok_ id> --reason "…" [--compromised] [--admin]` | `listTokens`, `revokeToken` (a member's own tokens; every token with an admin token; a new token's secret prints once, on standard output, and no list prints one) |
-| `baton service-account ls`, `baton service-account create <name>`, `baton service-account token <sva_ id> --scope … [--project <key>]… --days <1-365>`, `baton service-account disable\|enable <sva_ id> --reason "…"` | `listServiceAccounts`, `createServiceAccount`, `createServiceAccountToken`, `updateServiceAccount` (admins with `baton login --admin`, outside any agent session; disabling revokes every token the account holds or obtained) |
-| `baton delegation grant <sva_ id> --scope … --project <key>… --days <1-30>`, `baton delegation ls`, `baton delegation revoke <dlg_ id>`, `baton delegation token <dlg_ id>` | `createDelegation`, `listDelegations`, `revokeDelegation` (the member, outside any agent session), `createDelegatedToken` (the program, with its service account's token in `BATON_TOKEN`; R17.10) |
+| `baton token ls [--kind <kind>] [--admin]`, `baton token revoke <tok_ id> --reason "…" [--compromised] [--admin]` | `listTokens`, `revokeToken` (a member's own tokens; every member's and service account's with an admin token; no list prints a secret) |
+| `baton service-account ls`, `baton service-account create <name>`, `baton service-account token <sva_ id> --scope … [--project <key>]… --days <1-365>`, `baton service-account disable\|enable <sva_ id> --reason "…"` | `listServiceAccounts`, `createServiceAccount`, `createServiceAccountToken`, `updateServiceAccount` (admins with `baton login --admin`, outside any agent session; `token` prints the new secret once, alone on standard output; disabling revokes every token the account holds or obtained) |
+| `baton delegation grant <sva_ id> --scope … --project <key>… --days <1-30>`, `baton delegation ls`, `baton delegation revoke <dlg_ id>`, `baton delegation token <dlg_ id>` | `createDelegation`, `listDelegations`, `revokeDelegation` (the member, outside any agent session; `ls` lists everyone's for admins and auditors, and an admin may revoke any), `createDelegatedToken` (the program, with its service account's token in `BATON_TOKEN`; the secret prints once, alone on standard output; R17.10) |
 | `baton me capacity <n> [--capabilities a,b]`, `baton me away add <from> <to> [--note "…"]`, `baton me away ls`, `baton me away remove <awy_ id>` | `setMemberWork`, `addAwayPeriod`, `listAwayPeriods`, `removeAwayPeriod` |
 
 **Never buffered (R54.9).** Assignments, take requests and their answers, distributions, board moves, lock renewals
@@ -732,6 +736,16 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: the first source is the oldest binding; what a start with no source answers
+
+- **Changed:** "the first one `listBindings` lists" is the project's oldest live binding: `listBindings` declares the
+  order it answers in, by when each binding was bound, then by id, instead of by path prefix (D1150). A start in a
+  project with no source answers `coordinated: true` with nothing checking its edit intents; a replay's buffered start
+  counts only for a session the replay starts or resumes; the token, service account and delegation rows say which
+  command prints a secret ([Endpoints](#endpoints),
+  [the outage buffer and replay](#fail-open-fail-closed-the-outage-buffer-and-replay),
+  [CLI commands](#cli-commands-of-plans-the-board-projects-and-teams)).
 
 ### 2026-12-25: a start that names only its project works in its first source
 
