@@ -575,7 +575,7 @@ def me_body(view: MeView) -> Json:
                 if view.device is not None
                 else ({"id": None, "name": "Web console", "kind": "web_console", "platform": None} if console else None)
             ),
-            "session": None,
+            "session": dict(view.session) if view.session is not None else None,
             "agent": (
                 {"id": encode("agt", view.agent.id), "host_kind": view.agent.host_kind, "label": view.agent.label}
                 if view.agent is not None

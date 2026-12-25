@@ -100,6 +100,7 @@ from baton_server.identity.application.messages import (
 from baton_server.identity.application.org_sign_in import ProviderSignIn, SignInRefused
 from baton_server.identity.application.organization import OrganizationService
 from baton_server.identity.application.outbound import (
+    ConsoleSessionReader,
     ProviderStep,
     ProviderStepFailed,
     RateLimiter,
@@ -199,6 +200,7 @@ class GetMeHandler(QueryHandler[GetMe, MeView]):
         devices: DeviceRepository,
         agents: AgentRepository,
         console_sessions: ConsoleSessionStore,
+        sign_in_sessions: ConsoleSessionReader,
     ) -> None:
         super().__init__()
         self._organizations = organizations
@@ -206,6 +208,7 @@ class GetMeHandler(QueryHandler[GetMe, MeView]):
         self._devices = devices
         self._agents = agents
         self._console_sessions = console_sessions
+        self._sign_in_sessions = sign_in_sessions
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetMe) -> MeView:
@@ -222,12 +225,15 @@ class GetMeHandler(QueryHandler[GetMe, MeView]):
         agent = await self._agents.get(principal.org_id, principal.agent_id) if principal.agent_id else None
         console = None
         csrf = None
+        session = None
         if principal.console_session_id is not None:
             console = await self._console_sessions.get(principal.org_id, principal.console_session_id)
             if console is not None and query.csrf is not None and console.csrf_matches(query.csrf):
                 csrf = query.csrf
+            if principal.session_id is not None:  # the work session the sign-in opened (R17.8, D615)
+                session = await self._sign_in_sessions.console_session_ref(principal.org_id, principal.session_id)
         admin_until = principal.step_up_until if principal.org_role is OrgRole.ADMIN else None
-        return MeView(principal, member, organization, device, agent, console, csrf, admin_until)
+        return MeView(principal, member, organization, device, agent, console, csrf, admin_until, session)
 
 
 @query_handler

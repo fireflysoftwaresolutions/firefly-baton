@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.device_login import DeviceAuthorization
@@ -25,6 +27,8 @@ class MeView:
     console: ConsoleSession | None = None
     csrf_token: str | None = field(default=None, repr=False)
     admin_until: dt.datetime | None = None
+    session: Mapping[str, Any] | None = None
+    """The console's own sign-in session as ``SessionRef`` (R17.8, D615); None for every other caller."""
 
 
 @dataclass(frozen=True, slots=True)

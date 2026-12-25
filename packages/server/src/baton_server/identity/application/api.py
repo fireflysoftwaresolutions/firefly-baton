@@ -24,7 +24,7 @@ from baton_server.identity.application.erasure import ErasedMember, MemberErasur
 from baton_server.identity.application.history import HistoryAccess
 from baton_server.identity.application.imports import IdentityMapping, ImportIdentities, ImportIdentity
 from baton_server.identity.application.organization import MemberSummary, OrganizationService, handle_of
-from baton_server.identity.application.outbound import ConsoleSessionStarter
+from baton_server.identity.application.outbound import ConsoleSessionReader, ConsoleSessionStarter
 from baton_server.identity.application.people import MemberService
 from baton_server.identity.application.ports import (
     AgentRepository,
@@ -91,6 +91,7 @@ __all__ = [
     "BootstrapOrganization",
     "ConnectorSignIn",
     "ConnectorTokenAuthenticator",
+    "ConsoleSessionReader",
     "ConsoleSessionStarter",
     "Device",
     "DeviceKind",

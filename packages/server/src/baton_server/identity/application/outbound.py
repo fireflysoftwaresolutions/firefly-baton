@@ -1,7 +1,7 @@
 """Outbound ports of the identity context: the OIDC provider, the authorization server's client directory, session
 revocation and registered clients, the execution session behind a console sign-in, the rate limits of the device flow
 and the client network of a request. The provider and the authorization server ports are implemented in
-``identity.adapters.oidc``; the console session starter is execution's ``SessionService``; the limiter is
+``identity.adapters.oidc``; the console session starter and reader are execution's ``SessionService``; the limiter is
 ``identity.application.limits``."""
 
 from __future__ import annotations
@@ -123,6 +123,13 @@ class ConsoleSessionStarter(Protocol):
         """Sign-out ends the execution session behind the console sign-in, end reason ``console_logout``, in the open
         unit; a step-up sign-in that replaces the console session (``replaced``) ends it ``console_replaced``. A
         session that ended already, or is gone, is left as it is."""
+        ...
+
+
+class ConsoleSessionReader(Protocol):
+    async def console_session_ref(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Mapping[str, Any] | None:
+        """The contract's ``SessionRef`` of the execution session behind a console sign-in, in the state it is in now,
+        read in the open unit; None when it is gone."""
         ...
 
 

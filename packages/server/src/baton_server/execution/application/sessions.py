@@ -12,6 +12,7 @@ import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from pyfly.container import Provider, service
 from pyfly.data.transaction import after_commit
@@ -41,6 +42,7 @@ from baton_server.execution.application.ports import (
     SourceRef,
     StatusRepository,
 )
+from baton_server.execution.application.views import session_ref
 from baton_server.execution.domain.sessions import (
     LOG_OUTCOME_LIMIT,
     STATUS_LIMIT,
@@ -56,7 +58,12 @@ from baton_server.execution.domain.sessions import (
     WorkPlace,
 )
 from baton_server.execution.domain.work import Activity, ActivityState, Notice, ProgressRun, StepState
-from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
+from baton_server.identity.application.api import (
+    ConsoleSessionReader,
+    ConsoleSessionStarter,
+    HistoryOperation,
+    TokenSecret,
+)
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import DIRECT_HOST
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
@@ -173,7 +180,7 @@ class SessionQuery:
 
 
 @service
-class SessionService(ConsoleSessionStarter):
+class SessionService(ConsoleSessionStarter, ConsoleSessionReader):
     def __init__(
         self,
         sessions: SessionRepository,
@@ -516,6 +523,12 @@ class SessionService(ConsoleSessionStarter):
             return
         reason = EndReason.CONSOLE_REPLACED if replaced else EndReason.CONSOLE_LOGOUT
         await self.end_session(session, reason=reason, attribution=self.attribution_of(session))
+
+    async def console_session_ref(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Mapping[str, Any] | None:
+        """The ``SessionRef`` of the execution session behind a console sign-in, which getMe names (R17.8, D615), in
+        the open unit; None when it is gone."""
+        session = await self._sessions.get(org_id, session_id)
+        return session_ref(session) if session is not None else None
 
     # -- the caller's own session and visibility --------------------------------------------------------------------
 

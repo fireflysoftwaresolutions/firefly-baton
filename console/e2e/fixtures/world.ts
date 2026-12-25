@@ -373,22 +373,21 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
  */
 function directSessions(reader: Person, launch: Project, held: (id: string) => number): Session[] {
   const direct = {host_kind: 'direct', host_detected: 'declared', surface: 'API', hooks_state: 'none', liveness: 'calls', enforcement_cap: 'none', branch: null, state: 'active', current_activity: null, latest_status: null, run: null, ended_at: null, end_reason: null, place: null} as const;
-  const signIn = `ses_${reader}_console`;
+  const signIn = consoleSignIn(reader);
   return [
     {
       ...direct,
-      id: signIn,
+      ...signIn,
       member: ref(reader),
       agent: {id: `agt_${reader}_direct`, host_kind: 'direct', label: '', device: null},
       device: {id: null, name: 'web console', kind: 'web_console', platform: null},
       project: null,
       trust: 'console',
-      started_at: at(-25),
       last_seen_at: new Date(NOW.getTime() - 5_000).toISOString(),
       turn_started_at: null,
       lease_end: seconds(30),
       lanes: [],
-      claims_held: held(signIn),
+      claims_held: held(signIn.id),
     },
     {
       ...direct,
@@ -902,6 +901,12 @@ export const signInState: {
   acmeProvider: SignInProviderRef | null;
 } = {through: {id: null, kind: 'deployment', name: 'Acme ID'}, breakGlass: false, organizationProviders: false, acmeProvider: null};
 
+/** The session the reader's console sign-in opened, as Me.principal.session names it (R17.8, D615): a run the console
+ * starts runs in it. The world lists it with the reader's other sessions. */
+function consoleSignIn(reader: Person) {
+  return {id: `ses_${reader}_console`, host_kind: 'direct', surface: 'API', started_at: at(-25), state: 'active'} as const;
+}
+
 /** The reader as GET /v1/me says: signed in recently, long ago (08:10), or just now after a step-up. */
 export function meOf(reader: Person, signIn: 'recent' | 'old' | 'now' = 'recent'): Me {
   const admin = members[reader].org_role === 'admin';
@@ -914,6 +919,7 @@ export function meOf(reader: Person, signIn: 'recent' | 'old' | 'now' = 'recent'
     principal: {
       kind: 'console',
       scopes: ['read', 'claims', 'work', 'plans', 'ledger', 'handoffs', 'inbox', 'journal:read', ...(admin && signIn !== 'old' ? (['admin'] as const) : [])],
+      session: consoleSignIn(reader),
       signed_in_at: signedInAt,
       admin_until: adminUntil,
       recent_sign_in_until: recentUntil,
