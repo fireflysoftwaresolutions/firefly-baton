@@ -208,3 +208,197 @@ async def test_yesterday_counts_only_the_readers_own_time_until_the_replay_bound
     assert [(g["key"], g["wall_minutes"], g["suppressed"]) for g in read.json()["groups"]] == [
         (yesterday.isoformat(), 20.0, "the day is not final")
     ]
+
+
+async def started_run(
+    application: Running, organization: Organization, token: str, session_id: uuid.UUID, **plan: Any
+) -> tuple[str, list[uuid.UUID]]:
+    """A run started through the server with ``plan`` (its steps, kind of work, estimate): its id and its steps' ids,
+    in their order."""
+    async with http(token) as rest:
+        started = await rest.post(
+            f"{application.url}/v1/runs",
+            json={"goal": "Desk research on heat pump subsidies", "project": encode("prj", organization.project_id)}
+            | {"session": encode("ses", session_id)}
+            | plan,
+        )
+    assert started.status_code == 201, started.text
+    run: str = started.json()["id"]
+    return run, [decode(step["id"], "stp") for step in started.json()["steps"]]
+
+
+async def closed_step(baton: Any, organization: Organization, step: uuid.UUID, closed: dt.datetime) -> None:
+    """The step closed done at ``closed``, as a server before the step kept its first close recorded it."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE run_steps SET state = 'done', evidence = $4, started_at = $3::timestamptz - interval '1 hour', "
+            "closed_at = $3 "
+            "WHERE org_id = $1 AND id = $2",
+            organization.id,
+            step,
+            closed,
+            json.dumps({"glyph": "✓", "text_id": None, "result_ids": []}),
+        )
+
+
+async def ended_run(baton: Any, organization: Organization, run: str, ended: dt.datetime) -> None:
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE progress_runs SET state = 'done', ended_at = $3 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            decode(run, "run"),
+            ended,
+        )
+
+
+async def worked(
+    baton: Any, organization: Organization, session_id: uuid.UUID, step: uuid.UUID, start: dt.datetime, minutes: int
+) -> None:
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO active_intervals (org_id, id, session_id, member_id, agent_id, project_id, step_id, "
+            "period, last_event_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            organization.id,
+            uuid.uuid4(),
+            session_id,
+            organization.member_id,
+            organization.agent_id,
+            organization.project_id,
+            step,
+            Range(start, start + dt.timedelta(minutes=minutes), lower_inc=True, upper_inc=False),
+            start + dt.timedelta(minutes=minutes - 1),
+        )
+
+
+async def estimate_rows(application: Running, organization: Organization, token: str, month: str) -> list[Any]:
+    async with http(token) as rest:
+        read = await rest.get(
+            f"{application.url}/v1/accounting/estimates",
+            params={"project": encode("prj", organization.project_id), "month": month},
+        )
+    assert read.status_code == 200, read.text
+    rows: list[Any] = read.json()["rows"]
+    return rows
+
+
+async def test_a_step_reopened_and_closed_again_months_later_stays_in_the_month_it_first_closed(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """The step closed on October 30 after 20 minutes is reopened through the server, worked on for 30 more minutes
+    on November 1 and closed again today: it stays October's row with the 20 minutes up to its first close, and
+    today's month has no row of it; its run, ended on November 2, is November's with all 50 minutes."""
+    token = await issue(organization)
+    session_id = await start_session(token, organization, project_id=organization.project_id)
+    run, (collect,) = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        steps=[{"name": "Collect the regional programmes", "estimate_minutes": 20}],
+    )
+    await closed_step(baton, organization, collect, utc(30, 10))
+    await worked(baton, organization, session_id, collect, utc(30, 9, 40), 20)
+    step = f"{application.url}/v1/runs/{run}/steps/{encode('stp', collect)}"
+    async with http(token) as rest:
+        reopened = await rest.post(
+            f"{step}/transitions",
+            json={"event": "reopen", "reason": "Two regions were missing"},
+            headers={"Idempotency-Key": "reopen"},
+        )
+        assert reopened.status_code == 200, reopened.text
+        await worked(baton, organization, session_id, collect, dt.datetime(2026, 11, 1, 10, tzinfo=dt.UTC), 30)
+        closed = await rest.post(
+            f"{step}/transitions",
+            json={"event": "close", "glyph": "✓", "text": "Every region is listed."},
+            headers={"Idempotency-Key": "close-again"},
+        )
+        assert closed.status_code == 200, closed.text
+    await ended_run(baton, organization, run, dt.datetime(2026, 11, 2, 12, tzinfo=dt.UTC))
+    async with baton.transaction("baton_app", organization.id) as connection:
+        today: dt.datetime = await connection.fetchval("SELECT now()")
+
+    october = await estimate_rows(application, organization, token, "2026-10")
+    november = await estimate_rows(application, organization, token, "2026-11")
+    current = await estimate_rows(application, organization, token, f"{today:%Y-%m}")
+
+    assert [(row["ref"], row["actual_minutes"], row["ratio"]) for row in october] == [
+        (f"step:{encode('stp', collect)}", 20.0, 1.0)
+    ]
+    assert [(row["ref"], row["actual_minutes"]) for row in november] == [(f"run:{run}", 50.0)]
+    assert f"step:{encode('stp', collect)}" not in [row["ref"] for row in current]
+
+
+async def test_a_step_closed_in_october_of_a_run_that_ends_in_november_is_octobers_row(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """The run's first step closed on October 30 and its second on November 2, when the run ended: October's rows
+    are the first step, November's the second step and the run."""
+    token = await issue(organization)
+    session_id = await start_session(token, organization, project_id=organization.project_id)
+    run, (collect, compare) = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        steps=[
+            {"name": "Collect the regional programmes", "estimate_minutes": 20},
+            {"name": "Compare the regional programmes", "estimate_minutes": 40},
+        ],
+    )
+    await closed_step(baton, organization, collect, utc(30, 10))
+    await closed_step(baton, organization, compare, dt.datetime(2026, 11, 2, 11, tzinfo=dt.UTC))
+    await ended_run(baton, organization, run, dt.datetime(2026, 11, 2, 12, tzinfo=dt.UTC))
+
+    october = await estimate_rows(application, organization, token, "2026-10")
+    november = await estimate_rows(application, organization, token, "2026-11")
+
+    assert [row["ref"] for row in october] == [f"step:{encode('stp', collect)}"]
+    assert [row["ref"] for row in november] == [f"step:{encode('stp', compare)}", f"run:{run}"]
+
+
+async def test_a_kinds_block_counts_every_finished_run_of_the_project_past_the_first_five_hundred(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """525 done research runs closed in October, the n-th estimated at n minutes: research's row is the 26th block,
+    runs 501 to 520 (their estimates add up to 10,210 minutes), and October lists all 525 runs."""
+    token = await issue(organization)
+    session_id = await start_session(token, organization, project_id=organization.project_id)
+    first, _ = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        kind_of_work="research",
+        estimate_minutes=1,
+        steps=[{"name": "Read the programme's rules"}],
+    )
+    await ended_run(baton, organization, first, utc(1, 0))
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO progress_runs (org_id, id, session_id, owner_member_id, goal_text_id, project_id, mode, "
+            "kind_of_work, estimate_minutes, state, started_at, ended_at) "
+            "SELECT r.org_id, gen_random_uuid(), r.session_id, r.owner_member_id, r.goal_text_id, r.project_id, "
+            "r.mode, r.kind_of_work, n, 'done', r.started_at, r.ended_at + n * interval '1 minute' "
+            "FROM progress_runs r, generate_series(2, 525) AS n WHERE r.org_id = $1 AND r.id = $2",
+            organization.id,
+            decode(first, "run"),
+        )
+
+    october = await estimate_rows(application, organization, token, "2026-10")
+
+    assert len([row for row in october if row["ref"].startswith("run:")]) == 525
+    assert [(row["ref"], row["estimate_minutes"]) for row in october if row["ref"].startswith("kind_of_work:")] == [
+        ("kind_of_work:research", sum(range(501, 521)))
+    ]

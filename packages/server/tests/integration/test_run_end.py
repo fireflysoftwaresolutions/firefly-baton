@@ -84,15 +84,16 @@ async def test_an_ended_run_reads_back_who_ended_it_and_why_and_calibration_coun
     assert await counted() == 20
 
 
-async def test_the_estimates_report_reads_the_runs_that_ended_with_a_reason_beside_the_done_ones(
+async def test_the_estimates_report_reads_the_closed_steps_of_an_ended_and_a_running_run_beside_the_done_ones(
     context: ApplicationContext, organization: Any
 ) -> None:
-    """D534: a run ended with a reason closed some of its steps, so the report's read of finished runs finds it beside
-    the done ones, oldest end first; a running run is not finished."""
+    """D534, C-SN-07: a run ended with a reason closed one of its steps, so the report's read finds that step, though
+    not the run, beside the done run; and a step closed in a run still running is read where it closed, in order of
+    close. Only the done run's own row calibrates."""
     services = services_for(organization)
     principal = device_principal(organization, await started(services))
 
-    async def run_of(steps: list[Step], reason: str | None, *, end: bool = True) -> uuid.UUID:
+    async def run_of(names: list[str], reason: str | None, *, end: bool = True) -> tuple[uuid.UUID, uuid.UUID | None]:
         run = await services.runs.start_run(
             principal,
             goal="EU pricing readout",
@@ -101,27 +102,35 @@ async def test_the_estimates_report_reads_the_runs_that_ended_with_a_reason_besi
             estimate_minutes=60,
             project_id=None,
             session_id=None,
-            steps=steps,
+            steps=[Step(uuid.uuid4(), 0, name) for name in names],
         )
-        if not end:
-            return run.id
-        return (await services.runs.end_run(principal, run.id, reason=reason, base_version=None)).id
+        closed = run.steps[0].id if run.steps else None
+        if closed is not None:
+            await services.runs.transition_step(principal, run.id, closed, "start")
+            await services.runs.transition_step(principal, run.id, closed, "close", glyph="✓", text="written")
+        if end:
+            await services.runs.end_run(principal, run.id, reason=reason, base_version=None)
+        return run.id, closed
 
-    stopped = await services.unit(lambda: run_of([Step(uuid.uuid4(), 0, "write the readout")], MOVED))
-    finished = await services.unit(lambda: run_of([], None))
-    await services.unit(lambda: run_of([Step(uuid.uuid4(), 0, "present the readout")], None, end=False))
+    _, written = await services.unit(lambda: run_of(["write the readout", "present the readout"], MOVED))
+    finished, _ = await services.unit(lambda: run_of([], None))
+    _, drafted = await services.unit(lambda: run_of(["draft the slides", "rehearse"], None, end=False))
 
     found = await services.unit(
-        lambda: SqlRuns().finished(
+        lambda: SqlRuns().closed_between(
             organization.id,
             project_ids=[organization.project_id],
             run_id=None,
-            kind_of_work="market-research",
+            kind_of_work=None,
             start=dt.datetime(2000, 1, 1, tzinfo=dt.UTC),
             end=dt.datetime(2100, 1, 1, tzinfo=dt.UTC),
         )
     )
-    assert [(run.id, run.state) for run in found] == [(stopped, RunState.ENDED), (finished, RunState.DONE)]
+    assert [(work.kind, work.id, work.calibrates) for work in found] == [
+        ("step", written, False),
+        ("run", finished, True),
+        ("step", drafted, False),
+    ]
 
 
 async def test_a_sessions_running_steps_leave_out_those_of_a_run_that_ended_with_a_reason(
@@ -216,7 +225,7 @@ async def test_the_estimates_report_reads_no_run_for_a_reader_who_sees_no_projec
 
     def read(project_ids: list[uuid.UUID]) -> Any:
         return services.unit(
-            lambda: SqlRuns().finished(
+            lambda: SqlRuns().closed_between(
                 organization.id,
                 project_ids=project_ids,
                 run_id=None,

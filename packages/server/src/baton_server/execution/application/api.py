@@ -38,6 +38,7 @@ from baton_server.execution.application.ports import (
     ItemRuns,
     LaneRepository,
     MemberSessions,
+    PlannedWork,
     PlanRuns,
     RunningSteps,
     RunRepository,
@@ -246,23 +247,6 @@ class StepSite:
     item_id: uuid.UUID | None
     kind_of_work: str | None = None
     activity_id: uuid.UUID | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PlannedWork:
-    """A finished step or run with its estimate (R36.3). ``calibrates``: whether it counts toward the calibration of
-    its kind of work, which only done runs and their steps do (R28.9, D534)."""
-
-    kind: str
-    id: uuid.UUID
-    estimate_minutes: int | None
-    kind_of_work: str | None
-    step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
-    item_id: uuid.UUID | None = None
-    calibrates: bool = True
-    closed_at: dt.datetime | None = None
-    """A step's close or a run's end: the month the accounting estimates count it in (C-SN-07)."""
-    project_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -917,48 +901,29 @@ class ExecutionApi:
         start: dt.datetime,
         end: dt.datetime,
     ) -> list[PlannedWork]:
-        """Steps and runs finished in ``[start, end)`` with their estimates, oldest first (R36.3). A run ended with a
-        reason while work was open (D423) counts only the steps it closed, none of them toward calibration (D534)."""
-        allowed = await self.sessions.visible_projects(principal)
-        visible = [p for p in project_ids if p in allowed and principal.can_see_project(p)]
+        """Steps whose first close and done runs whose end fall in ``[start, end)``, with their estimates, oldest
+        first (R36.3, C-SN-07): a step reopened later stays where it first closed, and a step of a run that ends in a
+        later month, or not yet, is counted where it closed. A run ended with a reason while work was open (D423)
+        counts only the steps it closed, none of them toward calibration (D534)."""
+        visible = await self._visible_projects(principal, project_ids)
         if not visible:
             return []  # a reader who sees none of the projects reads no run, of no project either
-        runs = await self._run_rows.finished(
+        return await self._run_rows.closed_between(
             principal.org_id, project_ids=visible, run_id=run_id, kind_of_work=kind_of_work, start=start, end=end
         )
-        found: list[PlannedWork] = []
-        for run in runs:
-            done = run.state is RunState.DONE
-            for step in run.steps:
-                closed_in_window = step.closed_at is not None and start <= step.closed_at < end
-                if closed_in_window and (kind_of_work is None or step.kind_of_work == kind_of_work):
-                    found.append(
-                        PlannedWork(
-                            "step",
-                            step.id,
-                            step.estimate_minutes,
-                            step.kind_of_work,
-                            frozenset({step.id}),
-                            calibrates=done,
-                            closed_at=step.closed_at,
-                            project_id=run.project_id,
-                        )
-                    )
-            if not done:
-                continue
-            found.append(
-                PlannedWork(
-                    "run",
-                    run.id,
-                    run.estimate_minutes,
-                    run.kind_of_work,
-                    frozenset(step.id for step in run.steps),
-                    run.item_id,
-                    closed_at=run.ended_at,
-                    project_id=run.project_id,
-                )
-            )
-        return found
+
+    async def calibration_blocks(
+        self, principal: Principal, kinds: Collection[tuple[uuid.UUID, str]], *, end: dt.datetime
+    ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
+        """Per project and kind of work, the samples of its last block of 20 complete before ``end``, numbered from
+        the kind's first close in the project (C-SN-07, ADR 0058); none for a project the reader cannot see."""
+        visible = set(await self._visible_projects(principal, {project for project, _ in kinds}))
+        wanted = [(project, kind) for project, kind in kinds if project in visible]
+        return await self._run_rows.last_blocks(principal.org_id, wanted, end) if wanted else {}
+
+    async def _visible_projects(self, principal: Principal, project_ids: Collection[uuid.UUID]) -> list[uuid.UUID]:
+        allowed = await self.sessions.visible_projects(principal)
+        return [p for p in project_ids if p in allowed and principal.can_see_project(p)]
 
     async def describe(self, principal: Principal, kind: str, ids: Collection[uuid.UUID]) -> dict[uuid.UUID, NodeView]:
         """Sessions, activities, steps, runs and decisions the caller may see, for traces and references."""

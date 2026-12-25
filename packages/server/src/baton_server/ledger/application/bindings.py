@@ -30,7 +30,7 @@ from pyfly.container import Provider, service
 
 from baton_protocol.ids import InvalidTypeIdError, decode
 from baton_server.coordination.application.api import CoordinationApi
-from baton_server.execution.application.api import ExecutionApi, SessionRefFacts
+from baton_server.execution.application.api import ExecutionApi, PlannedWork, SessionRefFacts
 from baton_server.identity.application.api import IdentityApi
 from baton_server.ledger.application.ports import (
     ActivityAgents,
@@ -95,6 +95,19 @@ def _filled(attribution: Attribution, session: SessionRefFacts | None) -> Attrib
         attribution,
         agent_id=attribution.agent_id or session.agent_id,
         device_id=attribution.device_id or session.device_id,
+    )
+
+
+def _planned(planned: PlannedWork) -> Planned:
+    return Planned(
+        NodeRef.of(NodeType.STEP if planned.kind == "step" else NodeType.RUN, planned.id),
+        planned.estimate_minutes,
+        planned.kind_of_work,
+        planned.step_ids,
+        planned.item_id,
+        planned.calibrates,
+        planned.closed_at,
+        planned.project_id,
     )
 
 
@@ -176,19 +189,14 @@ class ExecutionGateway(Execution):
         work = await self._execution.get().planned(
             principal, project_ids=project_ids, run_id=run_id, kind_of_work=kind_of_work, start=start, end=end
         )
-        return [
-            Planned(
-                NodeRef.of(NodeType.STEP if planned.kind == "step" else NodeType.RUN, planned.id),
-                planned.estimate_minutes,
-                planned.kind_of_work,
-                planned.step_ids,
-                planned.item_id,
-                planned.calibrates,
-                planned.closed_at,
-                planned.project_id,
-            )
-            for planned in work
-        ]
+        return [_planned(planned) for planned in work]
+
+    async def calibration_blocks(
+        self, principal: Principal, kinds: Collection[tuple[uuid.UUID | None, str]], *, end: dt.datetime
+    ) -> Mapping[tuple[uuid.UUID | None, str], Sequence[Planned]]:
+        in_projects = [(project, kind) for project, kind in kinds if project is not None]
+        blocks = await self._execution.get().calibration_blocks(principal, in_projects, end=end)
+        return {key: [_planned(planned) for planned in block] for key, block in blocks.items()}
 
 
 @service

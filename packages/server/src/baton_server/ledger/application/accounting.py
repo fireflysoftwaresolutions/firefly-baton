@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 
 from pyfly.container import service
@@ -22,7 +22,6 @@ from baton_server.ledger.application.commands import AccountingEstimates, Accoun
 from baton_server.ledger.application.ports import Directory, Execution, IntervalQuery, IntervalStore, Planned
 from baton_server.ledger.application.views import EstimateRow, EstimatesView, ExportView, TimeView
 from baton_server.ledger.domain.accounting import (
-    BLOCK,
     DAY_NOT_FINAL,
     NOT_FINAL,
     SUPPRESSED,
@@ -256,16 +255,17 @@ class AccountingService:
             raise ValidationFailed("A kind of work is 1 to 60 characters.", errors=[("/kind_of_work", "length")])
         month, now = await self._month(principal, query.month)
         projects = await self._projects(principal, query.project_id)
-        history = await self._execution.planned(
-            principal, project_ids=projects, run_id=None, kind_of_work=None, start=EARLIEST, end=month.end
-        )
-        closed = sorted(
-            (row for row in history if row.closed_at is not None), key=lambda row: row.closed_at or EARLIEST
+        closed = await self._execution.planned(
+            principal, project_ids=projects, run_id=None, kind_of_work=None, start=month.start, end=month.end
         )
         by_project: dict[uuid.UUID | None, list[Planned]] = {}
         for row in closed:
             by_project.setdefault(row.project_id, []).append(row)
-        sets = [await self._month_set(principal, rows, month) for rows in by_project.values()]
+        calibrating = {
+            (row.project_id, row.kind_of_work) for row in closed if row.calibrates and row.kind_of_work is not None
+        }
+        blocks = await self._execution.calibration_blocks(principal, list(calibrating), end=month.end)
+        sets = [await self._month_set(principal, rows, blocks) for rows in by_project.values()]
         spans = await self._estimate_spans(
             principal, projects, [row for lines, kinds in sets for row in lines], sets, now
         )
@@ -276,18 +276,18 @@ class AccountingService:
         return EstimatesView(scope, rows, month.key, month.final_from)
 
     async def _month_set(
-        self, principal: Principal, history: Sequence[Planned], month: CalendarMonth
+        self,
+        principal: Principal,
+        planned: Sequence[Planned],
+        blocks: Mapping[tuple[uuid.UUID | None, str], Sequence[Planned]],
     ) -> tuple[list[Planned], list[tuple[str, list[Planned]]]]:
-        """One project's rows of the month: its steps and runs closed in it, oldest first, then their items; and per
-        kind of work with work in it, by name, the last block of samples complete at the month's end."""
-        planned = [row for row in history if row.closed_at is not None and month.start <= row.closed_at < month.end]
-        calibrating = [row for row in history if row.calibrates and row.ref.type is not NodeType.ITEM]
+        """One project's rows of the month: its steps and runs first closed in it, oldest first, then their items;
+        and per kind of work with work in it, by name, the last block of samples complete at the month's end."""
         kinds: list[tuple[str, list[Planned]]] = []
         for kind in sorted({row.kind_of_work for row in planned if row.calibrates and row.kind_of_work is not None}):
-            samples = [row for row in calibrating if row.kind_of_work == kind]
-            complete = len(samples) // BLOCK
-            if complete:
-                kinds.append((kind, samples[(complete - 1) * BLOCK : complete * BLOCK]))
+            block = blocks.get((planned[0].project_id, kind))
+            if block:
+                kinds.append((kind, list(block)))
         return [*planned, *await self._item_lines(principal, planned)], kinds
 
     async def _estimate_spans(

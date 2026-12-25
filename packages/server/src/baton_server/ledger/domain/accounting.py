@@ -40,8 +40,6 @@ DAY_NOT_FINAL: Final = "the day is not final"
 REPLAY_BOUND: Final = dt.timedelta(days=7)
 """The oldest activity the server accepts, the outage buffer's limit (R8.12, D643): a month is final this long after it
 ends (OQ-172)."""
-BLOCK: Final = 20
-"""A kind of work's samples are counted in fixed blocks of this many, by first close (C-SN-07, OQ-171)."""
 _MONTH: Final = re.compile(r"^([0-9]{4})-(0[1-9]|1[0-2])$")
 
 

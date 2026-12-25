@@ -16,6 +16,7 @@ from baton_protocol.ids import encode
 from baton_server.coordination.application.api import LockCause
 from baton_server.execution.application.ports import (
     GitSource,
+    PlannedWork,
     PlanTakeFacts,
     ProjectName,
     RunsSeen,
@@ -396,7 +397,46 @@ class Runs:
             if step.id in step_ids
         }
 
-    async def finished(
+    def _closed_work(self, project_ids: Collection[uuid.UUID]) -> list[PlannedWork]:
+        """Every closed step and done run of the projects, by close, a step before a run at the same moment, then
+        by id, as ``closed_between`` and ``last_blocks`` number them."""
+        found: list[PlannedWork] = []
+        for run in self.state.runs.values():
+            if run.project_id not in project_ids:
+                continue
+            done = run.state is RunState.DONE
+            for step in run.steps:
+                closed = step.first_closed_at or step.closed_at
+                if closed is not None:
+                    found.append(
+                        PlannedWork(
+                            "step",
+                            step.id,
+                            step.estimate_minutes,
+                            step.kind_of_work,
+                            frozenset({step.id}),
+                            calibrates=done,
+                            closed_at=closed,
+                            project_id=run.project_id,
+                        )
+                    )
+            if done and run.ended_at is not None:
+                found.append(
+                    PlannedWork(
+                        "run",
+                        run.id,
+                        run.estimate_minutes,
+                        run.kind_of_work,
+                        frozenset(step.id for step in run.steps),
+                        run.item_id,
+                        closed_at=run.ended_at,
+                        project_id=run.project_id,
+                    )
+                )
+        earliest = dt.datetime.min.replace(tzinfo=dt.UTC)
+        return sorted(found, key=lambda w: (w.closed_at or earliest, w.kind != "step", w.id))
+
+    async def closed_between(
         self,
         org_id: uuid.UUID,
         *,
@@ -405,18 +445,35 @@ class Runs:
         kind_of_work: str | None,
         start: dt.datetime,
         end: dt.datetime,
-        limit: int = 500,
-    ) -> list[ProgressRun]:
-        found = [
-            r
-            for r in self.state.runs.values()
-            if r.state in (RunState.DONE, RunState.ENDED)
-            and r.ended_at is not None
-            and start <= r.ended_at < end
-            and r.project_id in project_ids
-            and (run_id is None or r.id == run_id)
+    ) -> list[PlannedWork]:
+        runs = {run.id: run for run in self.state.runs.values()}
+        return [
+            work
+            for work in self._closed_work(project_ids)
+            if work.closed_at is not None
+            and start <= work.closed_at < end
+            and (kind_of_work is None or work.kind_of_work == kind_of_work)
+            and (
+                run_id is None
+                or work.id == run_id
+                or (work.kind == "step" and any(step.id == work.id for step in runs[run_id].steps))
+            )
         ]
-        return sorted(found, key=lambda r: (r.ended_at or start, r.id))[:limit]
+
+    async def last_blocks(
+        self, org_id: uuid.UUID, kinds: Collection[tuple[uuid.UUID, str]], end: dt.datetime
+    ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
+        blocks: dict[tuple[uuid.UUID, str], list[PlannedWork]] = {}
+        for project_id, kind in kinds:
+            samples = [
+                work
+                for work in self._closed_work([project_id])
+                if work.calibrates and work.kind_of_work == kind and work.closed_at is not None and work.closed_at < end
+            ]
+            complete = len(samples) // BLOCK
+            if complete:
+                blocks[project_id, kind] = samples[(complete - 1) * BLOCK : complete * BLOCK]
+        return blocks
 
     async def add(self, run: ProgressRun) -> None:
         self.state.runs[run.id] = run

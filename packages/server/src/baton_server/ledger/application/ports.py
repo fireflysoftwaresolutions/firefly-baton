@@ -374,7 +374,8 @@ class Planned:
     item_id: uuid.UUID | None = None
     calibrates: bool = True
     closed_at: dt.datetime | None = None
-    """Its close (a step's, or a run's end): the month it belongs to, and the end of the time it counts (C-SN-07)."""
+    """Its first close (a step's, or a run's end): the month it belongs to, and the end of the time it counts, so work
+    after a reopen never moves it or adds to it (C-SN-07)."""
     project_id: uuid.UUID | None = None
 
 
@@ -410,7 +411,15 @@ class Execution(Protocol):
         start: dt.datetime,
         end: dt.datetime,
     ) -> Sequence[Planned]:
-        """Steps and runs finished in ``[start, end)`` with their estimates, oldest first."""
+        """Steps whose first close and done runs whose end fall in ``[start, end)``, with their estimates, oldest
+        first: a reopened step stays in its first close's month, whatever its run's state or end (C-SN-07)."""
+        ...
+
+    async def calibration_blocks(
+        self, principal: Principal, kinds: Collection[tuple[uuid.UUID | None, str]], *, end: dt.datetime
+    ) -> Mapping[tuple[uuid.UUID | None, str], Sequence[Planned]]:
+        """Per project and kind of work, its calibration samples of the last block of 20 complete before ``end``,
+        numbered by first close from the kind's first in the project; absent before the first block completes."""
         ...
 
 

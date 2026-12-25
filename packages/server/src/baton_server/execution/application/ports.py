@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from baton_server.coordination.application.api import LockCause
@@ -280,6 +280,23 @@ class RunningSteps(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class PlannedWork:
+    """A finished step or run with its estimate (R36.3). ``calibrates``: whether it counts toward the calibration of
+    its kind of work, which only done runs and their steps do (R28.9, D534)."""
+
+    kind: str
+    id: uuid.UUID
+    estimate_minutes: int | None
+    kind_of_work: str | None
+    step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
+    item_id: uuid.UUID | None = None
+    calibrates: bool = True
+    closed_at: dt.datetime | None = None
+    """A step's first close or a run's end: the month the accounting estimates count it in (C-SN-07)."""
+    project_id: uuid.UUID | None = None
+
+
 class RunRepository(Protocol):
     async def get(self, org_id: uuid.UUID, run_id: uuid.UUID, *, moment: AsOf | None = None) -> ProgressRun | None:
         """The run with its steps; as of ``moment``, as they stood then."""
@@ -315,7 +332,7 @@ class RunRepository(Protocol):
         """Each step's ``(run_id, project_id, kind_of_work, estimate_minutes)``."""
         ...
 
-    async def finished(
+    async def closed_between(
         self,
         org_id: uuid.UUID,
         *,
@@ -324,9 +341,19 @@ class RunRepository(Protocol):
         kind_of_work: str | None,
         start: dt.datetime,
         end: dt.datetime,
-        limit: int = 500,
-    ) -> list[ProgressRun]:
-        """Runs done or ended in ``[start, end)`` in ``project_ids`` (none for an empty collection), oldest first."""
+    ) -> list[PlannedWork]:
+        """The steps whose first close and the done runs whose end fall in ``[start, end)``, in ``project_ids`` (none
+        for an empty collection), each step whatever its run's state; oldest first by that close, a step before a
+        run at the same moment, then by id. A step calibrates only when its run is done (D534)."""
+        ...
+
+    async def last_blocks(
+        self, org_id: uuid.UUID, kinds: Collection[tuple[uuid.UUID, str]], end: dt.datetime
+    ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
+        """Per project and kind of work in ``kinds``, its calibration samples (the steps of done runs and the done
+        runs of that kind) numbered by first close in the order of ``closed_between``, in fixed blocks of 20 from the
+        kind's first close in the project: the last block complete before ``end``, absent before the first one
+        completes (C-SN-07). The samples are counted in the database, never loaded to be counted."""
         ...
 
     async def add(self, run: ProgressRun) -> None: ...

@@ -43,6 +43,7 @@ from sqlalchemy import (
     table,
     text,
     true,
+    union_all,
     update,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSTZRANGE, distinct_on
@@ -76,6 +77,7 @@ from baton_server.execution.application.ports import (
     MemberSessions,
     MessageRepository,
     NoticeQueue,
+    PlannedWork,
     PlanRuns,
     RunningSteps,
     RunRepository,
@@ -1140,6 +1142,57 @@ def _minutes(value: float | None) -> Decimal | None:
     return Decimal(str(round(value, 1))) if value is not None else None
 
 
+def _first_close() -> Any:
+    """A step's first close: ``first_closed_at``, or ``closed_at`` for a step closed only before it was kept (0084)."""
+    return func.coalesce(RunStepModel.first_closed_at, RunStepModel.closed_at).label("closed")
+
+
+def _run_of_step() -> Any:
+    return and_(ProgressRunModel.org_id == RunStepModel.org_id, ProgressRunModel.id == RunStepModel.run_id)
+
+
+def _samples(org_id: uuid.UUID, project_id: uuid.UUID, kind: str, end: dt.datetime) -> Any:
+    """A project's calibration samples of ``kind`` closed before ``end``: ``(closed, rank, id, estimate, item)``, the
+    steps of done runs (rank 0) and the done runs (rank 1)."""
+    closed = _first_close()
+    steps = (
+        select(
+            closed,
+            literal(0).label("rank"),
+            RunStepModel.id.label("id"),
+            RunStepModel.estimate_minutes.label("estimate_minutes"),
+            literal(None, Uuid()).label("item_id"),
+        )
+        .join(ProgressRunModel, _run_of_step())
+        .where(
+            RunStepModel.org_id == org_id,
+            RunStepModel.kind_of_work == kind,
+            closed < end,
+            ProgressRunModel.project_id == project_id,
+            ProgressRunModel.state == RunState.DONE.value,
+        )
+    )
+    runs = select(
+        ProgressRunModel.ended_at.label("closed"),
+        literal(1).label("rank"),
+        ProgressRunModel.id.label("id"),
+        ProgressRunModel.estimate_minutes.label("estimate_minutes"),
+        ProgressRunModel.item_id.label("item_id"),
+    ).where(
+        ProgressRunModel.org_id == org_id,
+        ProgressRunModel.project_id == project_id,
+        ProgressRunModel.kind_of_work == kind,
+        ProgressRunModel.state == RunState.DONE.value,
+        ProgressRunModel.ended_at < end,
+    )
+    return union_all(steps, runs)
+
+
+def _by_close(row: PlannedWork) -> tuple[dt.datetime, int, uuid.UUID]:
+    """By close, a step before a run closed at the same moment, then by id: the samples' numbering order."""
+    return (row.closed_at or dt.datetime.min.replace(tzinfo=dt.UTC), 0 if row.kind == "step" else 1, row.id)
+
+
 def _step_values(run: ProgressRun, step: Step) -> dict[str, Any]:
     return {
         "org_id": run.org_id,
@@ -1890,7 +1943,7 @@ class SqlRuns(
         )
         return {row[0]: (row[1], row[2], row[3], row[4]) for row in rows}
 
-    async def finished(
+    async def closed_between(
         self,
         org_id: uuid.UUID,
         *,
@@ -1899,32 +1952,130 @@ class SqlRuns(
         kind_of_work: str | None,
         start: dt.datetime,
         end: dt.datetime,
-        limit: int = 500,
-    ) -> list[ProgressRun]:
-        """Runs done or ended in ``[start, end)`` in ``project_ids`` (none for an empty collection), oldest first: an
-        ended run still closed some of its steps (D534)."""
+    ) -> list[PlannedWork]:
+        """Two reads and the run rows' steps: the steps by first close in the window, through the projects' runs and
+        each run's steps, and the done runs by end on ``progress_runs_calibration_ix``."""
         if not project_ids:
             return []
-        criteria: list[Any] = [
-            ProgressRunModel.org_id == org_id,
-            ProgressRunModel.state.in_([RunState.DONE.value, RunState.ENDED.value]),
-            ProgressRunModel.ended_at >= start,
-            ProgressRunModel.ended_at < end,
-            ProgressRunModel.project_id.in_(sorted(set(project_ids))),
-        ]
-        if run_id is not None:
-            criteria.append(ProgressRunModel.id == run_id)
-        if kind_of_work is not None:
-            criteria.append(ProgressRunModel.kind_of_work == kind_of_work)
-        models = list(
-            await self._require_session().scalars(
-                select(ProgressRunModel)
-                .where(*criteria)
-                .order_by(ProgressRunModel.ended_at, ProgressRunModel.id)
-                .limit(limit)
+        projects = sorted(set(project_ids))
+        closed = _first_close()
+        steps = (
+            select(
+                RunStepModel.id,
+                RunStepModel.estimate_minutes,
+                RunStepModel.kind_of_work,
+                ProgressRunModel.project_id,
+                ProgressRunModel.state,
+                closed,
+            )
+            .join(ProgressRunModel, _run_of_step())
+            .where(
+                RunStepModel.org_id == org_id, closed >= start, closed < end, ProgressRunModel.project_id.in_(projects)
             )
         )
-        return await self._runs(org_id, models)
+        runs: list[Any] = [
+            ProgressRunModel.org_id == org_id,
+            ProgressRunModel.state == RunState.DONE.value,
+            ProgressRunModel.ended_at >= start,
+            ProgressRunModel.ended_at < end,
+            ProgressRunModel.project_id.in_(projects),
+        ]
+        if run_id is not None:
+            steps = steps.where(RunStepModel.run_id == run_id)
+            runs.append(ProgressRunModel.id == run_id)
+        if kind_of_work is not None:
+            steps = steps.where(RunStepModel.kind_of_work == kind_of_work)
+            runs.append(ProgressRunModel.kind_of_work == kind_of_work)
+        session = self._require_session()
+        found = [
+            PlannedWork(
+                "step",
+                step_id,
+                estimate,
+                kind,
+                frozenset({step_id}),
+                calibrates=state == RunState.DONE.value,
+                closed_at=at,
+                project_id=project_id,
+            )
+            for step_id, estimate, kind, project_id, state, at in await session.execute(steps)
+        ]
+        done = await session.execute(
+            select(
+                ProgressRunModel.id,
+                ProgressRunModel.estimate_minutes,
+                ProgressRunModel.kind_of_work,
+                ProgressRunModel.item_id,
+                ProgressRunModel.ended_at,
+                ProgressRunModel.project_id,
+            ).where(*runs)
+        )
+        found += await self._run_rows(org_id, [tuple(row) for row in done])
+        return sorted(found, key=_by_close)
+
+    async def last_blocks(
+        self, org_id: uuid.UUID, kinds: Collection[tuple[uuid.UUID, str]], end: dt.datetime
+    ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
+        """Per kind, one count of its samples and one read of its last complete block at an offset, both over the
+        steps of the project's done runs (``run_steps (org_id, run_id, number)``) and its done runs of the kind
+        (``progress_runs_calibration_ix``)."""
+        session = self._require_session()
+        blocks: dict[tuple[uuid.UUID, str], list[PlannedWork]] = {}
+        for project_id, kind in dict.fromkeys(kinds):
+            samples = _samples(org_id, project_id, kind, end).subquery()
+            complete = (await session.execute(select(func.count()).select_from(samples))).scalar_one() // BLOCK
+            if not complete:
+                continue
+            rows = await session.execute(
+                select(samples.c.closed, samples.c.rank, samples.c.id, samples.c.estimate_minutes, samples.c.item_id)
+                .order_by(samples.c.closed, samples.c.rank, samples.c.id)
+                .offset((complete - 1) * BLOCK)
+                .limit(BLOCK)
+            )
+            block: list[PlannedWork] = []
+            runs: list[tuple[Any, ...]] = []
+            for at, rank, sample_id, estimate, item_id in rows:
+                if rank == 0:
+                    block.append(
+                        PlannedWork(
+                            "step",
+                            sample_id,
+                            estimate,
+                            kind,
+                            frozenset({sample_id}),
+                            closed_at=at,
+                            project_id=project_id,
+                        )
+                    )
+                else:
+                    runs.append((sample_id, estimate, kind, item_id, at, project_id))
+            blocks[project_id, kind] = sorted([*block, *await self._run_rows(org_id, runs)], key=_by_close)
+        return blocks
+
+    async def _run_rows(self, org_id: uuid.UUID, runs: Sequence[tuple[Any, ...]]) -> list[PlannedWork]:
+        """``(id, estimate, kind of work, item, end, project)`` of done runs as their rows, with their steps."""
+        if not runs:
+            return []
+        steps: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for run_id, step_id in await self._require_session().execute(
+            select(RunStepModel.run_id, RunStepModel.id).where(
+                RunStepModel.org_id == org_id, RunStepModel.run_id.in_([run[0] for run in runs])
+            )
+        ):
+            steps.setdefault(run_id, set()).add(step_id)
+        return [
+            PlannedWork(
+                "run",
+                run_id,
+                estimate,
+                kind,
+                frozenset(steps.get(run_id, ())),
+                item_id,
+                closed_at=ended_at,
+                project_id=project_id,
+            )
+            for run_id, estimate, kind, item_id, ended_at, project_id in runs
+        ]
 
     async def _write_steps(self, run: ProgressRun, existing: set[uuid.UUID]) -> None:
         session = self._require_session()

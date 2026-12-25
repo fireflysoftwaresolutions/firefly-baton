@@ -3419,6 +3419,7 @@ both.
 | Journal by subject, session, member, item | `journal_entries WHERE org_id = $o AND <dimension> = $x ORDER BY recorded_at DESC LIMIT 50` | the dimension's index per partition | Index Scans per partition (Merge Append or Sort of few rows): by session 0.10 ms, the others 0.07 to 0.3 ms |
 | Journal list (`listJournalEntries`) in commit-position order | two statements per page: the positioned entries by `journal_transactions`, then the entries of their transactions; entries without a kept position come after every positioned one, as position 0, by chain then sequence, newest first | `journal_entries_time_ix` (0040) | A project's newest page 0.14 + 0.22 ms, 50,000 positions down 0.18 + 0.17, a session's newest page 0.09 + 0.09, a reader of 60 projects and their own entries 0.16 + 0.22, the whole organization 0.11 + 0.17 (65 + 66 ms before the index) |
 | Calibration (R28.9) | the count of the done runs of a project and kind of work with an estimate and an active time, then those runs `ORDER BY ended_at DESC, id DESC OFFSET <the count mod 20> LIMIT 20`: the last complete block, none under 20 | `progress_runs_calibration_ix` | Not yet measured: the count reads every done run of the project and kind of work, so it grows with them, and runs with the same `ended_at` are sorted by id after the index (Incremental Sort). An `Index Scan` with `LIMIT 20` took 0.05 ms before the count |
+| Estimates by month (C-SN-07) | a month's steps: `run_steps` joined to their runs in the reader's projects, `coalesce(first_closed_at, closed_at)` in the month; its done runs by `ended_at`; per kind of work with work in it, the count of the project's samples closed before the month's end (the steps of done runs of the kind and the done runs of the kind, `UNION ALL`), then those samples `ORDER BY` first close, steps first, id `OFFSET` the last complete block `LIMIT 20` | the project's runs (`progress_runs_project_id_ix`), each run's steps (`run_steps (org_id, run_id, number)`), `progress_runs_calibration_ix` | On PostgreSQL 17 as `baton_app`, 8,000 runs and 24,000 steps in two organizations: the month's steps 3.1 ms (a hash join over the project's 4,000 runs), its runs 0.2 ms, a kind's count 4.4 ms and its block 4.3 ms. They grow with the project's runs, as the calibration's count does |
 | Live stream read | `live_events WHERE org_id = $o AND id > $last ORDER BY id LIMIT 500` | `live_events_pkey` | Index Scan, 0.14 ms |
 | Token resolution | `baton_resolve_token($hash)` | `tokens_hash_uq` | 0.16 ms |
 | Documents claims (kind `doc`) | `doc_uri = ANY($ancestor_uris) OR (doc_uri ~>=~ $folder AND doc_uri ~<~ $folder_next)` | `claims_doc_ix` (`text_pattern_ops`) | Written with the pattern operators, which are leakproof; `LIKE 'prefix%'` is not, and under the tenant policy would not use the index. No companion index for synced folders (D75): a library's path, document and part claims share the library's scope and compare their candidates by `scope_key` on `claims_scope_live_ix`; no query filters on `doc_uri` |
@@ -3934,6 +3935,23 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: a step keeps its first close, and the estimates read a month by it
+
+- **Added:** `run_steps.first_closed_at` (`timestamptz`, null), in `run_steps_history` too: when the step first
+  closed. A close sets it once; a reopen, a resume or a transition back to the step clears `closed_at` and keeps it,
+  so a step reopened in a later month stays in the month it first closed, with its time up to that close (C-SN-07,
+  ADR 0058). Revision 0084, expand only: only the catalog changes, no row is rewritten and no version ends; it locks
+  `run_steps` and its history in `ACCESS EXCLUSIVE` mode with `NOWAIT`, retried every 50 ms for at most 30 seconds.
+  No backfill: a step's first close is `coalesce(first_closed_at, closed_at)`, and the server copies `closed_at` into
+  it before a reopen clears it, so only a step reopened before 0084 loses its first close (the journal keeps it).
+- **Changed, no revision:** the estimates read a month's steps by first close, whatever the state or end of their
+  run, and its done runs by `ended_at`, instead of the runs that ended in the month, at most 500 of them; a kind of
+  work's block is a count of its samples in the project, then the block at an offset, so a project of more than 500
+  finished runs numbers its blocks from all of them.
+- **No index:** an index on `coalesce(first_closed_at, closed_at)` is never used under row-level security (the
+  planner keeps the expression out of index conditions); a plain index of `first_closed_at` would need the backfill.
+  The reads go through the project's runs (see "Estimates by month" in the hot queries).
 
 ### 2026-12-25: each server worker listens on its own connections
 

@@ -460,7 +460,39 @@ class FakeExecution:
         start: dt.datetime,
         end: dt.datetime,
     ) -> Sequence[Planned]:
-        return [p for p in self.plans if kind_of_work is None or p.kind_of_work == kind_of_work]
+        return sorted(
+            (
+                p
+                for p in self.plans
+                if (kind_of_work is None or p.kind_of_work == kind_of_work)
+                and p.closed_at is not None
+                and start <= p.closed_at < end
+            ),
+            key=lambda p: p.closed_at or start,
+        )
+
+    async def calibration_blocks(
+        self, principal: Principal, kinds: Collection[tuple[uuid.UUID | None, str]], *, end: dt.datetime
+    ) -> Mapping[tuple[uuid.UUID | None, str], Sequence[Planned]]:
+        blocks: dict[tuple[uuid.UUID | None, str], Sequence[Planned]] = {}
+        for project_id, kind in kinds:
+            samples = sorted(
+                (
+                    p
+                    for p in self.plans
+                    if p.calibrates
+                    and p.ref.type is not NodeType.ITEM
+                    and p.project_id == project_id
+                    and p.kind_of_work == kind
+                    and p.closed_at is not None
+                    and p.closed_at < end
+                ),
+                key=lambda p: p.closed_at or end,
+            )
+            complete = len(samples) // 20
+            if complete:
+                blocks[project_id, kind] = samples[(complete - 1) * 20 : complete * 20]
+        return blocks
 
 
 @dataclasses.dataclass
