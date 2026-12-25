@@ -137,6 +137,21 @@ def test_a_session_reads_with_its_lanes_status_run_and_claims(client: PyFlyTestC
     assert ended["outcome"] == "done"
 
 
+def test_a_session_reads_with_the_surface_it_runs_on_as_its_session_ref_names_it(client: PyFlyTestClient) -> None:
+    """D1039, D791: a session read names the surface it runs on, as SessionRef does, so a chat through the Claude
+    connector reads claude.ai wherever the person opened it, and the console names it by that, never by how its host
+    was detected."""
+    start = {"host_kind": "mcp:claude-ai", "host_session_id": "lea-chat"}
+    chat = answer(client.post("/v1/sessions", json=start, headers=bearer("lea")), "startSession", 201)["session"]
+    coding = session_of(client)
+
+    read = answer(client.get(f"/v1/sessions/{chat['id']}", headers=bearer("lea")), "getSession", 200)
+    listed = answer(client.get("/v1/sessions?live=true", headers=bearer("ana")), "listSessions", 200)
+
+    assert read.get("surface") == "claude.ai"
+    assert [session.get("surface") for session in listed["items"] if session["id"] == coding] == ["Claude Code"]
+
+
 def test_a_session_read_answers_the_journal_position_it_reflects(client: PyFlyTestClient) -> None:
     """ADR 0036: getSession answers ``Baton-Journal-Position``, the head its read saw, as every read of state does;
     ``as_of`` a position, that position and its commit time (Baton-As-Of), and a malformed moment is refused."""

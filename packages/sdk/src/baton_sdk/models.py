@@ -4504,6 +4504,7 @@ class Session(TypedDict):
     project: NotRequired[SessionProject | None]
     host_kind: str
     host_detected: NotRequired[str]
+    surface: NotRequired[str]
     hooks_state: Literal["active", "inactive", "unknown", "none"]
     liveness: Literal["heartbeat", "calls"]
     enforcement_cap: NotRequired[Literal["none", "advise"]]

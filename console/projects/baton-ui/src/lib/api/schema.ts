@@ -10133,7 +10133,10 @@ export interface components {
                 key: string;
             } | null;
             host_kind: string;
+            /** @description How baton detected the host (payload, environment, declared, unknown), never the app the session runs in; read surface for that */
             host_detected?: string;
+            /** @description The surface the session runs on, as SessionRef names it (R46.5); a chat through the Claude connector is claude.ai wherever the person opened it, in a browser, Claude Desktop's chat or Cowork (D791, D1039) */
+            surface?: string;
             /** @enum {string} */
             hooks_state: "active" | "inactive" | "unknown" | "none";
             /** @enum {string} */

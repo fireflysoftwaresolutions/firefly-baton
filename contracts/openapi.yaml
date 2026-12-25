@@ -23077,7 +23077,14 @@ components:
           required: [id, key]
           additionalProperties: false
         host_kind: {type: string}
-        host_detected: {type: string}
+        host_detected: {type: string, description: 'How baton detected the host (payload, environment, declared,
+            unknown), never the app the session runs in; read surface for that'}
+        surface:
+          type: string
+          maxLength: 60
+          description: The surface the session runs on, as SessionRef names it (R46.5); a chat through the Claude
+            connector is claude.ai wherever the person opened it, in a browser, Claude Desktop's chat or Cowork (D791,
+            D1039)
         hooks_state:
           type: string
           enum: [active, inactive, unknown, none]

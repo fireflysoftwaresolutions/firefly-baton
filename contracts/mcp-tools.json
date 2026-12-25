@@ -8951,6 +8951,11 @@
     "host_detected": {
      "type": "string"
     },
+    "surface": {
+     "type": "string",
+     "maxLength": 60,
+     "description": "The surface the session runs on: a chat through the Claude connector is claude.ai wherever the person opened it"
+    },
     "hooks_state": {
      "type": "string",
      "enum": [

@@ -28,6 +28,7 @@ SESSION_FIELDS = {
     "project",
     "host_kind",
     "host_detected",
+    "surface",
     "hooks_state",
     "liveness",
     "enforcement_cap",

@@ -645,6 +645,7 @@ def session_body(session: Session, names: Names, extras: SessionExtras, now: dt.
         "project": names.project(session.project_id),
         "host_kind": session.host_kind,
         "host_detected": session.host_detected,
+        "surface": session.surface_name(),
         "hooks_state": session.hooks_state,
         "liveness": session.liveness.value,
         "enforcement_cap": session.enforcement_cap,
