@@ -618,7 +618,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 36 | TM-36 | A person's or an agent's install runs code baton never shipped: a squatter's package under baton's name typed from habit (accepted, D769), a cut or replaced install script, a setting of uv, pip or the script's own that turns off hashes or redirects a download, a launcher written over another install (ADR 0054) | Medium | Low | C-CI-02, C-CI-11, C-CI-13, C-CI-14, C-DX-23, C-DX-24 | Release engineer, DevEx | AB-80 to AB-86 |
 | 37 | TM-37 | A restore brings back what was revoked after the restored moment: compromised or rotated tokens, revoked devices and delegations, deactivations, lowered roles, connector watermarks, identity providers turned off or removed, revoked identity links, removed domains, service accounts turned off, legal hold changes, and project grant and team membership changes (the `grant` and `team` lines) | Medium | Low | C-DB-09, C-DB-14, C-BE-37; the restore runbook's step 6, with `--all-tokens` when no database holds the later journal | SRE, Security engineer | AB-88, AB-89, AB-93 |
 | 38 | TM-38 | A git event runs in the session its hint names even when that session works in another repository: a commit recorded under the wrong repository, an enforce claim check run against the wrong repository's claims, and a commit of a repository baton does not coordinate journaled with its path names in a work project; in a repository split between projects by path prefixes, a commit or a check decided under another path's project's policy | High | Low | C-AI-13 (in part), C-AI-11, C-AI-12 | Software architect, AI | AB-97 to AB-99 |
-| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, one time report's total minus its shown groups, or a read of a team, a step, a run or an activity minus a read of its project give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102, AB-103 |
+| 39 | TM-39 | A person's working time shown by difference: two estimates reports or two time reports over overlapping periods, a report read before and after work finishes, a filtered and an unfiltered report, one time report's total minus its shown groups, a read of a team, a step, a run or an activity minus a read of its project, or an estimates row minus a time report group of its cells give the time of fewer than 3 people that each figure alone withholds (D21) | Medium | Low | C-SN-03, C-SN-07, C-SN-08 | Software architect, Backend engineer | AB-100, AB-101, AB-102, AB-103, AB-104 |
 
 ## Analyses by topic
 
@@ -1560,9 +1560,77 @@ pushed commits sent with a session token are recorded under no session (eaa3651a
 
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | Medium | A read of a team, a step, a run or an activity minus a read of its project, over the same cells, shows the time of fewer than 3 people that each read alone numbers (TM-39, AB-103) | Decide a scoped read's cell also against the project cell it is a part of: number it only when the rest of that cell is empty, the reader's own, or covers at least 3 people, as `numbered_rows` decides a row against its inner rows. Test first: AB-103 | Software architect (rule), Backend engineer |
+| 1 | Medium | A read of a team, a step, a run or an activity minus a read of its project, over the same cells, shows the time of fewer than 3 people that each read alone numbers (TM-39, AB-103) | Decide a scoped read's cell also against the project cell it is a part of: number it only when the rest of that cell is empty, the reader's own, or covers at least 3 people, as `numbered_rows` decides a row against its inner rows. Test first: AB-103. Fixed in bc5d4c08 (D1060, ADR 0058 point 5, re-checked below) | Software architect (rule), Backend engineer |
 | 2 | Info | Spans of no item and spans of an item the directory no longer finds share the item label `none`, so they fall in one cell and one group | None: cells are keyed by the label every grouping reads, so the decision is the same in every read | none |
-| 3 | Low | A group over fewer than 3 people that the reader is in shows the reader's own share with no reason (`figure`), while a group withheld for a cell shows its reason with the share (`withheld`); the console may read the share as the group's whole time | Give every own share its reason, as `withheld` does | Backend engineer |
+| 3 | Low | A group over fewer than 3 people that the reader is in shows the reader's own share with no reason (`figure`), while a group withheld for a cell shows its reason with the share (`withheld`); the console may read the share as the group's whole time | Give every own share its reason, as `withheld` does. Fixed in 32fbec56 (re-checked below) | Backend engineer |
+
+### Accounting scopes re-checked (2026-12-25)
+
+The re-check of the two fixes for the preceding Medium finding and the estimates finding beside it, with the security
+changes of the same range: scoped time reads decided over whole cells (bc5d4c08, ADR 0058 point 5, D1060), estimates
+rows decided over whole cells (f692bae5, ADR 0058 point 6, D1066), a withheld group's reason (32fbec56), rate limit
+budgets split among a replica's workers (471eeb1d, D1068), worker health files (801da806), owner-only metrics
+directories (57bc2b1f), the replica supervisor's signals (8fc092b5), a session's run goal framed for agents
+(fb4340ea), and `baton_standup` (f15465b0). Entry points: `getAccountingTime`, `getAccountingEstimates`, the
+accounting export, `baton_standup`, the unauthenticated rate-limited paths, and the server host's temporary directory.
+
+**Both Medium findings are fixed: a narrowed read and an estimates row are numbered only over whole cells.**
+
+- Scoped reads. `_part_may_show` (`ledger/domain/accounting.py`) numbers a cell's part only when it is the reader's
+  own, or covers at least 3 people while the rest of its cell holds no one's time but the reader's; `_rest`
+  (`ledger/application/accounting.py`) loads the rest from every project the scope's time touches, settled with the
+  same replay bound, and leaves out exactly the scope's spans. A project, an item and the reader's own time have no
+  rest. Every shown number of a narrowed read is therefore a union of whole cells and the reader's own time.
+- Estimates rows (AB-104). `whole_cells` decides each row against everyone's time in the cells it touches, from the
+  day its time starts to the month's end, and `remainder` puts the row's own steps after its close in the rest, so a
+  step whose work went on after its close that day is withheld.
+- Probes through the service, each layout read with the target's minutes at 47 and at 53 and twice more with every
+  other stretch moved by its own amount; a leak is a shown number, or a signed sum of two or three, equal to the
+  target's minutes in all four layouts. They hold for: a team less its project; team A less team B, a sub-team and an
+  overlapping team; five people under three overlapping teams; a run less its step; one team read before Xavi leaves
+  it, after, and after Dan joins; an estimates step, run and item row less the item group; a step worked on after its
+  close the same day, the next day and the next month; a row over two months with Xavi beside it and with Xavi inside
+  it; and the reader's own time in a team's rest. The reader in a 3-person cell is a Low finding below.
+- Property tests. `test_who_did_others_stretches_and_which_lie_inside_a_scope_never_moves_a_scoped_number` states the
+  guarantee soundly: two months with the same stretches at the same times and cells, differing only in who of the
+  people other than the reader did them and whether they lie inside the scope, show the same wall and agent minutes
+  in every number shown in both. Keeping, per cell, whether anyone but the reader has time inside the scope only
+  removes the D1063 case (a part that is the reader's own in one month and the whole cell in the other). It compares
+  only numbers shown in both months, which is enough: a number withheld in one month gives nothing to subtract. The
+  estimates property adds the structural check that a numbered row holds all other people's time, up to its close,
+  in each cell it touches. Both test the domain functions with the rest built by the test, a single row, and one
+  project; the service's loading of the rest is covered by `test_accounting_scopes.py` and on PostgreSQL 17 by
+  `test_accounting_months_served.py`.
+- Withheld reason (32fbec56). `time_report`'s `shown()` now answers every group or total that may not be numbered
+  through `withheld`, so a reader's own share always comes with the reason "fewer than 3 people" beside it. Accepted.
+- Rate limits (471eeb1d, D1068). Each worker takes `tokens // workers`, at least 1, of a shared budget, refilled at
+  that share's pace; `_PYFLY_WORKERS` is set by the server itself, and a value it cannot read falls back to 1, the
+  whole budget per worker, which only the server's own launcher could cause. Mutations and claims and checks stay
+  each worker's whole: they are throughput limits of signed-in callers whose tokens can be revoked, and sharing them
+  would cut a device's checks to 5 a second on its keep-alive worker, below the NFR-6 release check's 5.3. Accepted;
+  a budget below the worker count is a Low finding below. C-BE-20 no longer names a shared PostgreSQL counter that does not exist.
+- Worker health files (801da806). Each file is written with `mkstemp` (owner-only) and replaced whole; a reader takes
+  only a regular file of its own user, not a link (`lstat`, `O_NOFOLLOW`), at most 1 KiB, and skips anything it
+  cannot read as a record. The supervisor kills only its own worker processes, and only a worker whose own file went
+  silent. Accepted.
+- Metrics directories (57bc2b1f). `mkdtemp` makes a directory of the launcher's pid and a random end, owner-only; a
+  start removes only this user's directories, not links, whose launcher no longer runs or has its own pid. Accepted;
+  an operator-chosen directory is an Info finding below.
+- Supervisor signals (8fc092b5). Stop signals go only to the supervisor's own children, by the pid of a process that
+  has not exited; a forced stop kills after `FORCED_WORKER_SECONDS`. Accepted.
+- Run goal framed (fb4340ea). `framed_for_agents` replaces a session's run goal, a plain string in the REST body, with
+  its frame by the session's member, cut so the frame fits the goal's 2,000 characters. Accepted.
+- `baton_standup` (f15465b0). It reads `reportStandup` with the caller's principal, so the operation's own scope
+  rules decide what it answers; project keys are read only for the entries the report returned; names and titles go
+  through `sanitize_inline()` and session notes through `frame()`, as in the other tools. Accepted.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | An estimates row numbered beside other steps' time in its cell, or beside its own step's time after its close, less the time report's group of that cell gives one person's time (AB-104) | Fixed in f692bae5 (D1066, ADR 0058 point 6): a row is numbered only over whole cells | Software architect (rule), Backend engineer |
+| 2 | Low | Retention removes a final month's intervals one ended session (and one interval) at a time, so two reads of the same month a day apart near the organization's retention (13 months by default) differ by one session's time: Lea's November total of 227 agent minutes over 4 people becomes 180 over 3 once Xavi's session is removed, and 47 is his time | Answer an accounting read only for a month that starts after the retention cutoff, so no read sees a month while retention removes parts of it; test first: a read of a month past the cutoff is refused | Backend engineer |
+| 3 | Low | In a cell of exactly 3 people that the reader is one of, agent minutes give the other two people's sum (D1063) and wall minutes how much of their time fell outside the reader's own; a reader who knows when the other two worked (one of them beside the reader all along, the other apart) gets each one's time. Not a regression: it holds for the project read's whole cell | Accepted under D1063 (D1075): it needs knowledge of others' hours the figures do not give, and C-SN-08 says so. Numbering only agent minutes where the reader is one of fewer than 4 people was the alternative | none |
+| 4 | Low | A shared rate budget of fewer tokens than the replica's workers gives 1 token per worker, so more than the budget; none does today (the smallest is 5, the default 4 workers), but the worker count is an operator setting | Refuse to start with more workers than the smallest shared budget, or give such a budget to one worker; C-BE-20 states the limit | Backend engineer |
+| 5 | Info | An operator-chosen `PROMETHEUS_MULTIPROC_DIR` is created with the process umask (commonly `0755`), or used as found, not owner-only, though `worker_health.py` says `share_across_workers` makes it so: other local users can read the workers' metric files, and write metric files the scrape adds up when the operator picked a directory others can write. Health files of other users are refused; metric files are not | Create a chosen directory owner-only, or refuse one another user can write | Backend engineer |
 
 ### Cross-tenant access
 
