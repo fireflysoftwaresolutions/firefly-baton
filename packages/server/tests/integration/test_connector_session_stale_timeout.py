@@ -54,10 +54,13 @@ async def quiet_chat_session(baton: Any, org: Organization, *, holding: str | No
     return session_id
 
 
-async def state_of(baton: Any, org: Organization, session_id: uuid.UUID) -> str:
+async def settled_state(baton: Any, org: Organization, session_id: uuid.UUID) -> str:
+    """The session's state once no sweep holds its row. The running server sweeps every second and locks the rows it
+    sweeps ``FOR NO KEY UPDATE SKIP LOCKED``, so the test's own sweep skips a session the server's sweep holds, and
+    that sweep decides it instead: ``FOR SHARE`` waits for it to commit, then reads what it decided."""
     async with baton.transaction("baton_app", org.id) as connection:
         return await connection.fetchval(
-            "SELECT state FROM baton.sessions WHERE org_id = $1 AND id = $2", org.id, session_id
+            "SELECT state FROM baton.sessions WHERE org_id = $1 AND id = $2 FOR SHARE", org.id, session_id
         )
 
 
@@ -70,11 +73,16 @@ async def test_a_stale_chat_session_stays_live_while_its_connector_claims_lease_
 
     await application.in_unit(organization.id, None, lambda: sessions.sweep(organization.id))
 
-    assert await state_of(baton, organization, holding) == "stale"
-    assert await state_of(baton, organization, empty_handed) == "ended"
+    assert await settled_state(baton, organization, holding) == "stale"
+    assert await settled_state(baton, organization, empty_handed) == "ended"
 
-    # A minute after the claim's lease ends, nothing live holds the session: the next sweep ends it.
+    # A minute after the claim's lease ends, nothing live holds the session: the next sweep ends it. The session row
+    # is held FOR SHARE while the lease changes, so a server sweep that read the old lease commits first, and every
+    # sweep after it reads the new one.
     async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "SELECT 1 FROM baton.sessions WHERE org_id = $1 AND id = $2 FOR SHARE", organization.id, holding
+        )
         await connection.execute(
             "UPDATE claims SET lease_end = now() - interval '1 minute' WHERE org_id = $1 AND holder_session_id = $2",
             organization.id,
@@ -82,4 +90,4 @@ async def test_a_stale_chat_session_stays_live_while_its_connector_claims_lease_
         )
     await application.in_unit(organization.id, None, lambda: sessions.sweep(organization.id))
 
-    assert await state_of(baton, organization, holding) == "ended"
+    assert await settled_state(baton, organization, holding) == "ended"
