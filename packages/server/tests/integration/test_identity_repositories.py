@@ -453,6 +453,29 @@ async def test_agents_read_by_id_come_with_their_capabilities_in_one_statement(
     assert len([statement for statement, _ in sent if "agent" in statement]) == 1
 
 
+async def test_agents_read_with_their_members_and_devices_come_in_one_statement(
+    identity: Any, organization: Any
+) -> None:
+    """A conflict's holder names an agent, the person it works for and the device it runs on: one round trip reads
+    all three, the agent with its capabilities."""
+    agents = SqlAgents()
+
+    with captured() as sent:
+        found = await in_unit(
+            settings(organization),
+            lambda: agents.get_many_with_members_and_devices(organization.id, [organization.agent_id]),
+        )
+
+    agent = found.agents[organization.agent_id]
+    assert (agent.member_id, agent.device_id) == (organization.member_id, organization.device_id)
+    assert list(found.members) == [organization.member_id]
+    assert found.members[organization.member_id].display_name == "Ana"
+    assert list(found.devices) == [organization.device_id]
+    assert found.devices[organization.device_id].name == "ana-mbp"
+    tables = ("baton.agents", "baton.agent_capabilities", "baton.members", "baton.devices")
+    assert len([statement for statement, _ in sent if any(table in statement for table in tables)]) == 1
+
+
 async def test_an_agents_capabilities_and_surfaces_are_stored_and_read_back_by_every_read(
     identity: Any, organization: Any
 ) -> None:

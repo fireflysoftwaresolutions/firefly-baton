@@ -62,6 +62,7 @@ from baton_server.identity.adapters.persistence.models import (
 from baton_server.identity.application.people import invitation_open
 from baton_server.identity.application.ports import (
     AgentRepository,
+    AgentsWithMembersAndDevices,
     AwayPeriodRepository,
     ConnectorRevocationStore,
     ConsoleSessionStore,
@@ -1079,6 +1080,16 @@ def _listed_agents(org_id: uuid.UUID, member_id: uuid.UUID | None) -> Specificat
     return Specification(apply)
 
 
+def _held_capabilities() -> Any:
+    """The array of an agent's capabilities, in order, as a column of a statement that reads ``agents``."""
+    return func.array(
+        select(AgentCapabilityModel.capability)
+        .where(AgentCapabilityModel.org_id == AgentModel.org_id, AgentCapabilityModel.agent_id == AgentModel.id)
+        .order_by(AgentCapabilityModel.capability)
+        .scalar_subquery()
+    )
+
+
 def _agent(row: AgentModel, capabilities: Sequence[str] | None) -> Agent:
     """An agent of its row and its capabilities."""
     agent = _mapper.project(row, Agent)
@@ -1150,18 +1161,40 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
         holder, a journal entry's actor) reads it here."""
         if not agent_ids:
             return {}
-        capabilities = func.array(
-            select(AgentCapabilityModel.capability)
-            .where(AgentCapabilityModel.org_id == AgentModel.org_id, AgentCapabilityModel.agent_id == AgentModel.id)
-            .order_by(AgentCapabilityModel.capability)
-            .scalar_subquery()
-        )
         rows = await self._require_session().execute(
-            select(AgentModel, capabilities).where(
+            select(AgentModel, _held_capabilities()).where(
                 AgentModel.org_id == org_id, AgentModel.id.in_(list(dict.fromkeys(agent_ids)))
             )
         )
         return {model.id: _agent(model, held) for model, held in rows}
+
+    async def get_many_with_members_and_devices(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
+    ) -> AgentsWithMembersAndDevices:
+        """One statement: the agents with their capabilities, and each agent's member and device by an outer join,
+        so a conflict's holder or an entry's actor costs identity one round trip."""
+        agents: dict[uuid.UUID, Agent] = {}
+        members: dict[uuid.UUID, Member] = {}
+        devices: dict[uuid.UUID, Device] = {}
+        if not agent_ids:
+            return AgentsWithMembersAndDevices(agents, members, devices)
+        rows = await self._require_session().execute(
+            select(AgentModel, _held_capabilities(), MemberModel, DeviceModel)
+            .outerjoin(
+                MemberModel, and_(MemberModel.org_id == AgentModel.org_id, MemberModel.id == AgentModel.member_id)
+            )
+            .outerjoin(
+                DeviceModel, and_(DeviceModel.org_id == AgentModel.org_id, DeviceModel.id == AgentModel.device_id)
+            )
+            .where(AgentModel.org_id == org_id, AgentModel.id.in_(list(dict.fromkeys(agent_ids))))
+        )
+        for model, held, member, device in rows:
+            agents[model.id] = _agent(model, held)
+            if member is not None:
+                members[member.id] = _mapper.project(member, Member)
+            if device is not None:
+                devices[device.id] = _mapper.project(device, Device)
+        return AgentsWithMembersAndDevices(agents, members, devices)
 
     async def find(
         self,

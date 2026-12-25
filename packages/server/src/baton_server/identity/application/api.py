@@ -298,18 +298,25 @@ class IdentityApi:
         service_accounts: Collection[uuid.UUID] = (),
     ) -> References:
         """Everything one answer names, one repository call per kind that is asked for. The agents are read first,
-        so their persons, integrating systems and devices come in the same member, service account and device reads
-        (R46.5, R46.9)."""
-        found_agents = await self._agents.get_many(org_id, set(agents)) if agents else {}
-        wanted_members = set(members) | {a.member_id for a in found_agents.values() if a.member_id is not None}
+        with their persons and devices in the same statement (R46.5, R46.9); only the members and devices no agent
+        names take a read of their own, and the agents' integrating systems come in the service account read."""
+        read = await self._agents.get_many_with_members_and_devices(org_id, set(agents)) if agents else None
+        found_agents = dict(read.agents) if read is not None else {}
+        found_members = dict(read.members) if read is not None else {}
+        found_devices = dict(read.devices) if read is not None else {}
+        wanted_members = set(members) - {a.member_id for a in found_agents.values()}
+        wanted_devices = set(devices) - {a.device_id for a in found_agents.values()}
         wanted_accounts = set(service_accounts) | {
             a.service_account_id for a in found_agents.values() if a.service_account_id is not None
         }
-        wanted_devices = set(devices) | {a.device_id for a in found_agents.values() if a.device_id is not None}
+        if wanted_members:
+            found_members.update(await self._members.get_many(org_id, wanted_members))
+        if wanted_devices:
+            found_devices.update(await self._devices.get_many(org_id, wanted_devices))
         return References(
-            members=await self._members.get_many(org_id, wanted_members) if wanted_members else {},
+            members=found_members,
             agents=found_agents,
-            devices=await self._devices.get_many(org_id, wanted_devices) if wanted_devices else {},
+            devices=found_devices,
             service_accounts=(
                 await self._service_accounts.get_many(org_id, wanted_accounts) if wanted_accounts else {}
             ),

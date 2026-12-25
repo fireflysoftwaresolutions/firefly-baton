@@ -298,9 +298,26 @@ class AwayPeriodRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class AgentsWithMembersAndDevices:
+    """Agents read by id with the member each works for and the device each runs on. A member or device an agent
+    names that is not found is absent, as from ``MemberRepository.get_many`` and ``DeviceRepository.get_many``."""
+
+    agents: Mapping[uuid.UUID, Agent]
+    members: Mapping[uuid.UUID, Member]
+    devices: Mapping[uuid.UUID, Device]
+
+
 class AgentRepository(Protocol):
     async def get(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> Agent | None: ...
     async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]: ...
+    async def get_many_with_members_and_devices(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
+    ) -> AgentsWithMembersAndDevices:
+        """Agents by id, each with its capabilities, its member and its device: what an answer names for a holder
+        or an actor (``IdentityApi.references``)."""
+        ...
+
     async def find(
         self,
         org_id: uuid.UUID,

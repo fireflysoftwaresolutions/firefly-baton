@@ -10,6 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Protocol
 
 from baton_server.identity.application.ports import (
+    AgentsWithMembersAndDevices,
     Delegation,
     MemberIdentity,
     MergeCounts,
@@ -832,6 +833,18 @@ class Agents:
 
     async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]:
         return {a.id: a for a in self.state.agents.values() if a.id in agent_ids}
+
+    async def get_many_with_members_and_devices(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
+    ) -> AgentsWithMembersAndDevices:
+        agents = await self.get_many(org_id, agent_ids)
+        members = {a.member_id: self.state.members.get(a.member_id) for a in agents.values() if a.member_id}
+        devices = {a.device_id: self.state.devices.get(a.device_id) for a in agents.values() if a.device_id}
+        return AgentsWithMembersAndDevices(
+            agents,
+            {key: member for key, member in members.items() if member is not None},
+            {key: device for key, device in devices.items() if device is not None},
+        )
 
     async def ids_of_members(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
