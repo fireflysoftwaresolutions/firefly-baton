@@ -93,6 +93,10 @@ interface Fake {
   plan?: Plan;
   /** The plan's revisions, newest first. */
   revisions?: PlanRevision[];
+  /** The status the plan's read answers with instead, as a server that is down for a moment would. */
+  planFails?: number;
+  /** The status the read of the plan's work answers with instead. */
+  workFails?: number;
 }
 
 async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: string) {
@@ -111,7 +115,9 @@ async function serve(fixture: ComponentFixture<unknown>, fake: Fake, reader: str
         else request.flush(url.includes('/requests/') ? takeRequest : {item: null, step: null, warnings: []});
         continue;
       }
-      if (url === '/v1/plans/P-launch') request.flush(fake.plan ?? plan);
+      const fails = url === '/v1/plans/P-launch' ? fake.planFails : url === '/v1/plans/P-launch/work' ? fake.workFails : undefined;
+      if (fails) request.flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'unavailable', status: fails}, {status: fails, statusText: 'Service Unavailable'});
+      else if (url === '/v1/plans/P-launch') request.flush(fake.plan ?? plan);
       else if (url === '/v1/plans/P-launch/revisions') request.flush({items: fake.revisions ?? [], next_cursor: null});
       else if (url === '/v1/board') request.flush(board());
       else if (url === '/v1/projects/prj_eu/grants') request.flush([{member: tom, role: 'contributor'}, {member: ben, role: 'contributor'}]);
@@ -176,6 +182,30 @@ async function render(reader: 'lea' | 'ben' = 'lea', fake: Fake = {writes: [], d
   const row = (title: string) => rows().find((one) => one.querySelector('.row-link')?.textContent?.includes(title))!;
   return {fixture, element, fake, rows, row, again: () => serve(fixture, fake, reader)};
 }
+
+describe('PlanPage, when it cannot load', () => {
+  it('names the plan in its page banner when the plan itself fails to load, with Try again, which loads it', async () => {
+    const fake: Fake = {writes: [], distribution: 'fresh', planFails: 503};
+    const {element, again} = await render('lea', fake);
+    const banner = element.querySelector('bt-banner') as HTMLElement;
+    expect(visibleText(banner.querySelector('.heading'))).toBe('baton could not load this plan');
+    expect([...banner.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Try again']);
+    expect(element.querySelector('.tabs')).toBeNull();
+    fake.planFails = undefined;
+    (banner.querySelector('button') as HTMLButtonElement).click();
+    await again();
+    expect(element.querySelector('bt-banner')).toBeNull();
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15');
+  });
+
+  it('keeps the tab’s own words and Retry in place when only who does what fails to load', async () => {
+    const {element} = await render('lea', {writes: [], distribution: 'fresh', workFails: 503});
+    const banner = element.querySelector('bt-banner') as HTMLElement;
+    expect(visibleText(banner.querySelector('.heading'))).toBe('Who does what could not load');
+    expect([...banner.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Retry']);
+    expect(element.querySelector('.tabs')).not.toBeNull();
+  });
+});
 
 describe('PlanPage, Who does what', () => {
   it('keeps an agent’s holder on one line with its Give to…, the name cut and whole on hover', async () => {

@@ -22,7 +22,7 @@ const ROWS: Row[] = [
   {page: 'Work types', path: '/org/work-types', heading: 'baton could not load types and playbooks'},
   {page: 'Sign-in', path: '/org/sign-in', heading: 'baton could not load the sign-in settings'},
   {page: 'a work item', path: '/items/T-ihu5cyodam75', heading: 'baton could not load this item'},
-  {page: 'a plan', path: '/plans/P-ii8hmdz02jjq', heading: 'Who does what could not load', fails: '/v1/plans/P-ii8hmdz02jjq'},
+  {page: 'a plan', path: '/plans/P-ii8hmdz02jjq', heading: 'baton could not load this plan', fails: '/v1/plans/P-ii8hmdz02jjq'},
   {page: 'People', path: '/org/people', heading: 'baton could not load the members', fails: '/v1/members'},
   {page: 'Teams', path: '/org/teams', heading: 'baton could not load the teams', fails: '/v1/teams'},
   {page: 'Devices', path: '/org/devices', heading: 'baton could not load your devices', fails: '/v1/devices'},
