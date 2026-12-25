@@ -176,10 +176,13 @@ through any other tool answers 403 `person-required` with `how` the person does 
   REST answer, carries its frame in its place, by the session's member (the run's owner), cut so the whole frame
   fits the goal's 2,000 characters. Hosts show the structured content to the model too, so text a person or agent
   wrote reaches it cleaned and framed, as the text part has it, never as written; the shape is unchanged. A contract
-  test compares, for every tool, the structured content with the REST answer in which each such
-  `AuthoredText.text` is replaced by its `framed` and each session's run goal by its frame. `baton_board`'s snapshot is no exception: the MCP App shows
-  people its texts without the frame ([mcp-app.md](mcp-app.md#text-and-safety-r3814), D945). The AI engineer
-  (Rama-Kandra) builds the server side, the Frontend engineer (Trinity) the App's.
+  test compares, for every tool but `baton_board`, the structured content with the REST answer in which each such
+  `AuthoredText.text` is replaced by its `framed` and each session's run goal by its frame.
+  `baton_board` is the MCP App's tool (`_meta.ui.visibility: ["app"]`), and its answer has two parts with two
+  readers: the structured content is the App's data, which shows people what others wrote, so each
+  `AuthoredText` keeps its `text` as written, with its frame in `framed`; the text part is the model's, and names
+  nobody and quotes no note. The model reads the board's people and notes through `baton_status`, whose structured
+  content and text frame every authored text ([mcp-app.md](mcp-app.md#text-and-safety-r3814), D1071).
 - One `text` content part: a short answer for the model, at most 6,000 characters (about 1,500 tokens), the
   conflict part at most 600 characters (R6.2), the briefing at most 2,000 (R29.4). The text part is built from fixed
   templates; every free text written by a person or agent goes through `frame()`, and every name, title, label,
@@ -282,11 +285,20 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - MCP conformance suites for 2025-11-25 and 2026-07-28 against the running server.
 - One test per tool: input examples validate against `inputSchema`; the answer validates against `outputSchema`;
   the structured content equals the REST answer of the mapped operation with each `AuthoredText.text` replaced by
-  its `framed` and each session's run goal by its frame, `baton_board` included; the text part stays under its limits and frames every authored text.
+  its `framed` and each session's run goal by its frame, for every tool but `baton_board`, whose structured
+  content keeps each text as written for the App (Answers); the text part stays under its limits and frames every
+  authored text.
 - Annotations: a test fails when a tool lacks a title, `readOnlyHint` or `destructiveHint` (R11.8).
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: the live board's two readers
+
+- **Fixed:** the Answers section and the compatibility tests said `baton_board`'s structured content carries each
+  `AuthoredText.text` in its frame; the server keeps it as written, and the MCP App shows it as it is. They now
+  say which part goes to whom: the structured content is the App's data, each text as written with its frame in
+  `framed`; the text part is the model's, and names nobody and quotes no note (D1071).
 
 ### 2026-12-25: the standup from chat
 
