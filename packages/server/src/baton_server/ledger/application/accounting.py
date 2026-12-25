@@ -6,7 +6,8 @@ only their own share of one over fewer (D21). Time outside the projects the read
 the reader's own time when they ask for themself. Each read takes one calendar month of the organization's time zone
 (D986): the time report and the export count it through its last ended day (C-SN-08), and the estimates report
 numbers it only once it is final, from each project's canonical rows of the month (C-SN-07). A month that starts
-before the organization's retention cutoff answers 422: retention is removing its time one ended session at a time.
+before the organization's retention cutoff answers 422: retention is removing its time one ended session at a time;
+for the same reason an estimates row whose run started before the first month the reads answer carries no number.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from baton_server.ledger.application.views import EstimateRow, EstimatesView, Ex
 from baton_server.ledger.domain.accounting import (
     DAY_NOT_FINAL,
     NOT_FINAL,
+    PAST_RETENTION,
     REPLAY_BOUND,
     SUPPRESSED,
     ActiveInterval,
@@ -46,6 +48,7 @@ from baton_server.ledger.domain.accounting import (
     day_start,
     month_cells,
     numbered_rows,
+    past_retention,
     place_event,
     replayable,
     retained,
@@ -338,12 +341,15 @@ class AccountingService:
     async def estimates(self, query: AccountingEstimates) -> EstimatesView:
         """The month's canonical rows, project by project (C-SN-07): the steps and runs closed in it, their items and
         one row per kind of work, decided over the whole project whatever the filters; ``run_id`` and ``kind_of_work``
-        select rows and never rebuild one. Rows carry numbers only once the month is final."""
+        select rows and never rebuild one. Rows carry numbers only once the month is final, and their time counts from
+        the first month the reads answer: a row whose run started before it, the runs of a kind's block included, is
+        withheld, "past retention", since retention is removing its older time one ended session at a time."""
         principal = query.principal
         require_scope(principal, Scope.READ)
         if query.kind_of_work is not None and not 1 <= len(query.kind_of_work) <= 60:
             raise ValidationFailed("A kind of work is 1 to 60 characters.", errors=[("/kind_of_work", "length")])
         month, now = await self._month(principal, query.month)
+        first = await self.retained_from(principal, now)
         projects = await self._projects(principal, query.project_id)
         closed = await self._execution.planned(
             principal, project_ids=projects, run_id=None, kind_of_work=None, start=month.start, end=month.end
@@ -357,13 +363,15 @@ class AccountingService:
         blocks = await self._execution.calibration_blocks(principal, list(calibrating), end=month.end)
         sets = [await self._month_set(principal, rows, blocks) for rows in by_project.values()]
         spans = _EstimateSpans(
-            await self._estimate_spans(principal, projects, [row for lines, kinds in sets for row in lines], sets, now)
+            await self._estimate_spans(
+                principal, projects, [row for lines, kinds in sets for row in lines], sets, first, now
+            )
         )
         scopes = [self._scopes(lines, kinds, spans) for lines, kinds in sets]
         wholes = await self._whole_cells(principal, month, now, scopes)
         rows: list[EstimateRow] = []
         for (lines, kinds), project_scopes, whole in zip(sets, scopes, wholes, strict=True):
-            rows += self._project_rows(principal, query, month, now, lines, kinds, project_scopes, whole, spans)
+            rows += self._project_rows(principal, query, month, now, first, lines, kinds, project_scopes, whole, spans)
         scope = "run" if query.run_id is not None else "project" if query.project_id is not None else "organization"
         return EstimatesView(scope, rows, month.key, month.final_from)
 
@@ -388,20 +396,18 @@ class AccountingService:
         projects: frozenset[uuid.UUID],
         lines: Sequence[Planned],
         sets: Sequence[tuple[list[Planned], list[tuple[str, list[Planned]]]]],
+        start: dt.datetime,
         now: dt.datetime,
     ) -> list[Span]:
+        """The rows' and samples' time from ``start``, the first month the reads answer."""
         samples = [row for _, kinds in sets for _, block in kinds for row in block]
         steps = frozenset(step for row in (*lines, *samples) for step in row.step_ids)
         items = frozenset(row.item_id for row in lines if not row.step_ids and row.item_id is not None)
         spans: list[Span] = []
         if steps:
-            spans += await self._spans(
-                principal, IntervalQuery(step_ids=steps, project_ids=projects), EARLIEST, now, now
-            )
+            spans += await self._spans(principal, IntervalQuery(step_ids=steps, project_ids=projects), start, now, now)
         if items:
-            spans += await self._spans(
-                principal, IntervalQuery(item_ids=items, project_ids=projects), EARLIEST, now, now
-            )
+            spans += await self._spans(principal, IntervalQuery(item_ids=items, project_ids=projects), start, now, now)
         return spans
 
     def _scopes(
@@ -424,35 +430,43 @@ class AccountingService:
         query: AccountingEstimates,
         month: CalendarMonth,
         now: dt.datetime,
+        first: dt.datetime,
         lines: Sequence[Planned],
         kinds: Sequence[tuple[str, list[Planned]]],
         scopes: Sequence[EstimateScope],
         whole: Callable[[EstimateScope], bool],
         spans: _EstimateSpans,
     ) -> list[EstimateRow]:
+        """Each selected row: past retention when one of its runs started before ``first``, whether or not the month
+        is final, since it never carries a number; otherwise numbered or withheld by the month and the rules."""
         numbered = numbered_rows(scopes, principal.member_id, month.zone, whole)
         final = month.is_final(now)
         selected = self._selected(query, lines)
         rows: list[EstimateRow] = []
         for row, scope, shown in zip(lines, scopes[: len(lines)], numbered[: len(lines)], strict=True):
-            if row in selected:
+            if row not in selected:
+                continue
+            if past_retention([row.run_started_at], first):
+                rows.append(self._past_retention(str(row.ref), row.kind_of_work, row.estimate_minutes))
+            elif final:
+                rows.append(self._row(principal, row, scope.spans, numbered=shown))
+            else:
                 rows.append(
-                    self._row(principal, row, scope.spans, numbered=shown)
-                    if final
-                    else self._withheld(
+                    self._withheld(
                         principal, str(row.ref), row.kind_of_work, row.estimate_minutes, scope.spans, NOT_FINAL
                     )
                 )
         chosen = {row.kind_of_work for row in selected if row.kind_of_work is not None}
         for (kind, block), scope, shown in zip(kinds, scopes[len(lines) :], numbered[len(lines) :], strict=True):
-            if (query.run_id is None and query.kind_of_work is None) or kind in chosen:
-                rows.append(
-                    self._calibration(principal, kind, block, spans, numbered=shown)
-                    if final
-                    else self._withheld(
-                        principal, f"kind_of_work:{kind}", kind, self._block_estimate(block), scope.spans, NOT_FINAL
-                    )
-                )
+            if not ((query.run_id is None and query.kind_of_work is None) or kind in chosen):
+                continue
+            ref, estimate = f"kind_of_work:{kind}", self._block_estimate(block)
+            if past_retention((sample.run_started_at for sample in block), first):
+                rows.append(self._past_retention(ref, kind, estimate))
+            elif final:
+                rows.append(self._calibration(principal, kind, block, spans, numbered=shown))
+            else:
+                rows.append(self._withheld(principal, ref, kind, estimate, scope.spans, NOT_FINAL))
         return rows
 
     async def _whole_cells(
@@ -525,7 +539,7 @@ class AccountingService:
 
     async def _item_lines(self, principal: Principal, planned: Sequence[Planned]) -> list[Planned]:
         """One row per work item with a run row here, in the order of its first run row: its runs' steps and the sum
-        of their estimates, null when none has one (ADR 0055), closed with its last run."""
+        of their estimates, null when none has one (ADR 0055), started with its first run and closed with its last."""
         runs: dict[uuid.UUID, list[Planned]] = {}
         for row in planned:
             if row.ref.type is NodeType.RUN and row.item_id is not None:
@@ -547,21 +561,27 @@ class AccountingService:
                     item_id,
                     closed_at=max((row.closed_at for row in found if row.closed_at is not None), default=None),
                     project_id=found[0].project_id,
+                    run_started_at=min(
+                        (row.run_started_at for row in found if row.run_started_at is not None), default=None
+                    ),
                 )
             )
         return lines
 
     @staticmethod
     def _covered(row: Planned, spans: _EstimateSpans) -> list[Span]:
-        """A step, run or item's time is its steps'; an item's estimate without steps is the item's time; each up to
-        its close (C-SN-07), so work after a close never changes the month it closed in. Its spans keep the order
-        they were read in."""
+        """A step, run or item's time is its steps'; an item's estimate without steps is the item's time from its first
+        run's start, as no step's time precedes its run's; each up to its close (C-SN-07), so work after a close never
+        changes the month it closed in. Its spans keep the order they were read in."""
         if len(row.step_ids) == 1:
             found = [span for _, span in spans.by_step.get(next(iter(row.step_ids)), ())]
         elif row.step_ids:
             found = [span for _, span in sorted(pair for step in row.step_ids for pair in spans.by_step.get(step, ()))]
         else:
             found = [span for _, span in spans.by_item.get(row.item_id, ())] if row.item_id is not None else []
+            if row.run_started_at is not None:
+                lower = row.run_started_at
+                found = [replace(span, start=max(span.start, lower)) for span in found if span.end > lower]
         if row.closed_at is None:
             return found
         upper = row.closed_at
@@ -570,6 +590,11 @@ class AccountingService:
     @staticmethod
     def _block_estimate(block: Sequence[Planned]) -> int | None:
         return sum(row.estimate_minutes or 0 for row in block) or None
+
+    @staticmethod
+    def _past_retention(ref: str, kind: str | None, estimate: int | None) -> EstimateRow:
+        """A row whose time retention may be removing: no number and no share of the reader's, which shrinks too."""
+        return EstimateRow(ref, kind, estimate, None, None, PAST_RETENTION)
 
     @staticmethod
     def _withheld(

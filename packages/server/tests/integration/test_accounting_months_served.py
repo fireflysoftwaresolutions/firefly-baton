@@ -1059,3 +1059,74 @@ async def test_an_items_spent_time_counts_from_the_first_month_retention_has_not
     after = await spent_on(application, lea, human)
 
     assert (before, after) == (167, 60)
+
+
+async def test_a_kinds_block_reaching_before_the_first_retained_month_never_reads_less_after_retention_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """Research's first block of 20 samples holds 19 runs ended 4 months back, the first with 30 minutes of the
+    reader's work, and the comparison run ended 2 months back with 20; each run started the day before it ended. The
+    month 2 months back is final and reads research's row at 50 minutes. Once the retention of ended sessions runs with
+    3 months kept and the cleanup removes the intervals that ended before its cutoff, the block's older time is gone:
+    a second read of that month gives 50 minutes again or withholds the row, "past retention", with no share of the
+    reader's, and never the 20 minutes that remain. The comparison run started inside the month and keeps its 20
+    minutes in both reads."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+    old, final = months_back(now, 4), months_back(now, 2)
+    ended_old = dt.datetime.combine(old.replace(day=2), dt.time(12), tzinfo=dt.UTC)
+    ended_final = dt.datetime.combine(final.replace(day=2), dt.time(12), tzinfo=dt.UTC)
+    token = await issue(organization)
+    session_id = await start_session(token, organization, project_id=organization.project_id)
+    first, (rules,) = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        kind_of_work="research",
+        estimate_minutes=1,
+        steps=[{"name": "Read the programme's rules", "kind_of_work": "research"}],
+    )
+    await ended_run(baton, organization, first, ended_old)
+    comparison, (compare,) = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        kind_of_work="research",
+        estimate_minutes=20,
+        steps=[{"name": "Compare the regional programmes", "kind_of_work": "research"}],
+    )
+    await done_runs(baton, organization, first, range(2, 20), ended_old)
+    await ended_run(baton, organization, comparison, ended_final)
+    await worked(baton, organization, session_id, rules, ended_old - dt.timedelta(hours=2), 30)
+    await worked(baton, organization, session_id, compare, ended_final - dt.timedelta(hours=2), 20)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE progress_runs SET started_at = ended_at - interval '1 day' WHERE org_id = $1", organization.id
+        )
+
+    def shown(rows: list[Any]) -> list[tuple[str, int, float | None, str | None]]:
+        return [
+            (row["ref"], row["estimate_minutes"], row["actual_minutes"], row["suppressed"])
+            for row in rows
+            if row["ref"] in ("kind_of_work:research", f"run:{comparison}")
+        ]
+
+    before = shown(await estimate_rows(application, organization, token, f"{final:%Y-%m}"))
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute("UPDATE organizations SET retention_months = 3 WHERE id = $1", organization.id)
+        await connection.fetch("SELECT * FROM baton.baton_sessions_apply_retention($1, 100)", organization.id)
+    async with baton.transaction("baton_app", organization.id, journaled=False) as connection:
+        await connection.execute(
+            "DELETE FROM active_intervals WHERE org_id = $1 AND last_event_at < now() - make_interval(months => 3)",
+            organization.id,
+        )
+    after = shown(await estimate_rows(application, organization, token, f"{final:%Y-%m}"))
+
+    assert before == [(f"run:{comparison}", 20, 20.0, None), ("kind_of_work:research", 210, 50.0, None)]
+    assert after == [(f"run:{comparison}", 20, 20.0, None), ("kind_of_work:research", 210, None, "past retention")]

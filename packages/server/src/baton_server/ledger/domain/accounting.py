@@ -396,6 +396,14 @@ def retained_from(cutoff: dt.datetime | None, tz: ZoneInfo) -> dt.datetime | Non
     return start if start >= bound else _midnight(_next_month(first), tz)
 
 
+def past_retention(run_starts: Iterable[dt.datetime | None], first: dt.datetime) -> bool:
+    """Whether an estimates row may hold time retention is removing: one of its runs started before ``first``, the
+    first month the reads answer (``retained_from``). No time of a run's steps precedes the run's start, so a row whose
+    runs all started from ``first`` holds none of it, and two reads of its month give the same figures however
+    retention moves; any other row carries no number and no share of the reader's, which shrinks with it."""
+    return any(start is not None and start < first for start in run_starts)
+
+
 def month_parts(spans: Iterable[Span], tz: ZoneInfo) -> dict[str, list[Span]]:
     """The spans cut at the month boundaries of ``tz``, by month (``2026-12``)."""
     parts: dict[str, list[Span]] = {}
