@@ -18,6 +18,8 @@ from baton_server.ledger.application.ports import Planned
 from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
 from baton_server.ledger.domain.refs import NodeRef, NodeType
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.principal import ProjectRole
+from baton_server.work.domain.items import Actor, WorkItem
 from packages.server.tests.unit.ledger.test_ledger_services import (
     AGENT,
     ANA,
@@ -32,6 +34,9 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
 )
 
 DAN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f0f0")
+XAVI = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f1f1")
+YARA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f2f2")
+ZOE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f3f3")
 KIND = "review"
 NOT_FINAL = "the month is not final"
 DAY_NOT_FINAL = "the day is not final"
@@ -246,22 +251,30 @@ async def test_an_ended_months_total_minus_its_shown_days_is_never_one_persons_t
 
 async def test_a_groups_day_by_day_growth_in_the_running_month_is_withheld(payments: Harness) -> None:
     """A group of the running month read on two days differs by its time on the day between: the item whose December
-    15 is Ben's alone is withheld, though its December covers three people, while the total and the other group,
-    whose every day covers at least 3 people, keep their numbers."""
+    15 is Ben's alone is withheld, though its December covers three people, while the other group, whose every day
+    covers at least 3 people, keeps its number. December 15, and the total, cover Ben's time alone on the item that
+    day, so they are withheld too: December 15 minus the shown group would be his 50 minutes."""
     await ab101(payments)
     for member in (ANA, CARA, DAN):
         await harness_without_item(payments, member, at(15, 14), 10)
     payments.clock.current = at(23, 10)
 
-    view = await payments.accounting.time(
-        AccountingTime(principal(LEA), "project", encode("prj", payments.project), group_by="item", month="2026-12")
-    )
+    def read(group_by: str) -> AccountingTime:
+        return AccountingTime(
+            principal(LEA), "project", encode("prj", payments.project), group_by=group_by, month="2026-12"
+        )
+
+    view, by_day = await payments.accounting.time(read("item")), await payments.accounting.time(read("day"))
 
     assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in view.groups] == [
         (payments.item, None, SUPPRESSED),
         ("none", 10.0, None),
     ]
-    assert view.total.wall_minutes == 165.0
+    assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in by_day.groups] == [
+        ("2026-12-14", 105.0, None),
+        ("2026-12-15", None, SUPPRESSED),
+    ]
+    assert (view.total.wall_minutes, view.total.suppressed) == (None, SUPPRESSED)
 
 
 async def harness_without_item(harness: Harness, member: uuid.UUID, start: dt.datetime, minutes: int) -> None:
@@ -279,6 +292,90 @@ async def harness_without_item(harness: Harness, member: uuid.UUID, start: dt.da
             start + dt.timedelta(minutes=minutes - 5),
         )
     )
+
+
+async def on_item(harness: Harness, member: uuid.UUID, item: uuid.UUID, start: dt.datetime, minutes: int) -> None:
+    """One interval of the member's own session on ``item`` in Payments."""
+    await harness.intervals.add(
+        ActiveInterval(
+            uuid.uuid4(),
+            ORG,
+            uuid.uuid4(),
+            AGENT,
+            member,
+            WorkContext(harness.project, item, None, None),
+            start,
+            start + dt.timedelta(minutes=minutes),
+            start + dt.timedelta(minutes=minutes - 5),
+        )
+    )
+
+
+def payments_item(harness: Harness, number: int) -> uuid.UUID:
+    """Payments' task PAY-``number``."""
+    created, _ = WorkItem.create(
+        id=uuid.UUID(int=3000 + number),
+        org_id=ORG,
+        human_id=f"PAY-{number}",
+        type="task",
+        project_id=harness.project,
+        initiative_id=None,
+        title=f"Payments task {number}",
+        actor=Actor(ANA, ProjectRole.MAINTAINER),
+        now=harness.clock.current,
+    )
+    harness.items.rows[created.id] = created
+    return created.id
+
+
+async def test_xavis_minutes_are_never_a_shown_day_minus_a_shown_item(payments: Harness) -> None:
+    """AB-102: Ana, Ben and Cara work an hour each on PAY-1 on November 2 and Xavi alone 47 minutes on PAY-3 that
+    afternoon; Yara and Zoe each work alone on another item on November 3. Lea's November export answers days and
+    items in one read, and her two time reports group the month by day and by item: November 2 (227 agent minutes
+    over 4 people) carries no number while PAY-1 (180 over 3) does, so no shown figure minus another gives Xavi's
+    47 minutes."""
+    pay1, pay3, pay4, pay5 = (payments_item(payments, number) for number in (1, 3, 4, 5))
+    for member in (ANA, BEN, CARA):
+        await on_item(payments, member, pay1, at(2, 9, month=11), 60)
+    await on_item(payments, XAVI, pay3, at(2, 14, month=11), 47)
+    await on_item(payments, YARA, pay4, at(3, 9, month=11), 30)
+    await on_item(payments, ZOE, pay5, at(3, 10, month=11), 20)
+    payments.clock.current = at(10, 10)  # November is final
+    project = encode("prj", payments.project)
+
+    exported = await payments.accounting.export(AccountingExport(principal(LEA), "project", project, month="2026-11"))
+    by = {
+        group_by: await payments.accounting.time(
+            AccountingTime(principal(LEA), "project", project, group_by=group_by, month="2026-11")
+        )
+        for group_by in ("day", "item")
+    }
+
+    rows = [(row["group"], row["key"], row["agent_minutes"], row["suppressed"]) for row in exported.rows]
+    assert rows == [
+        ("day", "2026-11-02", None, SUPPRESSED),
+        ("day", "2026-11-03", None, SUPPRESSED),
+        ("item", "PAY-1", 180.0, None),
+        ("item", "PAY-3", None, SUPPRESSED),
+        ("item", "PAY-4", None, SUPPRESSED),
+        ("item", "PAY-5", None, SUPPRESSED),
+    ]
+    read = [(group_by, g.key, g.figure.agent_minutes) for group_by, v in by.items() for g in v.groups]
+    assert read == [(group, key, minutes) for group, key, minutes, _ in rows]
+    assert {(v.total.agent_minutes, v.total.suppressed) for v in by.values()} == {(None, SUPPRESSED)}
+    shown = [
+        minutes
+        for figure in (*(g.figure for v in by.values() for g in v.groups), *(v.total for v in by.values()))
+        for minutes in (figure.wall_minutes, figure.agent_minutes)
+        if minutes is not None
+    ]
+    shown += [
+        value
+        for row in exported.rows
+        for value in (row["wall_minutes"], row["agent_minutes"])
+        if isinstance(value, float)
+    ]
+    assert all(round(abs(a - b), 2) != 47.0 for a, b in itertools.combinations(shown, 2))
 
 
 async def test_a_day_younger_than_the_replay_bound_shows_each_reader_only_their_own_time(payments: Harness) -> None:

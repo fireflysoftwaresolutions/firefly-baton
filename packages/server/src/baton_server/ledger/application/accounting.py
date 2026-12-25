@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 
 from pyfly.container import service
@@ -40,7 +40,7 @@ from baton_server.ledger.domain.accounting import (
     calibration,
     clip,
     day_parts,
-    key_parts,
+    month_cells,
     numbered_rows,
     place_event,
     replayable,
@@ -182,33 +182,30 @@ class AccountingService:
         now = await self._clock.now()
         return calendar_month(value, zone(await self._directory.time_zone(principal.org_id)), now), now
 
-    async def _partitions(
-        self, principal: Principal, spans: Sequence[Span], days: Sequence[tuple[str, dt.datetime, dt.datetime]]
-    ) -> dict[GroupBy, list[tuple[str, list[Span]]]]:
-        """The month's spans under every partition a read may group by: the total is decided over all of them."""
+    async def _labels(self, principal: Principal, spans: Sequence[Span]) -> dict[GroupBy, Callable[[Span], str]]:
+        """What names a span's item, project and kind of work in a read's groups and cells; "none" for none."""
         org_id = principal.org_id
         items = await self._items.item_summaries(org_id, {s.item_id for s in spans if s.item_id})
         projects = await self._portfolio.projects(org_id, {s.project_id for s in spans if s.project_id})
         kinds = await self._execution.kinds_of_work(org_id, {s.step_id for s in spans if s.step_id})
         return {
-            GroupBy.DAY: day_parts(spans, days),
-            GroupBy.ITEM: key_parts(
-                spans, lambda s: s.item_id, lambda k: items[k].human_id if k is not None and k in items else "none"
+            GroupBy.ITEM: lambda s: (
+                items[s.item_id].human_id if s.item_id is not None and s.item_id in items else "none"
             ),
-            GroupBy.PROJECT: key_parts(
-                spans, lambda s: s.project_id, lambda k: projects[k].key if k is not None and k in projects else "none"
+            GroupBy.PROJECT: lambda s: (
+                projects[s.project_id].key if s.project_id is not None and s.project_id in projects else "none"
             ),
-            GroupBy.KIND_OF_WORK: key_parts(
-                spans, lambda s: kinds.get(s.step_id) if s.step_id else None, lambda k: k or "none"
-            ),
+            GroupBy.KIND_OF_WORK: lambda s: (kinds.get(s.step_id) if s.step_id else None) or "none",
         }
 
     async def _report(
         self, principal: Principal, scope: ScopeKind, scope_id: str, month_key: str | None
     ) -> tuple[CalendarMonth, dt.datetime, Figure, dict[GroupBy, list[Group]]]:
-        """The month through its last ended day (C-SN-08): its total and its groups under every partition. A day
-        counts others' time only once the replay bound has passed after it (D1019); a younger ended day is a group of
-        the reader's own time, "the day is not final"."""
+        """The month through its last ended day (C-SN-08): its total and its groups under every grouping, decided
+        over its cells (a day, an item, a project and a kind of work), so the export, which answers days and items in
+        one read, and two reads grouped differently read the same decision. A day counts others' time only once the
+        replay bound has passed after it (D1019); a younger ended day is a group of the reader's own time, "the day is
+        not final"."""
         month, now = await self._month(principal, month_key)
         query = await self._query(principal, scope, scope_id)
         end = month.ended_through(now)
@@ -216,8 +213,8 @@ class AccountingService:
         found = await self._spans(principal, query, month.start, end, now) if end > month.start else []
         spans = settled(found, final, principal.member_id)
         days = calendar_days(month.start, end, month.zone)
-        running = [(lower, upper) for _, lower, upper in days] if final < month.end else None
-        total, groups = time_report(spans, await self._partitions(principal, spans, days), running, principal.member_id)
+        cells = month_cells(spans, days, await self._labels(principal, spans))
+        total, groups = time_report(cells, principal.member_id)
         young = day_parts(found, [day for day in days if day[1] >= final])
         groups[GroupBy.DAY] = sorted(
             [group for group in groups[GroupBy.DAY] if group.key not in {key for key, _ in young}]
@@ -460,7 +457,8 @@ class AccountingService:
 
     async def export(self, query: AccountingExport) -> ExportView:
         """Time per day and per item of a member, team or project scope for one month, under the time report's rules
-        (R36.6, C-SN-08)."""
+        and with its decision (R36.6, C-SN-08): a day or an item carries a number only when every cell it covers may
+        be shown."""
         principal = query.principal
         require_scope(principal, Scope.READ)
         scope = parse_enum(ScopeKind, query.scope, "/scope")

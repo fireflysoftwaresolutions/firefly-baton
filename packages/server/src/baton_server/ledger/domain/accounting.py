@@ -11,9 +11,11 @@ number (D21, PO-4). Figures are never ranked or compared between people.
 
 Periods (D986, C-SN-07, C-SN-08): the accounting reads take one calendar month of the organization's time zone, the
 only partition of time they know, so no two reads cover periods that overlap without nesting. A time report counts the
-month through its last ended day, and its total, and each group, carries a number only when what the same read
-withholds cannot be subtracted from it. An estimates report numbers a month only once it is final: ended, and the
-longest replay the server accepts for activity (7 days) past, so its figures never change between two reads.
+month through its last ended day, in cells of one day, item, project and kind of work; its total, and a group of any
+grouping, carries a number only when every cell it covers is empty, the reader's own, or covers at least 3 people, so
+no shown number, alone or less another, holds a withheld cell's time. An estimates report numbers a month only once
+it is final: ended, and the longest replay the server accepts for activity (7 days) past, so its figures never change
+between two reads.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import datetime as dt
 import re
 import statistics
 import uuid
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
@@ -323,14 +325,20 @@ class CalendarMonth(ValueObject):
 
 
 def calendar_month(value: str | None, tz: ZoneInfo, now: dt.datetime) -> CalendarMonth:
-    """``YYYY-MM`` in ``tz``; 422 at ``/month`` for none, another form, or a month that has not started (D986)."""
+    """``YYYY-MM`` in ``tz``; 422 at ``/month`` for none, another form, a month whose start or end no date holds (year
+    0, December 9999, January of year 1 east of UTC), or a month that has not started (D986)."""
     if value is None:
         raise ValidationFailed("The accounting reads take one month.", errors=[("/month", "required")])
     found = _MONTH.match(value)
     if found is None:
         raise ValidationFailed("A month is YYYY-MM.", errors=[("/month", "not YYYY-MM")])
-    first = dt.date(int(found.group(1)), int(found.group(2)), 1)
-    month = CalendarMonth(value, _midnight(first, tz), _midnight(_next_month(first), tz), tz)
+    try:
+        first = dt.date(int(found.group(1)), int(found.group(2)), 1)
+        month = CalendarMonth(value, _midnight(first, tz), _midnight(_next_month(first), tz), tz)
+    except (ValueError, OverflowError):
+        raise ValidationFailed(
+            "The month starts or ends outside the years 1 to 9999.", errors=[("/month", "out of range")]
+        ) from None
     if month.start > now:
         raise ValidationFailed("The month has not started.", errors=[("/month", "not started")])
     return month
@@ -389,14 +397,42 @@ def day_parts(
     return [(key, inside) for key, inside in parts if inside]
 
 
-def key_parts[K: Hashable](
-    spans: Sequence[Span], key_of: Callable[[Span], K], label: Callable[[K], str]
-) -> list[tuple[str, list[Span]]]:
-    """The spans by a key of each (an item, a project, a kind of work), ordered by their label."""
-    buckets: dict[K, list[Span]] = {}
-    for span in spans:
-        buckets.setdefault(key_of(span), []).append(span)
-    return sorted(((label(key), members) for key, members in buckets.items()), key=lambda part: part[0])
+@dataclass(frozen=True, slots=True)
+class Cell:
+    """A month's time on one day, item, project and kind of work: the finest part the groupings of a time report
+    share, so the total and every group of any grouping is a union of cells."""
+
+    day: str
+    item: str
+    project: str
+    kind_of_work: str
+    spans: tuple[Span, ...]
+
+    def key(self, by: GroupBy) -> str:
+        match by:
+            case GroupBy.DAY:
+                return self.day
+            case GroupBy.ITEM:
+                return self.item
+            case GroupBy.PROJECT:
+                return self.project
+            case GroupBy.KIND_OF_WORK:
+                return self.kind_of_work
+
+
+def month_cells(
+    spans: Sequence[Span],
+    days: Sequence[tuple[str, dt.datetime, dt.datetime]],
+    labels: Mapping[GroupBy, Callable[[Span], str]],
+) -> list[Cell]:
+    """The spans cut at the days' bounds and put in the cell of their day and of the item, project and kind of work
+    ``labels`` names for each, ordered by day, item, project and kind of work."""
+    buckets: dict[tuple[str, str, str, str], list[Span]] = {}
+    for day, inside in day_parts(spans, days):
+        for span in inside:
+            names = (labels[GroupBy.ITEM](span), labels[GroupBy.PROJECT](span), labels[GroupBy.KIND_OF_WORK](span))
+            buckets.setdefault((day, *names), []).append(span)
+    return [Cell(*key, tuple(members)) for key, members in sorted(buckets.items(), key=lambda bucket: bucket[0])]
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,46 +450,29 @@ def withheld(spans: Sequence[Span], reader_member_id: uuid.UUID | None, reason: 
     return Figure(share.wall_minutes, share.agent_minutes, share.contributors, reason)
 
 
-def time_report(
-    spans: Sequence[Span],
-    partitions: Mapping[GroupBy, Sequence[tuple[str, Sequence[Span]]]],
-    running: Sequence[tuple[dt.datetime, dt.datetime]] | None,
-    reader_member_id: uuid.UUID | None,
-) -> tuple[Figure, dict[GroupBy, list[Group]]]:
-    """A month's total and its groups under every partition the reads offer (C-SN-08). ``running``: the ended days of
-    a month still running, whose reads on two days differ by a day's time; None for a month that has ended.
+def time_report(cells: Sequence[Cell], reader_member_id: uuid.UUID | None) -> tuple[Figure, dict[GroupBy, list[Group]]]:
+    """A month's total and its groups under every grouping the reads offer (C-SN-08), from its cells.
 
-    A part, the total or a group, is whole when its time and, in a running month, each ended day's part of it are the
-    reader's alone or cover at least 3 people. The total carries a number only when it is whole and, under each
-    partition, the groups that are not whole together are none, the reader's own, or cover at least 3 people, so the
-    total minus the shown groups of any read shows no one's time; it is decided the same whatever the read groups by.
-    While the total is withheld, a partition whose groups are all whole would add up to it, so they are withheld too.
-    A part under 3 people shows the reader only their own share, as every figure does."""
+    A cell may be shown when it is the reader's alone or covers at least 3 people. The total, and a group of any
+    grouping (day, item, project, kind of work), carries a number only when every cell it covers may be shown, so no
+    shown number holds time of a cell that may not be shown, and no sum or difference of shown numbers, of one read
+    or of reads grouped differently, gives it: the decision is the same whatever the read groups by. Since the cells
+    are days, a group of the running month also grows from one day's read to the next only by cells that may be
+    shown. A withheld part shows the reader only their own share, as every figure does."""
 
-    def whole(part: Sequence[Span]) -> bool:
-        if not _may_show(part, reader_member_id):
-            return False
-        return running is None or all(
-            _may_show(_within(part, lower, upper), reader_member_id) for lower, upper in running
-        )
-
-    def shown(part: Sequence[Span], numbered: bool) -> Figure:
+    def shown(members: Sequence[tuple[Cell, bool]]) -> Figure:
+        part = [span for cell, _ in members for span in cell.spans]
         if not _may_show(part, reader_member_id):
             return figure(part, reader_member_id)
-        return figure(part, reader_member_id) if numbered else withheld(part, reader_member_id)
+        if all(may for _, may in members):
+            return figure(part, reader_member_id)
+        return withheld(part, reader_member_id)
 
-    wholes = {by: [whole(part) for _, part in parts] for by, parts in partitions.items()}
-    total_whole = whole(spans) and all(
-        _may_show(
-            [span for (_, part), ok in zip(parts, wholes[by], strict=True) if not ok for span in part], reader_member_id
-        )
-        for by, parts in partitions.items()
-    )
-    groups = {
-        by: [
-            Group(key, shown(part, ok and (total_whole or not all(wholes[by]))))
-            for (key, part), ok in zip(parts, wholes[by], strict=True)
-        ]
-        for by, parts in partitions.items()
-    }
-    return shown(spans, total_whole), groups
+    decided = [(cell, _may_show(cell.spans, reader_member_id)) for cell in cells]
+    groups: dict[GroupBy, list[Group]] = {}
+    for by in GroupBy:
+        buckets: dict[str, list[tuple[Cell, bool]]] = {}
+        for cell, may in decided:
+            buckets.setdefault(cell.key(by), []).append((cell, may))
+        groups[by] = [Group(key, shown(members)) for key, members in sorted(buckets.items(), key=lambda b: b[0])]
+    return shown(decided), groups

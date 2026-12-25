@@ -9,6 +9,7 @@ from baton_protocol.ids import encode
 from baton_server.ledger.domain.accounting import (
     ActiveInterval,
     EstimateScope,
+    GroupBy,
     Placement,
     Span,
     WorkContext,
@@ -17,9 +18,11 @@ from baton_server.ledger.domain.accounting import (
     calendar_month,
     calibration,
     figure,
+    month_cells,
     numbered_rows,
     place_event,
     settled,
+    time_report,
     zone,
 )
 from baton_server.ledger.domain.approvals import (
@@ -683,6 +686,44 @@ def test_an_ended_day_counts_others_time_only_once_the_replay_bound_has_passed_a
     assert [span.member_id for span in settled(day, six, ANA)] == [ANA]
     assert settled(day, six, LEA) == []
     assert figure(settled(day, seven, LEA), LEA).wall_minutes == 60.0
+
+
+def test_a_day_whose_cells_hold_one_persons_time_alone_shows_no_number_beside_an_item_of_three() -> None:
+    """AB-102: Ana, Ben and Cara work an hour each on PAY-1 on November 2 and Xavi alone 47 minutes on PAY-3 that
+    afternoon; Yara and Zoe each work alone on another item on November 3. November 2 covers Xavi's cell, so it
+    carries no number (227 agent minutes over 4 people), while PAY-1 shows its 180 over 3; the total covers Xavi's
+    cell too. Nothing shown minus PAY-1 is his 47 minutes."""
+    xavi, yara, zoe = uuid.UUID(int=31), uuid.UUID(int=32), uuid.UUID(int=33)
+    pay = {uuid.UUID(int=40 + n): f"PAY-{n}" for n in (1, 3, 4, 5)}
+    pay1, pay3, pay4, pay5 = pay
+    second, third = dt.datetime(2026, 11, 2, tzinfo=dt.UTC), dt.datetime(2026, 11, 3, tzinfo=dt.UTC)
+
+    def worked(n: int, member: uuid.UUID, item: uuid.UUID, start: dt.datetime, minutes: int) -> Span:
+        return Span(uuid.UUID(int=n), member, start, start + dt.timedelta(minutes=minutes), item_id=item)
+
+    spans = [
+        *(worked(n, member, pay1, second + dt.timedelta(hours=9), 60) for n, member in enumerate((ANA, BEN, CARA))),
+        worked(3, xavi, pay3, second + dt.timedelta(hours=14), 47),
+        worked(4, yara, pay4, third + dt.timedelta(hours=9), 30),
+        worked(5, zoe, pay5, third + dt.timedelta(hours=10), 20),
+    ]
+    days = calendar_days(second, third + dt.timedelta(days=1), zone("UTC"))
+    labels = {
+        GroupBy.ITEM: lambda s: pay[s.item_id] if s.item_id is not None else "none",
+        GroupBy.PROJECT: lambda s: "acme/payments",
+        GroupBy.KIND_OF_WORK: lambda s: "none",
+    }
+
+    total, groups = time_report(month_cells(spans, days, labels), LEA)
+
+    shown = {(by, group.key): group.figure for by, found in groups.items() for group in found}
+    assert (shown[GroupBy.DAY, "2026-11-02"].agent_minutes, shown[GroupBy.DAY, "2026-11-02"].suppressed) == (
+        None,
+        "fewer than 3 people",
+    )
+    assert (shown[GroupBy.ITEM, "PAY-1"].agent_minutes, shown[GroupBy.ITEM, "PAY-1"].contributors) == (180.0, 3)
+    assert (total.agent_minutes, total.suppressed) == (None, "fewer than 3 people")
+    assert [(group.key, group.figure.agent_minutes) for group in groups[GroupBy.PROJECT]] == [("acme/payments", None)]
 
 
 def test_an_estimate_shows_no_ratio_against_a_share_of_the_time() -> None:

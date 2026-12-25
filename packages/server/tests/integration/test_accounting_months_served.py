@@ -19,7 +19,7 @@ from asyncpg import Range
 from baton_protocol.ids import decode, encode
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp import conftest as served
-from packages.server.tests.mcp.conftest import Running
+from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import http
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
@@ -520,3 +520,116 @@ async def test_a_step_closed_in_october_of_a_run_ending_after_october_is_final_g
     october = await estimate_rows(application, organization, token, "2026-10")
     assert [row["ref"] for row in before] == [f"step:{encode('stp', compare)}"]
     assert october == before
+
+
+async def at_work(
+    baton: Any,
+    organization: Organization,
+    session_id: uuid.UUID,
+    person: tuple[uuid.UUID, uuid.UUID],
+    item: uuid.UUID,
+    start: dt.datetime,
+    minutes: int,
+) -> None:
+    """``person`` (member, agent) active ``minutes`` from ``start`` on ``item`` in the project, in their session."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO active_intervals (org_id, id, session_id, member_id, agent_id, project_id, item_id, "
+            "period, last_event_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            organization.id,
+            uuid.uuid4(),
+            session_id,
+            *person,
+            organization.project_id,
+            item,
+            Range(start, start + dt.timedelta(minutes=minutes), lower_inc=True, upper_inc=False),
+            start + dt.timedelta(minutes=minutes - 5),
+        )
+
+
+async def test_xavis_minutes_are_never_a_shown_day_minus_a_shown_item_of_one_export_or_two_reports(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """AB-102 on the running server: Ana, Ben and Cara work an hour each on the payouts task on November 2 and Xavi
+    alone 47 minutes on the invoice task that afternoon; Yara and Zoe each work alone on another task on November 3.
+    Lea's November export, and her time reports by day and by item, show the payouts task's 180 agent minutes and no
+    number for November 2 (227 over 4 people), so neither one read nor two give Xavi's 47 minutes by difference."""
+    token = await issue(organization)
+    project = encode("prj", organization.project_id)
+    titles = (
+        "Reconcile the card payouts",
+        "Chase the missing invoice",
+        "Draft the refund notice",
+        "List bank holidays",
+    )
+    async with http(token) as rest:
+        created = [
+            await rest.post(
+                f"{application.url}/v1/items",
+                json={"type": "task", "title": title, "project": project},
+                headers={"Idempotency-Key": uuid.uuid4().hex},
+            )
+            for title in titles
+        ]
+    assert all(answer.status_code == 201 for answer in created), [answer.text for answer in created]
+    tasks = [answer.json()["id"] for answer in created]
+    async with baton.transaction("baton_app", organization.id) as connection:
+        ids = {
+            row["human_id"]: row["id"]
+            for row in await connection.fetch("SELECT id, human_id FROM work_items WHERE org_id = $1", organization.id)
+        }
+    payouts, invoice, refund, holidays = (ids[task] for task in tasks)
+    sessions: dict[str, tuple[uuid.UUID, tuple[uuid.UUID, uuid.UUID]]] = {
+        "Ana": (
+            await start_session(token, organization, project_id=organization.project_id),
+            (organization.member_id, organization.agent_id),
+        )
+    }
+    for name in ("Ben", "Cara", "Xavi", "Yara", "Zoe"):
+        member = await add_member(baton, organization, name)
+        own = await issue(organization, member=member)
+        session = await start_session(own, organization, project_id=organization.project_id)
+        sessions[name] = (session, (member.member_id, member.agent_id))
+    november = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
+    for name in ("Ana", "Ben", "Cara"):
+        await at_work(baton, organization, *sessions[name], payouts, november + dt.timedelta(hours=9), 60)
+    await at_work(baton, organization, *sessions["Xavi"], invoice, november + dt.timedelta(hours=14), 47)
+    await at_work(baton, organization, *sessions["Yara"], refund, november + dt.timedelta(days=1, hours=9), 30)
+    await at_work(baton, organization, *sessions["Zoe"], holidays, november + dt.timedelta(days=1, hours=10), 20)
+    lea = await issue(organization, member=await add_member(baton, organization, "Lea"))
+
+    async with http(lea) as rest:
+        exported = await rest.get(
+            f"{application.url}/v1/accounting/export", params={"scope": "project", "id": project, "month": "2026-11"}
+        )
+        reports = {
+            group_by: await rest.get(
+                f"{application.url}/v1/accounting/time",
+                params={"scope": "project", "id": project, "group_by": group_by, "month": "2026-11"},
+            )
+            for group_by in ("day", "item")
+        }
+
+    assert all(answer.status_code == 200 for answer in (exported, *reports.values())), exported.text
+    withheld = "fewer than 3 people"
+    items = sorted([(tasks[0], 180.0, None), *((task, None, withheld) for task in tasks[1:])])
+    expected = [
+        ("day", "2026-11-02", None, withheld),
+        ("day", "2026-11-03", None, withheld),
+        *(("item", key, minutes, suppressed) for key, minutes, suppressed in items),
+    ]
+    rows = exported.json()["rows"]
+    assert [(row["group"], row["key"], row["agent_minutes"], row["suppressed"]) for row in rows] == expected
+    read = [
+        (group_by, group["key"], group.get("agent_minutes"), group.get("suppressed"))
+        for group_by, answer in reports.items()
+        for group in answer.json()["groups"]
+    ]
+    assert read == expected
+    assert {(answer.json().get("agent_minutes"), answer.json().get("suppressed")) for answer in reports.values()} == {
+        (None, withheld)
+    }
