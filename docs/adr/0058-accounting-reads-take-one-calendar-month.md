@@ -7,7 +7,8 @@
   (Trinity) moves the console's reads to it
 - **Applies:** D986; C-SN-07, C-SN-08; AB-100, AB-101, AB-102, AB-103; TM-39; OQ-171, OQ-172; R36.2, R36.8; D1019 (a
   day's time waits for the replay bound); D1048 (a time report's numbers are decided over its cells); D1060 (a read
-  narrower than a cell numbers only whole cells)
+  narrower than a cell numbers only whole cells); D1063 (the reader counts among the 3); D1066 (an estimates row
+  numbers only whole cells)
 - **Amends:** the parameters of `accountingTime`, `accountingEstimates` and `accountingExport`, a breaking change made
   before v1 is released
 
@@ -63,7 +64,16 @@ every finished step.
    cells that may be shown and the reader's own time, so no shown number of one read, less a shown number of another
    read of the month, gives less than a whole cell: not a team or a step less its project, not two teams that share
    people, not a run less one of its steps, and not two reads of one team before and after its membership changes
-   (AB-103).
+   (AB-103). The reader counts among the 3 people of R36.2 (D21, D1063): a reader in a cell of 3 people learns the
+   other two people's sum, never one person's time.
+6. **An estimates row numbers only whole cells too (D1066).** A step, run, item or kind of work row is a part of the
+   time report's cells of the months its time falls in: its steps, or its item, up to its close. Besides point 2's
+   rules, a row carries a number only when, in each of those cells, its part holds no one's time but the reader's,
+   or may be shown with the rest of the cell holding no one's time but the reader's, the rule of point 5. The rest
+   includes the time of the row's own steps after its close. Otherwise the row is withheld with suppressed "fewer
+   than 3 people" and the reader's own share, and `numbered_rows` reads it as a row without a number. A numbered
+   row is then made of whole cells that may be shown and the reader's own time, as every number of the time report,
+   so no row less a time report group of its months, or less another row, gives less than a whole cell (AB-104).
 
 ## Options considered
 
@@ -83,6 +93,15 @@ For a read narrower than a cell (point 5):
 | G. Cells gain a team and a step | Every scope becomes a union of cells | A step is often one person's work, so most project numbers would be withheld; team memberships overlap and change, so a person's team at the time is no fixed partition | Rejected |
 | H. Refuse narrowed reads of others' time | Nothing to subtract | Breaks the contract's scopes and AC-129, and tells the reader less than F | Rejected |
 
+For an estimates row against the time report (point 6):
+
+| Option | Gains | Costs | Verdict |
+| --- | --- | --- | --- |
+| **I. Number a row only when each cell it touches is wholly its own, up to the reader's own time (chosen)** | The rule of point 5, one decision function for both reports; sound against every time read and every other row | A step or run row is withheld where other steps of its kind worked on the same item and day, or where its own steps went on after its close that day | Chosen (D1066) |
+| J. Cells gain a step, so every row is a union of cells | Rows keep their numbers | A step is often one person's work, so the time report would withhold most of its numbers | Rejected |
+| K. Rows show others only the reader's own share | Simplest sound rule | Ends estimates against actuals for a lead (R36.3, AC-507) | Rejected |
+| L. Withhold a time report group that holds a numbered row | The estimates keep their numbers | The time report would have to know rows that are final only 7 days after the month, and a group less a row less another row still nests | Rejected |
+
 ## Consequences
 
 - Clients change: the console's item page reads `accountingTime` without a period today and must send the month; the
@@ -100,5 +119,6 @@ For a read narrower than a cell (point 5):
   each part against the rest of its cell (point 5). A team that works its items alone keeps its numbers; a step, a
   run or an activity often shows the reader only their own share, since other work of its kind on the same item and
   day is common. The project and item reads are unchanged.
-- The estimates report's rows are parts of cells as well, and point 5 does not decide them: a step's row less its
-  item's group in the month's time report can still give one person's time. That pair needs its own rule.
+- The estimates report reads its projects' whole cells over the months its rows' time falls in, to decide each row
+  (point 6). A run or an item that is all the work of its kind on its items and days keeps its numbers; a step row
+  beside other steps of its kind on the same item and day shows the reader only their own share.
