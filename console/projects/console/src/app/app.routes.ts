@@ -52,6 +52,7 @@ export const routes: Routes = withIcons([
       {matcher: projectMatcher(['live']), title: 'Live · baton', loadComponent: () => import('./pages/live/live').then((m) => m.LivePage)},
       {matcher: projectMatcher(['live', 'in-use']), title: 'In use · baton', loadComponent: () => import('./pages/in-use/in-use').then((m) => m.InUsePage)},
       {matcher: projectMatcher(['history']), title: 'History · baton', loadComponent: () => import('./pages/history/history').then((m) => m.HistoryPage)},
+      {matcher: projectMatcher(['history', 'standup']), title: 'Standup · baton', loadComponent: () => import('./pages/history/standup').then((m) => m.StandupPage)},
       {matcher: projectMatcher(['settings']), title: 'Project settings · baton', loadComponent: () => import('./pages/project/settings').then((m) => m.ProjectSettingsPage)},
       {matcher: projectMatcher(['settings', 'members']), title: 'Project settings · baton', loadComponent: () => import('./pages/project/members').then((m) => m.ProjectMembersPage)},
       {matcher: projectMatcher(['settings', 'sources']), title: 'Project settings · baton', loadComponent: () => import('./pages/project/sources').then((m) => m.ProjectSourcesPage)},
@@ -66,6 +67,7 @@ export const routes: Routes = withIcons([
       {path: 'live', title: 'Live · baton', loadComponent: () => import('./pages/live/live').then((m) => m.LivePage)},
       {path: 'live/in-use', title: 'In use · baton', loadComponent: () => import('./pages/in-use/in-use').then((m) => m.InUsePage)},
       {path: 'history', title: 'History · baton', loadComponent: () => import('./pages/history/history').then((m) => m.HistoryPage)},
+      {path: 'history/standup', title: 'Standup · baton', loadComponent: () => import('./pages/history/standup').then((m) => m.StandupPage)},
       // Object pages keep their addresses.
       // An item's three tabs, each a route (D421): Details, its Run, its Changes.
       {path: 'items/:id', title: 'Work item · baton', data: {tab: 'details'}, loadComponent: () => import('./pages/item/item').then((m) => m.ItemPage)},
@@ -92,17 +94,8 @@ export const routes: Routes = withIcons([
       },
       {path: 'org/data-requests', title: 'Data requests · baton', data: {scope: 'everyone'}, loadComponent: () => import('./pages/data-requests/data-requests').then((m) => m.DataRequestsPage)},
       {path: 'org/sign-in', title: 'Sign-in · baton', loadComponent: () => import('./pages/sign-in-settings/sign-in-settings').then((m) => m.SignInSettingsPage)},
-      {path: 'org/work-types', title: 'Work types · baton', data: {tab: 'types'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
-      {path: 'org/work-types/playbooks', title: 'Work types · baton', data: {tab: 'playbooks'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
-      // The editor's routes before org/work-types/:key and the playbook's page, which would read new as a key or a namespace.
-      {path: 'org/work-types/new', title: 'Add a type · baton', data: {kind: 'new-type'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
-      {path: 'org/work-types/playbooks/new', title: 'Publish a playbook · baton', data: {kind: 'new-playbook'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
-      {path: 'org/work-types/playbooks/:namespace/:name/publish', title: 'Publish a playbook version · baton', data: {kind: 'playbook'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
-      {path: 'org/work-types/:key/publish', title: 'Publish a template version · baton', data: {kind: 'type'}, loadComponent: () => import('./pages/definitions/editor').then((m) => m.DefinitionEditor)},
-      // Before org/work-types/:key, which would read registry as a work type.
-      {path: 'org/work-types/registry', title: 'Work types · baton', data: {tab: 'registry'}, loadComponent: () => import('./pages/definitions/definitions').then((m) => m.DefinitionsPage)},
-      {path: 'org/work-types/playbooks/:namespace/:name', title: 'Playbook · baton', data: {kind: 'playbook'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},
-      {path: 'org/work-types/:key', title: 'Work type · baton', data: {kind: 'type'}, loadComponent: () => import('./pages/definitions/definition').then((m) => m.DefinitionPage)},
+      // Work types' pages load their own routes with the first of them (pages/definitions/definitions.routes.ts).
+      {path: 'org/work-types', loadChildren: () => import('./pages/definitions/definitions.routes').then((m) => m.DEFINITIONS_ROUTES)},
       {path: '**', title: 'Not found · baton', loadComponent: () => import('./pages/not-found/not-found').then((m) => m.NotFoundPage)},
     ],
   },

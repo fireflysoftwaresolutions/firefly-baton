@@ -42,6 +42,7 @@ import {asOfRefusal} from '../../claims/as-of-words';
 import {PageHead} from '../../ui/page-head';
 import {ProjectUnavailable} from '../../ui/project-unavailable';
 import {TimeControlButton} from '../../ui/time-control';
+import {HistoryTabs} from './history-tabs';
 import {outlineParts, recordsBeyond, restrictedOwner, resultRows, resultsContext, traceAnswer, traceChip, traceRef, typedOf, type ResultRow} from './history-model';
 
 const MAX_LINKS = 5;
@@ -69,7 +70,7 @@ type Entry = OutlineEntry;
  */
 @Component({
   selector: 'bt-history-page',
-  imports: [AttributionLine, Banner, Command, Empty, Icon, PageHead, PartTree, ProjectUnavailable, RouterLink, Sheet, Skeleton, StateChip, Time, TimeControlButton],
+  imports: [AttributionLine, Banner, Command, Empty, HistoryTabs, Icon, PageHead, PartTree, ProjectUnavailable, RouterLink, Sheet, Skeleton, StateChip, Time, TimeControlButton],
   templateUrl: './history.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/trace.css',
 })

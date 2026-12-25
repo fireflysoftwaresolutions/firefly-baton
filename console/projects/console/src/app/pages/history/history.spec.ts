@@ -253,6 +253,14 @@ describe('HistoryPage', () => {
     expect(visibleText(element.querySelector('.restricted-body'))).toBe('Ana Ruiz’s sessions older than 24 hours are visible to admins and auditors only.');
   });
 
+  it('lists History’s two views, Results the current one', async () => {
+    const {element} = await open(undefined, traced, 'admin', true);
+    const tabs = [...element.querySelectorAll('nav.tabs a')];
+    expect(tabs.map((tab) => visibleText(tab))).toEqual(['Results', 'Standup']);
+    expect(tabs[0].getAttribute('aria-current')).toBe('page');
+    expect(tabs[1].getAttribute('href')).toBe('/projects/acme/eu-fee-launch/history/standup');
+  });
+
   it('says what it knows when a start has no record, another project, or the walk failed', async () => {
     const missing = await open('commit:c3d4e5x', 404);
     expect(visibleText(missing.element.querySelector('.answer'))).toBe('No record matches “c3d4e5x”');

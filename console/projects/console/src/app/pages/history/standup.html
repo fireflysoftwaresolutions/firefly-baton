@@ -1,0 +1,203 @@
+<bt-page-head heading="History" [trail]="trail()" [answer]="answer()" [busy]="!unavailable() && !report() && !failure() && !tooOld()" [live]="false" [phoneLines]="2">
+  <div class="day-control" role="group" aria-label="Day">
+    <button type="button" class="btn icon day-step" aria-label="Previous day" (click)="previous()"><bt-icon name="arrow-left" /></button>
+    <button type="button" class="btn day-button" popovertarget="standup-day" aria-describedby="standup-day-whole"><bt-icon name="calendar-clock" /><span class="vh">Standup day, </span><span>{{ label() }}</span></button>
+    <span class="vh" id="standup-day-whole">{{ dayAccessibleName() }}</span>
+    @if (!isToday()) {
+      <button type="button" class="btn icon day-step" aria-label="Next day" (click)="next()"><bt-icon name="arrow-right" /></button>
+    }
+  </div>
+  <div class="standup-tools">
+    <button class="btn" type="button" popovertarget="standup-filter">
+      <bt-icon name="list-filter" /><span class="tool-name">Filter</span>
+      @if (filterCount()) {
+        <span class="count">{{ filterCount() }}<span class="vh"> on</span></span>
+      }
+    </button>
+    <button class="btn" type="button" aria-label="Copy as Markdown" [disabled]="!report()" (click)="copy()"><bt-icon name="copy" /><span class="tool-name">Copy as Markdown</span></button>
+  </div>
+</bt-page-head>
+
+<div id="standup-day" #dayPop class="pop day-pop" popover role="dialog" aria-labelledby="standup-day-t">
+  <header><div class="t"><h3 id="standup-day-t">Show a day</h3></div></header>
+  <form #dayForm (submit)="pick($event, dayForm, dayPop)">
+    <label class="field">Day
+      <input name="day" type="date" [value]="shownDay()" [attr.min]="oldestDay()" [max]="today()" required />
+    </label>
+    <div class="quick" role="group" aria-label="Quick picks">
+      <button type="button" class="btn quiet" (click)="quick(today(), dayPop)">Today</button>
+      <button type="button" class="btn quiet" (click)="quick(lastWeekday(), dayPop)">{{ lastWeekdayLabel() }}</button>
+    </div>
+    <p class="muted">Days start at 00:00 in {{ zoneName() }}, {{ across() ? 'your time zone' : 'the time zone of ' + scopeName() }}.</p>
+    <footer><button type="submit" class="btn primary">Show this day</button></footer>
+  </form>
+</div>
+
+<div id="standup-filter" class="pop" popover role="dialog" aria-labelledby="standup-filter-t">
+  <header><div class="t"><h3 id="standup-filter-t">Show in the standup</h3></div></header>
+  <label class="field">Person
+    <select [value]="person() ?? ''" (change)="setParam('person', $any($event.target).value || null)">
+      <option value="">Everyone</option>
+      <option value="me">Only me</option>
+      @for (option of people(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <label class="field">Team
+    <select [value]="team() ?? ''" (change)="setParam('team', $any($event.target).value || null)">
+      <option value="">All teams</option>
+      @for (option of teams(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <footer><button class="btn" type="button" popovertarget="standup-filter" popovertargetaction="hide">Done</button></footer>
+</div>
+
+<p class="vh" role="status">{{ announcement() }}</p>
+
+@if (unavailable(); as gone) {
+  <bt-project-unavailable [state]="gone" [name]="scopeName()" />
+} @else {
+  <bt-history-tabs [project]="projectKey()" current="standup" />
+
+  @if (filterChips().length) {
+    <div class="filters-on" role="group" aria-label="Filters on">
+      @for (chip of filterChips(); track chip.param) {
+        <span class="chip neutral">
+          <span>{{ chip.label }}</span>
+          <button type="button" class="x" [attr.aria-label]="'Remove the filter ' + chip.label" (click)="setParam(chip.param, null)"><bt-icon name="x" [size]="14" /></button>
+        </span>
+      }
+    </div>
+  }
+
+  @if (tooOld()) {
+    <bt-banner tone="info" icon="calendar-clock" live="status" [heading]="keeps()">
+      <button actions type="button" class="btn" (click)="showDay(oldestDay()!)">Show {{ oldestDay() ? oldestDayLabel(oldestDay()!) : '' }}</button>
+    </bt-banner>
+  } @else if (denied()) {
+    <section class="empty" aria-labelledby="standup-denied">
+      <h2 id="standup-denied">{{ scopeName() }} is visible to its team only</h2>
+      <p>Ask its lead, or an admin, to give you access. The projects you can see are in the place menu at the top of the sidebar.</p>
+    </section>
+  } @else if (failure() && !report()) {
+    <bt-banner tone="danger" icon="circle-x" live="alert" [heading]="'baton could not load the standup for ' + label()">
+      Nothing changed. The page tries again in 10 seconds.
+      <button actions type="button" class="btn" (click)="load(false)">Try again</button>
+    </bt-banner>
+  } @else if (!report()) {
+    <!-- Loading: two person cards at their real size, busy and out of the tab order. -->
+    <div class="standup-cards standup-loading" btSkeleton aria-busy="true" inert>
+      @for (card of [1, 2]; track card) {
+        <section class="card standup-person">
+          <header><span class="avatar"></span><div class="t"><span class="title">A person’s name</span><p class="meta">Team and work</p></div></header>
+          <dl class="standup-groups">
+            <dt class="standup-word">Closed</dt>
+            <dd class="standup-entry"><span class="standup-work"><span class="trunc">A piece of work closed that day</span></span><span class="standup-detail"><span class="trunc">Its type</span></span></dd>
+            <dt class="standup-word">Started</dt>
+            <dd class="standup-entry"><span class="standup-work"><span class="trunc">A piece of work started</span></span><span class="standup-detail"><span class="trunc">Its type</span></span></dd>
+          </dl>
+        </section>
+      }
+    </div>
+  } @else if (!cards().length) {
+    <section class="empty" aria-labelledby="standup-empty">
+      @if (filtered()) {
+        <h2 id="standup-empty">Nobody matches these filters</h2>
+        <p>{{ filteredOut() }}</p>
+        <div class="page-actions"><button type="button" class="btn" (click)="clearFilters()">Clear filters</button></div>
+      } @else {
+        <h2 id="standup-empty">What fills the standup</h2>
+        <p>A person appears here when they or their agents close, start or block an item, record a result, hand work over, or end a session with a note in {{ scopeName() }}.</p>
+        <div class="page-actions"><button type="button" class="btn" (click)="showDay(weekdayBefore())">Show {{ weekdayBeforeLabel() }}</button></div>
+      }
+    </section>
+  } @else {
+    <section class="standup-cards" aria-labelledby="standup-people-t">
+      <h2 class="vh" id="standup-people-t">People</h2>
+      @for (card of cards(); track card.key) {
+        <section class="card standup-person" [attr.aria-labelledby]="'standup-' + card.key">
+          <header>
+            @if (card.memberId) {
+              <bt-avatar [name]="card.name" />
+            } @else {
+              <span class="kind" aria-hidden="true"><bt-icon name="bot" /></span>
+            }
+            <div class="t">
+              <h3 [id]="'standup-' + card.key">{{ card.name }}@if (card.isReader) {<span class="muted"> (you)</span>}</h3>
+              @if (metaOf(card); as meta) {
+                <p class="meta">{{ meta }}</p>
+              }
+            </div>
+          </header>
+          <dl class="standup-groups">
+            @for (group of card.groups; track group.key) {
+              <dt class="standup-word">{{ group.word }}</dt>
+              @if (group.key === 'notes') {
+                @for (line of shownNotes(card, group); track line.id) {
+                  <dd class="standup-entry standup-note" [attr.data-group]="card.key + '/' + group.key">
+                    <div class="standup-work">
+                      <blockquote class="standup-note-text" dir="auto" [attr.data-note]="line.id" [id]="'note-' + line.id" [class.folded]="!unfolded().has(line.id)">“{{ line.text }}”</blockquote>
+                      @if (foldable().has(line.id)) {
+                        <button type="button" class="btn quiet fold" [attr.aria-expanded]="unfolded().has(line.id)" [attr.aria-controls]="'note-' + line.id" (click)="toggleNote(line.id)">{{ unfolded().has(line.id) ? 'Show less' : 'Show all' }}</button>
+                      }
+                      @if (line.place || line.commits.length) {
+                        <p class="standup-place">
+                          @if (line.place) {<span>{{ line.place }}</span>}
+                          @for (commit of line.commits; track commit) {
+                            <a class="mono" [routerLink]="line.history" [queryParams]="{from: 'commit:' + commit}">{{ commit }}</a>
+                          }
+                          @if (line.moreCommits) {<span class="muted">and {{ line.moreCommits }} more</span>}
+                        </p>
+                      }
+                    </div>
+                    <span class="standup-detail">{{ line.detail }}@if (line.imported) {<span class="standup-imported">From the devkit import</span>}</span>
+                  </dd>
+                }
+              } @else {
+                @for (entry of shownRows(card, group); track entry.id) {
+                  <dd class="standup-entry" [attr.data-group]="card.key + '/' + group.key">
+                    <span class="standup-work">
+                      <bt-icon [name]="entry.icon" [size]="16" />
+                      @if (entry.title === null) {
+                        <code tabindex="-1">{{ entry.id }}</code>
+                      } @else if (entry.link) {
+                        <a class="standup-title" [routerLink]="entry.link" [queryParams]="entry.query" [attr.title]="entry.title">{{ entry.title }}</a>
+                      } @else {
+                        <span class="standup-title" tabindex="-1" [attr.title]="entry.title">{{ entry.title }}</span>
+                      }
+                    </span>
+                    <span class="standup-detail">
+                      @switch (entry.detail.kind) {
+                        @case ('chip') {
+                          <bt-state-chip [group]="entry.detail.group" [state]="entry.detail.state" />
+                        }
+                        @case ('loading') {
+                          <span class="skel detail-skel" aria-hidden="true"></span>
+                        }
+                        @default {
+                          {{ entry.detail.text }}
+                        }
+                      }
+                    </span>
+                  </dd>
+                }
+              }
+              @if (hidden(card, group); as more) {
+                <dd class="standup-more"><button type="button" class="btn quiet" (click)="showMore(card, group)">{{ moreText(group, more) }}</button></dd>
+              }
+            }
+          </dl>
+        </section>
+      }
+    </section>
+  }
+}
+
+<dialog #markdownDialog class="standup-markdown" closedby="any" aria-labelledby="standup-markdown-t">
+  <h2 id="standup-markdown-t">The standup for {{ label() }} as Markdown</h2>
+  <textarea readonly rows="12" aria-labelledby="standup-markdown-t" [value]="markdown()"></textarea>
+  <footer><button type="button" class="btn" (click)="closeMarkdown()">Close</button></footer>
+</dialog>

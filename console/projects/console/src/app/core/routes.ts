@@ -22,6 +22,8 @@ export function moduleLink(module: ProjectModule, key: string | null): string[] 
 export const liveLink = (key: string | null) => moduleLink('live', key);
 export const inUseLink = (key: string | null) => [...liveLink(key), 'in-use'];
 export const historyLink = (key: string | null) => moduleLink('history', key);
+/** History's Standup view (D930): one day, read per person. */
+export const standupLink = (key: string | null) => [...historyLink(key), 'standup'];
 export const workLink = (key: string, view?: 'list' | 'plans' | 'milestones') => (view ? projectLink(key, 'work', view) : projectLink(key, 'work'));
 export const settingsLink = (key: string, page?: 'members' | 'sources' | 'claim-rules' | 'lessons') =>
   page ? projectLink(key, 'settings', page) : projectLink(key, 'settings');
@@ -48,6 +50,7 @@ const MODULE_PATHS: readonly (readonly string[])[] = [
   ['work', 'plans'],
   ['work', 'milestones'],
   ['live', 'in-use'],
+  ['history', 'standup'],
   ['settings', 'members'],
   ['settings', 'sources'],
   ['settings', 'claim-rules'],

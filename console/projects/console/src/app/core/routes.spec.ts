@@ -15,6 +15,7 @@ class Stub {
 describe('project addresses', () => {
   it('splits an address into the whole key and the module after it', () => {
     expect(projectKeyOf(['acme', 'payments', 'live', 'in-use'])).toEqual({key: 'acme/payments', rest: ['live', 'in-use']});
+    expect(projectKeyOf(['acme', 'payments', 'history', 'standup'])).toEqual({key: 'acme/payments', rest: ['history', 'standup']});
     expect(projectKeyOf(['gitlab.com', 'group', 'sub', 'repo', 'work', 'list'])).toEqual({key: 'gitlab.com/group/sub/repo', rest: ['work', 'list']});
     expect(projectKeyOf(['gitlab.com', 'group', 'repo'])).toEqual({key: 'gitlab.com/group/repo', rest: []});
     expect(projectKeyOf(['acme'])).toBeNull();

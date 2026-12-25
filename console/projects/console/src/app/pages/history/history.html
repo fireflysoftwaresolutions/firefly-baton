@@ -3,6 +3,8 @@
   <bt-project-unavailable [state]="gone" [name]="scopeName()" />
 } @else {
 
+<bt-history-tabs [project]="projectKey()" current="results" />
+
 <form #form class="toolbar" role="search" aria-label="Look up" (submit)="submit($event, form)">
   <label class="search wide-search">
     <bt-icon name="search" />
