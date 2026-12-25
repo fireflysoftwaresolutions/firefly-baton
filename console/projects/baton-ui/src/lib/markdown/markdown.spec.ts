@@ -58,6 +58,35 @@ describe('Markdown', () => {
     expect(item.querySelectorAll('a.trace').length).toBe(1);
   });
 
+  it('anchors a table row whose first cell is exactly a requirement id, plain or bold, and links it to the trace (AC-103)', async () => {
+    const element = await render(
+      [
+        '## Requirements',
+        '',
+        '| R0 | Requirement | Priority |',
+        '| --- | --- | --- |',
+        '| R1 | Two current sources per country | Must |',
+        '| **AC-12** | Retries are idempotent | Must |',
+        '| R2.1 | | One fee per country |',
+        '| `R3` | An id in backticks | Could |',
+        '| *R4* | An id in italics | Could |',
+        '| R5 and R6 | More than the id | Could |',
+        '| R12345 | Five digits | Could |',
+        '| Note | R7 in another cell | Could |',
+        '',
+        '> | Id | Quoted |',
+        '> | --- | --- |',
+        '> | R8 | A table in a quote |',
+      ].join('\n'),
+    );
+    expect(element.querySelector('thead [id]')).toBeNull();
+    expect([...element.querySelectorAll('tbody tr')].map((row) => row.id)).toEqual(['R1', 'AC-12', 'R2.1', '', '', '', '', '', '']);
+    const trace = element.querySelector('tr#R1 > td:first-child a.trace') as HTMLAnchorElement;
+    expect(trace.textContent).toBe('Trace R1');
+    expect(trace.getAttribute('href')).toBe('/trace?from=plan:P-ii8hmdz02jjq%23R1');
+    expect(element.querySelectorAll('tr a.trace').length).toBe(3);
+  });
+
   it('names a table region by the heading above it and lets long cells wrap', async () => {
     const element = await render('## Currencies\n\n| Currency | Rounding |\n|---|---|\n| JPY | half up, in the original currency, never converted for display, whatever the merchant settles in |');
     const box = element.querySelector('.wide') as HTMLElement;

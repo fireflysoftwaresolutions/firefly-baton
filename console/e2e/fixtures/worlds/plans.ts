@@ -96,7 +96,22 @@ fees in the engine once the numbers hold.
 | Benchmarks | Every finding has two current sources | Lea Park |
 | Report | Sections 1 to 4 approved | Lea Park |
 | Fee caps | Tests pass for DE and NL | Raj Mehta |
+
+## Requirements
+
+| Id | Requirement | Priority |
+| --- | --- | --- |
+| R1 | Each country's fee rests on two current public sources. | Must |
+| **R2** | The report recommends one fee per country, with its range. | Must |
+| R2.1 | The fee caps hold in the fee engine's tests for DE and NL. | Should |
 `;
+
+/** The launch plan's requirements, rows of its Requirements table (ADR 0056), as GET /v1/plans/{id}/anchors lists them. */
+const LAUNCH_REQUIREMENTS: readonly [string, string][] = [
+  ['R1', "Each country's fee rests on two current public sources."],
+  ['R2', 'The report recommends one fee per country, with its range.'],
+  ['R2.1', "The fee caps hold in the fee engine's tests for DE and NL."],
+];
 
 export function buildPlansWorld(): PlansWorld {
   const bodies = new Map<string, Map<number, string>>([
@@ -162,6 +177,7 @@ export function buildPlansWorld(): PlansWorld {
     ['P-ii8hy6i0cnzb', [2, 1].map((version) => ({version, sha256: `${version}b2c3`, body_changed: true, reason: text('ben', version === 2 ? 'The fix' : 'The cause'), attribution: byConsole('ben', -60 * 48), created_at: at(-60 * 48)}))],
   ]);
   const anchors = new Map<string, PlanAnchor[]>([
+    [LAUNCH_PLAN, LAUNCH_REQUIREMENTS.map(([anchor, heading]) => ({anchor, ref: `plan:${LAUNCH_PLAN}#${anchor}`, heading, first_version: 4}))],
     [
       REFUNDS_SPEC,
       ['R4', 'R4.3', 'R4.4', 'R4.5', 'AC-12', 'AC-13'].map((anchor) => ({anchor, ref: `plan:${REFUNDS_SPEC}#${anchor}`, heading: 'Requirements', first_version: anchor === 'R4.5' ? 5 : 2})),

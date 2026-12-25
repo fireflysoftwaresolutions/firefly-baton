@@ -17,7 +17,7 @@ export type MdBlock =
   | {readonly kind: 'list'; readonly ordered: boolean; readonly start: number; readonly items: readonly MdListItem[]}
   | {readonly kind: 'quote'; readonly blocks: readonly MdBlock[]}
   | {readonly kind: 'code'; readonly text: string; readonly lang: string | null}
-  | {readonly kind: 'table'; readonly label: string; readonly header: readonly MdCell[]; readonly rows: readonly (readonly MdCell[])[]}
+  | {readonly kind: 'table'; readonly label: string; readonly header: readonly MdCell[]; readonly rows: readonly MdRow[]}
   | {readonly kind: 'rule'};
 
 export interface MdListItem {
@@ -32,8 +32,20 @@ export interface MdCell {
   readonly children: readonly MdInline[];
 }
 
+/** A table body row: its cells, and the requirement id it anchors when its first cell is exactly one. */
+export interface MdRow {
+  readonly anchor: string | null;
+  readonly cells: readonly MdCell[];
+}
+
 /** Requirement and criterion ids that get an anchor and a "Trace" link: R4, R4.3, AC-12, NFR-12. */
 const ANCHOR = /^\s*(?:\*\*)?((?:R\d+(?:\.\d+)*)|(?:(?:AC|NFR|EC|UC)-\d+))\b/;
+
+/**
+ * A table row's anchor (ADR 0056): its first cell is exactly R<n>, R<n>.<m> or AC-<n>, bold or not, with the bounds
+ * the server reads (1 to 4 digits after R and after the dot, 1 to 5 after AC-); anything else in the cell is a mention.
+ */
+const ROW_ANCHOR = /^(?:(R\d{1,4}(?:\.\d{1,4})?|AC-\d{1,5})|\*\*(R\d{1,4}(?:\.\d{1,4})?|AC-\d{1,5})\*\*)$/;
 
 const SAFE_LINK = /^https?:\/\//i;
 
@@ -97,6 +109,11 @@ function anchorOf(text: string): string | null {
   return ANCHOR.exec(text)?.[1] ?? null;
 }
 
+function rowAnchorOf(first: Tokens.TableCell | undefined): string | null {
+  const match = ROW_ANCHOR.exec(first?.text.trim() ?? '');
+  return match ? (match[1] ?? match[2]) : null;
+}
+
 function slug(text: string, used: Map<string, number>): string {
   const base =
     text
@@ -116,7 +133,8 @@ interface Walk {
   heading: string | null;
 }
 
-function blocks(tokens: readonly Token[], walk: Walk): MdBlock[] {
+/** `nested`: inside a quote or a list item, where a table's rows are no anchors (ADR 0056 decision 3). */
+function blocks(tokens: readonly Token[], walk: Walk, nested = false): MdBlock[] {
   const out: MdBlock[] = [];
   const {used, shift} = walk;
   for (const token of tokens) {
@@ -147,7 +165,7 @@ function blocks(tokens: readonly Token[], walk: Walk): MdBlock[] {
           start: typeof list.start === 'number' ? list.start : 1,
           items: list.items.map((item) => {
             const anchor = anchorOf(item.text);
-            const inner = blocks(item.tokens.filter((t) => t.type !== 'checkbox'), walk);
+            const inner = blocks(item.tokens.filter((t) => t.type !== 'checkbox'), walk, true);
             // The item carries the anchor and its Trace link; its first paragraph must not repeat them.
             const [first, ...rest] = inner;
             const clean = anchor && first?.kind === 'paragraph' ? [{...first, anchor: null}, ...rest] : inner;
@@ -157,7 +175,7 @@ function blocks(tokens: readonly Token[], walk: Walk): MdBlock[] {
         break;
       }
       case 'blockquote':
-        out.push({kind: 'quote', blocks: blocks((token as Tokens.Blockquote).tokens, walk)});
+        out.push({kind: 'quote', blocks: blocks((token as Tokens.Blockquote).tokens, walk, true)});
         break;
       case 'code': {
         const code = token as Tokens.Code;
@@ -167,7 +185,8 @@ function blocks(tokens: readonly Token[], walk: Walk): MdBlock[] {
       case 'table': {
         const table = token as Tokens.Table;
         const cell = (c: Tokens.TableCell): MdCell => ({align: c.align, children: inline(c.tokens)});
-        out.push({kind: 'table', label: walk.heading ? `${walk.heading} table` : 'Table', header: table.header.map(cell), rows: table.rows.map((row) => row.map(cell))});
+        const rows = table.rows.map((row) => ({anchor: nested ? null : rowAnchorOf(row[0]), cells: row.map(cell)}));
+        out.push({kind: 'table', label: walk.heading ? `${walk.heading} table` : 'Table', header: table.header.map(cell), rows});
         break;
       }
       case 'hr':

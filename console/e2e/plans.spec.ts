@@ -61,6 +61,30 @@ test.describe('Plans and their text', () => {
     await expect(page.getByText('The body devkit sent does not match version 2’s hash.')).toBeVisible();
   });
 
+  test('opens a requirement that is a row of a requirements table at its row, with its Trace link (AC-103)', async ({page, world, isMobile, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/plans/P-ii8w0plan01/text');
+    const row = page.locator('tr#R2\\.1');
+    await expect(row).toBeAttached();
+    await expect(row).not.toBeInViewport();
+    const outline = page.getByRole('navigation', {name: 'Outline'});
+    if (isMobile) await outline.getByText(/^Outline, \d+ sections$/).click();
+    await outline.getByRole('link', {name: 'R2.1', exact: true}).click();
+    await expect(page).toHaveURL(/\/plans\/P-ii8w0plan01\/text#R2\.1$/);
+    await expect(row).toBeInViewport();
+    await expect(row.getByRole('link', {name: 'Trace R2.1'})).toHaveAttribute('href', /from=plan(%3A|:)P-ii8w0plan01%23R2\.1/);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('wraps a long table cell between its words instead of cutting it', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/plans/P-ii8hmdz02jjq');
+    const cell = page.getByRole('region', {name: 'Currencies table'}).getByText('half up, in the original currency, never converted for display');
+    await expect(cell).toBeVisible();
+    const fits = await cell.evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
+    expect(fits, 'the cell shows all its words').toBe(true);
+  });
+
   test('traces a requirement from the plan body', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/plans/P-ii8hmdz02jjq');

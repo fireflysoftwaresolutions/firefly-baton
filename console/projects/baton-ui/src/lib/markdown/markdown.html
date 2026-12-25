@@ -53,9 +53,16 @@
             </thead>
             <tbody>
               @for (row of block.rows; track $index) {
-                <tr>
-                  @for (cell of row; track $index) {
-                    <td [style.text-align]="cell.align"><div class="cell"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: cell.children}" /></div></td>
+                <tr [attr.id]="row.anchor">
+                  @for (cell of row.cells; track $index; let first = $first) {
+                    <td [style.text-align]="cell.align">
+                      <div class="cell">
+                        <ng-container *ngTemplateOutlet="inlines; context: {$implicit: cell.children}" />
+                        @if (first && row.anchor) {
+                          <ng-container *ngTemplateOutlet="trace; context: {$implicit: row.anchor}" />
+                        }
+                      </div>
+                    </td>
                   }
                 </tr>
               }
