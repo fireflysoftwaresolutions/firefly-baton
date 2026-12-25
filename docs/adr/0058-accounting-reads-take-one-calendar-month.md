@@ -47,8 +47,11 @@ every finished step.
    after its end, in the organization's time zone, the same replay bound as the estimates (D1019): a younger day is
    a group of the reader's own time with suppressed "the day is not final", and the total and the other groups count
    only the reader's own time of it.
-4. **A run's calibration uses the same blocks (OQ-171).** `Run.calibration` takes the last complete block of 20, so a
-   run start and an estimates report count the same samples, and two run starts cannot be subtracted.
+4. **A run's calibration uses fixed blocks too (OQ-171).** `Run.calibration` takes the last complete block of 20, never
+   a sliding last 20, so two run starts cannot be subtracted. Its samples are not the estimates report's: a run start
+   counts the done runs of the project and kind of work that have an estimate and actual minutes, numbered by their
+   close, while the estimates report counts the kind's steps and runs (point 2). Both use fixed blocks of 20, of
+   different sample sets.
 5. **A read narrower than a cell numbers only whole cells (D1060).** A project and an item are unions of whole cells,
    and the reader's own time is always theirs. A team, a step, a run, an activity, an agent, a session, or another
    member covers only part of a cell: some of its people or some of its steps. Such a read numbers a cell's part only

@@ -9804,7 +9804,7 @@ export interface components {
             mode: "auto" | "guided";
             kind_of_work?: string | null;
             estimate_minutes?: number | null;
-            /** @description Only in the answer of startRun and startPlaybookRun (R28.9, OQ-171): the median ratio of actual to estimated time of the last complete block of 20 finished runs of the run's project and kind of work when it started, blocks fixed by each run's first close as the accounting estimates count them (C-SN-07, never a sliding last 20), and the estimate it suggests for the run's estimate_minutes (null without one), under the 3-person minimum of D21. runs_counted is 20, or 0 before the first block completes. Every read of a run (getRun, listRuns, baton_run, as_of) leaves it out */
+            /** @description Only in the answer of startRun and startPlaybookRun (R28.9, OQ-171): the median ratio of actual to estimated time of the last complete block of 20 done runs of the run's project and kind of work that have an estimate and actual minutes when it started, blocks fixed by each run's close (C-SN-07, never a sliding last 20), and the estimate it suggests for the run's estimate_minutes (null without one), under the 3-person minimum of D21. The accounting estimates use fixed blocks of 20 too, of another sample set: the kind's steps and runs. runs_counted is 20, or 0 before the first block completes. Every read of a run (getRun, listRuns, baton_run, as_of) leaves it out */
             calibration?: components["schemas"]["Calibration"] | null;
             /**
              * @description done: ended with no step pending, running or blocked, no decision waiting and no approval missing; ended: ended with a reason while one was (R28.4, D423); done and ended are final
