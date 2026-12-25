@@ -550,3 +550,21 @@ async def test_a_close_whose_transition_names_a_skipped_step_reopens_the_step_th
 
 
 BRIEF_KEYS = ("write", "check", "publish")
+
+
+async def test_a_run_in_a_plan_on_a_service_built_without_its_plan_work_raises_a_clear_error() -> None:
+    """The application always wires the work that admits a run's plan; a service built without it says so, under
+    ``python -O`` too, instead of failing on a missing attribute."""
+    world = World()
+    principal = session_principal((await world.start()).session.id)
+    with pytest.raises(RuntimeError, match="built without the work that admits a run's plan"):
+        await world.runs.start_run(
+            principal,
+            goal="size the Nordic market",
+            mode=RunMode.AUTO,
+            kind_of_work="research",
+            estimate_minutes=60,
+            project_id=PROJECT.project_id,
+            session_id=None,
+            plan="P-ii8hy6i0cnzb",
+        )

@@ -456,7 +456,8 @@ class RunService:
                 "A run in a plan works in one of the plan's projects: name the project.",
                 errors=[("/project", "required with plan")],
             )
-        assert self._run_work is not None  # noqa: S101 - the application wires the work a run starts in
+        if self._run_work is None:
+            raise RuntimeError("the run service was built without the work that admits a run's plan")
         return await self._run_work.admit_run(principal, plan, project_id)
 
     async def run(self, principal: Principal, run_id: uuid.UUID, *, moment: AsOf | None = None) -> ProgressRun:
