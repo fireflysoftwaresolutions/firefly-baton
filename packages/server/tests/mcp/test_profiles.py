@@ -52,6 +52,7 @@ def test_a_chat_connector_on_the_full_sets_resource_gets_every_tool() -> None:
 # The jobs a person does in chat (D173), each with its tools.
 CHAT_JOBS = {
     "status and who": {"baton_session", "baton_status", "baton_who"},
+    "what happened since a time": {"baton_standup"},
     "the boards": {"baton_board", "baton_work_board"},
     "the inbox and a step's approval": {"baton_inbox", "baton_answer", "baton_step_approve"},
     "handoffs": {"baton_handoff", "baton_handoff_respond", "baton_request_handoff"},

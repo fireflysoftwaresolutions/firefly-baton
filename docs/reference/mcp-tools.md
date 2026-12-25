@@ -8,10 +8,10 @@ then run `uv run python tools/docs_mcp_tools.py`. -->
 
 ## Which tools a host lists
 
-- **Chat hosts** (claude.ai, Claude Desktop, Cowork, ChatGPT) list the 21 tools a person uses in chat, marked
+- **Chat hosts** (claude.ai, Claude Desktop, Cowork, ChatGPT) list the 22 tools a person uses in chat, marked
   **chat** below, at `https://<your baton>/mcp`.
-- **Agent hosts** (Claude Code, Codex, the SDK, and any client baton does not know) list all 59 tools.
-- **A chat connector to `/mcp/all`** lists all 59 tools in a chat app.
+- **Agent hosts** (Claude Code, Codex, the SDK, and any client baton does not know) list all 60 tools.
+- **A chat connector to `/mcp/all`** lists all 60 tools in a chat app.
 
 Every host can call every tool; the list only saves the model reading tools it does not need. Rights are always the
 person's, narrowed by the token's scopes. Hosts without baton's hooks call `baton_session` first and pass its
@@ -82,6 +82,7 @@ it calls them.
 - [`baton_task_renew`](#baton_task_renew)
 - [`baton_team_view`](#baton_team_view)
 - [`baton_project_overview`](#baton_project_overview)
+- [`baton_standup`](#baton_standup) (chat)
 
 - [Resources](#resources)
 - [Prompts](#prompts)
@@ -1057,6 +1058,23 @@ Reads what a lead needs about one project: milestones, open work by state and pe
 | `project` | string | yes | — |
 
 Returns `ProjectOverview`. REST: `reportProjectOverview`. Scopes: `read`.
+
+## baton_standup
+
+**What happened since a time** · chat · read only
+
+Reads the standup since a time: per person and project, the work they closed, started and blocked, the results they recorded, and their handoffs and session notes. Narrow it to a project, a person, or a team.
+
+| Argument | Type | Required | What it is |
+| --- | --- | --- | --- |
+| `since` | string | yes | The start: an RFC 3339 time with its offset. Read a day and time the reader says ("Friday 17:00") in their time zone, the one tz names |
+| `project` | string | no | Only this project's entries: its key (acme/payments) or its prj\_ id |
+| `member` | string | no | Only this person's entries |
+| `team` | string | no | Only the entries of the team's members; work with no person named is left out |
+| `tz` | string | no | The reader's IANA time zone (Europe/Madrid): the answer's since shows in it, with the zone named; UTC when absent. A name that is no IANA zone answers validation |
+| `as_of` | string | no | Read as of a past moment: a journal position or an RFC 3339 time. The answer's \_meta carries io.firefly.baton/journal\_position; others' sessions ended over 24 hours before need an admin or auditor. |
+
+Returns `StandupReport`. REST: `reportStandup`. Scopes: `read`.
 
 ## Resources
 

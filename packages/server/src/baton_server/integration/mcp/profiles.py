@@ -35,6 +35,8 @@ CHAT_CORE: tuple[str, ...] = (
     "baton_session",
     "baton_status",
     "baton_who",
+    # what happened since a time: the standup a person reads before talking to their team
+    "baton_standup",
     # the boards: the live board of sessions (the MCP App) and the work board
     "baton_board",
     "baton_work_board",

@@ -142,6 +142,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_task_renew` | no | no | `renewItemLock` | Renews the caller's lock of an item, as any action on it does (R24.2) |
 | `baton_team_view` | yes | no | `reportTeam` | A team's people with their agents, availability, capacity and load, in name order (R31.6) |
 | `baton_project_overview` | yes | no | `reportProjectOverview` | The overview a lead reads (R31.7) |
+| `baton_standup` | yes | no | `reportStandup` | What each person closed, started and blocked, recorded and handed over since a time, per project; narrowed to a project (its key or id), a person, or a team, in the reader's time zone; as of a past moment too (R31.2) |
 | `search` | yes | no | `search`, `listFindings` | OpenAI's search shape (exact name, `query` in, `results` of `id`, `title`, `url` out) for ChatGPT deep research and Claude Research; the records the caller may read, under the same surface switches |
 | `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
 
@@ -155,7 +156,7 @@ tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inli
 in output schemas it leaves out their `description` and `examples` (about a third of `tools/list`), in input schemas
 it keeps them, since models read those. `ResourceRef` takes the kinds `doc_part` and
 `dataset`, so a chat agent claims a section, a slide, a sheet range or a dataset partition with `baton_claim`
-(R46.3); their answers say `enforcement: advisory`. 58 tools in all; the descriptions stay short so models pick well
+(R46.3); their answers say `enforcement: advisory`. 60 tools in all; the descriptions stay short so models pick well
 (research note, recommendation 8).
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
@@ -230,19 +231,20 @@ host, with the same scopes and checks, so a profile only shortens the list (D173
   its app. A host is a chat host when its client introduces itself as one (`clientInfo.name`: claude.ai, Claude,
   ChatGPT, OpenAI), or when the credential is an OAuth grant to a chat connector, whatever the client calls itself.
 - **The core set** is the jobs a person does in chat: status and who (`baton_session`, `baton_status`,
-  `baton_who`), the boards (`baton_board`, `baton_work_board`), the inbox and its answers (`baton_inbox`,
-  `baton_answer`, `baton_step_approve`), handoffs (`baton_handoff`, `baton_handoff_respond`,
-  `baton_request_handoff`), claim and release (`baton_claim`, `baton_release`), take and answer (`baton_take`,
-  `baton_take_answer`), a new plan (`baton_plan_new`, so a person who works only in chat can save the plan an empty
-  Plans page asks for, D241), findings and citations (`baton_finding_record`, `baton_citation_check`), and search
-  (`baton_search`, `search`, `fetch`): 21 of the 59 tools, in this contract's order.
+  `baton_who`), what happened since a time (`baton_standup`), the boards (`baton_board`, `baton_work_board`), the
+  inbox and its answers (`baton_inbox`, `baton_answer`, `baton_step_approve`), handoffs (`baton_handoff`,
+  `baton_handoff_respond`, `baton_request_handoff`), claim and release (`baton_claim`, `baton_release`), take and
+  answer (`baton_take`, `baton_take_answer`), a new plan (`baton_plan_new`, so a person who works only in chat can save
+  the plan an empty Plans page asks for, D241), findings and citations (`baton_finding_record`,
+  `baton_citation_check`), and search (`baton_search`, `search`, `fetch`): 22 of the 60 tools, in this contract's
+  order.
 - **Agent hosts** (Claude Code, Codex, IDEs, SDKs, and any client baton does not know) get every tool.
 - **Every tool on a chat host:** a connector at `/mcp/all` (`https://baton.example/mcp/all`) lists every tool
   (D209); its protected resource metadata is in [mcp-auth.md](mcp-auth.md). The console's connector panel can offer
   that URL.
 
-What each profile costs the model (names, descriptions and input schemas as listed): the core set about 34,500
-characters, every tool about 101,000 (34%), about 8,500 to 11,500 tokens instead of 25,000 to 34,000 on every turn of
+What each profile costs the model (names, descriptions and input schemas as listed): the core set about 37,900
+characters, every tool about 107,900 (35%), about 9,500 to 12,500 tokens instead of 27,000 to 36,000 on every turn of
 a chat. Output schemas are not counted: hosts use them to validate.
 
 ## Resources
@@ -285,6 +287,15 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-25: the standup from chat
+
+- **Added:** `baton_standup` over `reportStandup`, in the chat core set (22 of 60 tools), so a person who works only
+  in chat reads what each person closed, started, blocked, recorded and handed over since a time, narrowed to a
+  project, a person, or a team, as the CLI's `baton standup` and the console's Standup do. It takes `as_of` and
+  answers it, as `reportStandup` does. Its text names people, projects and titles through `sanitize_inline()` and
+  quotes each session note through `frame()`.
+- **Added:** `$defs` `StandupReport`, `StandupTitle` and `SessionLogLine`, as openapi.yaml defines them.
 
 ### 2026-12-25: a session's run goal framed
 

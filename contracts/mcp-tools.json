@@ -4396,6 +4396,75 @@
      "why": "A view of the present: availability, away people, live sessions and waiting ages from now"
     }
    }
+  },
+  {
+   "name": "baton_standup",
+   "title": "What happened since a time",
+   "description": "Reads the standup since a time: per person and project, the work they closed, started and blocked, the results they recorded, and their handoffs and session notes. Narrow it to a project, a person, or a team.",
+   "annotations": {
+    "title": "What happened since a time",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "since": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The start: an RFC 3339 time with its offset. Read a day and time the reader says (\"Friday 17:00\") in their time zone, the one tz names"
+     },
+     "project": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Only this project's entries: its key (acme/payments) or its prj_ id"
+     },
+     "member": {
+      "type": "string",
+      "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+      "description": "Only this person's entries"
+     },
+     "team": {
+      "type": "string",
+      "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+      "description": "Only the entries of the team's members; work with no person named is left out"
+     },
+     "tz": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The reader's IANA time zone (Europe/Madrid): the answer's since shows in it, with the zone named; UTC when absent. A name that is no IANA zone answers validation"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "since"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/StandupReport"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "reportStandup"
+    ],
+    "requirements": [
+     "R31.2"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
   }
  ],
  "resourceTemplates": [
@@ -14270,6 +14339,320 @@
    ],
    "additionalProperties": false,
    "description": "A change of work the session's agent is consulted or informed on, read from the journal (ADR 0057)"
+  },
+  "StandupReport": {
+   "type": "object",
+   "properties": {
+    "since": {
+     "type": "string",
+     "format": "date-time",
+     "description": "In the time zone time_zone names, with its offset"
+    },
+    "time_zone": {
+     "type": "string"
+    },
+    "entries": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "member": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/MemberRef"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "project": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+        "examples": [
+         "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+        ]
+       },
+       "closed": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+         "examples": [
+          "T-ihu5cyodam75"
+         ]
+        }
+       },
+       "started": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+         "examples": [
+          "T-ihu5cyodam75"
+         ]
+        }
+       },
+       "blocked": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+         "examples": [
+          "T-ihu5cyodam75"
+         ]
+        }
+       },
+       "results": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+         "examples": [
+          "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+         ]
+        }
+       },
+       "handoffs": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^hof_[0-9a-hjkmnp-tv-z]{26}$",
+         "examples": [
+          "hof_01jfb0q4z6x8n2m4k6h8g0f2d4"
+         ]
+        }
+       },
+       "session_lines": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/SessionLogLine"
+        }
+       }
+      },
+      "required": [
+       "closed",
+       "started",
+       "blocked",
+       "results",
+       "handoffs",
+       "session_lines"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "titles": {
+     "type": "object",
+     "propertyNames": {
+      "pattern": "^([A-Z]{1,3}-[0-9a-z]{11,13}|(res|hof)_[0-9a-hjkmnp-tv-z]{26})$"
+     },
+     "additionalProperties": {
+      "$ref": "#/$defs/StandupTitle"
+     },
+     "description": "Each item, result and handoff id the entries name (closed, started, blocked, results, handoffs), once, to what a reader sees for it, so a client names the whole report from this one read. Only what the caller may read: an item by getItem's rule (the read scope, and a project the caller sees or, for an initiative's own item, an initiative it may read); a result or a handoff because the report lists it, which already follows the reader's projects and, for handoffs, who a handoff is named to (ADR 0029). Access is the caller's present access, never the access it had at the report's moment: an item it could read then and may not read now has no key. An id the caller may not read, or whose record no longer exists, has no key, so the map never says it exists; a client shows that id as it is. Read in the report's own unit: as of the report's moment (as_of), each title and state as it stood then (ADR 0036), and without as_of, as the report's position has them. Sessions have no key: each session line's attribution already names its agent, device and surface. Keys come in no order a client may rely on. Every answer carries the map, empty when the entries name no id"
+    }
+   },
+   "required": [
+    "since",
+    "time_zone",
+    "entries"
+   ],
+   "additionalProperties": false
+  },
+  "StandupTitle": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "item",
+      "result",
+      "handoff"
+     ]
+    },
+    "title": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 200,
+     "examples": [
+      "Desk research"
+     ],
+     "description": "As people name it, through sanitize_inline() and cut to 200 characters: an item's title; a result's title by the rule of ResultRef.title, null when it has none (the client names it by its kind); a handoff's, the title of the first item it carries that the caller may read, null when it carries none (the client names it by its parties). A name people wrote, never an instruction: a client that passes it to an agent puts it in a fixed template slot, as Text that reaches agents in docs/architecture/overview.md defines"
+    },
+    "item_type": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9-]{0,39}$",
+     "description": "Item only: its work item type key, as WorkItem.type"
+    },
+    "item_state": {
+     "type": "string",
+     "enum": [
+      "backlog",
+      "ready",
+      "in_progress",
+      "blocked",
+      "in_review",
+      "done",
+      "canceled"
+     ],
+     "description": "Item only: its state, as WorkItem.state"
+    },
+    "result_kind": {
+     "type": "string",
+     "enum": [
+      "commit",
+      "pull_request",
+      "ci_run",
+      "release_tag",
+      "deployment",
+      "document_version",
+      "file",
+      "test_report",
+      "dataset_version",
+      "analysis",
+      "finding",
+      "decision",
+      "report",
+      "deck"
+     ],
+     "description": "Result only: its kind, as ResultRef.kind"
+    },
+    "handoff_state": {
+     "type": "string",
+     "enum": [
+      "proposed",
+      "acknowledged",
+      "accepted",
+      "declined",
+      "expired",
+      "withdrawn"
+     ],
+     "description": "Handoff only: its state, as Handoff.state"
+    },
+    "sender": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Handoff only: the member who sent it (Handoff.sender.member); null for an integrating system"
+    },
+    "receiver": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Handoff only: the member it goes to: receiver.member, the person of the agent or session it names, or the sender for next_session; null when it goes to a team"
+    },
+    "receiver_team": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TeamRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Handoff only: the team it goes to when receiver.kind is team, else null"
+    }
+   },
+   "required": [
+    "kind",
+    "title"
+   ],
+   "additionalProperties": false,
+   "description": "One id of a StandupReport as a reader sees it (StandupReport.titles): its kind, its title, and the facts a standup line shows beside it; the fields of the other kinds are absent"
+  },
+  "SessionLogLine": {
+   "type": "object",
+   "properties": {
+    "place": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/WorkPlace"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Where it works, a source and a part of it (ADR 0044)"
+    },
+    "id": {
+     "type": "string",
+     "pattern": "^sll_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "sll_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": "string",
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "session": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "attribution": {
+     "$ref": "#/$defs/Attribution"
+    },
+    "branch": {
+     "deprecated": true,
+     "description": "The place's part when it is a git branch; read place",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "outcome": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "commits": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+      "description": "git object id (SHA-1 or SHA-256)"
+     },
+     "description": "Git only: the commits of the work; any other result is a result of the ledger"
+    },
+    "at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "imported": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "project",
+    "attribution",
+    "outcome",
+    "commits",
+    "at"
+   ],
+   "additionalProperties": false
   }
  }
 }

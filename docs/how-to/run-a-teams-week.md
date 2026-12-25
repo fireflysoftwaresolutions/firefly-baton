@@ -64,6 +64,9 @@ research, data, writing, and one code change.
    another start, and `--tz` the time zone of day boundaries. When more than one team works in the project,
    `--team Research` keeps only that team's people, and work with no person named is left out.
 
+   From your chat agent, ask for the same thing in words, such as "what did the Research team do in
+   acme/eu-fee-launch since Friday 17:00?": it reads the standup with the `baton_standup` tool, in your time zone.
+
 3. In the console, open **Live** to see who works now and who waits for whom, and **Work** to see what is blocked or
    overdue. Give a card to someone else with **Give to…**.
 

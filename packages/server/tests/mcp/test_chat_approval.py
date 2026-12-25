@@ -343,7 +343,7 @@ async def test_a_chat_lists_the_core_set_and_saves_a_plan_without_a_reason_in_it
 ) -> None:
     """AC-359: Ana works only in claude.ai, connected through
     the Claude connector, and Ben's Claude Code is connected to MCP, each with the token its sign-in gave it. Ana's chat
-    lists the 21 tools of the core set, baton_plan_new among them; Ben's Claude Code session and a connector at /mcp/all
+    lists the 22 tools of the core set, baton_plan_new among them; Ben's Claude Code session and a connector at /mcp/all
     list every tool of the contract. Ana's chat saves the plan "DE fee sources" with a body and no reason: it is at
     version 1 with Ana as its owner, and the first line of its changelog names Ana with the chat's agent and surface; a
     write without a session records none yet."""
@@ -376,7 +376,7 @@ async def test_a_chat_lists_the_core_set_and_saves_a_plan_without_a_reason_in_it
         lambda: queries.query(ListPlanRevisions(console_of(organization), plan["id"])),
     )
 
-    assert len(core) == 21
+    assert len(core) == 22
     assert "baton_plan_new" in core
     assert core == [name for name in contract if name in CHAT_CORE]
     assert every == contract

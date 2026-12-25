@@ -58,6 +58,7 @@ its name. The server is the source of truth for each tool's inputs.
 | `baton_distribute_apply` | Apply a previewed distribution |
 | `baton_team_view` | A team's people, agents, and load |
 | `baton_project_overview` | A project's overview |
+| `baton_standup` | What happened since a time |
 
 ## Plans
 

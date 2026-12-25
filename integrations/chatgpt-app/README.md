@@ -89,8 +89,8 @@ that is not HTTPS.
 
 ## What the model reads
 
-At `/mcp`, the names, descriptions, and input schemas of the 21 tools come to about 34,500 characters, about 8,600
-tokens on every turn. At `/mcp/all`, the 58 tools come to about 99,800 characters, about 25,000 tokens. Each answer's
+At `/mcp`, the names, descriptions, and input schemas of the 22 tools come to about 37,900 characters, about 9,500
+tokens on every turn. At `/mcp/all`, the 60 tools come to about 107,900 characters, about 27,000 tokens. Each answer's
 text is at most 6,000 characters, and the briefing at most 2,000.
 
 ## Sources
