@@ -659,7 +659,9 @@ def session_body(session: Session, names: Names, extras: SessionExtras, now: dt.
         "lanes": [lane_body(lane) for lane in extras.lanes.get(session.id, ())],
         "current_activity": activity_body(activity, extras.items) if activity is not None else None,
         "latest_status": status_body(status, names) if status is not None else None,
-        "run": {"id": encode("run", run.id), "headline": run.headline()} if run is not None else None,
+        "run": {"id": encode("run", run.id), "goal": run.goal.text, "headline": run.headline()}
+        if run is not None
+        else None,
         "claims_held": extras.claims.get(session.id, 0),
     }
 

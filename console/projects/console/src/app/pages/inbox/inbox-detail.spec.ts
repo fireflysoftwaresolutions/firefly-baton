@@ -44,6 +44,9 @@ const claudeAi: Session = session({
   last_seen_at: '2026-12-21T09:42:00Z',
 });
 
+/** The handoff sender's session, ended: it runs nothing now. */
+const ended: Session = session({id: 'ses_ana_cc', state: 'ended'});
+
 @Component({imports: [InboxDetail, ToastOutlet], template: `<bt-inbox-detail [selection]="selection()" (answered)="answered.set($event)" /><bt-toasts />`})
 class Host {
   readonly selection = signal<InboxSelection>({kind: 'sent-handoff', id: 'hof_rollout'});
@@ -53,14 +56,14 @@ class Host {
   readonly answered = signal<string | null>(null);
 }
 
-async function serve(fixture: ComponentFixture<Host>, record: Handoff, sessions: Session[], posts: {url: string; body: unknown}[]): Promise<void> {
+async function serve(fixture: ComponentFixture<Host>, record: Handoff, sessions: Session[], posts: {url: string; body: unknown}[], sender: Session = ended): Promise<void> {
   for (let round = 0; round < 8; round++) {
     for (const request of http().match(() => true) as TestRequest[]) {
       const url = request.request.url;
       if (request.request.method === 'POST') posts.push({url, body: request.request.body});
       if (url === '/v1/handoffs/hof_rollout') request.flush(record);
       else if (url === '/v1/sessions') request.flush({items: sessions, next_cursor: null});
-      else if (url === '/v1/sessions/ses_ana_cc') request.flush(session({id: 'ses_ana_cc', state: 'ended'}));
+      else if (url === '/v1/sessions/ses_ana_cc') request.flush(sender);
       else if (url === '/v1/handoffs/hof_rollout:accept') request.flush({...record, state: 'accepted', claims_parked_until: '2026-12-21T17:42:05Z'});
       else if (url === '/v1/items/T-ihu5cyodam75') request.flush({id: 'T-ihu5cyodam75', title: 'Refunds API', type: 'task', project: {id: 'prj_payments', key: 'acme/payments'}});
       else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
@@ -70,7 +73,7 @@ async function serve(fixture: ComponentFixture<Host>, record: Handoff, sessions:
   }
 }
 
-async function render(record: Handoff, sessions: Session[]) {
+async function render(record: Handoff, sessions: Session[], sender: Session = ended) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const reader = TestBed.inject(ConsoleSession);
   const signedIn = reader.load();
@@ -82,7 +85,7 @@ async function render(record: Handoff, sessions: Session[]) {
   await loaded;
   const fixture = TestBed.createComponent(Host);
   const posts: {url: string; body: unknown}[] = [];
-  await serve(fixture, record, sessions, posts);
+  await serve(fixture, record, sessions, posts, sender);
   return {fixture, element: fixture.nativeElement as HTMLElement, posts};
 }
 
@@ -185,6 +188,13 @@ describe('InboxDetail', () => {
     expect(element.querySelector('.carries')!.textContent).not.toContain('T-ihu5cyodam75');
     // Work the reader cannot read is named by its id, the one thing known about it.
     expect(visibleText(carried[1])).toBe('T-ihu5gone0001');
+  });
+
+  it('names a run a handoff carries by the goal its owner wrote, never by its progress line, and by its id once the sender no longer runs it', async () => {
+    const sender = session({id: 'ses_ana_cc', state: 'active', run: {id: 'run_refunds', goal: 'Refunds split', headline: '0 of 0 steps'}});
+    const {element} = await render({...handoff([]), runs: ['run_refunds', 'run_older']}, [], sender);
+    const runs = [...element.querySelectorAll('.carries li')].map((line) => visibleText(line));
+    expect(runs).toEqual(['Run “Refunds split”', 'Run “run_older”']);
   });
 
   it('asks the holder of a lock that ends to renew it or let it go, saying what happens otherwise and what else renews it', async () => {

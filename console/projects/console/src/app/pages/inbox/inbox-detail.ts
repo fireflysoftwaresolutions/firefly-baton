@@ -445,8 +445,9 @@ export class InboxDetail {
     ]);
     // Its work by title, or by id where the reader cannot read it.
     const items = works.map((work, index) => work?.title ?? handoff.items[index]);
-    // A run is named by its headline when the sender's session runs it ("Refunds split"), else by its id.
-    const runs = handoff.runs.map((runId) => (sender.run?.id === runId ? sender.run.headline : runId));
+    // A run is named by its goal when the sender's session runs it ("Refunds split"), else by its id; the session's
+    // headline is the run's progress line, never its name (D997).
+    const runs = handoff.runs.map((runId) => (sender.run?.id === runId ? (sender.run.goal ?? runId) : runId));
     return {kind: 'handoff', item, handoff, mine, sessions, waiters, items, works, runs, senderLive: sender.live, maxHoldHours: Math.round((policy?.effective.max_hold_minutes ?? 480) / 60), connectorLeaseMinutes: policy?.effective.connector_claim_lease_minutes ?? 60};
   }
 

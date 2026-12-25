@@ -123,7 +123,9 @@ def test_a_session_reads_with_its_lanes_status_run_and_claims(client: PyFlyTestC
     body = answer(client.get(f"/v1/sessions/{session}", headers=bearer("ana")), "getSession", 200)
     assert [item["id"] for item in body["lanes"]] == [lane["id"]]
     assert body["latest_status"]["text"]["text"] == "- **Done:** api"
-    assert body["run"] == {"id": run["id"], "headline": "0 of 1 steps"}
+    # the run by the goal its owner wrote, the name the console gives a run a handoff carries; the headline is its
+    # progress line (D997)
+    assert body["run"] == {"id": run["id"], "goal": "ship refunds", "headline": "0 of 1 steps"}
     assert body["member"]["display_name"] == "Ana"
     assert body["agent"]["member"]["display_name"] == "Ana"
     assert body["claims_held"] == 0

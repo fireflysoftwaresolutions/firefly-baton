@@ -313,7 +313,8 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
       : null,
     latest_status: seed.status ? {id: `stb_${seed.id}`, session: seed.id, project: seed.project.id, text: {text: seed.status, author: ref(seed.who)}, posted_at: at(-11)} : null,
     // The run the session owns: Ana's chat session owns EU fee benchmarks (worlds/runs.ts), so Live opens that run.
-    run: seed.run ? {id: seed.run === 'EU fee benchmarks' ? 'run_01jfb0q4z6x8n2m4k6h8g0f2b1' : `run_${seed.id}`, headline: seed.run} : null,
+    // As on the server, the run is named by its goal; its headline is the progress line, never its name (D997).
+    run: seed.run ? {id: seed.run === 'EU fee benchmarks' ? 'run_01jfb0q4z6x8n2m4k6h8g0f2b1' : `run_${seed.id}`, goal: seed.run, headline: '0 of 0 steps'} : null,
     ended_at: seed.state === 'ended' ? at(-seed.startedMinutesAgo + 30) : null,
     end_reason: seed.state === 'ended' ? 'closed' : null,
     lanes: (seed.lanes ?? []).map((lane, index) => laneOf(seed, lane, index)),

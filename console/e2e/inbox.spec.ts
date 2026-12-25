@@ -86,9 +86,6 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
   });
 
   test('quotes the run a handoff carries as one phrase, with no space inside the quotes', async ({page, world}) => {
-    // A console bug the real server shows: a session's run headline there is its progress (0 of 0 steps), which the
-    // sheet quotes instead of the run's name; the fixture's headline is the name. Remove this skip with its fix.
-    test.skip(realServer, 'The real server names the carried run by its progress, not Refunds split: a known console bug.');
     await world('full', 'lea');
     await signInTo(page, '/inbox/inb_handoff');
     const run = page.locator('dialog.sheet .carries li').filter({hasText: 'Refunds split'});
@@ -286,15 +283,15 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
   });
 
   test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
-    // The sheet names the carried run, which the real server titles by its progress (a known console bug), and after
-    // the answer it opens the next item that waits, Ben's commit to approve.
-    test.skip(realServer, `The real server names the carried run by its progress, not Refunds split: a known console bug.`);
+    // The sheet names the carried run by its goal, and after the answer it opens the next item that waits, Ben's
+    // commit to approve.
+    test.skip(realServer, unseeded('claude.ai chat of Lea’s in Payments'));
     await world('full', 'lea', ['inb_handoff']);
     await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Handoff from Ana Ruiz'})).toBeVisible();
     await expect(detail.getByText('Seen', {exact: true})).toBeVisible();
-    // What it carries: the run by its headline, and the claims as riding in the handoff rather than on a lease.
+    // What it carries: the run by its goal, and the claims as riding in the handoff rather than on a lease.
     const carries = detail.locator('.carries');
     await expect(carries).toContainText('Run “Refunds split”');
     await expect(carries.locator('bt-claim-bar').first()).toContainText('in a handoff to you until');
