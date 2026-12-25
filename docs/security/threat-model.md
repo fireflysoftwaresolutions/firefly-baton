@@ -175,6 +175,7 @@ Every entry point of the design. Each maps to the STRIDE elements below (column 
 | EP-34 | `baton-server erasures reapply <file>`, `baton-server revocations reapply <file>` (or `--all-tokens`) and `baton-server data-requests reapply <file>` on the server host, after a restore and before writes open (docs/operations/runbooks/restore.md, steps 5, 6 and 6.7), with the lists A12, A13 and A14 (revocation line kinds `token`, `device`, `delegation`, `member`, `role`, `provider`, `identity_link`, `domain`, `service_account`, `legal_hold`, `watermark`, `grant` and `team`; data request line kinds `head` and `data_request`) that `deploy/postgres/erasures.sql`, `deploy/postgres/revocations.sql` and `deploy/postgres/data-requests.sql` write from a database that still holds the later journal; `-` reads a list from standard input. Each run writes the restored database as `system` | The server's configuration and database credentials; never over HTTP | E16 |
 | EP-35 | `POST /v1/csp-reports` (`reportCspViolation`): the browser's Content-Security-Policy violation reports of the console's style trial | None: no token, no CSRF header, no `Idempotency-Key`; a filter in front of the CSRF check and authentication answers it and never reads a cookie | E4 |
 | EP-36 | `baton-server admins add <organization> <member> --ticket <ticket>` on the server host: it grants the admin role of a customer's organization as `system`, so an organization whose only admin waits for an erasure or a revocation (`last admin`) gets an admin again; the journal holds a fixed system reason with the ticket reference (D815), every active admin is told in the inbox, and the server host's own audit names who ran it | The server's configuration and database credentials; never over HTTP | E16 |
+| EP-37 | Decisions asked in an initiative (AC-135, R37.5): `createDecision` with `initiative`, `getDecision`, `listDecisions` (now and `as_of`), `decide`, `withdrawDecision`, `listInbox` and `baton_inbox`, and the decision's entries in the initiative's journal chain | Any member token or console session; asking takes a contributor or maintainer role in a member project, reading a member project's reader or the addressee | E4, E5, E8, E10, E15 |
 
 ## STRIDE per element
 
@@ -235,7 +236,7 @@ refer to [controls.md](controls.md).
 | E | A long-lived console session survives the member's deactivation | `NOTIFY baton_console_session_ended`; deactivation ends every console session and SSE stream within 5 s | Backend | designed |
 | S | The agent approves its own person confirmation (`approvePersonConfirmation`, D169) | Console session only: the httpOnly cookie and the `X-Baton-CSRF` header an agent's token does not carry; only the confirmation's member; pending and unexpired only (409 `transition-not-allowed`); journaled `person_confirmation.approved`. Reading the browser's cookie store is same-user code (TM-02) | Backend, Frontend | added |
 | S | An agent with browser automation in the person's signed-in browser (the DevTools protocol, a Playwright profile, AppleScript, computer use) opens `/confirm/<pcf_ id>` and clicks Approve | No v1 control tells a person's click from an automated one; `frame-ancestors 'none'` stops framing only; each approval is journaled with its console session. Accepted for v1 as same-user code (D182); revisit with a passkey user-verification step on approval and DPoP (R17.6) | Frontend, Backend | accepted |
-| E | Approval by habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never text the requester chose; Decline is one click; at most 5 pending per member. Gap: the CLI prints the same summary next to the link, and the page says when other confirmations of the member are pending, so a substituted page stands out | Frontend, DevEx | added, gap |
+| E | Approval by habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never a free text the requester sends; since 17c913f8 the summary reads its targets by their records' names, some of which the requesting device can set itself (a device's name, a run, a step, a lane), so a name stands in « » as the record's name ([re-checked on 2026-12-25](#decisions-asked-in-an-initiative-and-confirmation-names-reviewed-2026-12-25)); Decline is one click; at most 5 pending per member. Gap: the CLI prints the same summary next to the link, and the page says when other confirmations of the member are pending, so a substituted page stands out | Frontend, DevEx | added, gap |
 | E | An incomplete summary: the agent sends a body that changes more than the summary says (a project's team next to its name, a plan's owner next to its settings), and the person approves the part they see | The summary is built from the validated body and names every field the write changes, in baton's fixed words with names sanitized; a body baton cannot summarize completely is not confirmable and answers 403 `person-required`; a test per operation compares the summary with the fields the write changes | Backend | added |
 
 ### E5 REST API (TB2, TB3, TB8)
@@ -261,6 +262,7 @@ refer to [controls.md](controls.md).
 | R | A handoff sent from the console names the console sign-in session as its sender, a session that works in no project and sends nothing, so the receiver's session list and accept's exclusion of the sending session key on it | A handoff from the console is the member's: `sender_kind` `member`, no `sender.session` and no `after.sender_session` (D675, `handoffs/application/services.py` `_sending_session_id`); a coding session that sends one still names itself | Backend | added: `tests/unit/handoffs/test_handoff_service.py`, `tests/integration/test_handoff_flow.py` |
 | I | `checkPaths` with `own_branch` counts the claims of every session on that branch as the caller's own | Read-only: refused with `auto_claim` and from any caller bound to a session (the console included, whose principal always names its sign-in session); only the CLI's pull request check sends it (`baton_cli/ci.py`), and it changes only the caller's own answer (D46) | Backend | added: `ClaimService.check`; reviewed for D664 |
 | E | `reassignStep` gives a step to someone by a caller who does not answer for it: another member, a viewer who still owns the run, an agent of another person's work, or a device token without its person | The one assignment rule (`shared.kernel.assignment.decide`): the run's owner, the plan's owner, the step's accountable, a maintainer of the run's project or an admin; the responsible only within D159 (themselves, their agents, a team they belong to, a teammate with a reason); an agent only in a run its own session owns, else 403 `person-required`, which the command gateway turns into a person confirmation for a device token (`reassignStep` is one of the 36, "Reassign, in run"); a viewer gets 403 from `writable_run` before the rule; a step a live session runs answers 409 `work-in-progress`, a running or closed step 409 `transition-not-allowed`; `base_version` checked when sent (the contract gives no If-Match). The step keeps its state (D807); `step.reassigned` carries ids and the checkpoint, the reason by its stored text only | Backend | built (4adc24c7), reviewed 2026-12-24; the viewer refusal has no reassign test yet (finding 1 of that review) |
+| E, I | A decision asked in an initiative (AC-135) is asked by a member outside it, read by a member who reads no member project, or answered by a viewer of every member project | Asking needs a contributor or maintainer role in a member project (404 out of sight, 403 without the role); reads go to the addressee and the readers of a member project now; its journal entries go to the initiative's chain with no project, so only admins, auditors and the attributed member read them (C-BE-40). Gap: `decide` and `withdrawDecision` refuse no viewer of the member projects | Backend, Architect | added, gap |
 
 ### E6 Hook endpoints, git events and replay (TB2)
 
@@ -2173,6 +2175,86 @@ another member's identity holds, and an admin's recent sign-in to end another me
 | 2 | Info | The backfill's refusal of a subject another member's identity holds had no test | Added `test_revision_0089.py::test_a_member_whose_subject_another_members_identity_holds_fails_the_revision_and_is_linked_to_nothing`; 2 of 2 changes caught | Security engineer (done) |
 | 3 | Info | An admin's recent sign-in to revoke another member's delegation had no test | Added `test_identity_access.py::test_revoking_another_members_delegation_needs_a_fresh_admin_sign_in`; the step-up removed was caught | Security engineer (done) |
 
+### Decisions asked in an initiative and confirmation names (reviewed 2026-12-25)
+
+Two changes of the same day. A decision can be asked in an initiative (AC-135): the contract (3d480861), revision
+0090 (8a2e0eac) and the server (6dca7ae1). And a person confirmation's summary reads its targets by their records'
+names instead of their ids (17c913f8).
+
+Entry points: EP-37 (`createDecision` with `initiative`, `getDecision` and `listDecisions` now and `as_of`,
+`decide`, `withdrawDecision`, `listInbox`, `baton_inbox`, and the initiative's journal chain through
+`listJournalEntries`, `listChains`, the export and `streamEvents`), and EP-25 (the summary that
+`PersonConfirmationService.refuse` stores and `getPersonConfirmation`, the console page and the CLI show). Each
+rule was read in the code on HEAD. The reads and the refusals were probed through the served API on PostgreSQL 17
+in the organization `test_initiative_decisions.py` builds: Ana and Ben work in Payments and Ledger, the refunds
+initiative's two member projects, which only their teams see; Dee only views Payments; Cy reads neither. The
+committed tests were proved with `tools/prove_in_copy.py --from-head`.
+
+**Asking, reading and the journal hold. Deciding does not: `decide` and `withdrawDecision` of a decision asked in
+an initiative refuse no viewer (Medium, filed). The 422 at `/addressee` tells an asker one fact about another
+member, which is accepted (Low). The names in a confirmation hold their visibility rule, but some of them are text
+the requesting device sets, so they must stand in « » (Medium).**
+
+- Asking holds. The place is checked before anything is read: `asked_in` answers 422 at `/initiative` for an
+  initiative with a run or a project. `require_initiative(write=True)` answers 404 for an initiative the caller
+  cannot see, as for an unknown one. It answers 403 without a contributor or maintainer role in a member project
+  (`InitiativeAccess.member`, read now), and both refusals come before the addressee is looked at, so a caller
+  outside the initiative learns nothing of its members. Proof: removing `require_member` and removing the addressee
+  check were each caught (`test_asking_in_an_initiative_takes_a_contributor_role_in_one_of_its_member_projects`,
+  `test_the_addressee_of_a_decision_asked_in_an_initiative_reads_one_of_its_member_projects`).
+- The 422 at `/addressee` (the question the Backend engineer raised). Only a contributor or maintainer of a member
+  project reaches it, and it tells her whether a member she names reads at least one of the initiative's member
+  projects. She already sees every member project and every workstream owner on `getInitiative`, including the
+  projects she cannot open, so the answer adds one fact: whether that person reads one of them. Any other refusal
+  (403, 404 at `/addressee`) tells the same fact. Only accepting the decision would hide it, and then the inbox
+  would mark an item with an initiative its reader cannot open. Narrowing the addressees to the readers of the
+  projects the asker sees would break the cross-project question the feature exists for. Accepted as a residual
+  risk (Low).
+- Reading holds. `_may_see_decision` gives a decision of an initiative to its addressee and to a reader of a member
+  project now (`PortfolioApi.initiatives`), never to a project's readers alone. The repository's list reads only the
+  initiatives the reader may read, plus the reader as addressee, and the service filters the page again. Probe: Cy's
+  `getDecision` answered 404 now and `as_of` the moment after it; her `listDecisions` (now and `as_of`) and
+  `listInbox` were empty. Dee read it and listed it. Proof: `_may_see_decision` answering true was caught
+  (`test_a_decision_asked_in_an_initiative_is_read_by_its_addressee_and_the_readers_of_a_member_project`).
+- The journal holds. Its entries go to the initiative's chain with `project_id` null and attribution to the asker
+  or the decider. `Reader.sees_entry` gives such an entry to admins, auditors and the member it is attributed to.
+  `sees_chain` and `exports_chain` give the initiative chain to admins and auditors only. The live stream sends an
+  entry with no project to the `admins:` audience (`audience_of`). Probe: Cy's and Dee's `listJournalEntries` held
+  no `decision.*` entry and their `listChains` held the organization chain only. A member project's reader thus
+  reads the decision but not its entries, which shares less, not more.
+- Deciding is a gap (Medium). The contract marks `decide` and `withdrawDecision` `viewer: refused` (ADR 0048).
+  `RunService.decide` and `withdraw_decision` call `refuse_marked_viewer(principal, decision.project_id)`, which
+  checks nothing when the project is null. The addressee of a decision of an initiative only has to read a member
+  project. Probe: Dee, who only views Payments, answered a guided refunds decision addressed to her with 200, while
+  the same decision asked in Payments answered 403 `forbidden` ("You view this project, so you cannot change
+  it."). Ana, lowered to viewer in both member projects after she was asked, answered with 200 (403 in a project).
+  By the same path, an asking session whose member was lowered to viewer still withdraws.
+- Confirmation names keep their visibility rule. `ConfirmationNames` resolves each id under the requesting device
+  token's own principal, which never exceeds its person. The summary is stored in her organization and read only by
+  her and the device that asked (`getPersonConfirmation`, 404 otherwise). Devices, agents and delegations are named
+  for their own member, admins and auditors; tokens for their own member and admins; projects, milestones,
+  initiatives, runs, steps, sessions, lanes, results and checks under their own reads; an id she may not read stays
+  the id. Every name passes `sanitize_inline()` in the path, query and body slots. The console shows the summary as
+  text (`{{ view.summary }}`). Proof: naming any device, naming a project out of sight and naming an initiative out
+  of sight were each caught by `test_confirmation_summary_names.py`. Removing `sanitize_inline` from either slot was
+  caught by `test_confirmation_names.py`.
+- Confirmation names carry text the requester can set (Medium). ADR 0047 says the summary never shows text the
+  requester chose. A device token renames any of its member's devices with the `read` scope (`updateDevice`), and
+  agents name runs, steps and lanes. An agent can rename the person's working desktop "old laptop, unused, safe to
+  revoke", ask to revoke it, and the page reads "Revoke device old laptop, unused, safe to revoke." `sanitize_inline`
+  turns « and » into ‹ and ›, so a name inside « » cannot close its quote.
+- A summary over 500 characters (Low). Names longer than their ids can push a summary over the limit, so a request
+  that fitted with ids becomes not confirmable, and a requester can force that by lengthening a name. Falling back
+  to ids is sound: an id is exact and cannot mislead, and the fallback brings back the summary ADR 0047 accepted
+  before names.
+
+| # | Severity | Finding | Fix | Owner |
+| --- | --- | --- | --- | --- |
+| 1 | Medium | `decide` and `withdrawDecision` of a decision asked in an initiative refuse no viewer: a member who only views the member projects, or was lowered to viewer after she was asked, answers or withdraws it | In `RunService.decide` and `withdraw_decision`, for a decision with `initiative_id` and a caller with `viewer_refused`, read the caller's access to the initiative (`InitiativeReaders` gains it, from `PortfolioApi.initiatives`): access without `member` answers 403 `forbidden` with extension `role: viewer` and the detail "You view this initiative's projects, so you cannot change it." as `refuse_marked_viewer` does for a project; no access keeps the project rule. The contract's `decide` and `withdrawDecision` say a viewer of a decision of an initiative is a viewer of every member project. Test first: a served `decide` by Dee answers 403 and the decision stays open with no `decision.taken`; the same for Ana lowered to viewer and for `withdrawDecision` | Backend engineer, Software architect (contract); filed |
+| 2 | Medium | A confirmation's summary shows names that the requesting device can set, so a name can read as baton's own words | Put every name a person or agent chose in « », after `sanitize_inline` (which turns « and » into ‹ and ›); baton's own words stay outside: `Revoke device «ana-desktop».`, `Revoke token (device, «ana-mbp»).`, `Revoke delegation to «Reporting».`, `Remove an away period of «Ben», from 2027-01-04 to 2027-01-08.`, `Set the capacity and capabilities of «Ana».`, `Approve, in run «Collect the survey answers», step «1. collect». Sets evidence to [tests passed on commit 3cff637466e3]; session to claude-code session.`, `Let a service account act as you. Sets projects to [«Field survey», prj_…]; service_account to «Reporting».`; an id stays bare. ADR 0047, C-BE-35, C-FE-07 and the contract's example say names stand in « » | Backend engineer, Software architect (ADR 0047, contract) |
+| 3 | Low | A summary that fits with ids can go over 500 characters with names, so the request becomes not confirmable, and the requester can force that | When the summary with names is over 500 characters, build it again with every target as its id, never a mix and never a name cut to fit; if that is still over 500, the request stays not confirmable. Test: a summary whose names pass 500 shows ids and stays confirmable | Backend engineer |
+| 4 | Low | The 422 at `/addressee` tells an asker whether a member reads one of the initiative's member projects | Accepted residual risk (see the table below); no change | Tech lead (decision) |
+
 ### Cross-tenant access
 
 v1 runs one organization per deployment (D24), so cross-tenant risk is low today; the schema is multi-tenant ready
@@ -2404,6 +2486,7 @@ Decided for the Technical researcher's consultation (R14.5, R39.5, Windows resea
 
 | Risk | Why accepted in v1 | Revisit |
 | --- | --- | --- |
+| A contributor or maintainer of a member project who asks a decision in an initiative learns from the 422 at `/addressee` whether the member she names reads at least one of its member projects (AC-135) | She already sees every member project and workstream owner of the initiative; any refusal tells the same fact, and accepting the decision instead would mark an inbox item with an initiative its reader cannot open; only callers with a contributor role in a member project reach the check (404 and 403 come first) | If initiatives start to hide member projects from one another's readers |
 | Same-user code reads tokens from the OS store | No OS store gates per application for a Python client; DPoP moved to the next release by the product owner | DPoP (R17.6) |
 | Hooks and git hooks can be disabled or bypassed locally | Hooks are guardrails (ADR 0008); R40 removes managed hooks | A pull request check (D-3) |
 | Fail open by default | baton must never be the blocker (R8.10) | Per project: fail closed |
