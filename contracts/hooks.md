@@ -536,7 +536,12 @@ library (lazy imports for everything else).
   buffer's 7-day limit before the replay arrives (D643). Every call of a replay split over several calls counts from
   that outage start, the CLI's later calls that bring no start and no server session included (R8.12, D456). It records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
   and `outage: true`, never grants or extends a claim, and reports each replayed edit that falls inside a claim
-  granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). A replay from a
+  granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). Each replayed
+  event but `session.end` counts to the session's active time (R36.1) at its `client.time`, never later than the
+  replay's arrival: to the session's current activity, its item and its step when that activity is running and
+  started no later than that time, else to the session's project alone, as the data model's `active_intervals` says.
+  One with no `client.time`, or older than the 7-day replay bound, adds none, so a final month never changes; one
+  inside a stretch already counted, before its last event, adds nothing. A replay from a
   revoked device answers 403 and is journaled (`access.refused`, EC-15). Replayed work item changes based on an old
   version go to the member's inbox as "change not applied" (EC-23).
 
@@ -704,6 +709,12 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: hook events and replayed events count active time
+
+- **Changed:** each hook event counts to its session's active time at its server time, in the activity, item and
+  step the session runs then (R36.1); each replayed event but `session.end` counts at its `client.time`, never later
+  than the replay's arrival; one with no time, or older than the 7-day replay bound, adds none.
 
 ### 2026-12-25: pushed commits marked as pushed
 

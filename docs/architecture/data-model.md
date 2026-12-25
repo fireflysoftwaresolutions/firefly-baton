@@ -2085,9 +2085,21 @@ CREATE TABLE activity_retention_floors (
 );
 ```
 
-An event of a session extends its open interval (`upper(period) = last_event + 5 min`) when it arrives before that
-bound, otherwise opens a new one; a change of activity or step closes the interval at the event and opens the next,
-so the exclusion constraint holds by construction and catches a bug if not.
+An event of a session counts to its active time (R36.1): a hook event, an MCP tool call that resolves the session, a
+REST call with its session token (the call that beats it, at most one every 15 seconds on a replica, D358) and an
+MCP resume, each at its server time; a replayed event but `session.end` at its buffered `client.time`, never later
+than the replay's arrival, and none without that time. The heartbeat itself adds none. An event counts to the
+session's activity running at its server time (a replayed event's, at its buffered time), with that activity's
+item, and its step only from the step's run's start: the session's current activity when it is running and started
+no later than the event, else the session's project alone. An event older than the 7-day replay bound adds none, so
+a final month never changes.
+
+An event extends its session's open interval (`upper(period) = last_event + 5 min`) when it arrives before that
+bound, a chat's call with one `UPDATE` by primary key (D1097), otherwise opens a new one; a change of item, activity
+or step closes the interval at the event and opens the next. A replayed event inside a stretch already counted,
+before its last event, adds nothing; one before a later interval of the session ends its new interval at that
+interval's start, or moves that interval's start back to the event when it counts to the same work at most 5
+minutes before it. The exclusion constraint then holds by construction and catches a bug if not.
 
 ## Handoffs and inbox
 
@@ -3968,6 +3980,13 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: every session event counts to `active_intervals`
+
+- **Changed:** an MCP tool call, a REST call with a session token, an MCP resume and a replayed event count to the
+  session's active time as a hook event does, each in the activity, item and step the session runs then, the step
+  only from its run's start; a replayed event at its `client.time`, never later than the replay's arrival, and none
+  without that time (R36.1, D1097). No schema change.
 
 ### 2026-12-25: the furthest retention cutoff applied is kept per organization
 
