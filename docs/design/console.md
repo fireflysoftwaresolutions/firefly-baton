@@ -1269,7 +1269,7 @@ States:
 | Filters match nothing | Context **No sessions match these filters**; **Nothing matches Person: Cara Lind and Team: Payments** **Cara Lind is in the Ledger team. Clear a filter to see her session.** with **Clear filters** |
 | Partial | The people and their rows load, the claims fail: under each row, in place of its pills, **Claims could not load.** with **Retry** |
 | Reconnecting (stale) | Context **Showing what baton knew at 10:41:52. Reconnecting…**; a warning banner **Live updates paused** **Live shows what baton knew at 10:41:52 and catches up when the connection is back. Your agents keep working.** Rows stay as they were; nothing is dimmed |
-| Error | A danger banner **baton could not load Live** **Your agents keep working. Live tries again in 10 seconds.** with **Retry now** |
+| Error | A danger banner **baton could not load Live** **Your agents keep working. Live tries again in 10 seconds.** with **Try again** |
 | A past moment | The [time control](#time-control-a-past-moment)'s banner; context **At Dec 20, 17:00: 3 people and 3 agents in EU fee launch**; wait notes without their links; rows read **Active at 17:00**; pills read **held since 16:20**; no session sheet action |
 | Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Claude chat, which can accept them |
 | Session went stale | Its row shows the stale ring and **No heartbeat for 3 min; its claim lapses at 10:50** in warning ink |
@@ -1720,7 +1720,7 @@ per page, six at a time. **Acts:** none; it changes nothing.
 
 ```text
 EU fee launch
-History                                         [‹] [Fri, Dec 18 ▾] [›]   [⚲ Filter]   [⧉ Copy as Markdown]
+History                                         [←] [Fri, Dec 18 ▾] [→]   [⚲ Filter]   [⧉ Copy as Markdown]
 4 people worked in EU fee launch on Fri, Dec 18; Cap EU fees in the fee engine is blocked
 [ Results | Standup ]
 
@@ -1754,9 +1754,9 @@ History                                         [‹] [Fri, Dec 18 ▾] [›]   
 ```
 
 - **The day control** takes the place of the time control on this view, first in the page actions: **Previous day**
-  (an icon button, `chevron-left`), the day button (`calendar-clock` icon and the day, **Fri, Dec 18**; accessible name
+  (an icon button, `arrow-left`), the day button (`calendar-clock` icon and the day, **Fri, Dec 18**; accessible name
   **Standup day, Fri, Dec 18**, which holds the visible words so a speech user can say them (WCAG 2.5.3), and the full
-  date, **Friday, December 18, 2026**, as its description) and **Next day** (`chevron-right`, absent on today rather than disabled).
+  date, **Friday, December 18, 2026**, as its description) and **Next day** (`arrow-right`, absent on today rather than disabled).
   The day button opens a popover (light dismiss): a native `date` input labelled **Day**, the quick picks **Today**
   and the previous weekday (**Fri, Dec 18**), and the line **Days start at 00:00 in CET, the time zone of EU fee
   launch.** (with All projects: **…in your time zone, CET.**); **Show this day** is its primary. The input's `min` is
@@ -2664,7 +2664,7 @@ that one first.**, with **Open it**.
 | Approved elsewhere (plan) | **You approved version 5 from your terminal at 11:02.** and the request moves to Done |
 | A step approval (D115, as Lea in EU fee launch on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: **Uses 1 finding whose source changed: DE fees.** first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), **You wrote none of its inputs.** and then the peer review of `EU fee report.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
 | A step approval answered elsewhere | **You approved step 8 from your Claude chat at 15:52.** and the request moves to Done; the Run view shows step 8 Done |
-| Error | **baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds.** with **Retry now** |
+| Error | **baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds.** with **Try again** |
 | Action failed | The problem's copy in place, above the actions, the actions still there |
 | Loading | As the board |
 
