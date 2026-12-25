@@ -234,9 +234,14 @@ describe('the live board in a chat', () => {
   it('says nothing when the member cancels the host’s prompt, and why when the host or baton refuses', async () => {
     const {host, root, text} = await open(euLive);
     host.writeAnswer = {kind: 'canceled'};
-    await userEvent.click(button(root, 'Hand it over'));
+    button(root, 'Hand it over').focus();
+    await userEvent.keyboard('{Enter}');
     await until(() => expect(host.callsOf('baton_handoff').length).toBe(1));
     await until(() => expect(button(root, 'Hand it over').getAttribute('aria-disabled')).toBeNull());
+    // Two frames after the answer, when the browser has moved any focus a disabled button would drop.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // Nothing changed, and the member is still on the button to try again.
+    expect(spokenText(document.activeElement!).trim()).toBe('Hand it over');
     expect(root.querySelector('.problem')).toBeNull();
     host.writeAnswer = {kind: 'blocked'};
     await userEvent.click(button(root, 'Hand it over'));
