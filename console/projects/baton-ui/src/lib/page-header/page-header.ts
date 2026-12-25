@@ -1,8 +1,9 @@
 import {NgComponentOutlet} from '@angular/common';
-import {ChangeDetectionStrategy, Component, InjectionToken, computed, inject, input, type Type} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, inject, input} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import type {IconName} from '../../brand/icons';
 import {Icon} from '../icon/icon';
+import {PAGE_HEADER_STATUS} from './page-header-status';
 
 /** One step of the trail: an ancestor page with its link, or the scope's name with its icon when there is none. */
 export interface TrailStep {
@@ -14,12 +15,6 @@ export interface TrailStep {
   readonly pending?: boolean;
 }
 export type Trail = readonly TrailStep[];
-
-/**
- * What the page header shows under its context line on phones (console.md, the shell): the console provides its
- * connection status, which leaves the header below 760 px.
- */
-export const PAGE_HEADER_STATUS = new InjectionToken<Type<unknown>>('PAGE_HEADER_STATUS');
 
 /**
  * The page header (console.md, Screen anatomy): the trail names the place (and the module, on an object page)

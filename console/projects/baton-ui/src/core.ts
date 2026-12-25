@@ -8,7 +8,9 @@ export * from './lib/api';
 export type {IconName, IconShape} from './brand/icons';
 export {Banner} from './lib/banner/banner';
 export {AgentMark, Avatar, Marks, SessionMark, TeamMark, initials, type PersonStatus, type SessionState} from './lib/identity/identity';
-export {PAGE_HEADER_STATUS, PageHeader, type Trail, type TrailStep} from './lib/page-header/page-header';
+// The header's status slot, which the app provides at start; the header itself loads with the pages that draw it.
+export type {Trail, TrailStep} from './lib/page-header/page-header';
+export {PAGE_HEADER_STATUS} from './lib/page-header/page-header-status';
 export {Sidebar, type NavItem, type NavPlace} from './lib/sidebar/sidebar';
 export {Term, Tip, Tips, isCut} from './lib/tooltip/tooltip';
 export {Icon} from './lib/icon/icon';

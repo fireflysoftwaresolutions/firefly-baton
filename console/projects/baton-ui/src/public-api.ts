@@ -7,6 +7,7 @@ export * from './core';
 export {ICONS} from './brand/icons';
 // What only pages use, so it stays out of the console's first bundle (see core.ts).
 export * from './brand/states';
+export {PageHeader} from './lib/page-header/page-header';
 export {Palette, type PaletteEntry} from './lib/palette/palette';
 export {StateChip} from './lib/state-chip/state-chip';
 export {chipFor, trustChip, type ChipState} from './lib/state-chip/state-map';
