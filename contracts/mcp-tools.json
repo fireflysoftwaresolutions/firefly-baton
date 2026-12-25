@@ -2800,6 +2800,14 @@
       "minLength": 1,
       "maxLength": 200
      },
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{11,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ],
+      "description": "For a run without an item: the plan it belongs to; needs the plan's owner, a maintainer or an admin"
+     },
      "inputs": {
       "type": "object",
       "additionalProperties": true

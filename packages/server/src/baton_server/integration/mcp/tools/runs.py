@@ -2,8 +2,9 @@
 ``baton_step``).
 
 ``baton_playbook_start`` sends ``startPlaybookRun`` in the caller's session of the project (a ``prj_`` id or a project
-key): the run pinned to one playbook version, each step routed to the member or agent named in ``assignments``
-(``mbr_`` or ``agt_`` ids, decoded as the REST body's), else by capability (R45.2, R46.3). ``baton_run`` sends
+key): the run pinned to one playbook version, in the plan ``plan`` names when given, each step routed to the member
+or agent named in ``assignments`` (``mbr_`` or ``agt_`` ids, decoded as the REST body's), else by capability
+(R45.2, R46.3). ``baton_run`` sends
 ``getRun``: the run with its playbook version and every step's state, what it still needs, its evidence, approvals
 and last checkpoint. ``baton_run_carry`` sends ``carryRun`` into the session the call names. ``baton_step`` sends
 ``transitionStep`` for ``start`` (entry criteria; ``parts`` names one instance per part of a step of instances many,
@@ -188,6 +189,7 @@ class RunTools(ToolSet):
                 "version": call.get("version"),
                 "item": call.get("item"),
                 "title": call.get("title"),
+                "plan": call.get("plan"),
                 "inputs": call.get("inputs"),
                 "assignments": call.get("assignments"),
                 "skip": call.get("skip"),

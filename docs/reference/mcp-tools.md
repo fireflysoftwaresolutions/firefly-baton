@@ -717,6 +717,7 @@ Starts a playbook as a progress run pinned to one version, for a project and opt
 | `project` | string | yes | prj\_ id or project key |
 | `item` | string | no | — |
 | `title` | string | no | — |
+| `plan` | string | no | For a run without an item: the plan it belongs to; needs the plan's owner, a maintainer or an admin |
 | `inputs` | object | no | — |
 | `assignments` | object | no | — |
 | `skip` | list of string | no | — |

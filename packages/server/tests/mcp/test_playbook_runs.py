@@ -301,6 +301,23 @@ async def test_a_start_with_a_title_in_a_plan_creates_the_study_in_the_plan_and_
     assert len(units) == 1 + len(run["steps"])
 
 
+async def test_baton_playbook_start_starts_the_run_in_the_plan_it_names(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """An agent starts the market study from chat in its plan, as ``baton playbook start --plan P-…`` and
+    startPlaybookRun do: the plan's work lists the run and its steps."""
+    await join_team(baton, organization)
+    token = await issue(organization)
+    plan = await new_plan(application, token, organization, "EU smart meter study")
+    async with connected(application.url, token, MODERN) as client:
+        session = await session_in(client, organization)
+        run = await market_study(client, organization, session, plan=plan)
+        work = body(await client.call_tool("baton_plan_work", {"plan": plan}))
+    assert work["runs"] == [run["id"]]
+    steps = [unit["title"] for unit in work["units"] if unit["kind"] == "step"]
+    assert steps == [step["name"] for step in run["steps"]]
+
+
 async def test_the_steps_of_a_run_started_in_a_plan_answer_to_the_plans_default_accountable(
     application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
