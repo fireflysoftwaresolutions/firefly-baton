@@ -12,10 +12,12 @@ for the same reason an estimates row whose run started before the first month th
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
+from zoneinfo import ZoneInfo
 
 from pyfly.container import service
 
@@ -222,7 +224,8 @@ class AccountingService:
         """Work's ``SpentTime`` (ADR 0058): each item's time from the first month the accounting reads answer up to
         now, decided by ``spent`` in the time report's cells of the organization's days, with others' time only on
         days the replay bound has passed (D1019, the time report's bound); None for "fewer than 3 people" (EC-42).
-        Items nobody worked on are absent."""
+        Items nobody worked on are absent. The queries run on the event loop and the cells are decided in a worker
+        thread (``_spent``)."""
         if not item_ids:
             return {}
         now = await self._clock.now()
@@ -231,8 +234,20 @@ class AccountingService:
         if not found:
             return {}
         tz = zone(await self._directory.time_zone(principal.org_id))
-        days = calendar_days(min(span.start for span in found), now, tz)
         labels = await self._labels(principal, found)
+        return await asyncio.to_thread(self._spent, found, tz, now, labels, principal.member_id)
+
+    @staticmethod
+    def _spent(
+        found: Sequence[Span],
+        tz: ZoneInfo,
+        now: dt.datetime,
+        labels: Mapping[GroupBy, Callable[[Span], str]],
+        reader_member_id: uuid.UUID | None,
+    ) -> dict[uuid.UUID, int | None]:
+        """Each item's spent time in whole minutes, decided over its cells. It is Python over all of the items' time,
+        so it runs in a worker thread and leaves the event loop to the short requests sharing the worker."""
+        days = calendar_days(min(span.start for span in found), now, tz)
         final = day_start(now - REPLAY_BOUND, tz)
         by_item: dict[uuid.UUID, list[Span]] = {}
         for span in found:
@@ -240,7 +255,7 @@ class AccountingService:
                 by_item.setdefault(span.item_id, []).append(span)
         answered: dict[uuid.UUID, int | None] = {}
         for item_id, own in by_item.items():
-            minutes = spent(own, days, labels, principal.member_id, final)
+            minutes = spent(own, days, labels, reader_member_id, final)
             answered[item_id] = round(minutes) if minutes is not None else None
         return answered
 
@@ -267,7 +282,7 @@ class AccountingService:
         over its cells (a day, an item, a project and a kind of work), so the export, which answers days and items in
         one read, and two reads grouped differently read the same decision. A day counts others' time only once the
         replay bound has passed after it (D1019); a younger ended day is a group of the reader's own time, "the day is
-        not final"."""
+        not final". The queries run on the event loop and the cells are decided in a worker thread (``_decided``)."""
         month, now = await self._month(principal, month_key)
         query = await self._query(principal, scope, scope_id)
         end = month.ended_through(now)
@@ -278,15 +293,33 @@ class AccountingService:
         if self._narrower_than_a_cell(principal, scope, scope_id):
             rest = await self._rest(principal, spans, month.start, end, final, now)
         days = calendar_days(month.start, end, month.zone)
-        cells = month_cells(spans, days, await self._labels(principal, [*spans, *rest]), rest=rest)
-        total, groups = time_report(cells, principal.member_id)
+        labels = await self._labels(principal, [*spans, *rest])
+        total, groups = await asyncio.to_thread(
+            self._decided, spans, rest, found, days, labels, final, principal.member_id
+        )
+        return month, end, total, groups
+
+    @staticmethod
+    def _decided(
+        spans: Sequence[Span],
+        rest: Sequence[Span],
+        found: Sequence[Span],
+        days: Sequence[tuple[str, dt.datetime, dt.datetime]],
+        labels: Mapping[GroupBy, Callable[[Span], str]],
+        final: dt.datetime,
+        reader_member_id: uuid.UUID | None,
+    ) -> tuple[Figure, dict[GroupBy, list[Group]]]:
+        """A time report's total and groups from its cells, each younger day a group of the reader's own time. It is
+        Python over all of the read's time, so it runs in a worker thread and leaves the event loop to the short
+        requests sharing the worker."""
+        total, groups = time_report(month_cells(spans, days, labels, rest=rest), reader_member_id)
         young = day_parts(found, [day for day in days if day[1] >= final])
         groups[GroupBy.DAY] = sorted(
             [group for group in groups[GroupBy.DAY] if group.key not in {key for key, _ in young}]
-            + [Group(key, withheld(part, principal.member_id, DAY_NOT_FINAL)) for key, part in young],
+            + [Group(key, withheld(part, reader_member_id, DAY_NOT_FINAL)) for key, part in young],
             key=lambda group: group.key,
         )
-        return month, end, total, groups
+        return total, groups
 
     def _narrower_than_a_cell(self, principal: Principal, scope: ScopeKind, scope_id: str) -> bool:
         """Whether a scope holds only part of the cells it touches (ADR 0058): a project and an item hold whole cells,
@@ -369,9 +402,18 @@ class AccountingService:
         )
         scopes = [self._scopes(lines, kinds, spans) for lines, kinds in sets]
         wholes = await self._whole_cells(principal, month, now, scopes)
-        rows: list[EstimateRow] = []
-        for (lines, kinds), project_scopes, whole in zip(sets, scopes, wholes, strict=True):
-            rows += self._project_rows(principal, query, month, now, first, lines, kinds, project_scopes, whole, spans)
+
+        def decided() -> list[EstimateRow]:
+            """The rows from their cells: Python over all of the rows' time, so it runs in a worker thread and leaves
+            the event loop to the short requests sharing the worker."""
+            rows: list[EstimateRow] = []
+            for (lines, kinds), project_scopes, whole in zip(sets, scopes, wholes(), strict=True):
+                rows += self._project_rows(
+                    principal, query, month, now, first, lines, kinds, project_scopes, whole, spans
+                )
+            return rows
+
+        rows = await asyncio.to_thread(decided)
         scope = "run" if query.run_id is not None else "project" if query.project_id is not None else "organization"
         return EstimatesView(scope, rows, month.key, month.final_from)
 
@@ -475,7 +517,7 @@ class AccountingService:
         month: CalendarMonth,
         now: dt.datetime,
         projects_scopes: Sequence[Sequence[EstimateScope]],
-    ) -> list[Callable[[EstimateScope], bool]]:
+    ) -> Callable[[], list[Callable[[EstimateScope], bool]]]:
         """For each project's rows, whether a row holds whole cells of the time report (ADR 0058): its time beside
         everyone's time in the projects its rows touch, from the day their time starts to the month's end, in the
         cells of the organization's days. A row's rest is that time less the row's, session by session, so it holds
@@ -484,7 +526,9 @@ class AccountingService:
 
         Everyone's time and what names its cells are read once for every project, over the widest of their windows;
         each project's is that time in its own projects, cut once into the cells of its own window's days
-        (``CellsAround``), which leaves out what lies outside them, so a row is decided in its own cells alone."""
+        (``CellsAround``), which leaves out what lies outside them, so a row is decided in its own cells alone. The
+        reads run here, on the event loop; the cells are cut by the function answered, which the estimates read calls
+        in a worker thread with the rows' decision."""
         windows: list[tuple[dt.datetime, dt.datetime, frozenset[uuid.UUID]] | None] = []
         for scopes in projects_scopes:
             parts = [span for scope in scopes for span in scope.spans]
@@ -502,19 +546,23 @@ class AccountingService:
             around = await self._spans(principal, IntervalQuery(project_ids=projects), first, last, now)
         parts = [span for scopes in projects_scopes for scope in scopes for span in scope.spans]
         labels = await self._labels(principal, [*around, *parts]) if parts else {}
-        by_project: dict[uuid.UUID | None, list[Span]] = {}
-        for span in around:
-            by_project.setdefault(span.project_id, []).append(span)
-        wholes: list[Callable[[EstimateScope], bool]] = []
-        for window in windows:
-            if window is None:
-                wholes.append(lambda row: True)
-                continue
-            start, end, touched = window
-            near = [span for project in touched for span in by_project.get(project, ())]
-            cells = CellsAround(near, calendar_days(start, end, month.zone), labels)
-            wholes.append(lambda row, cells=cells: cells.whole(row.spans, principal.member_id))
-        return wholes
+
+        def cut() -> list[Callable[[EstimateScope], bool]]:
+            by_project: dict[uuid.UUID | None, list[Span]] = {}
+            for span in around:
+                by_project.setdefault(span.project_id, []).append(span)
+            wholes: list[Callable[[EstimateScope], bool]] = []
+            for window in windows:
+                if window is None:
+                    wholes.append(lambda row: True)
+                    continue
+                start, end, touched = window
+                near = [span for project in touched for span in by_project.get(project, ())]
+                cells = CellsAround(near, calendar_days(start, end, month.zone), labels)
+                wholes.append(lambda row, cells=cells: cells.whole(row.spans, principal.member_id))
+            return wholes
+
+        return cut
 
     @staticmethod
     def _selected(query: AccountingEstimates, lines: Sequence[Planned]) -> list[Planned]:
