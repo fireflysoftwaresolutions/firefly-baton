@@ -245,6 +245,15 @@ describe('ItemPage', () => {
     expect([...articles[1].querySelectorAll('.own button')].map((button) => spokenText(button))).toEqual(['Edit your comment', 'Delete your comment']);
   });
 
+  it('keeps a space between a comment’s author and its time, for the eye and the ear', async () => {
+    const fixture = await render();
+    const said = (fixture.nativeElement.querySelector('.comment .byline') as HTMLElement).lastElementChild as HTMLElement;
+    const time = visibleText(said.querySelector('time'));
+    expect(time).not.toBe('');
+    expect(visibleText(said)).toBe(`Ben Okafor ${time}`);
+    expect(spokenText(said)).toBe(`Ben Okafor ${time}`);
+  });
+
   it('scrolls to the comment a link names once the comments have rendered, and only then: comments read again leave the reader where they are', async () => {
     // A link from the inbox or a fresh load: the navigation ended before the item and its comments loaded, so the
     // router found no cmt_2 to scroll to. Room below the page lets the comment reach the window's top.
