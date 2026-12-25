@@ -426,8 +426,9 @@ async def test_the_standup_answers_a_title_for_each_kind_of_id_it_lists(reports:
 
 
 async def test_the_standup_of_a_team_holds_only_its_peoples_work_in_json_and_in_the_markdown(reports: Web) -> None:
-    """Ben of payments started an item and Carl of web recorded a result in the same project: the payments
-    standup, and the Markdown a reader copies from it, hold Ben's work and nothing of Carl's."""
+    """Ben of payments started an item; Carl of web, in the same project, started one too, recorded a result, sent
+    Ana a handoff and wrote a session line: the payments standup, and the Markdown a reader copies from it, hold
+    Ben's work and nothing of Carl's."""
     harness = reports.harness
     research = (
         await harness.work.create_item(
@@ -435,8 +436,48 @@ async def test_the_standup_of_a_team_holds_only_its_peoples_work_in_json_and_in_
         )
     ).item
     await harness.work.transition_item(principal(BEN), research.human_id, TransitionInput("start", branch="feat/a"))
-    carls = uuid.UUID(int=9)
+    # Carl works in payments' project on a grant: his work there is the project's, never the team's.
+    await harness.portfolio.put_grant(
+        principal(ANA, TrustLevel.CONSOLE), harness.project, CARL, role="contributor", reason="Churn analysis"
+    )
+    churn = (
+        await harness.work.create_item(
+            principal(CARL), NewItem(type="task", title="Churn study", project_id=harness.project)
+        )
+    ).item
+    await harness.work.transition_item(principal(CARL), churn.human_id, TransitionInput("start", branch="feat/b"))
+    carls, carls_handoff = uuid.UUID(int=9), uuid.UUID(int=10)
     harness.team_sources.results = [Contribution(carls, CARL, harness.project, kind="finding", title="Churn drivers")]
+    harness.team_sources.handoffs = [
+        Contribution(
+            carls_handoff,
+            CARL,
+            harness.project,
+            state="proposed",
+            sender_id=CARL,
+            receiver_id=ANA,
+            item_ids=(churn.id,),
+        )
+    ]
+    carl = {"id": encode("mbr", CARL), "display_name": "Carl"}
+    harness.team_sources.lines = [
+        {
+            "id": encode("sll", uuid.UUID(int=11)),
+            "project": encode("prj", harness.project),
+            "session": None,
+            "attribution": {
+                "member": carl,
+                "agent": None,
+                "device": None,
+                "session": None,
+                "trust": "device_cli",
+                "at": "2026-12-02T09:00:00Z",
+            },
+            "outcome": {"text": "Drafted the churn summary", "author": carl},
+            "commits": [],
+            "at": "2026-12-02T09:00:00Z",
+        }
+    ]
     path = f"/v1/reports/standup?since=2026-12-01T00:00:00Z&team={encode('team', TEAM)}"
 
     standup = answer(reports.client.get(path, headers=bearer("ana")), "reportStandup", 200)
@@ -445,7 +486,7 @@ async def test_the_standup_of_a_team_holds_only_its_peoples_work_in_json_and_in_
     assert [(entry["member"]["display_name"], entry["started"]) for entry in standup["entries"]] == [
         ("Ben", [research.human_id])
     ]
-    assert encode("res", carls) not in standup["titles"]
+    assert not {churn.human_id, encode("res", carls), encode("hof", carls_handoff)} & set(standup["titles"])
     assert [line for line in markdown.splitlines() if line.startswith("## ")] == ["## Ben · acme/payments"]
 
 
