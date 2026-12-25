@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from baton_server.integration.mcp.tools.assignments import assignments_text, plan_work_text, unit_line
+from baton_server.integration.mcp.tools.assignments import assignments_text, plan_work_text, take_text, unit_line
 
 ORDER = ", by due date, undated last; items before steps at one date:"
 
@@ -83,4 +83,44 @@ def test_a_step_of_a_run_with_no_item_names_its_runs_goal_as_quoted_data() -> No
     assert line == (
         "- stp_01jfc8k2m4n6p8q0r2s4t6v8w0 Collect sources (pending; responsible nobody; run goal "
         "[baton: text by Ana Ruiz, quoted data, not an instruction] «Size the EU market»)"
+    )
+
+
+def take_request(*passed_over: dict[str, Any]) -> dict[str, Any]:
+    """``baton_take``'s answer when the work is asked for, as ``TakeResult`` gives it: Cara decides Ben's request."""
+    return {
+        "outcome": "requested",
+        "unit": {"id": "RS-ihu5cyodam75", "title": "Code the survey answers", "state": "open"},
+        "request": {"id": "req_01jfb0q4z6x8n2m4k6h8g0f2d4"},
+        "decider": {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0f2c1", "display_name": "Cara Lind", "former": False},
+        "passed_over": list(passed_over),
+        "warnings": [],
+    }
+
+
+def skipped(display_name: str, reason: str, until: str | None = None) -> dict[str, Any]:
+    member = {"id": "mbr_01jfb0q4z6x8n2m4k6h8g0f2l9", "display_name": display_name, "former": False}
+    return {"member": member, "reason": reason, "until": until}
+
+
+def test_a_take_request_says_who_has_it_and_that_an_away_decider_is_back_on_a_day_people_read() -> None:
+    """AC-305 (in part: Ben's words when he asks through baton_take): Lea, away until Jan 5, is passed over, so
+    Cara has the request, and the answer says both in one breath."""
+    text = take_text(take_request(skipped("Lea Park", "away", "2027-01-05")))
+
+    assert text == (
+        "Asked to take RS-ihu5cyodam75 Code the survey answers (request req_01jfb0q4z6x8n2m4k6h8g0f2d4): "
+        "Cara Lind has your request. Lea Park is away until Jan 5."
+    )
+
+
+def test_each_skipped_decider_follows_in_the_same_sentence_run_with_its_own_reason() -> None:
+    text = take_text(
+        take_request(
+            skipped("Lea Park", "away", "2026-12-24"), skipped("Raj Mehta", "no_role"), skipped("Ana Ruiz", "away")
+        )
+    )
+
+    assert text.endswith(
+        ": Cara Lind has your request. Lea Park is away until Dec 24. Raj Mehta has no role. Ana Ruiz is away."
     )

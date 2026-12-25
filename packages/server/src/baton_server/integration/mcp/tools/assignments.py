@@ -19,6 +19,7 @@ client calls itself. Text a person or agent wrote (a take note, a reason) reache
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
@@ -166,17 +167,31 @@ def take_text(result: Mapping[str, Any]) -> str:
         )
     else:
         request = cast("Mapping[str, Any]", result.get("request") or {})
-        lines.add(
-            f"Asked to take {name(unit.get('id'))} {name(unit.get('title'), 160)}: "
-            f"{member_name(result.get('decider'))} has your request {name(request.get('id'))}."
-        )
+        said = [f"{member_name(result.get('decider'))} has your request."]
         for skipped in cast("list[Mapping[str, Any]]", result.get("passed_over") or []):
-            why = "is away" + (f" until {name(skipped.get('until'), 20)}" if skipped.get("until") else "")
-            lines.add(
+            why = "is away" + (f" until {day_of(skipped['until'])}" if skipped.get("until") else "")
+            said.append(
                 f"{member_name(skipped.get('member'))} {why if skipped.get('reason') == 'away' else 'has no role'}."
             )
+        lines.add(
+            f"Asked to take {name(unit.get('id'))} {name(unit.get('title'), 160)} "
+            f"(request {name(request.get('id'))}): " + " ".join(said)
+        )
     lines.extend(warning_lines(result))
     return lines.text()
+
+
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+"""The months as a sentence names them, whatever the server's locale."""
+
+
+def day_of(value: object) -> str:
+    """A date as people read it in a sentence: ``2027-01-05`` is "Jan 5". A value that is no date keeps its slot."""
+    try:
+        day = dt.date.fromisoformat(str(value))
+    except ValueError:
+        return name(value, 20)
+    return f"{MONTHS[day.month - 1]} {day.day}"
 
 
 def request_answer_text(request: Mapping[str, Any]) -> str:
