@@ -142,6 +142,17 @@ def test_a_member_revokes_a_delegation_and_its_tokens(baton: Baton, api: ApiServ
     assert api.calls("revokeDelegation")[0].path == f"/v1/delegations/{GRANTED['id']}:revoke"
 
 
+def test_inside_an_agent_session_no_delegation_is_revoked(baton: Baton, api: ApiServer) -> None:
+    code, out, err = baton.in_agent_session()("delegation", "revoke", GRANTED["id"])
+
+    assert (code, out) == (2, "")
+    assert err == (
+        "baton: only a person revokes a delegation, with their own sign-in: run baton delegation revoke in your own "
+        "terminal, outside the agent session\n"
+    )
+    assert api.calls("revokeDelegation") == []
+
+
 def test_the_program_obtains_the_delegated_token_with_its_service_token_and_it_prints_once_alone(
     baton: Baton, api: ApiServer
 ) -> None:
