@@ -212,6 +212,23 @@ export const RUNNING_STEPS: Record<string, NonNullable<WhoRow['run_step']>> = {
 };
 type WhoRow = WhoReport['sessions'][number];
 
+/** Steps a run skipped, which count in neither number of its progress line: EU fee benchmarks skipped two (worlds/runs.ts). */
+const SKIPPED_STEPS: Record<string, number> = {run_01jfb0q4z6x8n2m4k6h8g0f2b1: 2};
+
+/**
+ * A run's progress line as the server's Run.headline writes it, from the step its sub-agent runs (RUNNING_STEPS): the
+ * steps before it done, skipped steps counted in neither number, "2 of 5 steps · now 3. Write tests".
+ */
+export function runHeadline(runId: string): string {
+  const running = Object.values(RUNNING_STEPS).find((step) => step.run.id === runId);
+  if (!running) throw new Error(`The fixture world runs no step of ${runId}.`);
+  const skipped = SKIPPED_STEPS[runId] ?? 0;
+  return `${running.number - 1 - skipped} of ${running.of - skipped} steps${skipped ? ` · ${skipped} skipped` : ''} · now ${running.number}. ${running.name}`;
+}
+
+/** The run a session runs, as Session.run names it: by its goal, with its progress line (D997). */
+const runOf = (id: string, goal: string): NonNullable<Session['run']> => ({id, goal, headline: runHeadline(id)});
+
 /**
  * The step a session runs, as the who report names it (R16.24): a running step of its own project's run that one of its
  * lanes runs, the lowest-numbered when it runs more than one; null otherwise. Owning the run never names a step.
@@ -318,7 +335,7 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
     latest_status: seed.status ? {id: `stb_${seed.id}`, session: seed.id, project: seed.project.id, text: {text: seed.status, author: ref(seed.who)}, posted_at: at(-11)} : null,
     // The run the session owns: Ana's chat session owns EU fee benchmarks (worlds/runs.ts), so Live opens that run.
     // As on the server, the run is named by its goal; its headline is the progress line, never its name (D997).
-    run: seed.run ? {id: seed.run === 'EU fee benchmarks' ? 'run_01jfb0q4z6x8n2m4k6h8g0f2b1' : `run_${seed.id}`, goal: seed.run, headline: '0 of 0 steps'} : null,
+    run: seed.run ? runOf(seed.run === 'EU fee benchmarks' ? 'run_01jfb0q4z6x8n2m4k6h8g0f2b1' : `run_${seed.id}`, seed.run) : null,
     ended_at: seed.state === 'ended' ? at(-seed.startedMinutesAgo + 30) : null,
     end_reason: seed.state === 'ended' ? 'closed' : null,
     lanes: (seed.lanes ?? []).map((lane, index) => laneOf(seed, lane, index)),

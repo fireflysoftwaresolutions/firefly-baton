@@ -290,11 +290,14 @@ test.describe('Live', () => {
     await expect(subAgents.locator('[data-lane]').first()).toBeFocused();
     await expect(subAgents).toContainText('test writer');
     await expect(subAgents).not.toContainText('stp_');
+    // The session's run reads its progress line as the server writes it, the same run its sub-agent's step is in.
+    await expect(sheet.getByRole('definition').filter({hasText: / steps/})).toHaveText('2 of 5 steps · now 3. Write tests');
     await page.keyboard.press('Escape');
     await lea.getByRole('button', {name: 'and 2 more sub-agents'}).click();
     const leaSheet = page.getByRole('dialog', {name: 'Claude Code on lea-mbp'});
     await expect(leaSheet.getByRole('heading', {name: 'Sub-agents'})).toBeFocused();
     await expect(leaSheet.getByRole('region', {name: 'Sub-agents'}).locator('li.ended')).toHaveText(/schema reader\s*Finished at \d\d:\d\d/);
+    await expect(leaSheet.getByRole('definition').filter({hasText: / steps/})).toHaveText('1 of 4 steps · now 2. Page the ledger export');
     expect(consoleErrors).toEqual([]);
   });
 

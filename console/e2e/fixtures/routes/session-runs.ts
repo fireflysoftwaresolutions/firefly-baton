@@ -2,7 +2,7 @@
 // Lea's Ledger export paging, as getRun answers them, so a session sheet names its sub-agents' steps.
 import type {Run} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule} from '../server.ts';
-import {RUNNING_STEPS, at} from '../world.ts';
+import {RUNNING_STEPS, at, runHeadline} from '../world.ts';
 
 const sessionRuns: RouteModule = ({path, method, world, json}) => {
   if (method !== 'GET') return false;
@@ -24,7 +24,7 @@ const sessionRuns: RouteModule = ({path, method, world, json}) => {
     goal: running.run.goal,
     mode: 'auto',
     state: 'running',
-    headline: `now ${running.number}. ${running.name}`,
+    headline: runHeadline(running.run.id),
     progress: {done: running.number - 1, counted: running.of, skipped: 0, running: [running.number], active_minutes: 30},
     started_at: at(-40),
     ended_at: null,
