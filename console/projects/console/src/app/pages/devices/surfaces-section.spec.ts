@@ -208,7 +208,10 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
     );
     // The console has its own words for this refusal, so no Copy details.
     expect([...refused.querySelectorAll('button')].map((one) => visibleText(one))).toEqual(['Edit the contact']);
-    await userEvent.click([...refused.querySelectorAll('button')].find((one) => visibleText(one) === 'Edit the contact')!);
+    // Focus never falls to the page: it moves to the refusal's one fix, as the alert reads the sentence.
+    const edit = [...refused.querySelectorAll<HTMLButtonElement>('button')].find((one) => visibleText(one) === 'Edit the contact')!;
+    expect(document.activeElement).toBe(edit);
+    await userEvent.click(edit);
     await fixture.whenStable();
     expect(dialog().open).toBe(false);
     expect(document.activeElement).toBe(element.querySelector('#contact-text'));
@@ -232,6 +235,8 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
     expect(visibleText(line.querySelector('[role=alert]'))).toBe('baton could not do this (contact-limit). Try again; if it keeps failing, copy the details for your admin. Whom to ask did not change.');
     expect(visibleText(dialog())).not.toContain('policy rule 7');
     expect([...line.querySelectorAll('button')].map((one) => visibleText(one))).toEqual(['Copy details']);
+    // A refusal Save could get past on a second try keeps focus on Save, never on the page.
+    expect(document.activeElement).toBe([...dialog().querySelectorAll('button')].find((one) => visibleText(one) === 'Save whom to ask'));
   });
 
   it('asks for a fresh sign-in before the save when the last one is older than 15 minutes, keeping the choice and the reason', async () => {

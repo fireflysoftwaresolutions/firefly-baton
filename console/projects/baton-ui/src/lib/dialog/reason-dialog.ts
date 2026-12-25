@@ -88,7 +88,15 @@ export interface ReasonDialogResult {
         } @else {
           <div class="actions">
             <button type="button" class="btn" [attr.autofocus]="reasonLabel() ? null : ''" (click)="close()">{{ safeLabel() }}</button>
-            <button type="submit" class="btn" [class.danger]="tone() === 'danger'" [class.primary]="tone() === 'primary'" [disabled]="!ready() || busy()">
+            <!-- aria-disabled, not disabled, while it works: a disabled button drops keyboard focus to the page; submit() sends nothing while busy. -->
+            <button
+              type="submit"
+              class="btn"
+              [class.danger]="tone() === 'danger'"
+              [class.primary]="tone() === 'primary'"
+              [disabled]="!ready()"
+              [attr.aria-disabled]="busy() ? 'true' : null"
+            >
               {{ busy() ? busyLabel() : actionLabel() }}
             </button>
           </div>

@@ -227,6 +227,8 @@ export class SurfacesSection {
       // The console's sentence, never the server's detail (console.md, Errors); its own words need no Copy details.
       if (slug === 'validation') {
         this.refused.set(said(`baton did not save it: the contact must be 1 to 200 characters on one line, with no hidden control or direction character. Whom to ask is still ${this.cardName(this.current().setting)}.`));
+        // Focus moves to the refusal's one fix once it is drawn, as the alert reads the sentence.
+        afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('.refused button')?.focus(), {injector: this.injector});
         return;
       }
       const why = saidFor(failure, 'baton did not answer, so whom to ask did not change. Try again in a moment.', {organization: this.orgName()});

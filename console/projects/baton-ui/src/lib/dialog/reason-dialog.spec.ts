@@ -18,6 +18,7 @@ import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
       [confirmLabel]="confirmLabel()"
       safeLabel="Keep claim"
       actionLabel="Break claim"
+      [busy]="busy()"
       [error]="error()"
       [needsStepUp]="needsStepUp()"
       lastSignIn="08:10"
@@ -36,6 +37,7 @@ import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
 class Host {
   readonly dialog = viewChild.required(ReasonDialog);
   readonly confirmLabel = signal<string | undefined>('Break it even though Ana’s session is active');
+  readonly busy = signal(false);
   readonly error = signal<string | Said | null>(null);
   readonly needsStepUp = signal(false);
   readonly notice = signal<string | null>(null);
@@ -140,6 +142,28 @@ describe('ReasonDialog', () => {
     await fixture.whenStable();
     action().click();
     expect(fixture.componentInstance.results).toEqual([{reason: 'Ana is out today and Ben needs it.', confirmed: true}]);
+  });
+
+  it('keeps focus on the action while it works, so a keyboard user keeps their place, and sends nothing on a second press', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it.');
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    action().focus();
+    fixture.componentInstance.busy.set(true);
+    await fixture.whenStable();
+    // The browser takes focus off a button that became disabled when it next renders, so a frame has to pass.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const busy =[...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Working…')!;
+    expect(document.activeElement).toBe(busy);
+    expect(busy.getAttribute('aria-disabled')).toBe('true');
+    await userEvent.keyboard('{Enter}');
+    expect(fixture.componentInstance.results).toEqual([]);
+    fixture.componentInstance.busy.set(false);
+    fixture.componentInstance.error.set('Only maintainers of Payments and organization admins can break claims.');
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(action());
+    expect(action().getAttribute('aria-disabled')).toBeNull();
   });
 
   it('shows a refusal in place, above the actions, as an alert', async () => {

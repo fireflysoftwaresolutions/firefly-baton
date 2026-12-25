@@ -84,6 +84,8 @@ test.describe('Surfaces, and whom to ask', () => {
     await expect(refused.getByRole('alert')).toHaveText(
       'baton did not save it: the contact must be 1 to 200 characters on one line, with no hidden control or direction character. Whom to ask is still The console.',
     );
+    // Focus never falls to the page while baton answers: it lands on the refusal's one fix.
+    await expect(refused.getByRole('button', {name: 'Edit the contact'})).toBeFocused();
     await refused.getByRole('button', {name: 'Edit the contact'}).click();
     await expect(dialog).toBeHidden();
     await expect(section.getByRole('textbox', {name: 'Contact'})).toBeFocused();
