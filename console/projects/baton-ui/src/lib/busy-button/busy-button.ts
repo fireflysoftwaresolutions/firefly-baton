@@ -9,7 +9,8 @@ import {DestroyRef, Directive, ElementRef, afterEveryRender, computed, inject, i
  * Its template turns the label into the working label ("Archive the project" becomes "Archiving…"), and the button
  * keeps its width while it works, so nothing beside it moves. A working label shorter than the label needs nothing
  * more; a longer one is named in `btWorking`, so the button makes room for it before the first press. A button wider
- * than its label, one that fills its column, keeps its width whatever the label says and needs no room.
+ * than its label, one that fills its column, keeps its width whatever the label says and needs no room; one whose row
+ * cuts its label keeps the width its row gives it.
  */
 @Directive({
   selector: 'button[btBusy]',
@@ -76,7 +77,8 @@ export class BusyButton {
     [style.minInlineSize, style.inlineSize, style.flex] = [room, size, flex];
     this.measured = key;
     // A button that is not shown (in a closed dialog) has no width yet, and one wider than its label needs no room.
-    const reserve = !width || width > content + longer + 0.5 ? null : content + longer;
+    // One whose row cuts its label keeps the width its row gives it: its label is cut already, whatever it says.
+    const reserve = !width || width > content + longer + 0.5 ? null : content > width + 0.5 ? width : content + longer;
     if (reserve !== this.reserve()) this.reserve.set(reserve);
   }
 }

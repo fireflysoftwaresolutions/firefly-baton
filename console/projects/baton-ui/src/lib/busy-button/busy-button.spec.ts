@@ -105,11 +105,15 @@ describe('BusyButton', () => {
     <div style="display: inline-flex"><button type="button" class="btn archive" [btBusy]="busy()">{{ busy() ? 'Archiving…' : 'Archive the project' }}</button></div>
     <div style="display: inline-flex"><button type="button" class="btn approve" [btBusy]="busy()" btWorking="Approving…">{{ busy() ? 'Approving…' : 'Approve' }}</button></div>
     <div [style.inline-size.px]="column()"><button type="button" class="btn ask" style="inline-size: 100%" [btBusy]="busy()" btWorking="Asking…">{{ busy() ? 'Asking…' : 'Ask' }}</button></div>
+    <div class="row" style="display: flex; inline-size: 160px"><button type="button" class="cut" [btBusy]="busy()">{{ busy() ? 'Opening ' + organization + '…' : organization }}</button></div>
   `,
+  // A list row's link, as the organization chooser's: its row gives it a width, and a longer name is cut.
+  styles: '.cut { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }',
 })
 class Labels {
   readonly busy = signal(false);
   readonly column = signal(320);
+  readonly organization = 'Fundación Europea para la Investigación de Mercados Financieros';
 }
 
 describe('BusyButton width', () => {
@@ -141,6 +145,14 @@ describe('BusyButton width', () => {
     // Moved: at least half a pixel off its width before the press; text measures to a few hundredths of a pixel.
     const moved = (widths: number[]) => widths.map((one, index) => Math.abs(one - idle[index]) >= 0.5);
     expect({working: moved(working), again: moved(again)}).toEqual({working: [false, false], again: [false, false]});
+  });
+
+  it('keeps a label that its row cuts at the width the row gives it while it works', async () => {
+    const {page, width, settle} = await renderLabels();
+    const idle = width('.cut');
+    page.busy.set(true);
+    await settle();
+    expect([idle, width('.cut')]).toEqual([160, 160]);
   });
 
   it('fills its column while it works after a phone makes the column narrower', async () => {
