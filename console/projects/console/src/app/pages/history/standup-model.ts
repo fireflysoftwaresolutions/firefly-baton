@@ -338,6 +338,8 @@ export function standupContext(cards: readonly StandupCard[], facts: ContextFact
   }
   const blocked = cards.flatMap((card) => card.blocked);
   const stuck = blocked.length === 1 ? `; ${blocked[0]} is blocked` : blocked.length > 1 ? `; ${blocked.length} items are blocked` : '';
+  // Only the No person named card: an import or a service account recorded the day, which no count of people says.
+  if (!people.length) return `Work with no person named ${where} ${when}${stuck}`;
   return `${count(people.length, 'person', 'people')} worked ${where} ${when}${stuck}`;
 }
 

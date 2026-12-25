@@ -214,6 +214,12 @@ describe('the standup context line', () => {
     expect(standupContext(cards.slice(0, 1), {...facts, scope: 'Acme', across: true})).toBe('1 person worked across Acme on Fri, Dec 18');
   });
 
+  it('names work that no person recorded as such, never as 0 people', () => {
+    const nobody = standupCards(report([entry(null, {closed: ['RES-1'], blocked: ['FEA-1']})], {'RES-1': item('Desk research'), 'FEA-1': item('Cap EU fees in the fee engine', 'feature', 'blocked')}), naming());
+    expect(standupContext(nobody, facts)).toBe('Work with no person named in EU fee launch on Fri, Dec 18; Cap EU fees in the fee engine is blocked');
+    expect(standupContext(nobody, {...facts, today: true})).toBe('Work with no person named in EU fee launch today, so far; Cap EU fees in the fee engine is blocked');
+  });
+
   it('says when nothing was recorded, and when the filters match nobody', () => {
     expect(standupContext([], {...facts, day: 'Sun, Dec 20'})).toBe('Nothing was recorded in EU fee launch on Sun, Dec 20');
     expect(standupContext([], {...facts, today: true})).toBe('Nothing recorded in EU fee launch today, so far');
