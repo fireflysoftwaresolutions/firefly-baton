@@ -1,6 +1,7 @@
 <header bt-page-header [heading]="scope() === 'everyone' ? 'Data requests' : 'Your data'" [trail]="trail()" [context]="context()" [busy]="!requests() && !failure()">
   @if (requests()) {
-    <button type="button" class="btn primary" [disabled]="exportBusy()" [btBusy]="busy() === 'export'" (click)="askForCopy()">
+    <!-- Busy from the ask until the copy is ready, never disabled: a disabled button would drop focus after the ask. -->
+    <button type="button" class="btn primary" [btBusy]="busy() === 'export' || exportBusy()" (click)="askForCopy()">
       <bt-icon name="download" />{{ busy() === 'export' ? 'Asking for your copy…' : 'Download a copy of my data' }}
     </button>
   }

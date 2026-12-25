@@ -60,6 +60,24 @@ test.describe('Data requests', () => {
     await expect(page.getByRole('status').filter({hasText: 'Preparing your copy.'})).toBeVisible();
   });
 
+  test('keeps focus on the button after the ask, which sends nothing while baton prepares the copy', async ({page, world}) => {
+    await world('full', 'ben');
+    await signIn(page, '/my-data');
+    let asks = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/v1/data-requests') asks++;
+    });
+    const ask = page.getByRole('button', {name: 'Download a copy of my data'});
+    await ask.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.page-head .context')).toHaveText('Your copy is being prepared, ready within 1 hour');
+    await expect(ask).toBeFocused();
+    await expect(ask).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('status').filter({hasText: 'Preparing your copy.'})).toHaveCount(1);
+    expect(asks).toBe(1);
+  });
+
   test('approves an erasure only after a fresh sign-in, keeping the reason', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The sign-in window flow is the same on a phone; it runs once, on desktop.');
     await world('old-sign-in', 'lea');
