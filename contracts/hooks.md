@@ -709,7 +709,13 @@ The person approves in the console, where the page shows the device, the time an
 baton's words. A confirmation is good for that one request, once, for 5 minutes. A 403
 `person-confirmation-required` on the retry (the body changed, or the confirmation was used) starts again at step 1
 once, then exits 2. `baton me capacity` reads the member's version first and sends it as `If-Match` (428 otherwise).
-Admin tokens (`baton login --admin`) need no confirmation.
+Admin tokens (`baton login --admin`) need no confirmation. Nor does a logout: every token revokes itself at once
+(`revokeToken` of the calling token, which `baton logout` sends), and the device token revokes the device it is bound
+to at once (`revokeDevice`), which ends the tokens and sessions of that device. A session or connector token revokes
+no device, the one it is bound to included, so a session token that leaves the laptop cannot end it. An agent with a
+shell that reads the device token from the credential store can log the laptop out, as it could log out the device
+token and each session token it reads there one by one: the accepted same-user risk, not a reach the device token adds
+([ADR 0047](../docs/adr/0047-places-person-confirmations-and-chain-breaks.md)).
 
 ## Fixtures and tests
 
@@ -738,6 +744,13 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: what a logout needs, a token and a device
+
+- **Clarified:** a logout needs no person confirmation: every token revokes itself at once, and the device token
+  revokes the device it is bound to at once; a session or connector token revokes no device. Same-user code that
+  reads the device token can log the laptop out, as it could log out each token it reads one by one
+  ([person confirmations](#cli-commands-of-plans-the-board-projects-and-teams)).
 
 ### 2026-12-25: a token an agent holds revokes no device, its own included
 

@@ -1431,7 +1431,7 @@ export interface paths {
         put?: never;
         /**
          * Mark a device lost or revoked: every token fails within 5 seconds (UC-21)
-         * @description Only the person revokes their devices: the console session, the device token revoking the device it is bound to (a logout of that device, at once), or the device token revoking another of their devices with a person confirmation (ADR 0047), whose first call answers 403 person-confirmation-required. A token an agent holds (a session, connector or delegated token) revokes no device, the one it is bound to included: it answers 403 person-required and revokes nothing. An admin revokes another member's device with a recent sign-in or an admin token (C-BE-08).
+         * @description Only the person revokes their devices: the console session, the admin token, the device token revoking the device it is bound to (a logout of that device, at once), or the device token revoking another of their devices with a person confirmation (ADR 0047), whose first call answers 403 person-confirmation-required. A token an agent holds (a session, connector or delegated token) revokes no device, the one it is bound to included: it answers 403 person-required and revokes nothing, and it logs itself out with revokeToken. An admin revokes another member's device with a console sign-in under 15 minutes old or an admin token, else 403 recent-sign-in-required (C-BE-08); another member's device answers 404 to anyone else.
          */
         post: operations["revokeDevice"];
         delete?: never;

@@ -191,10 +191,19 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 > leaving the rule to the CLI, which refuses these commands inside an agent session, since an agent holding its
 > own token calls the API directly.
 >
-> **Amended** (2026-12-25, C-BE-07): decision 4 covers 40 operations. `revokeDevice` of another of the member's
-> devices, one the calling credential is not bound to, follows the same rule: a session, connector or delegated
-> token answers 403 `person-required` and the device token takes a person confirmation. A token an agent holds
-> revokes no device, the one it is bound to included: a session token's device is the person's laptop, and revoking
-> it would end her device token and her other sessions there, which `revokeToken` refuses that token. Only the device
-> token revokes its own device at once, a logout of that device, and an admin's revocation of another member's device
-> keeps ADR 0024's recent sign-in or admin token.
+> **Amended** (2026-12-25, C-BE-07, D1160): decision 4 covers 40 operations; `revokeDevice` takes the header. Only
+> the person revokes a member's device: the console session, the admin token, or the device token with a person
+> confirmation. A session, connector or delegated token answers 403 `person-required` whichever device it names, the
+> one it is bound to included. One exception is a logout: the device token revokes the device it is bound to at once.
+> This is `revokeToken`'s logout rule (every token revokes itself at once) applied to what each credential stands
+> for: the device token stands for its device, while a session or connector token stands for itself, and a session
+> token's device is the person's laptop, whose revocation would end her device token and her other sessions there,
+> which `revokeToken` refuses that token. A session or connector token that leaves the laptop (a host's
+> configuration, a log, a remote session) cannot lock the person out of it. An agent with a shell that reads the
+> device token from the credential store (TM-02, accepted) can still log the laptop out, as it could log out the
+> device token and each session token it reads there one by one; the exception adds no reach. An admin's revocation
+> of another member's device keeps ADR 0024's recent sign-in or admin token. Rejected: every credential revokes the
+> device it is bound to (this amendment's first form), since a leaked session token would end the person's laptop;
+> and a person confirmation for the device token's own device too, since same-user code ends the same tokens one
+> logout at a time, so the confirmation would protect nothing and break the rule that a credential logs itself out
+> at once.

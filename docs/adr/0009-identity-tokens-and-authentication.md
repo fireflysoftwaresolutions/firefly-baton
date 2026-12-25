@@ -101,6 +101,9 @@ attribution chain member → agent → device → session must live somewhere ev
 > provider), which baton calls directly; members link by issuer and the kind's subject (Entra `oid`) in
 > `member_identities`; the Keycloak realm of the MCP connectors holds no people and federates to baton's broker.
 >
-> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-25, C-BE-07): only the
-> person grants a delegation and revokes their own: the console session, or the device CLI with a person
-> confirmation; a session, connector or delegated token answers 403 `person-required`.
+> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-25, C-BE-07, D1160): only
+> the person grants a delegation and revokes the member's delegations, other tokens and devices: the console session,
+> the admin token, or the device CLI with a person confirmation; a session, connector or delegated token answers 403
+> `person-required`. A logout needs no confirmation: every token revokes itself at once (`revokeToken`), and the
+> device token revokes the device it is bound to at once (`revokeDevice`); a session or connector token revokes no
+> device, the one it is bound to included.
