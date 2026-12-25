@@ -17,7 +17,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass, replace
 
-from hypothesis import assume, given, settings
+from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from baton_server.ledger.domain.accounting import (
@@ -275,26 +275,41 @@ def row_of(month: list[tuple[Span, bool]], close: dt.datetime, reader: uuid.UUID
 
 @st.composite
 def closed_rows(draw: st.DrawFn) -> tuple[list[Scoped], dt.datetime]:
-    """Stretches as ``scoped_months`` draws them, and a row's close inside one of them, so its steps often went on
-    after it."""
+    """Stretches as ``scoped_months`` draws them, and a row's close: inside one of them, so its steps often went on
+    after it, or after all of them, so a cell whose stretches all lie on the row has no rest."""
     stretches = draw(scoped_months())
+    if draw(st.booleans()):
+        return stretches, NOVEMBER + dt.timedelta(days=len(DAYS))
     cut = draw(st.sampled_from(stretches))
     day = cut.cell[0]
     close = NOVEMBER + dt.timedelta(days=day, minutes=cut.start + draw(st.integers(0, cut.minutes)))
     return stretches, close
 
 
+LONE_CELL = (
+    [
+        *(Scoped((0, 0, 0), member, 0, 30, True, None, None) for member in (2, 3, 4)),
+        Scoped((0, 1, 0), 5, 100, 30, True, None, None),
+    ],
+    NOVEMBER + dt.timedelta(days=len(DAYS)),
+)
+"""A row over 4 people: 3 in one cell and one other person alone in another, with no one else's time in either."""
+
+
 @settings(max_examples=600, deadline=None)
 @given(closed_rows(), st.sampled_from((*PEOPLE[:2], OUTSIDER)))
+@example(LONE_CELL, OUTSIDER)
 def test_an_estimates_row_numbered_holds_whole_cells_and_never_moves(
     drawn: tuple[list[Scoped], dt.datetime], reader: uuid.UUID
 ) -> None:
     """ADR 0058, estimates rows: two months hold the same stretches at the same times in the same cells, and the
     row's steps have time in the same cells in both; they differ only in who did stretches, among people other than
     the reader, and in whether a stretch of someone other than the reader lies on the row's steps. A row numbered in
-    both shows the same wall minutes. And a numbered row is made of whole cells: in each cell its time touches, unless
-    its time there is the reader's own, every stretch of someone other than the reader lies on its steps and ends by
-    its close, so no time report group of those cells less the row is anyone's time but the reader's."""
+    both shows the same wall minutes. And a numbered row is made of whole cells that may be shown: in each cell its
+    time touches, unless its time there is the reader's own, its time there covers at least 3 people (the reader
+    among them) and every stretch of someone other than the reader lies on its steps and ends by its close, so no time
+    report group of those cells less the row is anyone's time but the reader's, and the row's time in no cell is that
+    of 1 or 2 people other than the reader."""
     stretches, close = drawn
     others = [person for person in PEOPLE if person != reader]
     months: tuple[list[tuple[Span, bool]], list[tuple[Span, bool]]] = ([], [])
@@ -331,6 +346,12 @@ def test_an_estimates_row_numbered_holds_whole_cells_and_never_moves(
                     for stretch, (span, on_row) in zip(stretches, month, strict=True)
                     if stretch.cell == cell and span.member_id != reader
                 ), cell
+                people_on_row = {
+                    span.member_id
+                    for stretch, (span, on_row) in zip(stretches, month, strict=True)
+                    if stretch.cell == cell and on_row and span.start < close
+                }
+                assert len(people_on_row) >= 3, cell
 
 
 @dataclass(frozen=True)
