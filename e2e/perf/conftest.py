@@ -6,7 +6,8 @@ on it, NFR-6's sustained load running through every measurement, and the budget 
   check on a small machine. ``perf/keep_live.sql`` stands in for its 300 live sessions' clients, once before the
   server starts and then every 30 seconds, so their sessions and claims stay live through the run.
 - **The server** runs from source with the test profile and the prod profile's access log (JSON, request logging on),
-  which ``world.access_log`` reads the server times from.
+  which ``world.access_log`` reads the server times from. It is one replica of a v1 deployment (ADR 0057): 4 Uvicorn
+  workers, each with a pool of 10 connections and an overflow of 5 (:data:`MEASURED_REPLICA`).
 
 Times depend on the host, so every test marked ``perf`` runs only with ``BATON_PERF=1``: on a quiet machine, or in
 ``performance.yml``, the release check. ``BATON_PERF_RESULTS`` names the JSON file the verdicts go to; the run's
@@ -48,6 +49,12 @@ PERF = os.environ.get("BATON_PERF") == "1"
 SCALE = float(os.environ.get("BATON_NFR6_SCALE", "1"))
 KEEP_LIVE_SECONDS = 30.0
 STARTUP_SECONDS = 180.0
+MEASURED_REPLICA = {
+    "PYFLY_SERVER_WORKERS": "4",
+    "PYFLY_DATA_RELATIONAL_POOL_SIZE": "10",
+    "PYFLY_DATA_RELATIONAL_POOL_MAX_OVERFLOW": "5",
+}
+"""One replica as ADR 0057 sizes a v1 deployment: 4 workers, a pool of 10 and an overflow of 5 per worker."""
 WARM_LOAD_SECONDS = 10
 RESULTS = pytest.StashKey[Results]()
 
@@ -99,7 +106,7 @@ def nfr6_database(postgres: PostgresEndpoint, artifacts: Path, results: Results)
             data_set_scale=SCALE,
             data_set_load_seconds=round(time.monotonic() - started),
             database_megabytes=round(database.fetchval("SELECT pg_database_size(current_database())") / 2**20),
-            server="one replica with one worker, as the image runs it",
+            server="one replica of 4 workers, a pool of 10 and an overflow of 5 each (ADR 0057)",
             load=f"{LOAD_RATE:g} one-path checks a second",
         )
         results.write()
@@ -143,6 +150,7 @@ def world(nfr6_database: BatonDatabase, keeper: None, artifacts: Path) -> Iterat
             "PYFLY_WEB_REQUEST_LOGGING_ENABLED": "true",
             "PYFLY_LOGGING_FORMAT": "json",
             "PYFLY_LOGGING_LEVEL_ROOT": "INFO",
+            **MEASURED_REPLICA,
         },
     )
     server = BatonServer(settings, log=log)
