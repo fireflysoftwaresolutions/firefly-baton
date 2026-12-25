@@ -1,13 +1,13 @@
-import {Component, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, Toasts, absoluteTime, count, possessive, problemSentence, problemSlug, type Trail} from 'baton-ui';
+import {Banner, Clock, Icon, PageHeader, READER_TIME_ZONE, ReasonDialog, Skeleton, Toasts, absoluteTime, count, possessive, problemSentence, problemSlug, type ItemType, type Trail} from 'baton-ui';
 import {ApiError, BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
 import {playbooksInOrder, refParts, typesInOrder} from './definitions-model';
-import {changesOf, checkProblems, editableText, itemsStay, readDocument, runsStay, type DefinitionKind, type EditorProblem} from './editor-model';
+import {changesOf, checkProblems, droppedChecks, editableText, itemsStay, readDocument, refusedProblems, runsStay, type DefinitionKind, type EditorProblem} from './editor-model';
 
 /** What the editor starts from: the version it publishes after, or for a new definition the one it copies. */
 interface Base {
@@ -88,6 +88,12 @@ export class DefinitionEditor {
   private checkRequest = 0;
   /** One idempotency key a review, so a retried publication is not published twice. */
   private publishKey = '';
+  /** The reason of a publication baton refused for a problem in the document: the next review opens with it. */
+  private keptReason = '';
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** The checks each item type requires, by its key, read once for the check of a playbook of that type. */
+  private readonly typeChecks = new Map<string, ItemType['required_checks']>();
   private readonly stepUp = inject(StepUp);
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
@@ -246,7 +252,7 @@ export class DefinitionEditor {
     this.publishError.set(null);
     this.notice.set(null);
     this.publishKey = crypto.randomUUID();
-    this.reviewDialog()?.open();
+    this.reviewDialog()?.open({reason: this.keptReason});
   }
 
   /** Publishes the document as the next version, a new type or a project's playbook, with the reason it is kept with. */
@@ -270,12 +276,21 @@ export class DefinitionEditor {
     } catch (error) {
       const failure = toApiError(error);
       const slug = failure.problem ? problemSlug(failure.problem) : null;
+      const refused = slug === 'validation' ? refusedProblems(this.text(), base.document, failure.problem?.errors ?? []) : [];
       if (slug === 'recent-sign-in-required') {
         // The 15 minutes passed while the dialog was open: nothing was published.
         this.reviewDialog()?.showStepUp();
       } else if (slug === 'stale-version') {
         this.reviewDialog()?.close();
         void this.newerVersion();
+      } else if (refused.length) {
+        // baton refused the document itself (AC-275): its problems join the list, where the reader fixes them.
+        this.keptReason = reason;
+        this.checkRequest++;
+        this.reviewDialog()?.close();
+        this.problems.set(refused);
+        this.checkState.set('invalid');
+        afterNextRender(() => this.host.nativeElement.querySelector<HTMLButtonElement>('#doc-problems button')?.focus(), {injector: this.injector});
       } else {
         this.publishError.set(failure.problem ? problemSentence(failure.problem, {organization: this.organization()}) : 'baton could not publish it. Your document is kept; try again in a moment.');
       }
@@ -381,12 +396,28 @@ export class DefinitionEditor {
     try {
       const result = await firstValueFrom(this.api.post('/v1/schemas:validate', {body: {schema: base.meta, instance: this.filled(read.document)}}));
       if (request !== this.checkRequest) return;
-      this.problems.set(result.valid ? [] : checkProblems(text, result.errors));
-      this.checkState.set(result.valid ? 'valid' : 'invalid');
+      const type = base.kind === 'playbook' && typeof read.document['item_type'] === 'string' ? read.document['item_type'] : null;
+      const required = result.valid && type ? (this.typeChecks.get(type) ?? (await this.requiredChecks(type))) : [];
+      if (request !== this.checkRequest) return;
+      // A playbook adds requirements to its type's template, never removes them (AC-275): publishing checks it again.
+      const problems = result.valid ? refusedProblems(text, base.document, droppedChecks(read.document, required)) : checkProblems(text, result.errors);
+      this.problems.set(problems);
+      this.checkState.set(problems.length ? 'invalid' : 'valid');
     } catch {
       if (request !== this.checkRequest) return;
       this.problems.set([]);
       this.checkState.set('failed');
+    }
+  }
+
+  /** The checks a playbook's type requires, kept once read; none while the type cannot be read (publishing checks it). */
+  private async requiredChecks(key: string): Promise<ItemType['required_checks']> {
+    try {
+      const type = await firstValueFrom(this.api.get('/v1/item-types/{typeKey}', {path: {typeKey: key}}));
+      this.typeChecks.set(key, type.required_checks ?? []);
+      return type.required_checks ?? [];
+    } catch {
+      return [];
     }
   }
 

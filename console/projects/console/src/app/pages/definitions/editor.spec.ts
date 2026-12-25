@@ -275,6 +275,108 @@ describe('The checked editor (AC-272)', () => {
   });
 });
 
+/** Acme's document playbook: its review step asks for the peer review of the document version its type requires. */
+const studyDoc = {
+  ref: 'org:playbook/market-study-doc@1',
+  kind: 'playbook',
+  name: 'market-study-doc',
+  version: 1,
+  meta: 'baton:meta/playbook@1',
+  title: 'Market study document',
+  description: 'Draft, review and publish a market study.',
+  item_type: 'document',
+  start: 'draft',
+  steps: [
+    {key: 'draft', name: 'Draft a section', performer: {capability: 'writing'}, transitions: [{to: 'developmental-review'}]},
+    {
+      key: 'developmental-review',
+      name: 'Developmental review',
+      performer: {capability: 'review'},
+      checks: [{kind: 'peer_review', on: 'document_version', min: 1}],
+      exit_criteria: [{type: 'checks_passed'}],
+      transitions: [{to: 'publish'}],
+    },
+    {key: 'publish', name: 'Publish', performer: {role: 'maintainer'}, transitions: []},
+  ],
+};
+/** The same playbook with the peer review taken out of its review step. */
+const withoutReview = editableText({...studyDoc, steps: studyDoc.steps.map((step) => (step.key === 'developmental-review' ? {...step, checks: [], exit_criteria: []} : step))});
+/** baton's answer to it (publishSchemaVersion, 422): one error per check the template requires that no step asks for. */
+const dropsReview = {
+  type: 'https://baton.firefly.dev/problems/validation',
+  title: 'Validation failed',
+  status: 422,
+  slug: 'validation',
+  detail: 'A playbook can add requirements, never remove them.',
+  errors: [{pointer: '/document/steps', message: 'the document template requires a peer_review check on document_version: no step asks for it'}],
+};
+
+describe('A playbook that drops its type’s requirement (AC-275)', () => {
+  it('names the problem as Lea types it, at the step that no longer asks for the check, and offers no publishing', async () => {
+    await signIn({...me('member'), principal: {...me('member').principal, recent_sign_in_until: '2026-12-21T09:55:00Z'}});
+    await (async () => {
+      const loaded = TestBed.inject(Projects).load();
+      answer('/v1/projects', {items: [project('acme/market-study-eu', 'Market study', {id: 'prj_market'})], next_cursor: null});
+      await loaded;
+    })();
+    const fixture = open({kind: 'playbook', namespace: 'org', name: 'market-study-doc'});
+    const playbookValid = {...valid, schema: 'baton:meta/playbook@1'};
+    const documentType = {...research, key: 'document', name: 'Document', prefix: 'DOC', template: 'baton:item-type/document@1', required_checks: [{kind: 'peer_review', on: 'document_version', min: 1}]};
+    await serve(fixture, {
+      '/v1/playbooks/org/market-study-doc': {summary: {ref: studyDoc.ref, name: 'market-study-doc', title: 'Market study document', version: 1, project: 'prj_market'}, digest: 'd', document: studyDoc},
+      '/v1/item-types/document': documentType,
+      '/v1/schemas:validate': playbookValid,
+    });
+    const element = fixture.nativeElement as HTMLElement;
+    expect(visibleText(element.querySelector('#check-state'))).toBe('Valid against baton:meta/playbook@1.');
+    await typeAndCheck(fixture, withoutReview, playbookValid);
+    const line = withoutReview.split('\n').findIndex((one) => one.includes('"checks": []')) + 1;
+    expect([...element.querySelectorAll('#doc-problems button')].map((one) => visibleText(one))).toEqual([
+      `Line ${line}, steps › 2 › checks: Developmental review no longer asks for the peer review of the document version that the document type requires. A playbook can add requirements, never remove them.`,
+    ]);
+    expect(visibleText(element.querySelector('#check-state'))).toBe('1 problem. Fix it to publish.');
+    expect(reviewButton(fixture).disabled).toBe(true);
+    expect(visibleText(element.querySelector('.editor-check footer'))).toContain('Fix 1 problem to publish.');
+    expect(http().match((request) => request.method === 'POST' && request.url.endsWith('/versions'))).toEqual([]);
+  });
+
+  it('names the refusal at the step that no longer asks for the check, holds back publishing and keeps the reason', async () => {
+    await signIn(fresh());
+    const fixture = open({kind: 'playbook', namespace: 'org', name: 'market-study-doc'});
+    const playbookValid = {...valid, schema: 'baton:meta/playbook@1'};
+    await serve(fixture, {
+      '/v1/playbooks/org/market-study-doc': {summary: {ref: studyDoc.ref, name: 'market-study-doc', title: 'Market study document', version: 1, project: null}, digest: 'd', document: studyDoc},
+      '/v1/schemas:validate': playbookValid,
+    });
+    await typeAndCheck(fixture, withoutReview, playbookValid);
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    (await writeReason(fixture, 'Our editors review each study after publishing.')).click();
+    const [post] = http().match((request) => request.method === 'POST' && request.url === '/v1/schemas/playbook/market-study-doc/versions');
+    post.flush(dropsReview, {status: 422, statusText: 'Unprocessable Content'});
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    const line = withoutReview.split('\n').findIndex((one) => one.includes('"checks": []')) + 1;
+    const problem = element.querySelector('#doc-problems button') as HTMLButtonElement;
+    expect(visibleText(problem)).toBe(
+      `Line ${line}, steps › 2 › checks: Developmental review no longer asks for the peer review of the document version that the document type requires. A playbook can add requirements, never remove them.`,
+    );
+    expect(visibleText(element.querySelector('#check-state'))).toBe('1 problem. Fix it to publish.');
+    expect(dialogOf(fixture).open).toBe(false);
+    expect(reviewButton(fixture).disabled).toBe(true);
+    expect(visibleText(element.querySelector('.editor-check footer'))).toContain('Fix 1 problem to publish.');
+    expect(TestBed.inject(Toasts).message()).toBeNull();
+    expect(document.activeElement).toBe(problem);
+    problem.click();
+    expect(documentField(fixture).selectionStart).toBe(withoutReview.indexOf('[]', withoutReview.indexOf('"checks": []')));
+    // Put back, it is offered again, and the review opens with the reason she wrote.
+    await typeAndCheck(fixture, editableText(studyDoc).replace('Draft, review', 'Draft, review twice'), playbookValid);
+    reviewButton(fixture).click();
+    await fixture.whenStable();
+    expect((dialogOf(fixture).querySelector('textarea') as HTMLTextAreaElement).value).toBe('Our editors review each study after publishing.');
+  });
+});
+
 /** Omar signed in at 09:02, 40 minutes ago: his admin actions need a fresh sign-in. */
 const old = (role: 'admin' | 'member' = 'admin'): Me => ({...me(role), principal: {...me(role).principal, signed_in_at: '2026-12-21T09:02:00Z'}});
 

@@ -1,5 +1,5 @@
 import type {ItemType} from 'baton-ui';
-import {changesOf, checkProblems, editableText, itemsStay, keyFrom, prefixCheck, readDocument, runsStay, withdrawItems, withdrawRuns} from './editor-model';
+import {changesOf, checkProblems, droppedChecks, editableText, itemsStay, keyFrom, prefixCheck, readDocument, refusedProblems, runsStay, withdrawItems, withdrawRuns} from './editor-model';
 
 const research = {
   ref: 'baton:item-type/research@1',
@@ -68,6 +68,44 @@ describe('The check’s problems', () => {
     const objectLine = text.split('\n').findIndex((line) => line.includes('"name": "due"')) ;
     const [problem] = checkProblems(text, [{pointer: '/fields/0/label', message: 'required'}]);
     expect(problem.text).toBe(`Line ${objectLine}, fields › 1 › label: add it; it is required.`);
+  });
+});
+
+describe('A publication baton refused (AC-275)', () => {
+  const review = {key: 'review', name: 'Review', checks: [{kind: 'fact_check', on: 'finding', min: 1}]};
+  const before = {title: 'Vendor due diligence', item_type: 'research', steps: [{key: 'profile', name: 'Profile the vendor'}, review]};
+  const dropped = {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it'};
+
+  it('places a dropped check at the steps, when the step that asked for it is gone', () => {
+    const text = editableText({...before, steps: [before.steps[0]]});
+    const [problem] = refusedProblems(text, before, [dropped]);
+    expect(problem.text).toBe(`Line ${text.split('\n').findIndex((line) => line.includes('"steps"')) + 1}, steps: No step asks for the fact check of the finding that the research type requires. A playbook can add requirements, never remove them.`);
+    expect(text.slice(problem.offset, problem.offset + 1)).toBe('[');
+  });
+
+  it('places any other error in the document as the check places its own', () => {
+    const text = editableText({...before, steps: [{...before.steps[0], performer: {capability: 'vendor-review'}}, review]});
+    const problems = refusedProblems(text, before, [{pointer: '/document/steps/0/performer/capability', message: 'no such capability: vendor-review'}]);
+    expect(problems.map((one) => one.text)).toEqual([`Line ${text.split('\n').findIndex((line) => line.includes('"vendor-review"')) + 1}, steps › 1 › performer › capability: no such capability: vendor-review.`]);
+  });
+
+  it('finds the checks a playbook drops: on another result kind or below the minimum, never one on no result kind', () => {
+    const required = [
+      {kind: 'fact_check', on: 'finding', min: 2},
+      {kind: 'peer_review', on: 'report', min: 1},
+      {kind: 'legal_review', min: 1},
+    ];
+    const playbook = {...before, steps: [before.steps[0], {...review, checks: [{kind: 'fact_check', on: 'finding', min: 1}, {kind: 'peer_review', on: 'finding'}]}]};
+    expect(droppedChecks(playbook, required)).toEqual([
+      {pointer: '/document/steps', message: 'the research template requires a fact_check check on finding: no step asks for it'},
+      {pointer: '/document/steps', message: 'the research template requires a peer_review check on report: no step asks for it'},
+    ]);
+    const kept = {...playbook, steps: [before.steps[0], {...review, checks: [{kind: 'fact_check', on: 'finding', min: 3}, {kind: 'peer_review', on: 'report'}]}]};
+    expect(droppedChecks(kept, required)).toEqual([]);
+  });
+
+  it('finds no problem in the document when baton refused something else', () => {
+    expect(refusedProblems(editableText(before), before, [{pointer: '/reason', message: 'too short'}])).toEqual([]);
   });
 });
 
