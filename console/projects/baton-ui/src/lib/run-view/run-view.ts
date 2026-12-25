@@ -1,4 +1,4 @@
-import {ChangeDetectionStrategy, Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, afterRenderEffect, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {ChangeDetectionStrategy, Component, ElementRef, Injector, ViewEncapsulation, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked} from '@angular/core';
 import {NgTemplateOutlet} from '@angular/common';
 import {RouterLink} from '@angular/router';
 import type {AuthoredText, Result, Run, Step} from '../api';
@@ -19,17 +19,20 @@ import {
   foldOf,
   leftOpenFold,
   markLines,
+  moveLabel,
   nowWords,
   outcomeWord,
   producedHeading,
   resultTitle,
   runFacts,
   statusCounts,
+  stepControls,
   toClose,
   toStart,
   waitsFor,
   whoWords,
   type StepAsk,
+  type StepMove,
 } from './run-view-model';
 
 /** The pinned playbook as the status line names it: its title, version, and the latest published version. */
@@ -41,6 +44,31 @@ export interface RunPlaybook {
   readonly link: readonly string[] | null;
   /** The pinned version's withdrawal when Run.playbook_withdrawn_by names its fix: when, and the reason given. */
   readonly withdrawn?: {readonly on: string | null; readonly reason: AuthoredText | null} | null;
+}
+
+/** What the host's run controls are doing now (D1122): null offers none, as a read-only host does. */
+export interface RunControlsState {
+  /** The step a call is sending for, with the busy words its button reads ("Starting step 6…"); slow after 10 s. */
+  readonly busy?: {readonly step: string; readonly words: string; readonly slow: boolean} | null;
+  /** A refusal of the step's last call, said in place under its controls. */
+  readonly refusal?: {readonly step: string; readonly text: string} | null;
+}
+
+/** An orphaned run's banner for its owner (docs/design/run-view.md, Carry into a session…). */
+export interface CarryBanner {
+  readonly lead: string;
+  readonly next: string;
+  /** baton run carry run_…, to copy. */
+  readonly command: string;
+  /** The view's one amber button, since nothing runs until it is carried. */
+  readonly primary: boolean;
+}
+
+/** The reader asked to start or move a step; trigger is the control that asked, where focus returns. */
+export interface StepAct {
+  readonly step: Step;
+  readonly act: 'start' | StepMove;
+  readonly trigger: HTMLElement;
 }
 
 const KIND_WORDS: Record<Result['kind'], string> = {
@@ -61,11 +89,16 @@ const KIND_WORDS: Record<Result['kind'], string> = {
 };
 const MARK_CHIP: Record<string, string> = {source_changed: 'sourceChanged', source_missing: 'sourceMissing', input_changed: 'inputChanged'};
 
+/** Native focusgroup arrows a menu by itself; without it, the menu's own keys do (Modern Web Guidance, menu). */
+const NATIVE_FOCUSGROUP = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
+
 /**
  * The Run view (docs/design/run-view.md, D421, D422): where a run stands and who or what it waits for now. The status
  * line answers how far; the open step, expanded, says who has it or who it waits for; the closed steps before it fold
- * into one row; what the run produced follows. Read-only (D94): it links to the inbox and to Who does what, and shows
- * a command only to the person who may run it. A past moment shows no command and no amber button.
+ * into one row; what the run produced follows. It links to the inbox and to Who does what, and shows a command only
+ * to the person who may run it. With the host's run controls (D1122) the step's assignee and the run's owner start and
+ * move a step here, and the owner carries an orphaned run from its banner; the view only asks, and the host sends.
+ * A past moment shows no command, no control and no amber button.
  */
 @Component({
   selector: 'bt-run-view',
@@ -93,6 +126,12 @@ export class RunView {
   readonly focus = input<number | null>(null);
   /** Where a result's trace opens (History), with ?from=result:<id>. */
   readonly traceLink = input<readonly string[] | null>(null);
+  /** The run controls the host offers and what they are doing; null for none. */
+  readonly controls = input<RunControlsState | null>(null);
+  /** The orphaned run's banner, for its owner; null for none. */
+  readonly carry = input<CarryBanner | null>(null);
+  readonly act = output<StepAct>();
+  readonly carryRun = output<HTMLElement>();
 
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
@@ -208,7 +247,7 @@ export class RunView {
   }
 
   protected waits(step: Step) {
-    return waitsFor(step, this.run(), {reader: this.reader(), asks: this.asks(), past: this.past(), steers: this.steers() ?? undefined, now: this.now(), zone: this.zone});
+    return waitsFor(step, this.run(), {reader: this.reader(), asks: this.asks(), past: this.past(), steers: this.steers() ?? undefined, controls: this.controls() !== null, now: this.now(), zone: this.zone});
   }
 
   protected starts(step: Step) {
@@ -279,6 +318,116 @@ export class RunView {
       else next.add(id);
       return next;
     });
+  }
+
+  protected readonly nativeFocusgroup = NATIVE_FOCUSGROUP;
+  /** The controls of each step, for this reader now; none when the host offers none. */
+  protected readonly stepControlsOf = computed(() => {
+    const offered = this.controls() !== null;
+    const reader = this.reader();
+    const past = this.past();
+    const run = this.run();
+    return new Map(run.steps.map((one) => [one.id, offered ? stepControls(one, run, reader, past) : null]));
+  });
+  /**
+   * The step whose action is the view's one amber button: none while the orphaned run's banner takes it; else the
+   * lowest-numbered step that is ready for the reader herself, or that waits for her in her inbox.
+   */
+  protected readonly amber = computed(() => {
+    if (this.carry()?.primary) return null;
+    const reader = this.reader();
+    const run = this.run();
+    const first = run.steps.find((one) => (this.stepControlsOf().get(one.id)?.start && one.assignee?.member?.id === reader) || this.waits(one)?.action?.kind === 'inbox');
+    return first?.id ?? null;
+  });
+
+  protected controlsOf(step: Step) {
+    return this.stepControlsOf().get(step.id) ?? null;
+  }
+
+  /** The assignee's command beside Start step n: the same start from a terminal. */
+  protected startCommand(step: Step): string | null {
+    return this.controlsOf(step)?.start && step.assignee?.member?.id === this.reader() ? `baton step start ${step.id}` : null;
+  }
+
+  protected busyOn(step: Step): string | null {
+    const busy = this.controls()?.busy;
+    return busy?.step === step.id ? busy.words : null;
+  }
+
+  protected slowOn(step: Step): boolean {
+    const busy = this.controls()?.busy;
+    return busy?.step === step.id && busy.slow;
+  }
+
+  protected refusalOn(step: Step): string | null {
+    const refusal = this.controls()?.refusal;
+    return refusal?.step === step.id ? refusal.text : null;
+  }
+
+  protected moveWords(move: StepMove, step: Step): string {
+    return moveLabel(move, step);
+  }
+
+  protected onStart(step: Step, event: Event): void {
+    if (this.controls()?.busy) return;
+    this.act.emit({step, act: 'start', trigger: event.currentTarget as HTMLElement});
+  }
+
+  protected onMove(step: Step, move: StepMove, menu: HTMLElement, trigger: HTMLElement): void {
+    if (this.controls()?.busy) return;
+    menu.hidePopover();
+    trigger.focus({preventScroll: true});
+    this.act.emit({step, act: move, trigger});
+  }
+
+  /** A keyboard open enters the menu on its first move; Arrow Down opens it from the trigger too (menu guide). */
+  private enterOnOpen = false;
+
+  protected onTriggerKey(event: KeyboardEvent, menu: HTMLElement): void {
+    if (event.key === 'Enter' || event.key === ' ') {
+      this.enterOnOpen = true;
+      return;
+    }
+    if (event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    if (menu.matches(':popover-open')) this.firstItem(menu)?.focus();
+    else {
+      this.enterOnOpen = true;
+      (event.currentTarget as HTMLButtonElement).click();
+    }
+  }
+
+  protected onMenuToggle(event: ToggleEvent, menu: HTMLElement, trigger: HTMLElement): void {
+    const open = event.newState === 'open';
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open && this.enterOnOpen) this.firstItem(menu)?.focus();
+    this.enterOnOpen = false;
+  }
+
+  /** Without native focusgroup: Up, Down, Home and End move among the menu's moves, wrapping. */
+  protected onMenuKey(event: KeyboardEvent, menu: HTMLElement): void {
+    if (this.nativeFocusgroup || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0) return;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    event.preventDefault();
+    items[next].focus({preventScroll: true});
+  }
+
+  private firstItem(menu: HTMLElement): HTMLButtonElement | null {
+    return menu.querySelector<HTMLButtonElement>('button');
+  }
+
+  /** After a step started or moved, focus goes to its row, where the reader reads what changed. */
+  focusStep(number: number): void {
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>(`#step-${number} > details > summary`)?.focus(), {injector: this.injector});
+  }
+
+  /** After a carry, focus goes to the status line, which now says where the run runs. */
+  focusStatus(): void {
+    afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('.status-line')?.focus(), {injector: this.injector});
   }
 
   protected spoken(step: Step): string {

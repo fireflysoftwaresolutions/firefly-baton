@@ -1,7 +1,7 @@
 <h2 class="vh">Run</h2>
 
 <div class="run-status">
-  <p class="status-line">
+  <p class="status-line" tabindex="-1">
     <bt-state-chip group="runs" [state]="run().state" />
     <bt-meter [done]="run().progress.done" [total]="run().progress.counted" noun="steps" [showWords]="false" />
     <span class="counts">{{ counts() }}</span>
@@ -45,6 +45,18 @@
       </div>
     </div>
   }
+  @if (carry(); as carry) {
+    <!-- D1122: nothing runs an orphaned run until its owner carries it into a session of its project. -->
+    <div class="run-carry">
+      <bt-icon name="info" [size]="16" />
+      <div class="grow">
+        <p class="what" dir="auto">{{ carry.lead }} {{ carry.next }}</p>
+        <button type="button" class="btn act" [class.primary]="carry.primary" (click)="carryRun.emit($any($event.currentTarget))">Carry into a session…</button>
+        <p class="or">Or ask your agent to carry it, or run</p>
+        <bt-command [command]="carry.command" />
+      </div>
+    </div>
+  }
 </div>
 
 <ng-template #row let-step>
@@ -79,7 +91,7 @@
           <p class="waits">{{ waits.line }}</p>
           @switch (waits.action?.kind) {
             @case ('inbox') {
-              <a class="btn primary act" [routerLink]="$any(waits.action).link">{{ $any(waits.action).label }}</a>
+              <a class="btn act" [class.primary]="amber() === step.id" [routerLink]="$any(waits.action).link">{{ $any(waits.action).label }}</a>
             }
             @case ('command') {
               <bt-command class="act" [command]="$any(waits.action).command" />
@@ -90,6 +102,48 @@
           }
           @if (step.state === 'unverified') {
             <p class="quiet-text">Its claims ended with the session; only a handoff carries claims.</p>
+          }
+        }
+        @if (controlsOf(step); as controls) {
+          @if (controls.start || controls.moves.length) {
+            <div class="controls">
+              @if (controls.start) {
+                <!-- The name carries the step, so a list of buttons read out of context still says which. -->
+                <button type="button" class="btn" [class.primary]="amber() === step.id" [attr.aria-label]="(busyOn(step) ?? 'Start step ' + step.number) + ', ' + step.name" [attr.aria-disabled]="busyOn(step) ? 'true' : null" (click)="onStart(step, $event)">
+                  <bt-icon name="circle-play" />{{ busyOn(step) ?? 'Start step ' + step.number }}
+                </button>
+              }
+              @if (controls.moves.length) {
+                <button
+                  #trigger
+                  type="button"
+                  class="btn"
+                  [id]="'move-step-' + step.number"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  [attr.aria-disabled]="busyOn(step) ? 'true' : null"
+                  [attr.commandfor]="'move-menu-' + step.number"
+                  command="toggle-popover"
+                  [attr.aria-label]="(busyOn(step) && !controls.start ? busyOn(step) : 'Move step ' + step.number) + ', ' + step.name"
+                  (keydown)="onTriggerKey($event, menu)"
+                >
+                  {{ busyOn(step) && !controls.start ? busyOn(step) : 'Move step ' + step.number }}<bt-icon name="chevron-down" />
+                </button>
+                <div #menu class="pop menu" popover [id]="'move-menu-' + step.number" (toggle)="onMenuToggle($any($event), menu, trigger)">
+                  <div focusgroup="menu nomemory" [attr.role]="nativeFocusgroup ? null : 'menu'" [attr.aria-labelledby]="'move-step-' + step.number">
+                    @for (move of controls.moves; track move) {
+                      <button type="button" [attr.role]="nativeFocusgroup ? null : 'menuitem'" (keydown)="onMenuKey($event, menu)" (click)="onMove(step, move, menu, trigger)">{{ moveWords(move, step) }}</button>
+                    }
+                  </div>
+                </div>
+              }
+            </div>
+            @if (slowOn(step)) {
+              <p class="slow">Still {{ controls.start ? 'starting' : 'working' }}. baton answers slowly right now.</p>
+            }
+          }
+          @if (refusalOn(step); as refusal) {
+            <p class="refusal" role="alert"><bt-icon name="circle-x" [size]="16" /><span dir="auto">{{ refusal }}</span></p>
           }
         }
         @if (step.needs_recheck) {
@@ -190,6 +244,10 @@
               </dd>
             }
           }
+          @if (startCommand(step); as command) {
+            <dt>Command</dt>
+            <dd><bt-command [command]="command" /></dd>
+          }
         </dl>
       </div>
     </details>
@@ -264,4 +322,3 @@
   }
 </section>
 
-<p class="run-closing">The console does not change runs. To work on a step, ask your agent, or use the CLI.</p>

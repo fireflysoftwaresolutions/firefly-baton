@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {ana, ben, finding, lea, run, step} from '../../../testing';
 import type {Run, Step} from '../api';
-import {approvalLines, closesAs, endedLine, resultTitle, expandedByDefault, factOf, foldOf, leftOpenFold, markLines, nowWords, producedHeading, runFacts, statusCounts, toClose, toStart, waitsFor, whoWords, type StepAsk} from './run-view-model';
+import {approvalLines, closesAs, endedLine, moveLabel, resultTitle, expandedByDefault, factOf, foldOf, leftOpenFold, markLines, nowWords, producedHeading, runFacts, statusCounts, stepControls, toClose, toStart, waitsFor, whoWords, type StepAsk} from './run-view-model';
 
 const now = new Date('2026-12-21T09:42:05Z');
 const zone = 'Europe/Madrid';
@@ -287,5 +287,68 @@ describe('run view model', () => {
     expect(producedHeading(results, run())).toBe('What it produced · 3 findings so far');
     expect(producedHeading([...results, {...results[0], id: 'res_01jfb0q4z6x8n2m4k6h8g0f2r6', kind: 'report'}], run({state: 'done'}))).toBe('What it produced · 1 report and 3 findings');
     expect(producedHeading([], run())).toBe('What it produced');
+  });
+});
+
+// The run controls (docs/design/run-view.md, Run controls; D1122, D1124): Start step n and the moves a step's state
+// allows, for the step's assignee and the run's owner only, never at a past moment or on a finished run.
+describe('run controls', () => {
+  const as = (state: Step['state'], extra: Partial<Step> = {}) => {
+    const base = run();
+    // A pending step's needs are what it needs to start; the running step's own needs are what it needs to close.
+    return run({steps: base.steps.map((one) => (one.number === 6 ? {...one, state, needs: [], ...extra} : one))});
+  };
+  const six = (of: Run) => numbered(of, 6);
+
+  it('offers them to the step’s assignee and the run’s owner, and to nobody else, at a past moment or on a finished run', () => {
+    const running = run();
+    expect(stepControls(six(running), running, ben.id, false)?.moves).toEqual(['close', 'block']);
+    expect(stepControls(six(running), running, ana.id, false)?.moves).toEqual(['close', 'block']);
+    expect(stepControls(six(running), running, lea.id, false)).toBeNull();
+    expect(stepControls(six(running), running, null, false)).toBeNull();
+    expect(stepControls(six(running), running, ben.id, true)).toBeNull();
+    expect(stepControls(six(running), run({state: 'ended'}), ana.id, false)).toBeNull();
+    expect(stepControls(six(running), run({state: 'done'}), ana.id, false)).toBeNull();
+  });
+
+  it('starts a pending step only when every To start need is met', () => {
+    const ready = as('pending');
+    expect(stepControls(six(ready), ready, ben.id, false)?.start).toBe(true);
+    const seven = numbered(ready, 7);
+    expect(stepControls(seven, ready, ana.id, false)).toEqual({start: false, moves: []});
+    const needing = as('pending', {needs: [{type: 'input', detail: 'The corpus EU fee benchmarks is screened'}]});
+    expect(stepControls(six(needing), needing, ben.id, false)?.start).toBe(false);
+    expect(stepControls(six(run()), run(), ben.id, false)?.start).toBe(false);
+  });
+
+  it('offers only the moves the step’s state allows, skip only for an optional step or a run with no playbook', () => {
+    const moves = (state: Step['state'], extra: Partial<Step> = {}, overrides: Partial<Run> = {}) => {
+      const of = {...as(state, extra), ...overrides};
+      return stepControls(six(of), of, ben.id, false)?.moves;
+    };
+    expect(moves('pending')).toEqual([]);
+    expect(moves('pending', {optional: true})).toEqual(['skip']);
+    expect(moves('pending', {}, {playbook: null})).toEqual(['skip']);
+    expect(moves('running', {optional: true})).toEqual(['close', 'block', 'skip']);
+    expect(moves('blocked')).toEqual(['unblock']);
+    expect(moves('blocked', {optional: true})).toEqual(['unblock', 'skip']);
+    expect(moves('done')).toEqual(['reopen']);
+    expect(moves('skipped')).toEqual(['reopen']);
+    // An unverified step is resumed from the CLI or the agent, never here; its waits-for line says how (D1124).
+    expect(moves('unverified')).toEqual([]);
+  });
+
+  it('names each move by its result, with an ellipsis when it asks for words first', () => {
+    const step = six(run());
+    expect((['close', 'block', 'unblock', 'skip', 'reopen'] as const).map((move) => moveLabel(move, step))).toEqual(['Close step 6…', 'Block step 6…', 'Unblock step 6', 'Skip step 6…', 'Reopen step 6…']);
+  });
+
+  it('tells the person who may act that she can act here, as the waits-for line', () => {
+    const ready = as('pending', {assignee: {kind: 'agent', member: lea, agent: {id: 'agt_lea_code', host_kind: 'claude_code', label: 'Claude Code'}, team: null}});
+    expect(waitsFor(six(ready), ready, {reader: lea.id, asks: [], past: false, controls: true, now, zone})).toEqual({line: 'Ready for you. Start it here, or ask your agent to start step 6.', action: null});
+    // Without the controls (a past moment, or a view that offers none), the command to copy, as before.
+    expect(waitsFor(six(ready), ready, {reader: lea.id, asks: [], past: false, now, zone})?.action).toEqual({kind: 'command', command: `baton step start ${six(ready).id}`});
+    const started = as('running', {assignee: six(ready).assignee, started_at: '2026-12-21T09:43:00Z'});
+    expect(waitsFor(six(started), started, {reader: lea.id, asks: [], past: false, controls: true, now, zone})?.line).toBe('Yours, since 10:43. Ask your agent to work on it, or close it here with Move step 6 when it is done.');
   });
 });

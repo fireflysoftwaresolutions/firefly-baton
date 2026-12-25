@@ -7,13 +7,15 @@ import type {Run} from '../api';
 import {provideFixedClock} from '../time/clock';
 import {RunView, type RunPlaybook} from './run-view';
 
-// The Run view shows a run and changes nothing (R16.13, D94; docs/design/run-view.md): each step with its state and
-// who does it, what it needs, its last checkpoint; the commands to copy go to whoever may run them, and the view
-// itself has no control that starts, closes, skips, resumes or reassigns a step.
+// The Run view shows a run, and opening it changes nothing (R16.13, D94; docs/design/run-view.md): each step with its
+// state and who does it, what it needs, its last checkpoint; the commands to copy go to whoever may run them. Its run
+// controls (D1122, D1124) start only a step whose entry criteria all hold, and never resume an unverified step,
+// reassign a step or approve one: those stay with the CLI, the agent, Who does what and the inbox.
 
 @Component({
   imports: [RunView],
-  template: `<bt-run-view [run]="run()" [reader]="reader()" [asks]="[]" [results]="[]" [playbook]="playbook" [past]="past()" [traceLink]="['/history']" />`,
+  // As the console shows it: with its run controls on.
+  template: `<bt-run-view [run]="run()" [reader]="reader()" [asks]="[]" [results]="[]" [playbook]="playbook" [past]="past()" [traceLink]="['/history']" [controls]="{}" />`,
 })
 class Host {
   readonly run = signal<Run>(run());
@@ -52,14 +54,14 @@ async function render(reader: string, past = false) {
   const step = (number: number) => element.querySelector<HTMLElement>(`#step-${number}`)!;
   const commands = () => [...element.querySelectorAll('bt-command code')].map((code) => code.textContent?.replace(/\s+/g, ' ').trim());
   /** The view's controls a reader can use, by name; the copy buttons of the commands apart. */
-  const controls = () => [...element.querySelectorAll('button, a')].filter((one) => !one.closest('bt-command')).map((one) => visibleText(one as HTMLElement));
+  const controls = () => [...element.querySelectorAll('button, a')].filter((one) => !one.closest('bt-command')).map((one) => one.getAttribute('aria-label') ?? one.textContent?.replace(/\s+/g, ' ').trim());
   return {element, step, commands, controls};
 }
 
 describe('RunView, read-only', () => {
   beforeEach(() => TestBed.configureTestingModule({providers: [provideRouter([]), ...provideFixedClock(new Date('2026-12-21T10:42:00+01:00'))]}));
 
-  it('shows the run’s playbook version, each step’s state and assignee, what a step needs and the last checkpoint, with the commands to copy and no step control (AC-264)', async () => {
+  it('shows the run’s playbook version, each step’s state and assignee, what a step needs and the last checkpoint, with the commands to copy; no control starts a step whose entry criterion is missing, resumes the unverified step, reassigns a step or approves one (AC-264)', async () => {
     const owner = await render(lea.id);
     expect(visibleText(owner.element.querySelector('.run-facts') as HTMLElement)).toContain('Follows market research, version 3');
     const six = visibleText(owner.step(6));
@@ -75,8 +77,13 @@ describe('RunView, read-only', () => {
     expect(person.commands()).toEqual(['baton step resume stp_01jfb0q4z6x8n2m4k6h8g0s006']);
     const other = await render('mbr_cara');
     expect(other.commands()).toEqual([]);
-    // No reader gets a control that starts, closes, skips, resumes or reassigns a step: the view acts on nothing.
-    expect([owner, person, other].map((view) => view.controls())).toEqual([[], [], []]);
+    // No control starts "write the report", whose entry criterion is missing; none resumes "fact check" or reassigns
+    // or approves a step, for any reader. The owner may only reopen the closed steps (D1124).
+    expect(owner.step(6).querySelectorAll('button:not(bt-command button)')).toHaveLength(0);
+    expect(owner.step(7).querySelectorAll('button:not(bt-command button)')).toHaveLength(0);
+    expect(owner.controls().filter((name) => !/^(Move step [1-5], .+|Reopen step [1-5]…)$/.test(name!))).toEqual([]);
+    for (const view of [owner, person, other]) expect(view.controls().filter((name) => /start step 7|resume|reassign|give to|approve/i.test(name!))).toEqual([]);
+    expect([person, other].map((view) => view.controls())).toEqual([[], []]);
   });
 
   it('shows the run as it was at a past moment, with no command to copy until the reader is back to now (AC-265)', async () => {

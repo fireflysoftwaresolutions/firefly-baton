@@ -8,6 +8,7 @@ import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {TimeControl} from '../../core/time-control';
 import {historyLink} from '../../core/routes';
+import {RunControls} from './run-controls';
 
 const SLOW_MS = 10_000;
 
@@ -58,7 +59,7 @@ export function pinnedPlaybook(ref: string | null | undefined, playbooks: readon
  */
 @Component({
   selector: 'bt-item-run',
-  imports: [CopyDetails, Banner, Command, Empty, RouterLink, RunView, RunViewSkeleton],
+  imports: [CopyDetails, Banner, Command, Empty, RouterLink, RunControls, RunView, RunViewSkeleton],
   template: `
     @if (failure(); as failure) {
       @if (failure.status === 404 && runId()) {
@@ -77,7 +78,10 @@ export function pinnedPlaybook(ref: string | null | undefined, playbooks: readon
         </bt-banner>
       }
     } @else if (loaded(); as loaded) {
+      <!-- The run controls (D1122) come first, so their state is set before the view reads it. -->
+      <bt-run-controls #controls [run]="loaded.run" [results]="loaded.results" [projectName]="project()?.name ?? null" [view]="view" (changed)="reread()" />
       <bt-run-view
+        #view
         [run]="loaded.run"
         [reader]="readerId()"
         [asks]="loaded.asks"
@@ -87,6 +91,10 @@ export function pinnedPlaybook(ref: string | null | undefined, playbooks: readon
         [past]="time.active()"
         [focus]="step()"
         [traceLink]="trace()"
+        [controls]="time.active() ? null : controls.state()"
+        [carry]="time.active() ? null : controls.banner()"
+        (act)="controls.act($event)"
+        (carryRun)="controls.openCarry($event)"
       />
       @if (loaded.earlier.length) {
         <p class="earlier">
@@ -169,7 +177,7 @@ export class ItemRun {
     if (!run) return false;
     return run.owner.id === this.readerId() || this.project()?.your_role === 'maintainer';
   });
-  private readonly project = computed(() => {
+  protected readonly project = computed(() => {
     const key = this.item()?.project?.key;
     if (key) return this.projects.byKey(key) ?? null;
     const id = this.loaded()?.run.project;
@@ -212,6 +220,11 @@ export class ItemRun {
       subscription.unsubscribe();
       if (this.slowTimer) clearTimeout(this.slowTimer);
     });
+  }
+
+  /** A run control changed the run: read it again in place, at least as new as its change. */
+  protected reread(): void {
+    void this.load(this.item(), this.runId(), true);
   }
 
   protected retry(): void {

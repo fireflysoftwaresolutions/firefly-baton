@@ -35,6 +35,8 @@ export interface ReaderContext {
   readonly past: boolean;
   /** The reader owns the run or maintains its project: Give to… is theirs. Defaults to the run's owner. */
   readonly steers?: boolean;
+  /** The view offers the run controls (D1122): the reader acts here, so the line says so instead of the command. */
+  readonly controls?: boolean;
   readonly now: Date;
   readonly zone: string;
 }
@@ -335,6 +337,7 @@ export function waitsFor(step: Step, run: Run, context: ReaderContext): WaitsFor
       return {line: run.decisions_waiting ? 'Waits for a decision.' : `Blocked: ${step.needs?.[0]?.detail ?? 'it waits on something outside the run'}.`, action: null};
     }
     const from = step.started_at ? `, since ${since(step.started_at, now, zone)}` : '';
+    if (mine && context.controls && !past) return {line: `Yours${from}. Ask your agent to work on it, or close it here with Move step ${step.number} when it is done.`, action: null};
     if (mine) return {line: agent ? `Yours, with ${agent}${from}.` : `Yours${from}.`, action: null};
     if (person) return {line: agent ? `${person.display_name} is on it with ${agent}${from}.` : `${person.display_name} is on it${from}.`, action: null};
     return {line: `Someone outside baton is on it${from}.`, action: null};
@@ -355,6 +358,7 @@ export function waitsFor(step: Step, run: Run, context: ReaderContext): WaitsFor
       const line = unassigned ? `Nobody who can do ${can ?? 'this work'} could take it when the run started.` : 'Nobody has it yet.';
       return {line, action: steers ? giveTo(step, run) : null};
     }
+    if (mine && context.controls && !past) return {line: `Ready for you. Start it here, or ask your agent to start step ${step.number}.`, action: null};
     if (mine) return {line: `Ready for you. Ask your agent to start step ${step.number}, or run:`, action: act({kind: 'command', command: `baton step start ${step.id}`})};
     if (person && agent) return {line: `Ready for ${possessive(person.display_name)} ${agent} agent to start.`, action: null};
     if (person) return {line: `Ready for ${person.display_name} to start.`, action: null};
@@ -478,4 +482,45 @@ export function resultTitle(result: Result): string {
       break;
   }
   return (title ?? result.natural_key).slice(0, 200);
+}
+
+/** A move of a step the Move step n menu offers (D1124); never unverify or a review pass. */
+export type StepMove = 'close' | 'block' | 'unblock' | 'skip' | 'reopen';
+
+/** What the reader may do to a step here: start it, and the moves its state allows. */
+export interface StepControls {
+  readonly start: boolean;
+  readonly moves: readonly StepMove[];
+}
+
+/**
+ * The run controls a reader gets on a step (docs/design/run-view.md, Run controls; D1122, D1124): only the step's
+ * assignee and the run's owner, as transitionStep allows, at the present moment, on a run that is still going. Start
+ * only a pending step whose every To start need is met; then the moves its state allows, skip only for an optional
+ * step or a step of a run with no playbook. An unverified step gets none: its line has the command that resumes it.
+ */
+export function stepControls(step: Step, run: Run, reader: string | null, past: boolean): StepControls | null {
+  if (past || !reader || run.state === 'done' || run.state === 'ended') return null;
+  if (step.assignee?.member?.id !== reader && run.owner.id !== reader) return null;
+  const skip: StepMove[] = step.optional ? ['skip'] : [];
+  switch (step.state) {
+    case 'pending':
+      return {start: toStart(step, run).every((line) => line.met), moves: step.optional || !run.playbook ? ['skip'] : []};
+    case 'running':
+      return {start: false, moves: ['close', 'block', ...skip]};
+    case 'blocked':
+      return {start: false, moves: ['unblock', ...skip]};
+    case 'done':
+    case 'skipped':
+      return {start: false, moves: ['reopen']};
+    default:
+      return {start: false, moves: []};
+  }
+}
+
+const MOVE_WORDS: Record<StepMove, string> = {close: 'Close', block: 'Block', unblock: 'Unblock', skip: 'Skip', reopen: 'Reopen'};
+
+/** "Close step 6…": a move named by its result, with an ellipsis when a dialog asks for words first. */
+export function moveLabel(move: StepMove, step: Step): string {
+  return `${MOVE_WORDS[move]} step ${step.number}${move === 'unblock' ? '' : '…'}`;
 }

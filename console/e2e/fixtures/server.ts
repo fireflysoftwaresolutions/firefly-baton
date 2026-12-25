@@ -44,6 +44,12 @@ export type Scenario =
   | 'run-withdrawn'
   // The same run with its names and authored text three times their usual length, for the long-content captures.
   | 'run-long'
+  // The run controls (routes/run-controls.ts, AC-453): step 6 is Lea's with Claude Code and pending, her run Fee table
+  // refresh is orphaned, and her Claude Code session on lea-mbp works in Payments; in run-controls-carry it works in
+  // EU fee launch (AC-456); in run-controls-stale the console lists it in EU fee launch, but it moved to Payments.
+  | 'run-controls'
+  | 'run-controls-carry'
+  | 'run-controls-stale'
   // AC-431: Ben's only Claude Cowork session is in Fee pricing study, so no session of EU fee launch runs step 6.
   | 'cowork-elsewhere'
   // Acme's surfaces (routes/surfaces.ts): Claude connectors off (AC-450), off with the contact the IT service desk.

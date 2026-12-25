@@ -14,11 +14,16 @@ export const stepId = (number: number) => `stp_01jfb0q4z6x8n2m4k6h8g0s00${number
 export const STEP_APPROVAL_REQUEST = 'req_01jfb0q4z6x8n2m4k6h8g0ap08';
 export const STEP_APPROVAL_ITEM = 'inb_01jfb0q4z6x8n2m4k6h8g0ap08';
 
-/** Which moment of the run a scenario shows. */
-export type RunMoment = 'running' | 'approval' | 'ended';
-export const momentOf = (scenario: Scenario): RunMoment => (scenario === 'run-approval' ? 'approval' : scenario === 'run-ended' ? 'ended' : 'running');
+/**
+ * Which moment of the run a scenario shows. ready is AC-453's: step 6 is Lea's with Claude Code and pending, step 5
+ * closed, for the run controls' scenarios (routes/run-controls.ts).
+ */
+export type RunMoment = 'running' | 'approval' | 'ended' | 'ready';
+export const momentOf = (scenario: Scenario): RunMoment =>
+  scenario === 'run-approval' ? 'approval' : scenario === 'run-ended' ? 'ended' : scenario.startsWith('run-controls') ? 'ready' : 'running';
 
 const anaCode = agentRef('ana-code');
+const leaCode = agentRef('lea-code');
 const benCowork = agentRef('ben-cowork');
 const by = (person: 'ana' | 'ben' | 'lea' | 'omar', agent: typeof anaCode | null, minutes: number) => ({member: ref(person), agent, device: null, session: null, trust: agent ? ('mcp_device' as const) : ('console' as const), at: at(minutes)});
 
@@ -121,7 +126,9 @@ export function benchmarksRun(moment: RunMoment, responsible: (step: string) => 
     step(3, 'Collect sources', {definition_key: 'collect', state: 'done', assignee: {kind: 'agent', member: ref('ana'), agent: anaCode, team: null}, performer: {capability: 'research'}, outcome: 'done', started_at: FRAMED, ended_at: COLLECTED}),
     step(4, 'Screen sources', {definition_key: 'screen', state: 'skipped', optional: true, performer: {capability: 'research'}, ended_at: COLLECTED, skip_reason: {text: 'Every corpus entry was screened when it was added.', author: ref('ana')}}),
     step(5, 'Extract findings with citations', {definition_key: 'extract', state: 'done', assignee: {kind: 'agent', member: ref('ana'), agent: anaCode, team: null}, performer: {capability: 'research'}, outcome: 'done', started_at: COLLECTED, ended_at: at(-62), transitions: [{outcome: 'done', to: {number: 6, name: 'Fact check'}}], results: [RESULT.de, RESULT.fr, RESULT.nl]}),
-    approval
+    moment === 'ready'
+      ? step(6, 'Fact check', {definition_key: 'fact-check', assignee: {kind: 'agent', member: ref('lea'), agent: leaCode, team: null}, performer: {capability: 'review'}, outcomes: ['done', 'changes_requested'], transitions: FACT_CHECK_LEADS})
+      : approval
       ? step(6, 'Fact check', {definition_key: 'fact-check', state: 'done', assignee: who(6, null), performer: {capability: 'review'}, outcome: 'done', outcomes: ['done', 'changes_requested'], transitions: FACT_CHECK_LEADS, started_at: at(-37), ended_at: at(-30)})
       : step(6, 'Fact check', {definition_key: 'fact-check',
           state: 'running',
@@ -152,6 +159,9 @@ export function benchmarksRun(moment: RunMoment, responsible: (step: string) => 
       : step(8, 'Review and approve', {definition_key: 'review', assignee: who(8, {kind: 'person', member: ref('lea'), agent: null, team: null}), performer: {role: 'requester'}, outcomes: ['approved', 'changes_requested'], transitions: REVIEW_LEADS}),
   ];
   const ended = moment === 'ended';
+  // What the console's run controls changed since the reset (routes/run-controls.ts), over the moment's steps.
+  const moved = steps.map((one) => ({...one, ...runsState.moves[one.number]}));
+  const runningNow = moved.filter((one) => one.state === 'running').map((one) => one.number);
   return {
     id: BENCHMARKS_RUN,
     session: 'ses_ana_claude',
@@ -163,11 +173,11 @@ export function benchmarksRun(moment: RunMoment, responsible: (step: string) => 
     mode: 'auto',
     kind_of_work: 'research',
     state: ended ? 'ended' : 'running',
-    steps,
+    steps: moved,
     decisions_waiting: 0,
     approvals_missing: approval ? [stepId(8)] : [],
     headline: approval ? 'now 8. Review and approve' : 'now 6. Fact check',
-    progress: {done: approval ? 5 : 3, counted: 6, skipped: 2, running: ended ? [] : approval ? [8] : [6], active_minutes: approval ? 310 : 140},
+    progress: {done: moved.filter((one) => one.state === 'done').length, counted: 6, skipped: 2, running: ended ? [] : runningNow, active_minutes: approval ? 310 : 140},
     started_at: RUN_STARTED,
     started_by: {member: ref('lea'), agent: null, device: null, session: null, trust: 'console', at: RUN_STARTED},
     ended_at: ended ? at(-22) : null,
@@ -222,7 +232,14 @@ export function readWhole(request: Request): Request {
 }
 
 /** The run world of the fixture: the moment and what an approval or a rejection changed since the reset. */
-export const runsState: {moment: RunMoment; answered: 'approved' | 'rejected' | null; reason: string | null; long: boolean; withdrawn: boolean} = {moment: 'running', answered: null, reason: null, long: false, withdrawn: false};
+export const runsState: {moment: RunMoment; answered: 'approved' | 'rejected' | null; reason: string | null; long: boolean; withdrawn: boolean; moves: Record<number, Partial<Step>>} = {
+  moment: 'running',
+  answered: null,
+  reason: null,
+  long: false,
+  withdrawn: false,
+  moves: {},
+};
 
 const thrice = (text: string) => [text, text, text].join(' ');
 
