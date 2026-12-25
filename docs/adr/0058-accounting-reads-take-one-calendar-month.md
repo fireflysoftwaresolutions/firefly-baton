@@ -10,9 +10,13 @@
   narrower than a cell numbers only whole cells); D1063 (the reader counts among the 3); D1066 (an estimates row
   numbers only whole cells); D1078 (reads over all time start at the first retained month); D1081 (an item's spent
   time numbers only whole cells); D1083 (an estimates row reaches no month retention began removing); D1084 (the
-  cell decisions run off the event loop); D1087 (a row without steps counts from its first run's start)
+  cell decisions run off the event loop); D1087 (a row without steps counts from its first run's start); D1121
+  (groups of agent kind); D1135 (a project export holds its estimates rows)
 - **Amends:** the parameters of `accountingTime`, `accountingEstimates` and `accountingExport`, a breaking change made
   before v1 is released; what a work item's `spent_minutes` counts
+- **Amended:** 2026-12-25, point 9 (D1121, D1135): `accountingTime` groups by agent kind, and `accountingExport`'s
+  rows hold the month's total, its agent kinds and, for a project, its estimates rows (R36.2, R36.6, R36.7, AC-129,
+  AC-130)
 
 ## Context
 
@@ -111,6 +115,43 @@ every finished step.
    answered month passes its runs' start, and answers "past retention" from then on. Read from 2000, as before, the
    research row of a month 2 months back read 50 minutes, then 20 once retention ran with 3 months kept.
 
+9. **A group of agent kind numbers only where every kind's part of each cell may be shown (amended 2026-12-25,
+   D1121).** R36.2 and AC-129 ask for a project's and a team's totals per agent kind. A span's agent kind is the
+   `host_kind` of its session's agent (`claude-code`, `codex`, `claude-agent-sdk`, `openai-agents-sdk`, `direct`,
+   `unknown` or `mcp:<host>`; `none` for an agent the directory does not find). An agent kind keys no cell: the
+   kinds split each cell into parts that never overlap, and never move, since an agent's host kind is fixed when it
+   registers and no agent is removed while its intervals exist. A group of agent kind carries a number only when it
+   covers at least 3 people or the reader alone and, in every cell it touches, the scope's part may be shown (points
+   3 and 5) and so may every kind's part of that cell, not only its own: each is empty, the reader's own, or covers
+   at least 3 people, the reader among them (D1063). Otherwise it has suppressed "fewer than 3 people" and the
+   reader's own share. The total and the groups of day, item, project and kind of work stay decided over whole cells
+   by point 3, whatever the kinds decide. Every shown number is then a sum of whole cells that may be shown, of kind
+   parts that may each be shown, and of the reader's own time: a cell with a kind part that may not be shown counts
+   only in numbers that hold it whole. Neither the total less the shown kinds, nor a day less them, nor a team's
+   kind less its project's, then gives one kind's part of fewer than 3 people. Ana, Ben and Cara worked one cell with
+   Claude Code, and Ana alone with Codex: Lea, a lead, reads the cell's total of 3 people and neither kind's group,
+   since the total less Claude Code's would be Ana's 45 Codex minutes; Ana reads both, the Codex part being her own.
+
+   The Security engineer set two conditions for this rule, and tests hold both. First, the total and every other
+   grouping stay decided over the cells they cover, so a project's total carries a number only when every cell it
+   covers may be shown: otherwise, with one kind withheld, the total less the shown kind would be the withheld kind's
+   whole time. `test_others_time_in_a_cell_that_may_not_be_shown_never_moves_a_number` (with the example of Codex
+   alone in a cell of 2 people beside Claude Code in a cell of 3) and
+   `test_an_agent_kinds_total_is_withheld_where_another_kind_shares_a_cell_with_fewer_than_three_people` check it.
+   Second, the rule checks every kind's part of each touched cell for a narrowed read too, a team, step, run or
+   activity against its project's cell (AB-103):
+   `test_a_teams_agent_kind_total_is_withheld_where_someone_outside_the_team_worked_in_its_cell` and
+   `test_who_did_others_stretches_and_which_lie_inside_a_scope_never_moves_a_scoped_number` check it, and
+   `test_others_time_in_a_cell_whose_agent_kinds_may_not_each_be_shown_never_moves_an_agent_kinds_number` shows that
+   others' time in a cell with such a part never moves a kind's number.
+
+   The export (R36.6, AC-130) holds what the accounting view shows the reader for the month, each row with the
+   figures and suppressed reason of the same decision: a row of the total, keyed by the month, then each day, item
+   and agent kind. A project's export then holds `accountingEstimates`' rows of the project and month, keyed by
+   their `ref`, in that report's order and decided by the same function at the same database time (D1135), so the
+   CSV of R36.7 stays one table of the same rows; a member's or a team's export holds no estimates rows, since the
+   estimates report selects by project.
+
 ## Options considered
 
 | Option | Gains | Costs | Verdict |
@@ -155,6 +196,23 @@ For an item's spent time (point 7):
 | N. Drop `spent_minutes` from the item read | Nothing to subtract | The work item and the work board lose spent time against the estimate (R36.3) | Rejected |
 | O. Keep the running total, numbered once 3 people have worked the item | Shows more, at once | Two reads days apart differ by one person's time, as do two reads either side of a retention month | Rejected |
 
+For a group of agent kind (point 9, amended 2026-12-25):
+
+| Option | Gains | Costs | Verdict |
+| --- | --- | --- | --- |
+| **T. Kinds split cells; a kind numbers only where every kind's part of each cell it touches may be shown (chosen)** | Every total, day, item and project number shown before stays shown; one more check per cell; sound for project and narrowed reads | One person alone on another host in a cell withholds every kind's group that touches the cell, not only that host's | Chosen (D1121) |
+| U. Check only the kind's own part of each cell | Shows more kinds | Unsound: the total less a shown Claude Code group is the Codex part of one person | Rejected |
+| V. Point 5 per kind: a kind's part numbers only when the other kinds' parts of its cell hold no one's time but the reader's | Reuses point 5 as written | Withholds every kind wherever two kinds share a cell, which a team using Claude Code and Codex does daily: AC-129's totals would rarely show | Rejected |
+| W. Agent kind joins the cell | Every kind's group is a union of whole cells | Smaller cells: project, day and item totals shown today are withheld wherever one person used a second host | Rejected |
+
+For the estimates in an export (point 9, D1135):
+
+| Option | Gains | Costs | Verdict |
+| --- | --- | --- | --- |
+| **X. Estimates rows in the export's one set of rows, with the estimates columns null on time rows (chosen)** | One table, so the CSV of R36.7 has the same rows as the JSON; rows equal `accountingEstimates`' by construction | Sparse columns: every row carries both sets | Chosen (D1135) |
+| Y. A second array of estimates rows | Each array has only its own columns | Two tables in one export; the CSV can no longer hold the same rows as the JSON | Rejected |
+| Z. Drop the estimates from the export | Nothing to build | The export no longer holds what the accounting view shows (AC-130) | Rejected |
+
 ## Consequences
 
 - Clients change: the console's item page reads `accountingTime` without a period today and must send the month; the
@@ -188,3 +246,14 @@ For an item's spent time (point 7):
 - The estimates report reads its projects' whole cells over the months its rows' time falls in, to decide each row
   (point 6). A run or an item that is all the work of its kind on its items and days keeps its numbers; a step row
   beside other steps of its kind on the same item and day shows the reader only their own share.
+- `group_by=agent_kind` is an additive value of `accountingTime` (point 9). A team that mixes hosts sees a kind's
+  number only where each host's part of each cell covers 3 people or is empty: one person alone on Codex in a cell
+  withholds every kind's group that touches the cell, and the total, days, items and projects keep their numbers.
+- A withheld kind's group keeps its key, as a withheld day or item does, so a rare host such as `mcp:zed` tells the
+  reader that some session in the scope used it in the month, never whose.
+- Point 9 holds only while a span's agent kind never moves: an agent's `host_kind` is never updated, and no agent is
+  removed while its intervals exist. A change to either reopens point 9, since a span that moves from one kind to
+  another makes two reads of the month differ by that one person's time.
+- `accountingExport` answers `AccountingExportRow`s: the total, days, items and agent kinds for every scope, and
+  for a project the estimates rows too, with their columns null on time rows (point 9). The group values and the
+  columns change the answer's shape before v1 is released.
