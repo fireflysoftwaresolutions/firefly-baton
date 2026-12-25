@@ -193,6 +193,8 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 >
 > **Amended** (2026-12-25, C-BE-07): decision 4 covers 40 operations. `revokeDevice` of another of the member's
 > devices, one the calling credential is not bound to, follows the same rule: a session, connector or delegated
-> token answers 403 `person-required` and the device token takes a person confirmation. Every credential revokes the
-> device it is bound to at once, a logout of that device, and an admin's revocation of another member's device keeps
-> ADR 0024's recent sign-in or admin token.
+> token answers 403 `person-required` and the device token takes a person confirmation. A token an agent holds
+> revokes no device, the one it is bound to included: a session token's device is the person's laptop, and revoking
+> it would end her device token and her other sessions there, which `revokeToken` refuses that token. Only the device
+> token revokes its own device at once, a logout of that device, and an admin's revocation of another member's device
+> keeps ADR 0024's recent sign-in or admin token.

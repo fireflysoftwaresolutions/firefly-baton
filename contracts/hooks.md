@@ -739,6 +739,14 @@ Admin tokens (`baton login --admin`) need no confirmation.
 
 ## Changelog
 
+### 2026-12-25: a token an agent holds revokes no device, its own included
+
+- **Changed:** a session or connector token's `revokeDevice` of the device it is bound to answers 403
+  `person-required` too: a session token's device is the person's laptop, and revoking it would end her device
+  token and her other sessions there, which `revokeToken` already refuses that token. Only the device token revokes
+  its own device at once, a logout of that device
+  ([person confirmations](#cli-commands-of-plans-the-board-projects-and-teams)).
+
 ### 2026-12-25: only the person revokes another of the member's devices
 
 - **Changed:** `revokeDevice` of a device other than the one the calling credential is bound to takes a person

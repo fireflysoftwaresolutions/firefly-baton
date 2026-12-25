@@ -5,9 +5,10 @@ Ana works on two machines: the laptop her agents' credentials are bound to, and 
 prompt-injected agent holding one of her credentials (the session token of her Claude Code session, her Claude
 connector token, or the delegated token of the quarterly reporting program) tries to revoke the desktop, which would
 end every token it holds and lock her out of it until she approves it again: each is refused ``person-required`` and
-the desktop keeps working. Her laptop's device CLI revokes the desktop only after she confirms that exact request in
-the console; every credential still revokes the device it is bound to at once, as a logout; and her admin token
-revokes a device at once, hers or another member's.
+the desktop keeps working. The same agent cannot revoke the laptop it is bound to either, which would end her device
+token and her other sessions there. Her laptop's device CLI revokes the desktop only after she confirms that exact
+request in the console, and the laptop itself at once, as a logout; and her admin token revokes a device at once,
+hers or another member's.
 """
 
 from __future__ import annotations
@@ -126,8 +127,8 @@ async def test_the_device_cli_revokes_another_of_its_members_devices_only_with_h
     assert await ana.revoked_at("tokens", await ana.token_id(on_desktop)) is not None
 
 
-@pytest.mark.parametrize("kind", ["device", "session", "connector"])
-async def test_a_credential_revokes_the_device_it_is_bound_to_at_once(
+@pytest.mark.parametrize("kind", ["session", "connector"])
+async def test_a_credential_an_agent_holds_revokes_not_even_the_laptop_it_is_bound_to(
     kind: str,
     application: Running,
     organization: Organization,
@@ -135,18 +136,35 @@ async def test_a_credential_revokes_the_device_it_is_bound_to_at_once(
     start_session: Callable[..., Any],
     baton: Any,
 ) -> None:
-    """revokeDevice of the laptop a device, session or connector token is bound to needs no person confirmation,
-    as a logout of that device."""
+    """revokeDevice of the laptop a session or connector token is bound to answers 403 person-required: revoking it
+    would end Ana's device token and her other sessions there, so the laptop and its device token keep working."""
     ana = Ana(application, organization, baton, issue)
     await ana.set_up()
     device = await issue(organization)
-    caller = device if kind == "device" else await ana.credential(kind, device, start_session)
+    agent = await ana.credential(kind, device, start_session)
 
-    async with http(caller) as client:
+    async with http(agent) as client:
+        refused = await client.post(
+            revoke_url(application, organization.device_id), json={"reason": "Signing this laptop out"}, headers=keyed()
+        )
+
+    problem = answer(Served(refused), "revokeDevice", 403)
+    assert problem["slug"] == "person-required"
+    assert await status_of(ana, organization.device_id) == "active"
+    assert await ana.revoked_at("tokens", await ana.token_id(device)) is None
+
+
+async def test_the_device_token_revokes_the_laptop_it_is_bound_to_at_once(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """revokeDevice of the laptop with its own device token needs no person confirmation, a logout of that device."""
+    ana = Ana(application, organization, baton, issue)
+    await ana.set_up()
+    device = await issue(organization)
+
+    async with http(device) as client:
         signed_out = await client.post(
-            revoke_url(application, organization.device_id),
-            json={"reason": "Signing this laptop out"},
-            headers=keyed(),
+            revoke_url(application, organization.device_id), json={"reason": "Signing this laptop out"}, headers=keyed()
         )
 
     assert answer(Served(signed_out), "revokeDevice", 200)["status"] == "revoked"
