@@ -471,9 +471,6 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
 
   test('hands a claim over to the member who asked for it', async ({page, world, isMobile}) => {
     test.skip(isMobile, 'The hand-over dialog is the same on a phone; it runs once, on desktop.');
-    // A console bug the real server shows: the hand-over names the claim holder's session, which the server refuses
-    // from a console sign-in (No such session). Remove this skip with its fix.
-    test.skip(realServer, 'The console names its member’s session when it hands a claim over: a known console bug.');
     await world('full', 'lea', ['inb_request']);
     await signInTo(page, '/inbox/inb_request');
     const detail = page.locator('dialog.sheet');

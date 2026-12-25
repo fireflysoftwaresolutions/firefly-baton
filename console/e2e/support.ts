@@ -184,7 +184,7 @@ const LOOKUPS: Record<string, Lookup> = {
   },
   inb_handoff: {list: '/v1/inbox', name: 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
   inb_study: {list: '/v1/inbox', name: 'Lea Park’s handoff of the study in Ben’s inbox', match: (item) => item['kind'] === 'handoff' && (item['project'] as Row | null)?.['key'] === 'acme/fee-pricing'},
-  inb_approval: {list: '/v1/inbox', name: 'Ben’s request that Lea approve commit 7e8f9a0', match: (item) => item['kind'] === 'approval' && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
+  inb_approval: {list: '/v1/inbox', name: 'Ben’s request that Lea approve commit 7e8f9a0', match: (item) => item['kind'] === 'approval' && String(item['ref']).startsWith('res_') && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
   inb_plan: {list: '/v1/inbox', name: 'Ana’s request that Lea approve version 5 of Refunds redesign', match: (item) => item['kind'] === 'approval' && String(item['ref']).startsWith('req_') && (item['project'] as Row | null)?.['key'] === 'acme/payments'},
   'P-ii8hmdz02jjq': {
     list: async (page) => `/v1/plans?project=${await realId(page, 'prj_payments')}`,
@@ -381,7 +381,9 @@ function seededClaimRequest(receiver: Person, sender: Person, fixtureProject: st
         const held = (await rowsOf(await to.get(`/v1/claims?project=${project}&live=true&limit=200`), 'GET /v1/claims')).find((one) => one['state'] === 'granted' && holds(one) === resource);
         expect(held, `the claim the ${name} asks for is the reader's again`).toBeTruthy();
         const open = await asked();
-        if (open && (await waiting(String(open['id'])))) return;
+        // The withdrawn hand-over gave the claim back under a new id: a request that still names the old one asks for
+        // nothing the reader holds, so it is asked again.
+        if (open && open['subject'] === `claim:${String(held!['id'])}` && (await waiting(String(open['id'])))) return;
         if (open) {
           const withdrawn = await from.post(`/v1/requests/${String(open['id'])}:withdraw`);
           expect(withdrawn.ok(), `${sender} withdraws the answered request: ${await withdrawn.text()}`).toBe(true);
