@@ -233,7 +233,8 @@ describe('the standup context line', () => {
 
   it('says who recorded nothing when the filters match nobody', () => {
     expect(filteredOutLine('Tom Nguyen', null, 'EU fee launch')).toBe('Tom Nguyen recorded nothing in EU fee launch that day.');
-    expect(filteredOutLine(null, 'Ledger', 'EU fee launch')).toBe('Nobody of Ledger recorded anything in EU fee launch that day.');
+    expect(filteredOutLine(null, 'Ledger', 'EU fee launch')).toBe('Nobody in Ledger recorded anything in EU fee launch that day.');
+    expect(filteredOutLine(null, null, 'EU fee launch')).toBe('Nobody in the chosen teams recorded anything in EU fee launch that day.');
   });
 
   it('names the rest of a long group by its word', () => {

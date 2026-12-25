@@ -222,7 +222,7 @@ describe('History, Standup', () => {
     byTeam.flush({...friday, entries: []});
     await settle(fixture);
     expect(context(fixture)).toBe('Nobody matches these filters on Fri, Dec 18');
-    expect(visibleText(element(fixture).querySelector('.empty'))).toContain('Nobody of Ledger recorded anything in EU fee launch that day.');
+    expect(visibleText(element(fixture).querySelector('.empty'))).toContain('Nobody in Ledger recorded anything in EU fee launch that day.');
     expect(page.getByRole('button', {name: 'Clear filters'}).query()).not.toBeNull();
   });
 

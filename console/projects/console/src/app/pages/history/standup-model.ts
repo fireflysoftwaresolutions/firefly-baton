@@ -346,7 +346,7 @@ export function standupContext(cards: readonly StandupCard[], facts: ContextFact
 /** Under "Nobody matches these filters": who recorded nothing. */
 export function filteredOutLine(person: string | null, team: string | null, scope: string): string {
   if (person) return `${person} recorded nothing in ${scope} that day.`;
-  return `Nobody of ${team ?? 'these teams'} recorded anything in ${scope} that day.`;
+  return `Nobody in ${team ?? 'the chosen teams'} recorded anything in ${scope} that day.`;
 }
 
 /** "Show 14 more closed": the button under a group longer than eight entries. */
