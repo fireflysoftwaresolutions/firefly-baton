@@ -825,10 +825,6 @@ class ItemDirectory(Protocol):
         """The template version each item follows, for the known items that follow one."""
         ...
 
-    async def item_plans(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        """The plan each item is in, for the known items that are in one: a run of the item belongs to it."""
-        ...
-
 
 class ActivityWork(Protocol):
     """What an activity's start does to its work item, in the start's unit (``WorkApi``)."""
@@ -848,6 +844,11 @@ class RunWork(Protocol):
     ) -> uuid.UUID:
         """A new item of ``item_type`` titled ``title`` in the project, in ``plan`` when given, made as
         ``createItem`` makes one: its id."""
+        ...
+
+    async def item_run_plan(self, principal: Principal, item_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The plan a new run of the project for the existing item ``item_id`` belongs to: the item's own, with no
+        right of its managers, unless that plan holds no work, was superseded or holds no run of the project."""
         ...
 
     async def admit_run(self, principal: Principal, plan: str, project_id: uuid.UUID) -> uuid.UUID:

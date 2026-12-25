@@ -1208,8 +1208,12 @@ class Items:
             self.item_plan[item_id] = plan
         return item_id
 
-    async def item_plans(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        return {item_id: self.item_plan[item_id] for item_id in item_ids if item_id in self.item_plan}
+    async def item_run_plan(self, principal: Principal, item_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """Work's rule (``PlanWorkService.item_run_plan``), as far as this fake knows plans: the item's plan unless
+        it was superseded."""
+        plan_id = self.item_plan.get(item_id)
+        facts = self.plan_facts_by_id.get(plan_id) if plan_id is not None else None
+        return plan_id if facts is not None and not facts.superseded else None
 
     async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {item_id: self.templates[item_id] for item_id in item_ids if item_id in self.templates}

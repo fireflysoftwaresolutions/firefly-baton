@@ -539,6 +539,9 @@ class WorkRunWork(RunWork):
     async def admit_run(self, principal: Principal, plan: str, project_id: uuid.UUID) -> uuid.UUID:
         return await self._work.get().admit_run(principal, plan, project_id)
 
+    async def item_run_plan(self, principal: Principal, item_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        return await self._work.get().item_run_plan(principal, item_id, project_id)
+
 
 def plan_facts(plan: PlanSummary) -> PlanTakeFacts:
     return PlanTakeFacts(
@@ -583,12 +586,6 @@ class WorkItems(ItemDirectory):
 
     async def template_refs(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return await self._items.get().template_refs(org_id, item_ids) if item_ids else {}
-
-    async def item_plans(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        if not item_ids:
-            return {}
-        found = await self._items.get().item_summaries(org_id, item_ids)
-        return {item_id: summary.plan_id for item_id, summary in found.items() if summary.plan_id is not None}
 
 
 SUPERSEDED_PLAN = "superseded"

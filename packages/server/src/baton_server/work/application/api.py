@@ -93,8 +93,6 @@ class ItemSummary:
     state: ItemState
     project_id: uuid.UUID | None
     initiative_id: uuid.UUID | None
-    plan_id: uuid.UUID | None = None
-    """The plan the item is in, if any: a run of the item belongs to it (R28.11)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,9 +150,7 @@ class ItemDirectory:
     async def items_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ItemSummary]:
         found = await self._items.many_by_human_id(org_id, human_ids)
         return {
-            human_id: ItemSummary(
-                item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id, item.plan_id
-            )
+            human_id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
             for human_id, item in found.items()
         }
 
@@ -163,9 +159,7 @@ class ItemDirectory:
     ) -> Mapping[uuid.UUID, ItemSummary]:
         found = await self._items.many(org_id, item_ids)
         return {
-            item.id: ItemSummary(
-                item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id, item.plan_id
-            )
+            item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
             for item in found.values()
         }
 
@@ -351,6 +345,12 @@ class WorkApi:
         if self._plan_work is None:
             raise RuntimeError("work was built without its plans' work")
         return await self._plan_work.admit_run(principal, plan, project_id)
+
+    async def item_run_plan(self, principal: Principal, item_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The plan a new run of the project for an existing item belongs to (``PlanWorkService.item_run_plan``)."""
+        if self._plan_work is None:
+            raise RuntimeError("work was built without its plans' work")
+        return await self._plan_work.item_run_plan(principal, item_id, project_id)
 
     async def start_for_activity(self, principal: Principal, item_id: uuid.UUID, session_id: uuid.UUID) -> None:
         """An activity's start starts its item (R2.7, the Activity state machine's Start): an item that is ready or in
@@ -552,9 +552,7 @@ class WorkApi:
     async def summaries(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemSummary]:
         found = await self._items.many(org_id, item_ids)
         return {
-            item.id: ItemSummary(
-                item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id, item.plan_id
-            )
+            item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
             for item in found.values()
         }
 

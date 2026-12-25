@@ -51,7 +51,7 @@ from baton_server.work.application.ports import (
 from baton_server.work.application.services import WorkService, item_unit
 from baton_server.work.application.views import ItemView, PlanView, StepFacts
 from baton_server.work.domain.items import ItemState, WorkItem
-from baton_server.work.domain.plans import Plan
+from baton_server.work.domain.plans import Plan, PlanState
 from baton_server.work.domain.values import UNSET, Unset
 
 PLAN_ITEMS_LIMIT: Final = 2_000
@@ -380,6 +380,17 @@ class PlanWorkService:
         await self._require_manager(principal, plan, how=f"baton playbook start … --plan {plan.human_id}")
         plan.require_work()
         return plan.id
+
+    async def item_run_plan(self, principal: Principal, item_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The plan a new run of ``project_id`` for the existing item ``item_id`` belongs to (R28.11): the item's own
+        plan, which its managers chose when they added the item, so the start asks no right of theirs; none when the
+        item is in no plan, or its plan holds no work, was superseded, or holds no run of ``project_id``, the plans
+        ``admit_run`` refuses."""
+        item = await self._d.items.get(principal.org_id, item_id)
+        plan = await self._d.plans.get(principal.org_id, item.plan_id) if item and item.plan_id else None
+        if plan is None or not plan.holds_work or plan.state is PlanState.SUPERSEDED:
+            return None
+        return plan.id if project_id in await self._projects_of(principal, plan) else None
 
     async def remove_work(
         self, principal: Principal, ref: str, *, items: Sequence[str], runs: Sequence[uuid.UUID], reason: str | None

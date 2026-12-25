@@ -54,3 +54,20 @@ async def test_a_member_takes_the_teams_step_and_an_agent_whose_person_may_not_w
     assert (BEN, TAKEN_FROM_YOU) not in told
     assert (error.status, error.extensions["person"]["display_name"]) == (422, "Dana Weiss")
     assert run.step(section).responsible is None
+
+
+async def test_an_accountable_in_the_team_is_told_once_when_a_teammate_takes_its_step() -> None:
+    """R54.6: Carla answers for "check the FR figures" and belongs to Research, the team it is assigned to; when Ben
+    takes it, she gets the team's entry that the step is now someone else's, and no second one as its accountable."""
+    world = World()
+    world.identity.teams[RESEARCH] = {BEN, CARLA}
+    _, run_id, figures = await run_of(
+        world, Step(uuid.uuid4(), 0, "check the FR figures", assignee_team_id=RESEARCH, accountable_member_id=CARLA)
+    )
+
+    await world.step_takes.take(device_principal(BEN), run_id, figures, for_person=False, note=None, based_on=None)
+
+    figures_ref = encode("stp", figures)
+    assert [summary for member, _, ref, summary in world.inbox.told if (member, ref) == (CARLA, figures_ref)] == [
+        TAKEN_FROM_YOU
+    ]

@@ -21,7 +21,7 @@ from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.application.services import ItemUpdate
-from baton_server.work.domain.plans import PlanState
+from baton_server.work.domain.plans import PlanKind, PlanState
 from packages.server.tests.unit.work.fakes import RecordingPlanApprovals
 from packages.server.tests.unit.work.test_work_services import (
     ANA,
@@ -148,6 +148,31 @@ async def test_a_new_run_joins_a_plan_of_its_own_project_by_the_owner_a_maintain
         with pytest.raises(ValidationFailed) as refused:
             await plans.work.admit_run(principal(ANA), ref, scope)
         assert refused.value.extensions["errors"] == [{"pointer": "/plan", "message": "unknown plan"}]
+
+
+async def test_a_run_of_an_item_belongs_to_the_items_plan_only_where_the_plan_may_hold_it(plans: Plans) -> None:
+    """R28.11: a run started for an item of Ana's plan belongs to the plan with no right of its managers, so Ben's
+    run joins it; it joins none when the run is of another project than the plan's, when the plan holds no work, or
+    when it was superseded, as admit_run refuses those."""
+    plan = await plans.plan(by=ANA)
+    item = await plans.harness.new(by=ANA)
+    await plans.work.add_work(principal(ANA), plan, items=[item], runs=[], reason=WHY)
+    stored = await plans.harness.plans.get_by_human_id(ORG, plan)
+    assert stored is not None
+    item_id, project = plans.harness.items.stored(item).id, plans.harness.project
+
+    joined = await plans.work.item_run_plan(principal(BEN), item_id, project)
+    elsewhere = await plans.work.item_run_plan(principal(BEN), item_id, uuid.UUID(int=7))
+    plans.harness.plans.rows[stored.id].kind = PlanKind.DOC
+    no_work = await plans.work.item_run_plan(principal(BEN), item_id, project)
+    plans.harness.plans.rows[stored.id].kind = PlanKind.PLAN
+    plans.harness.plans.rows[stored.id].state = PlanState.SUPERSEDED
+    superseded = await plans.work.item_run_plan(principal(BEN), item_id, project)
+    loose = await plans.work.item_run_plan(
+        principal(BEN), plans.harness.items.stored(await plans.harness.new()).id, project
+    )
+
+    assert (joined, elsewhere, no_work, superseded, loose) == (stored.id, None, None, None, None)
 
 
 async def test_settings_have_their_own_version_and_keep_the_body_and_its_approval(plans: Plans) -> None:
