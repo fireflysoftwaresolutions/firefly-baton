@@ -2590,6 +2590,7 @@ class LostClaim(TypedDict):
     at: str
     new_holder: NotRequired[HolderSummary | None]
     free: bool
+    patterns: NotRequired[list[str]]
 
 
 class MePrincipal(TypedDict):

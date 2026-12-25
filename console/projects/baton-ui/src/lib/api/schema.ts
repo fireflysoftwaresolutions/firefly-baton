@@ -7921,6 +7921,8 @@ export interface components {
             at: string;
             new_holder?: components["schemas"]["HolderSummary"] | null;
             free: boolean;
+            /** @description The lost claim's patterns as Claim.patterns holds them, so a client names what was lost as the answer's text does ("your claim on src/a.py (clm_…) broken at 10:00", AC-485); empty for a claim on a resource, which its claim id names */
+            patterns?: string[];
         };
         Me: {
             /** @description The member the caller acts as: the token's member, or for a delegated token the delegating member; null exactly when principal.kind is service (a service account acting for nobody, ADR 0042) */

@@ -19224,6 +19224,12 @@ components:
           - {$ref: '#/components/schemas/HolderSummary'}
           - {type: 'null'}
         free: {type: boolean}
+        patterns:
+          type: array
+          items: {type: string}
+          description: 'The lost claim''s patterns as Claim.patterns holds them, so a client names what was lost as the
+            answer''s text does ("your claim on src/a.py (clm_…) broken at 10:00", AC-485); empty for a claim on a
+            resource, which its claim id names'
       required: [claim, reason, at, free]
       additionalProperties: false
     Me:
