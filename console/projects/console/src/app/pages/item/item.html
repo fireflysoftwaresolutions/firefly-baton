@@ -351,8 +351,8 @@
           }
           <dt>Estimate</dt>
           <dd>{{ estimate() ?? 'None' }}</dd>
-          <dt [attr.data-tip]="spentRule">Spent</dt>
-          <dd>{{ spent() }}<span class="vh">. {{ spentRule }}</span></dd>
+          <dt><bt-term [hint]="spentRule">Spent</bt-term></dt>
+          <dd>{{ spent() }}</dd>
           <dt>Labels</dt>
           <dd class="chips">
             @for (label of loaded.item.labels ?? []; track label) {

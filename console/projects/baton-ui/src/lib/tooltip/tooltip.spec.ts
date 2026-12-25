@@ -1,7 +1,8 @@
 import {Component} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {userEvent} from 'vitest/browser';
-import {Tip, Tips} from './tooltip';
+import {page, userEvent} from 'vitest/browser';
+import {expectNoAxeViolations, spokenText} from '../../../testing';
+import {Term, Tip, Tips} from './tooltip';
 
 @Component({
   imports: [Tip],
@@ -194,5 +195,134 @@ describe('Tips', () => {
       opener.remove();
       menu.remove();
     }
+  });
+});
+
+const SPENT_RULE = 'Your own time, and others’ time on days you and at least 2 others worked on it, from a week after each day.';
+
+@Component({
+  imports: [Term],
+  template: `
+    <button id="before" type="button">Before</button>
+    <dl class="facts">
+      <dt><bt-term [hint]="rule">Spent</bt-term></dt>
+      <dd>6 h 50</dd>
+      <dt><bt-term hint="Open items and steps of each person" describedBy="open-words">Open</bt-term></dt>
+      <dd>4 of 5</dd>
+    </dl>
+    <p class="vh" id="open-words">Open: open items and steps of each person.</p>
+  `,
+})
+class TermHost {
+  readonly rule = SPENT_RULE;
+}
+
+async function renderTerms() {
+  const fixture = TestBed.createComponent(TermHost);
+  await fixture.whenStable();
+  const element = fixture.nativeElement as HTMLElement;
+  const [spent, open] = [...element.querySelectorAll<HTMLButtonElement>('dt button')];
+  return {element, spent, open, tips: TestBed.inject(Tips)};
+}
+
+/** The control before the terms, where a pointer may rest. */
+function renderedBefore(term: Element): HTMLElement {
+  return term.closest('dl')!.previousElementSibling as HTMLElement;
+}
+
+/** The text of the elements an element's aria-describedby names, in order. */
+function description(element: Element): string {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id)?.textContent?.trim() ?? '')
+    .join(' ');
+}
+
+describe('Term', () => {
+  afterEach(() => TestBed.inject(Tips).hide());
+
+  it('is reached by Tab, with its focus ring, shows its hint on focus, and Escape hides it without moving focus', async () => {
+    const {element, spent, tips} = await renderTerms();
+    (element.querySelector('#before') as HTMLElement).focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(spent);
+    expect(spent.matches(':focus-visible')).toBe(true);
+    expect(getComputedStyle(spent).outlineStyle).toBe('solid');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(tips.current()).toBe(SPENT_RULE);
+    await userEvent.keyboard('{Escape}');
+    expect([tips.current(), document.activeElement]).toEqual([null, spent]);
+  });
+
+  it('keeps a hint shown by focus while the pointer moves over the rest of the page, until focus leaves', async () => {
+    const {element, spent, tips} = await renderTerms();
+    spent.focus();
+    await new Promise((resolve) => setTimeout(resolve));
+    // A pointer resting elsewhere, over a row the page redraws under it, is no reason to hide what focus shows;
+    // nor is the pointer leaving the term or the tip.
+    const before = element.querySelector('#before') as HTMLElement;
+    before.dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
+    spent.dispatchEvent(new PointerEvent('pointerout', {bubbles: true, relatedTarget: before}));
+    document.querySelector('.tip')!.dispatchEvent(new PointerEvent('pointerleave', {relatedTarget: before}));
+    expect(tips.current()).toBe(SPENT_RULE);
+    spent.blur();
+    expect(tips.current()).toBeNull();
+  });
+
+  it('shows its hint again when pressed, after Escape or on a tap that gives no focus', async () => {
+    const {spent, tips} = await renderTerms();
+    spent.focus();
+    await new Promise((resolve) => setTimeout(resolve));
+    await userEvent.keyboard('{Escape}');
+    expect(tips.current()).toBeNull();
+    await userEvent.keyboard('{Enter}');
+    expect(tips.current()).toBe(SPENT_RULE);
+    // Shown again by a press on the focused term, it stays while focus does.
+    renderedBefore(spent).dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
+    expect(tips.current()).toBe(SPENT_RULE);
+    tips.hide();
+    spent.blur();
+    spent.click();
+    expect(tips.current()).toBe(SPENT_RULE);
+  });
+
+  it('says a hint is there with a dotted underline, and gives its press a 24 px target without moving the line', async () => {
+    const {element, spent} = await renderTerms();
+    const style = getComputedStyle(spent);
+    expect([style.textDecorationLine, style.textDecorationStyle]).toEqual(['underline', 'dotted']);
+    expect(spent.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+    const dt = element.querySelector('dt') as HTMLElement;
+    expect(dt.getBoundingClientRect().height).toBe(Number.parseFloat(getComputedStyle(dt).lineHeight));
+  });
+
+  it('gives its press a 44 px target on a phone, still without moving the line', async () => {
+    await page.viewport(390, 844);
+    try {
+      const {element, spent} = await renderTerms();
+      const box = spent.getBoundingClientRect();
+      expect([box.width >= 44, box.height >= 44]).toEqual([true, true]);
+      const dt = element.querySelector('dt') as HTMLElement;
+      expect(dt.getBoundingClientRect().height).toBe(Number.parseFloat(getComputedStyle(dt).lineHeight));
+    } finally {
+      await page.viewport(1440, 900);
+    }
+  });
+
+  it('describes itself with its hint for a screen reader, keeps its own words as its name, and passes axe', async () => {
+    const {element, spent} = await renderTerms();
+    expect(spokenText(spent)).toBe('Spent');
+    expect(description(spent)).toBe(SPENT_RULE);
+    // The hint is said once: in the term's description and, read in order, right after it.
+    expect(spokenText(element.querySelector('dt')!).split(SPENT_RULE).length - 1).toBe(1);
+    await expectNoAxeViolations(element);
+  });
+
+  it('is described by the page’s own words when it names them, and adds no copy of its hint', async () => {
+    const {element, open, tips} = await renderTerms();
+    expect(description(open)).toBe('Open: open items and steps of each person.');
+    expect(spokenText(element.querySelectorAll('dt')[1])).toBe('Open');
+    open.focus();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(tips.current()).toBe('Open items and steps of each person');
   });
 });

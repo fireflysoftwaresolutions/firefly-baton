@@ -1,7 +1,7 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {AgentMark, Avatar, Banner, Icon, PageHeader, Rows, Sheet, Skeleton, StateChip, agentListName, chipFor, listOf, type Team, type TeamView, type Trail} from 'baton-ui';
+import {AgentMark, Avatar, Banner, Icon, PageHeader, Rows, Sheet, Skeleton, StateChip, Term, agentListName, chipFor, listOf, type Team, type TeamView, type Trail} from 'baton-ui';
 import {BatonApi, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {projectLink} from '../../core/routes';
@@ -17,7 +17,7 @@ type Row = TeamView['rows'][number];
  */
 @Component({
   selector: 'bt-team-page',
-  imports: [AgentMark, Avatar, Banner, Icon, NewProjectDialog, PageHeader, RouterLink, Rows, Sheet, Skeleton, StateChip],
+  imports: [AgentMark, Avatar, Banner, Icon, NewProjectDialog, PageHeader, RouterLink, Rows, Sheet, Skeleton, StateChip, Term],
   styleUrl: '../../../../../baton-ui/src/styles/screens/teams.css',
   template: `
     <header bt-page-header [heading]="heading()" [trail]="orgTrail()" [context]="context()" [busy]="!view() && !failure()"></header>
@@ -35,11 +35,12 @@ type Row = TeamView['rows'][number];
         </div>
       </section>
     } @else {
-      <!-- The columns explain themselves in their tips (D588); a screen reader hears the same words once. -->
+      <!-- The columns explain themselves in their tips (D588), on heads the keyboard reaches; a screen reader hears the
+           same words with the list, and on a head as its description. -->
       <section class="card list team-list region" aria-labelledby="tm-t" aria-describedby="tm-d">
         <header><div class="t"><h2 class="title" id="tm-t">People</h2><p class="meta">{{ peopleMeta() }}</p></div></header>
-        <p class="vh" id="tm-d">Agents: {{ agentsTip }}. Open: {{ openTip }}.</p>
-        <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span [attr.data-tip]="agentsTip">Agents</span><span>Can do</span><span class="end" [attr.data-tip]="openTip">Open</span><span>Availability</span></div>
+        <p class="vh" id="tm-d"><span id="tm-d-agents">Agents: {{ agentsTip }}.</span>&ngsp;<span id="tm-d-open">Open: {{ openTip }}.</span></p>
+        <div class="row-head"><span aria-hidden="true">Person</span><span aria-hidden="true">Role</span><span><bt-term [hint]="agentsTip" describedBy="tm-d-agents">Agents</bt-term></span><span aria-hidden="true">Can do</span><span class="end"><bt-term [hint]="openTip" describedBy="tm-d-open">Open</bt-term></span><span aria-hidden="true">Availability</span></div>
         <div class="row-list lined" btRows>
           @for (row of people(); track row.member.id) {
             <div class="row-item" [class.is-selected]="open()?.member?.id === row.member.id">

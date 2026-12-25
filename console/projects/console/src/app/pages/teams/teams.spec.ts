@@ -1,6 +1,6 @@
 import {TestBed} from '@angular/core/testing';
 import {page} from 'vitest/browser';
-import type {TeamView} from 'baton-ui';
+import {Tips, type TeamView} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, project} from '../../../testing/console-testing';
 import {Projects} from '../../core/projects';
@@ -145,10 +145,22 @@ describe('TeamPage', () => {
     expect(visibleText(list.querySelector(':scope > header'))).toBe('People Who works in the team’s project');
     const agents = 'Agents that worked in, or have open work in, the team’s projects';
     const open = 'Open items and steps of each person and their agents, of what they take on at once';
-    // The column header at 1440 and the row label on a phone carry the same tip.
-    const head = [...list.querySelectorAll('.row-head span')].map((one) => [one.textContent, one.getAttribute('data-tip')]);
-    expect(head).toContainEqual(['Agents', agents]);
-    expect(head).toContainEqual(['Open', open]);
+    // The column header at 1440 is a term the keyboard reaches, its tip shown on focus and its words its description;
+    // the row label on a phone carries the same tip.
+    const terms = [...list.querySelectorAll<HTMLElement>('.row-head button')];
+    expect(terms.map((term) => visibleText(term))).toEqual(['Agents', 'Open']);
+    // A head cuts a long word with an ellipsis, but never the focus ring of its term.
+    expect(terms.map((term) => getComputedStyle(term.closest('.row-head > *')!).overflow)).toEqual(['visible', 'visible']);
+    const tips = TestBed.inject(Tips);
+    const shown: (string | null)[] = [];
+    for (const term of terms) {
+      term.focus();
+      await new Promise((resolve) => setTimeout(resolve));
+      shown.push(tips.current());
+    }
+    tips.hide();
+    expect(shown).toEqual([agents, open]);
+    expect(terms.map((term) => document.getElementById(term.getAttribute('aria-describedby') ?? '')?.textContent)).toEqual([`Agents: ${agents}.`, `Open: ${open}.`]);
     expect(list.querySelector('.row-item [data-label=Agents]')?.getAttribute('data-tip')).toBe(agents);
     expect(list.querySelector('.row-item [data-label=Open]')?.getAttribute('data-tip')).toBe(open);
     // A screen reader still hears what the columns count: the tip is visual only.

@@ -58,7 +58,7 @@ test.describe('A work item', () => {
     else expect(details.x).toBeGreaterThan(description.x);
     await expect(page.locator('.answer')).toHaveText('Locked by Ana Ruiz on feat/refunds; it lapses at 18:02 unless Ana keeps working');
     // Ana and Ben worked on it, Lea did not: the item read counts none of it for her.
-    await expect(page.getByRole('complementary', {name: 'Item details'}).locator('dt:text-is("Spent") + dd')).toHaveText(/^Not shown yet/);
+    await expect(page.getByRole('complementary', {name: 'Item details'}).locator('dt:has(button:text-is("Spent")) + dd')).toHaveText(/^Not shown yet/);
     await expect(page.locator('.criteria li').first()).toContainText('Refund amounts keep the original currency');
     const comments = page.getByRole('region', {name: 'Comments'});
     await expect(comments.locator('.comment').first()).toContainText('rounding differs for JPY, Ana Ruiz can you check?');

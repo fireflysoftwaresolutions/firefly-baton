@@ -10,7 +10,7 @@ export {Banner} from './lib/banner/banner';
 export {AgentMark, Avatar, Marks, SessionMark, TeamMark, initials, type PersonStatus, type SessionState} from './lib/identity/identity';
 export {PAGE_HEADER_STATUS, PageHeader, type Trail, type TrailStep} from './lib/page-header/page-header';
 export {Sidebar, type NavItem, type NavPlace} from './lib/sidebar/sidebar';
-export {Tip, Tips, isCut} from './lib/tooltip/tooltip';
+export {Term, Tip, Tips, isCut} from './lib/tooltip/tooltip';
 export {Icon} from './lib/icon/icon';
 export {ICON_TABLE, registerIcons, type IconTable} from './lib/icon/icon-table';
 export {LiveAnnouncer} from './lib/live/live-announcer';

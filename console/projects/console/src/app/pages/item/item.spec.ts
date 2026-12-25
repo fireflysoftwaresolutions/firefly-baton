@@ -2,7 +2,7 @@ import {Component, input, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
-import {LiveAnnouncer, ToastOutlet, Toasts, type Comment, type WorkItem} from 'baton-ui';
+import {LiveAnnouncer, ToastOutlet, Tips, Toasts, type Comment, type WorkItem} from 'baton-ui';
 import {expectNoAxeViolations, run, spokenText, visibleText} from 'baton-ui/testing';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
@@ -140,13 +140,21 @@ describe('ItemPage', () => {
     expect(visibleText(detail(fixture, 'Spent').value)).toBe('None yet');
   });
 
-  it('gives the rule of whose time Spent counts in the term’s hint, and to screen readers with the number', async () => {
+  it('gives the rule of whose time Spent counts in the term’s hint, which the keyboard reaches and Escape hides, and a screen reader hears once', async () => {
     const fixture = await render();
     const rule = 'Your own time, and others’ time on days you and at least 2 others worked on it, from a week after each day.';
     const spent = detail(fixture, 'Spent');
-    expect(spent.term.getAttribute('data-tip')).toBe(rule);
-    const spoken = spokenText(spent.value);
-    expect([spoken.startsWith('6 h 50'), spoken.endsWith(rule)]).toEqual([true, true]);
+    const term = spent.term.querySelector<HTMLElement>('button, [tabindex="0"]');
+    expect(term, 'a term the keyboard reaches').not.toBeNull();
+    const tips = TestBed.inject(Tips);
+    term!.focus();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(tips.current()).toBe(rule);
+    await userEvent.keyboard('{Escape}');
+    expect([tips.current(), document.activeElement]).toEqual([null, term]);
+    const described = (term!.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent?.trim());
+    expect(described).toEqual([rule]);
+    expect(`${spokenText(spent.term)} ${spokenText(spent.value)}`.split(rule).length - 1).toBe(1);
     expect(visibleText(spent.value)).toBe('6 h 50');
   });
 

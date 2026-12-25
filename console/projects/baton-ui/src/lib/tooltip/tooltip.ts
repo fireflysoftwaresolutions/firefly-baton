@@ -1,5 +1,5 @@
 import {DOCUMENT} from '@angular/common';
-import {DestroyRef, Directive, ElementRef, Injectable, inject, input} from '@angular/core';
+import {Component, DestroyRef, Directive, ElementRef, Injectable, inject, input} from '@angular/core';
 
 /** The texts that can be cut with an ellipsis: they show whole in the tooltip when they do not fit. */
 const CUT = '.trunc, .row-link, .context, .meta, .lbl, .name, .for, .wtitle, .nav-label';
@@ -40,6 +40,8 @@ export class Tips {
   private readonly document = inject(DOCUMENT);
   private tip: HTMLElement | null = null;
   private owner: Element | null = null;
+  /** Whether focus on the owner asked for the tip: the pointer moving elsewhere then leaves it, focus leaving hides it. */
+  private byFocus = false;
   private watching: AbortController | null = null;
 
   constructor() {
@@ -81,11 +83,12 @@ export class Tips {
   }
 
   /** Shows a text beside an element: a cut value or the name of an icon-only control. */
-  show(anchor: Element, text: string): void {
+  show(anchor: Element, text: string, how: 'pointer' | 'focus' = 'pointer'): void {
     const value = text.replace(/\s+/g, ' ').trim();
     if (!value) return;
     const tip = this.element();
     tip.textContent = value;
+    this.byFocus = how === 'focus' || (this.byFocus && this.owner === anchor && this.isOpen());
     this.owner = anchor;
     if (!this.isOpen()) tip.showPopover();
     this.place(anchor, tip);
@@ -93,6 +96,7 @@ export class Tips {
 
   hide(): void {
     this.owner = null;
+    this.byFocus = false;
     if (this.tip && this.isOpen()) this.tip.hidePopover();
   }
 
@@ -107,18 +111,18 @@ export class Tips {
     const explicit = target.closest('[data-tip]');
     if (explicit) {
       if (opened(explicit)) this.hide();
-      else this.show(explicit, explicit.getAttribute('data-tip') ?? '');
+      else this.show(explicit, explicit.getAttribute('data-tip') ?? '', how);
       return;
     }
     // On focus, a part's tip never opens over an alert the focused element shows, such as a card's refused move.
     const parts = target.querySelector('[role="alert"]') ? [] : [...target.querySelectorAll(CUT)];
     const cut = how === 'focus' ? [target, ...parts].find((one) => one.matches(CUT) && isCut(one)) : target.closest(CUT);
-    if (cut && isCut(cut)) this.show(cut, cut.textContent ?? '');
-    else if (how === 'pointer' && this.owner && !this.owner.contains(target)) this.hide();
+    if (cut && isCut(cut)) this.show(cut, cut.textContent ?? '', how);
+    else if (how === 'pointer' && this.owner && !this.byFocus && !this.owner.contains(target)) this.hide();
   }
 
   private lose(event: PointerEvent): void {
-    if (!this.owner) return;
+    if (!this.owner || this.byFocus) return;
     const next = event.relatedTarget;
     if (next instanceof Node && (this.owner.contains(next) || this.tip?.contains(next))) return;
     if (event.target instanceof Node && (this.owner.contains(event.target) || this.tip?.contains(event.target))) this.hide();
@@ -136,7 +140,7 @@ export class Tips {
     tip.setAttribute('aria-hidden', 'true');
     tip.addEventListener('pointerleave', (event) => {
       const next = event.relatedTarget;
-      if (!(next instanceof Node && this.owner?.contains(next))) this.hide();
+      if (!this.byFocus && !(next instanceof Node && this.owner?.contains(next))) this.hide();
     });
     this.document.body.append(tip);
     this.tip = tip;
@@ -178,5 +182,61 @@ export class Tip {
     inject(DestroyRef).onDestroy(() => {
       if (element.contains(document.activeElement)) tips.hide();
     });
+  }
+}
+
+let nextTerm = 0;
+
+/**
+ * A term whose hint says what it means, such as Spent on an item's Details or a column head:
+ * `<bt-term [hint]="…">Spent</bt-term>`. The term is a native button, so the keyboard reaches it and draws its focus
+ * ring (WCAG 2.1.1), and a dotted underline says a hint is there. The page's one tip shows the hint on hover, on focus
+ * and on press, since a tap may give no focus; Escape hides it and the pointer can move onto it (WCAG 1.4.13). The tip
+ * is visual only: a screen reader hears the hint as the term's description, from the words the page already has when
+ * `describedBy` names them, otherwise from the term's own copy right after it, which reading in order reaches once.
+ */
+@Component({
+  selector: 'bt-term',
+  template: `<button type="button" class="term" [attr.data-tip]="hint()" [attr.aria-describedby]="describedBy() ?? id" (click)="show($event)"><ng-content /></button>@if (!describedBy()) {<span class="vh" [id]="id">{{ hint() }}</span>}`,
+  styles: `
+    /* Text where it stands, in the line's own type and color; the padding gives the press its 24 px target and the
+       negative margin gives the line its height back, so a term never moves the rows around it. */
+    .term {
+      padding: calc((var(--layout-target-min) - 1lh) / 2) 0;
+      margin: calc((1lh - var(--layout-target-min)) / 2) 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      text-align: inherit;
+      text-decoration: underline dotted;
+      text-underline-offset: 3px;
+      cursor: help;
+    }
+    /* On a phone and a touch screen, the touch target (console.md, Responsive rules). */
+    @media (max-width: 759.98px), (pointer: coarse) {
+      .term {
+        min-inline-size: var(--layout-target-touch);
+        padding-block: calc((var(--layout-target-touch) - 1lh) / 2);
+        margin-block: calc((1lh - var(--layout-target-touch)) / 2);
+      }
+    }
+  `,
+})
+export class Term {
+  readonly hint = input.required<string>();
+  /** The id of the page's own words for the hint, when it has them: the term then adds no copy of its own. */
+  readonly describedBy = input<string | null>(null);
+  protected readonly id = `bt-term-${nextTerm++}`;
+  private readonly tips = inject(Tips);
+
+  constructor() {
+    this.tips.watch();
+  }
+
+  /** A press shows the hint too: Enter after Escape, or a tap that gives no focus. A focused term keeps it while focused. */
+  protected show(event: MouseEvent): void {
+    const term = event.currentTarget as Element;
+    this.tips.show(term, this.hint(), term.ownerDocument.activeElement === term ? 'focus' : 'pointer');
   }
 }

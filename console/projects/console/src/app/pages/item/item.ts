@@ -16,6 +16,7 @@ import {
   STATES,
   StateChip,
   TeamMark,
+  Term,
   Time,
   Toasts,
   agentOnDevice,
@@ -93,7 +94,7 @@ type WorkRow = {readonly key: string; readonly activity: Activity; readonly resu
  */
 @Component({
   selector: 'bt-item-page',
-  imports: [AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Time, TimeControlButton],
+  imports: [AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, ItemLines, ItemRun, MentionComposer, MentionText, PageHead, PageTabs, ReasonDialog, RouterLink, StateChip, TeamMark, Term, Time, TimeControlButton],
   templateUrl: './item.html',
   styleUrl: '../../../../../baton-ui/src/styles/screens/item.css',
 })

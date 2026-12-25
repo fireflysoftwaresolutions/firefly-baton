@@ -280,6 +280,8 @@ button.pill:hover .lbl{text-decoration:underline;text-underline-offset:2px}
 .row-list{display:grid;min-width:0}
 .row-head{display:grid;grid-template-columns:var(--cols,minmax(0,1fr));column-gap:var(--space-4);align-items:end;padding:0 var(--space-4) var(--space-2);font:var(--type-label);color:var(--muted)}
 .row-head > *{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A head that is a term (bt-term) is one short word: nothing to cut, and its focus ring stays whole. */
+.row-head > :has(> bt-term){overflow:visible}
 .row-item{position:relative;display:grid;grid-template-columns:var(--cols,minmax(0,1fr));column-gap:var(--space-4);row-gap:var(--space-2);align-items:center;min-height:var(--layout-row-default);padding:var(--space-2) var(--space-4);color:var(--text)}
 .row-list.lined > .row-item + .row-item{border-top:1px solid var(--line)}
 .row-item:has(.row-link:hover),.row-item.is-hover{background:var(--hover)}
