@@ -151,6 +151,7 @@ BEGIN
     VALUES (o, gen_random_uuid(), m1, device, 'putBoardLimits', 'PUT', '/v1/projects/' || prj || '/board/limits',
             sha256(''::bytea), sha256('{}'::bytea), t1, now() + interval '5 minutes');
   INSERT INTO watch_client_events (org_id, device_id, client_seq) VALUES (o, device, 1);
+  INSERT INTO replay_counts (org_id, device_id, day, events) VALUES (o, device, current_date, 1);
   INSERT INTO initiative_sections (org_id, initiative_id, section, text_id) VALUES (o, ini, 'links', t1);
   INSERT INTO approvals (org_id, id, target_kind, target_id, verdict, approver_member_id) VALUES (o, gen_random_uuid(), 'result', res, 'approved', m1);
   INSERT INTO trace_edges (org_id, id, from_type, from_id, relation, to_type, to_id, entry_id)

@@ -728,19 +728,25 @@ INDEX_KEYS = (
 
 async def test_every_cleanup_has_an_index_that_bounds_its_age_column(baton: Any) -> None:
     """An index whose keys start with the age column, or, for a cleanup that walks each member's rows, with the
-    organization, the member and the age column: either reads only the rows below the cutoff. It is whole, or, for a
-    cleanup that removes ``only`` some rows, partial on that same condition, so the rows it never removes stay out of
-    it. The plans themselves are checked on the NFR-6 data set (test_maintenance_nfr6.py), where the statistics are
-    real."""
+    organization, the member and the age column, or, for one that runs per organization, with the organization and the
+    age column: each reads only the rows below the cutoff. It is whole, or, for a cleanup that removes ``only`` some
+    rows, partial on that same condition, so the rows it never removes stay out of it. The plans themselves are
+    checked on the NFR-6 data set (test_maintenance_nfr6.py), where the statistics are real."""
     async with baton.connect() as connection:
         for cleanup in CLEANUPS:
-            leading = ["org_id", "member_id", cleanup.age_column] if cleanup.per_member else [cleanup.age_column]
+            if cleanup.per_member:
+                bounds = [["org_id", "member_id", cleanup.age_column]]
+            elif cleanup.per_organization:
+                bounds = [[cleanup.age_column], ["org_id", cleanup.age_column]]
+            else:
+                bounds = [[cleanup.age_column]]
             predicate = f"({cleanup.only.removeprefix('x.')})" if cleanup.only else None
             keys = [
                 list(row["keys"]) for row in await connection.fetch(INDEX_KEYS, f"baton.{cleanup.table}", predicate)
             ]
-            assert any(key[: len(leading)] == leading for key in keys), (
-                f"{cleanup.table} has no index on {', '.join(leading)} to clean up by (its indexes: {keys})"
+            assert any(key[: len(leading)] == leading for key in keys for leading in bounds), (
+                f"{cleanup.table} has no index on {' or '.join(', '.join(leading) for leading in bounds)} to clean up by "
+                f"(its indexes: {keys})"
             )
 
 

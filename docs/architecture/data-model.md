@@ -1752,6 +1752,26 @@ CREATE INDEX client_events_live_ix ON client_events (org_id, session_id, client_
     -- received_before, the session's latest live event before a replay's first sequence: one backward probe past
     -- every event an earlier call of the replay wrote (0053, concurrently). The predicate is the statement's own
     -- (replayed IS false): the planner does not prove IS FALSE implies NOT replayed.
+
+CREATE TABLE replay_counts (                  -- 0088; not tracked: a limit, not a record
+  org_id    uuid NOT NULL,
+  device_id uuid NOT NULL,
+  day       date NOT NULL,                    -- the UTC day of database time the device replayed the events
+  events    integer NOT NULL CHECK (events >= 1),   -- the events its replays brought that day
+  CONSTRAINT replay_counts_pkey PRIMARY KEY (org_id, day, device_id),
+  FOREIGN KEY (org_id, device_id) REFERENCES devices (org_id, id)
+);
+-- A replay's 10,000 events per device per day, counted across every replica (hooks.md, "Replay"). In the replay's
+-- own unit, before its events, one probe of the key refuses a device already at 10,000:
+--   SELECT events FROM replay_counts WHERE org_id = $o AND day = CAST(timezone('UTC', now()) AS date)
+--      AND device_id = $d;
+-- and after them one upsert adds them: a second replay of the device waits for the first's row and adds to its
+-- committed count (READ COMMITTED), so none is lost:
+--   INSERT INTO replay_counts AS c (org_id, device_id, day, events)
+--   VALUES ($o, $d, CAST(timezone('UTC', now()) AS date), $n)
+--   ON CONFLICT ON CONSTRAINT replay_counts_pkey DO UPDATE SET events = c.events + EXCLUDED.events RETURNING c.events;
+-- The day is UTC's whatever the session's time zone. The key leads with (org_id, day), so the hourly cleanup of the
+-- days before yesterday reads only the rows it removes.
 ```
 
 ## Coordination
@@ -3614,6 +3634,7 @@ policy changes (D821).
 | `session_notices` | 7 days | Hourly, through `session_notices_age_ix` |
 | `idempotency_keys` | 24 hours | Every 10 minutes |
 | `client_events`, `watch_client_events` | 30 days | Hourly, through their `*_age_ix` |
+| `replay_counts` | Today and yesterday (UTC, database time); `device_id` makes a row pseudonymous personal data, which the member's erasure deletes for her devices | Hourly, the days before yesterday through `replay_counts_pkey` (`org_id`, `day`), 5,000 a batch |
 | `*_history` partitions, `journal_transactions` | Same as the journal, per organization; legal hold stops removal | Daily at 03:47 (`remove_expired_history`): `baton_history_apply_retention` deletes the organization's versions that ended before its cutoff and its positions committed before it, 5,000 of each a batch, oldest month first, from its `history_retention_marks` row on (0059); a month every organization emptied is dropped with the journal's partitions |
 | `pyfly_outbox_*` (delivered) | 7 days | pyfly's relay cleanup |
 | `schema_documents` | Kept as long as the organization exists (immutable) | — |
@@ -3717,6 +3738,8 @@ DELETE FROM search_documents WHERE org_id = $o AND author_member_id = $m;
 DELETE FROM idempotency_keys WHERE org_id = $o AND (principal_id = $m
        OR principal_id IN (SELECT id FROM tokens WHERE org_id = $o AND subject_member_id = $m)
        OR principal_id IN (SELECT id FROM console_sessions WHERE org_id = $o AND member_id = $m));
+DELETE FROM replay_counts WHERE org_id = $o           -- her devices' replay counts, on replay_counts_pkey (0088)
+   AND device_id IN (SELECT id FROM devices WHERE org_id = $o AND member_id = $m);
 -- the texts others wrote on records about the member (D707, D715, D719), which the erasure by author does not reach,
 -- in one statement on texts_pkey by the records' ids:
 --   the reasons on her data requests (refusal_text_id, and every text_refs of the requests' entries);
@@ -3992,6 +4015,22 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: a device's replayed events counted per UTC day
+
+- **Added:** `replay_counts` (revision 0088): the events each device's replays brought on a UTC day of database time,
+  one row per organization, day and device, so every replica counts a device's replays to the same 10,000 a day
+  (hooks.md, "Replay"). The replay reads the device's day on the key before its events and adds them after in one
+  upsert, in its own unit; two replays at once both count. Not tracked; row-level security as every tenant table;
+  `baton_app` selects, inserts, updates and deletes. The revision takes `devices`' lock for the foreign key with
+  `NOWAIT`, retried for 30 seconds, so device writes go on while it waits.
+- **Added:** the hourly cleanup removes the days before yesterday through `replay_counts_pkey`, which leads with
+  `(org_id, day)`; a member's erasure deletes her devices' counts in the sweep.
+- **Measured:** on 300,000 counts of 50 organizations and 100,000 devices, as `baton_app` with the tenant policy on:
+  the read of a device's day 0.018 ms (Index Scan, 1 row, 4 buffers), the upsert 0.046 ms (arbiter
+  `replay_counts_pkey`), a cleanup batch of 2,000 expired rows 4.5 ms (Bitmap Index Scan with `org_id` and `day <`
+  in its condition), and the erasure of a member's 4 devices' counts 0.36 ms (`devices_pkey`, then
+  `replay_counts_pkey` per device); no statement scans a table whole.
 
 ### 2026-12-25: an MCP start counts to `active_intervals`
 

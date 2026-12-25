@@ -19,6 +19,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Computed,
+    Date,
     FetchedValue,
     Integer,
     LargeBinary,
@@ -310,6 +311,18 @@ class ClientEventModel(Base):
     kind: Mapped[str] = mapped_column(Text)
     received_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     replayed: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+
+
+class ReplayCountModel(Base):
+    """The events a device replayed on a UTC day of database time (revision 0088)."""
+
+    __tablename__ = "replay_counts"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "day", "device_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    events: Mapped[int] = mapped_column(Integer)
 
 
 class RunStepCheckpointModel(Base):

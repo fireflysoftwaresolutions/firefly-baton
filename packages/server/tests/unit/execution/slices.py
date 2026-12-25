@@ -38,6 +38,7 @@ from baton_server.execution.application.ports import (
     NoticeQueue,
     PlaybookRegistry,
     ProjectResolver,
+    ReplayCounts,
     RunItems,
     RunRepository,
     RunWork,
@@ -93,6 +94,7 @@ from packages.server.tests.unit.execution.fakes import (
     Notices,
     Playbooks,
     Projects,
+    ReplayDays,
     Runs,
     SessionLog,
     Sessions,
@@ -460,6 +462,7 @@ class Slice:
 
     def __post_init__(self) -> None:
         self.approvals.now = lambda: self.clock.current
+        self.replay_counts = ReplayDays(self.clock)
         self.claims_store = MemoryClaims(self.clock, self.policy)
         self.journal = Journal(
             self.journal_store,
@@ -508,6 +511,7 @@ class Slice:
             SessionLogRepository: SessionLog(self.state),
             NoticeQueue: Notices(self.state),
             ClientEventLog: self.client_events,
+            ReplayCounts: self.replay_counts,
             ProjectResolver: self.projects,
             IdentityGateway: self.identity,
             CoordinationGateway: ClaimsAndLocks(self.coordination, self.locks),

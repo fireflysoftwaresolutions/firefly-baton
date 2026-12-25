@@ -19,6 +19,7 @@ from baton_server.execution.application.ports import (
     PlannedWork,
     PlanTakeFacts,
     ProjectName,
+    ReplayCounts,
     RunsSeen,
     SessionFilter,
     SessionProject,
@@ -54,6 +55,7 @@ from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import EvidenceApproval, EvidenceKind, StepEvidence
 from baton_server.shared.kernel.assignment import DIRECT_HOST, WorkLimits
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
@@ -1414,6 +1416,26 @@ class Playbooks:
             approvals=tuple(RequiredApproval(a["count"], a["role"]) for a in document["required_approvals"]),
             done_when=tuple(document["done_when"]),
         )
+
+
+class ReplayDays(ReplayCounts):
+    """``replay_counts`` in memory: each device's replayed events by the UTC day of the clock's time."""
+
+    def __init__(self, clock: DatabaseClock) -> None:
+        self.clock = clock
+        self.events: dict[tuple[uuid.UUID, uuid.UUID, dt.date], int] = {}
+
+    async def _day(self, org_id: uuid.UUID, device_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID, dt.date]:
+        return org_id, device_id, (await self.clock.now()).astimezone(dt.UTC).date()
+
+    async def today(self, org_id: uuid.UUID, device_id: uuid.UUID) -> int:
+        return self.events.get(await self._day(org_id, device_id), 0)
+
+    async def add(self, org_id: uuid.UUID, device_id: uuid.UUID, events: int) -> int:
+        day = await self._day(org_id, device_id)
+        if events >= 1:
+            self.events[day] = self.events.get(day, 0) + events
+        return self.events.get(day, 0)
 
 
 class Checkpoints:

@@ -11,13 +11,14 @@ waits to be merged), which is current state dated when the wait began and goes o
 cutoff in its own unit with the organization ``FOR SHARE``, so a legal hold an admin sets meanwhile waits for the batch
 to commit and the next batch keeps everything. No index of ``inbox_items`` leads with ``created_at``, so its cleanup
 walks each member's range of ``inbox_items_member_ix`` (``per_member``): a batch reads the rows past the cutoff and
-the members, never the organization's newer items. The rows that exist before an organization is known (device
-authorizations, console sign-in attempts, the broker's codes) are cleaned globally. A person confirmation's summary
-names the people the change concerns, so the batch that deletes the confirmation erases its summary text in the same
-statement (``erases``). A provider test holds the claims of the admin who ran it and goes with them; its pass lets an
-admin turn the provider on until 24 hours after it, so a test goes a day after it ended (``kept`` while it ended
-inside the day), and one whose sign-in never came back a day after it started; the provider's ``passed_test_id``
-goes to null with it, through its foreign key.
+the members, never the organization's newer items. A device's replay counts are kept by their UTC day of database
+time (``utc_day``): the days before yesterday go, on the key that leads with the organization and the day. The rows
+that exist before an organization is known (device authorizations, console sign-in attempts, the broker's codes) are
+cleaned globally. A person confirmation's summary names the people the change concerns, so the batch that deletes the
+confirmation erases its summary text in the same statement (``erases``). A provider test holds the claims of the
+admin who ran it and goes with them; its pass lets an admin turn the provider on until 24 hours after it, so a test
+goes a day after it ended (``kept`` while it ended inside the day), and one whose sign-in never came back a day after
+it started; the provider's ``passed_test_id`` goes to null with it, through its foreign key.
 
 Only rows no ``as_of`` read needs are removed here. Ended claims are tracked state: removing them is a journaled
 change (``retention.state_removed``, one entry per batch, ADR 0036), so ``as_of`` before the cleanup still finds them
@@ -91,6 +92,7 @@ class Cleanup:
     only: str | None = None  # the only rows it removes, as a condition on ``x``: its index's partial predicate
     erases: str | None = None  # a column naming a text of the row's that goes with it (on the age column's index)
     floor: bool = False  # raises the organization's activity retention floor to its cutoff in each batch's unit
+    utc_day: bool = False  # the age column is a UTC day (date): the days before the cutoff's UTC day go
 
 
 STANDING_ASKS = "x.done_at IS NULL AND x.kind = 'notice' AND x.ref_type IN ('lessons', 'placeholder')"
@@ -103,6 +105,9 @@ CLEANUPS: tuple[Cleanup, ...] = (
     Cleanup("idempotency_keys", "created_at", timedelta(hours=24)),
     Cleanup("client_events", "received_at", timedelta(days=30)),
     Cleanup("watch_client_events", "received_at", timedelta(days=30)),
+    # a device's replays count to its UTC day of database time: today's decides, yesterday's stays for a replay whose
+    # unit began before midnight and commits after it; the key leads with (org_id, day), so a batch reads its rows
+    Cleanup("replay_counts", "day", timedelta(days=1), utc_day=True),
     Cleanup("runner_token_uses", "used_until", timedelta(0)),
     Cleanup("active_intervals", "last_event_at", JOURNAL_RETENTION, floor=True),
     Cleanup("inbox_items", "created_at", JOURNAL_RETENTION, per_member=True, kept=STANDING_ASKS),
@@ -162,6 +167,7 @@ found on ``texts_pkey`` by the batch's ids."""
 def batch_statement(cleanup: Cleanup) -> str:
     # The table and column names come from CLEANUPS above, never from input.
     kept = f" AND NOT ({cleanup.kept})" if cleanup.kept else ""
+    cutoff = "CAST(timezone('UTC', CAST(:cutoff AS timestamptz)) AS date)" if cleanup.utc_day else ":cutoff"
     kept += f" AND ({cleanup.only})" if cleanup.only else ""
     if cleanup.per_member:
         # One index range per member the tenant policy shows, so a batch reads the rows below the cutoff and the
@@ -170,7 +176,7 @@ def batch_statement(cleanup: Cleanup) -> str:
             f"DELETE FROM baton.{cleanup.table} WHERE ctid = ANY (ARRAY("  # noqa: S608
             f"SELECT r.ctid FROM baton.members m CROSS JOIN LATERAL ("
             f"SELECT x.ctid FROM baton.{cleanup.table} x WHERE x.org_id = m.org_id AND x.member_id = m.id "
-            f"AND x.{cleanup.age_column} < :cutoff{kept} LIMIT :batch_size) r LIMIT :batch_size))"
+            f"AND x.{cleanup.age_column} < {cutoff}{kept} LIMIT :batch_size) r LIMIT :batch_size))"
         )
     if cleanup.erases:
         # The batch's rows locked, so the texts erased are those of the rows deleted, in the same statement: body and
@@ -179,7 +185,7 @@ def batch_statement(cleanup: Cleanup) -> str:
         # the planner may answer by reading every text.
         return (
             f"WITH batch AS MATERIALIZED (SELECT x.ctid AS row_id, x.org_id, x.{cleanup.erases} AS text_id "  # noqa: S608
-            f"FROM baton.{cleanup.table} x WHERE x.{cleanup.age_column} < :cutoff{kept} "
+            f"FROM baton.{cleanup.table} x WHERE x.{cleanup.age_column} < {cutoff}{kept} "
             f"ORDER BY x.{cleanup.age_column} LIMIT :batch_size FOR UPDATE OF x), "
             "erased AS (UPDATE baton.texts t SET body = NULL, salt = NULL, erased_at = now() "
             "WHERE t.org_id = ANY (ARRAY(SELECT DISTINCT b.org_id FROM batch b)) "
@@ -188,7 +194,7 @@ def batch_statement(cleanup: Cleanup) -> str:
         )
     return (
         f"DELETE FROM baton.{cleanup.table} WHERE ctid = ANY (ARRAY("  # noqa: S608
-        f"SELECT x.ctid FROM baton.{cleanup.table} x WHERE x.{cleanup.age_column} < :cutoff{kept} "
+        f"SELECT x.ctid FROM baton.{cleanup.table} x WHERE x.{cleanup.age_column} < {cutoff}{kept} "
         f"ORDER BY x.{cleanup.age_column} LIMIT :batch_size))"
     )
 

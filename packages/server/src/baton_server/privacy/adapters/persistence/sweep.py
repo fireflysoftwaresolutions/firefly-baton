@@ -3,6 +3,7 @@ and erasure"), in the erasure's unit:
 
 - the search documents the member wrote (``search_documents.author_member_id``: their text would stay searchable);
 - the idempotency rows of the member's tokens and console sessions (stored answers can hold their name);
+- the replay counts of the member's devices (``replay_counts``): a device id makes them pseudonymous personal data;
 - in every import whose identity map names the member, the ``user@machine`` identities mapped to them become the
   pseudonym, as keys of the map and wherever the report names them: chain breaks' files, problem lines, and the chain
   names of its private state; so does the identity of each import placeholder merged into her (R32.3), in every
@@ -26,8 +27,8 @@ and erasure"), in the erasure's unit:
   reason one write gave an entry about her and an entry about someone else stay with their authors, as the processing
   notice says.
 
-Search documents, idempotency rows, imports and inbox items keep no history, so nothing else holds their old values;
-a grant's earlier versions are read from ``project_grants_history``.
+Search documents, idempotency rows, replay counts, imports and inbox items keep no history, so nothing else holds
+their old values; a grant's earlier versions are read from ``project_grants_history``.
 """
 
 from __future__ import annotations
@@ -55,6 +56,12 @@ IDEMPOTENCY: Final = (
     "AND t.subject_member_id = :member_id) "
     "OR k.principal_id IN (SELECT c.id FROM baton.console_sessions c WHERE c.org_id = :org_id "
     "AND c.member_id = :member_id))"
+)
+# her devices' replay counts, on replay_counts_pkey by the organization and each device: a device id makes a count
+# pseudonymous personal data, so it goes with her rather than with the hourly cleanup of the days before yesterday
+REPLAY_COUNTS: Final = (
+    "DELETE FROM baton.replay_counts r WHERE r.org_id = :org_id AND r.device_id IN ("
+    "SELECT d.id FROM baton.devices d WHERE d.org_id = :org_id AND d.member_id = :member_id)"
 )
 OTHERS_TEXTS: Final = (
     "UPDATE baton.texts t SET body = NULL, salt = NULL, erased_at = now() "
@@ -327,6 +334,7 @@ class SqlErasureSweep(Repository[DataRequestModel, tuple[uuid.UUID, uuid.UUID]],
         params = {"org_id": org_id, "member_id": member_id}
         documents = (await session.execute(text(SEARCH), params)).rowcount  # type: ignore[attr-defined]
         keys = (await session.execute(text(IDEMPOTENCY), params)).rowcount  # type: ignore[attr-defined]
+        await session.execute(text(REPLAY_COUNTS), params)
         member = encode("mbr", member_id)
         texts = (
             await session.execute(

@@ -536,6 +536,21 @@ class ClientEventLog(Protocol):
         ...
 
 
+class ReplayCounts(Protocol):
+    """``replay_counts`` (revision 0088): the events each device replayed on a UTC day of database time, so every
+    replica counts one device's replays to the same 10,000 a day (contracts/hooks.md, "Replay"). Both methods run in
+    the caller's unit; the day is the UTC day of the unit's database time."""
+
+    async def today(self, org_id: uuid.UUID, device_id: uuid.UUID) -> int:
+        """The events the device's replays brought today; 0 before its first replay of the day."""
+        ...
+
+    async def add(self, org_id: uuid.UUID, device_id: uuid.UUID, events: int) -> int:
+        """Count ``events`` more for the device today and answer the day's count after them; 0 events write nothing.
+        Two units of one device at once both count: the second waits for the first's row, then adds to it."""
+        ...
+
+
 # -- gateways to other contexts ----------------------------------------------------------------------------------
 
 
