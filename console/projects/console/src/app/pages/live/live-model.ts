@@ -289,14 +289,17 @@ export function boardChange(before: readonly SessionRow[], after: readonly Sessi
 }
 
 
-/** "Board updated: 2 claims changed, 1 session went stale." or null when nothing a reader would notice changed. */
+/**
+ * "Live updated: 2 claims changed, 1 session went stale." or null when nothing a reader would notice changed: the
+ * live region names the page it sits on (the MCP App's board says "Board updated").
+ */
 export function changeSummary(change: BoardChange): string | null {
   const parts: string[] = [];
   if (change.claims) parts.push(`${count(change.claims, 'claim')} changed`);
   if (change.stale) parts.push(`${count(change.stale, 'session')} went stale`);
   if (change.ended.length) parts.push(`${count(change.ended.length, 'session')} ended`);
   if (change.subAgents) parts.push(`${count(change.subAgents, 'sub-agent')} finished`);
-  return parts.length ? `Board updated: ${parts.join(', ')}.` : null;
+  return parts.length ? `Live updated: ${parts.join(', ')}.` : null;
 }
 
 /** What acts for the reader: their sessions on the board, and their devices and connectors. */

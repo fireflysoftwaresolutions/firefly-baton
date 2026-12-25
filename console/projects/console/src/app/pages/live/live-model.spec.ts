@@ -258,7 +258,7 @@ describe('board model', () => {
       .map((row) => (row.session.id === 'ses_ben' ? {...row, session: {...row.session, state: 'stale' as const}, claims: []} : row));
     const change = boardChange(rows, after);
     expect(change).toEqual({claims: 1, stale: 1, ended: ['Ana Ruiz’s session ended.']});
-    expect(changeSummary(change)).toBe('Board updated: 1 claim changed, 1 session went stale, 1 session ended.');
+    expect(changeSummary(change)).toBe('Live updated: 1 claim changed, 1 session went stale, 1 session ended.');
     expect(changeSummary(boardChange(rows, rows))).toBeNull();
   });
 
@@ -350,7 +350,7 @@ describe('board model', () => {
     it('tells the live region when a sub-agent of a session still on the board finishes', () => {
       const before = [{session: session({id: 'ses_ana', lanes: [lane('lan_1', 'test writer'), lane('lan_2', 'scout')]}), step: null, claims: []}];
       const after = [{session: session({id: 'ses_ana', lanes: [lane('lan_1', 'test writer', {ended_at: '2026-12-21T10:40:00Z', outcome: 'done'}), lane('lan_2', 'scout')]}), step: null, claims: []}];
-      expect(changeSummary(boardChange(before, after))).toBe('Board updated: 1 sub-agent finished.');
+      expect(changeSummary(boardChange(before, after))).toBe('Live updated: 1 sub-agent finished.');
       expect(changeSummary(boardChange(before, before))).toBeNull();
     });
 
