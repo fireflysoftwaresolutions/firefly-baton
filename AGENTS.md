@@ -72,7 +72,7 @@ Each server context (`identity`, `portfolio`, `registry`, `work`, `execution`, `
 - **SQL lives in `adapters/persistence/`, `shared/persistence/` and `migrations/` only.**
 - **Every state change appends its journal entry in the same transaction** through `JournalPort.append`. No
   `UPDATE` or `DELETE` of journal rows, ever.
-- **Claims change only inside an open claim scope** (`ScopeLocks.lock`), which takes the advisory lock first.
+- **Claims change only inside an open claim scope** (`ClaimScopes.open`), which takes the advisory lock first.
 - **Database time only** for leases and expiry (`now()`); never the client's clock, never `datetime.now()` for a
   lease decision.
 - **Text reaches agents only through `shared.kernel.text`**: free text through `frame()`, names, titles, labels,

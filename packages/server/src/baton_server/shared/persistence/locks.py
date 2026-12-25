@@ -15,8 +15,8 @@ its limit rows, which a board with no limits yet does not have to lock. Keys are
 the keys ``claims_scope_key_ck`` checks.
 
 pyfly has no advisory-lock API for a business transaction (its ``PostgresAdvisoryLock`` is a session lock for
-scheduled jobs), so the locks are statements on the unit's session: a repository passes ``self._require_session()``,
-and :class:`ScopeLocks` uses the open unit's.
+scheduled jobs), so the locks are statements on the unit's session, which the calling repository passes
+(``self._require_session()``).
 """
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from baton_server.shared.persistence.statements import unit_session
 
 # PostgreSQL evaluates a volatile function of the select list after ORDER BY, so the locks are taken in key order.
 _LOCK_SCOPES = text(
@@ -111,23 +109,3 @@ async def lock_board(session: AsyncSession, org_id: uuid.UUID, scope_id: uuid.UU
 async def lock_live(session: AsyncSession) -> None:
     """The global live lock (ADR 0007): live event ids are allocated in commit order under it."""
     await session.execute(_LOCK_LIVE)
-
-
-class ScopeLocks:
-    """The advisory locks of the open unit of work; each lock is held until the transaction ends."""
-
-    async def lock(self, org_id: uuid.UUID, scopes: Iterable[str]) -> LockedScopes:
-        async with unit_session() as session:
-            return await lock_scopes(session, org_id, scopes)
-
-    async def lock_park(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> None:
-        async with unit_session() as session:
-            await lock_park(session, org_id, member_id, project_id)
-
-    async def lock_dependencies(self, org_id: uuid.UUID) -> None:
-        async with unit_session() as session:
-            await lock_dependencies(session, org_id)
-
-    async def lock_live(self) -> None:
-        async with unit_session() as session:
-            await lock_live(session)

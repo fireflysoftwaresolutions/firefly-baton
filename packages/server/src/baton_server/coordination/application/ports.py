@@ -1,4 +1,4 @@
-"""Ports of the coordination context (layout.md: ``ClaimScope`` opened by ``ScopeLocks.lock``, ``ClaimRepository``
+"""Ports of the coordination context (layout.md: ``ClaimScope`` opened by ``ClaimScopes.open``, ``ClaimRepository``
 reads, ``FencingSequence``). Only an open ``ClaimScope`` changes a claim: every state change runs on one, after its
 advisory locks are held (ADR 0005)."""
 

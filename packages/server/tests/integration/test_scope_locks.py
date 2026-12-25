@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
-from baton_server.shared.persistence.locks import ScopeLocks
+from baton_server.shared.persistence.locks import lock_dependencies, lock_live, lock_park, lock_scopes
 from baton_server.shared.persistence.retryable import sqlstate
 from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
@@ -41,8 +41,8 @@ async def test_scope_keys_are_the_keys_the_claims_table_accepts(data: Applicatio
     scopes = [f"path:{organization.source_id}", "named:deploy:prod", f"item:{uuid.uuid4()}"]
 
     async def work() -> tuple[dict[str, int], dict[str, int]]:
-        locked = await ScopeLocks().lock(organization.id, scopes)
         async with unit_session() as session:
+            locked = await lock_scopes(session, organization.id, scopes)
             rows = await session.execute(
                 text(
                     "SELECT s, hashtextextended('baton:claim-scope:' || :org || ':' || s, 0) "
@@ -63,7 +63,8 @@ async def test_a_scope_stays_locked_until_its_transaction_ends(
     observed: dict[str, bool] = {}
 
     async def work() -> int:
-        locked = await ScopeLocks().lock(organization.id, [scope])
+        async with unit_session() as session:
+            locked = await lock_scopes(session, organization.id, [scope])
         key = locked.keys[scope]
         async with baton.connect("baton_app") as other:
             observed["during"] = await other.fetchval("SELECT pg_try_advisory_xact_lock($1)", key)
@@ -81,7 +82,8 @@ async def test_requests_naming_scopes_in_any_order_never_deadlock(data: Applicat
 
     async def request(order: list[str]) -> None:
         async def work() -> None:
-            await ScopeLocks().lock(organization.id, order)
+            async with unit_session() as session:
+                await lock_scopes(session, organization.id, order)
             await execute("SELECT pg_sleep(0.001)")
 
         try:
@@ -114,14 +116,16 @@ async def test_the_decision_time_is_read_after_the_locks_are_held(
     times: dict[str, Any] = {}
 
     async def holder() -> None:
-        await ScopeLocks().lock(organization.id, [scope])
+        async with unit_session() as session:
+            await lock_scopes(session, organization.id, [scope])
         first_holds.set()
         await release.wait()
         times["released"] = await execute("SELECT clock_timestamp()")
 
     async def waiter() -> None:
         times["started"] = await PostgresDatabaseClock().now()
-        locked = await ScopeLocks().lock(organization.id, [scope])
+        async with unit_session() as session:
+            locked = await lock_scopes(session, organization.id, [scope])
         times["decided"] = locked.decided_at
         times["clock"] = await PostgresDatabaseClock().decision_time()
 
@@ -142,7 +146,8 @@ async def test_the_park_key_of_a_member_and_project_is_held_until_the_transactio
     ids = (str(organization.id), str(organization.member_id), str(organization.project_id))
 
     async def work() -> list[bool]:
-        await ScopeLocks().lock_park(organization.id, organization.member_id, organization.project_id)
+        async with unit_session() as session:
+            await lock_park(session, organization.id, organization.member_id, organization.project_id)
         async with baton.connect("baton_app") as other:
             return [
                 await other.fetchval(key_sql, *ids),
@@ -158,8 +163,9 @@ async def test_the_dependency_and_live_locks_are_held_on_their_keys(
     baton: Any, data: ApplicationContext, organization: Any
 ) -> None:
     async def work() -> list[bool]:
-        await ScopeLocks().lock_dependencies(organization.id)
-        await ScopeLocks().lock_live()
+        async with unit_session() as session:
+            await lock_dependencies(session, organization.id)
+            await lock_live(session)
         async with baton.connect("baton_app") as other:
             return [
                 await other.fetchval(
