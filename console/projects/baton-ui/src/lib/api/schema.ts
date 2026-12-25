@@ -2827,7 +2827,7 @@ export interface paths {
         put?: never;
         /**
          * Start or resume a session; returns the session token once and the briefing (UC-2)
-         * @description A device token (or runner or delegated token) authenticates the start. A service token acting for nobody opens no session (403 forbidden, "A baton session belongs to a person: a service token acting for nobody opens none.", D614), and a session token starts no other session (403). A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it.").
+         * @description A device token (or runner or delegated token) authenticates the start. A service token acting for nobody opens no session (403 forbidden, "A baton session belongs to a person: a service token acting for nobody opens none.", D614), and a session token starts no other session (403). A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it."). The repository gives the session its project when the start names none (project or place): the git source of repo.remote, normalized per R2.2, and its live binding that covers repo.path, the deepest path-prefix binding that covers it or else the whole-source binding (R2.3, the rule resolveProject's path follows), when the caller may see that binding's project. Without repo.path (the root, or a client that does not send it) only a whole-source binding counts, as before. With no such binding, or one whose project the caller may not see, the repository gives no project; the session answers coordinated false unless project or place names one. A session at the root of a repository split by prefixes gets no project from it. The project is fixed at the start: a later change of directory moves no session.
          */
         post: operations["startSession"];
         delete?: never;
@@ -6936,6 +6936,8 @@ export interface components {
                 branch?: string | null;
                 /** @description git object id (SHA-1 or SHA-256) */
                 head?: string | null;
+                /** @description session.start only (ignored on other events): the session's working directory relative to the repository root, a wire path ('/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash; docs/architecture/claims.md), never an absolute path. Null or absent at the root, outside a repository, and from a client that does not send it. It picks the project among the source's path-prefix bindings (R2.3), as startSession says; it is neither stored nor journaled. One that is not a wire path answers 422 invalid-path at /repo/path */
+                path?: string | null;
             } | null;
             tool?: {
                 name: string;
@@ -10214,6 +10216,8 @@ export interface components {
                 branch?: string;
                 /** @description git object id (SHA-1 or SHA-256) */
                 head?: string;
+                /** @description The session's working directory relative to the repository root, a wire path ('/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash; docs/architecture/claims.md), never an absolute path; omitted at the root. It picks the project among the source's path-prefix bindings (R2.3), as startSession says; it is neither stored nor journaled. One that is not a wire path answers 422 invalid-path at /repo/path */
+                path?: string;
             };
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string;

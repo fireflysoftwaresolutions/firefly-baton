@@ -82,6 +82,7 @@ Schema `HookEvent` in [openapi.yaml](openapi.yaml)); the server accepts nothing 
 | `host.source` | Claude Code SessionStart `source` (`startup`, `resume`, `clear`, `compact`, `fork`); Codex `source` |
 | `host.model` | The payload's model when present; not personal data |
 | `repo` | Resolved by the CLI (`git rev-parse --show-toplevel`, `git config remote.origin.url` normalized per R2.2, `git rev-parse --abbrev-ref HEAD`), cached per session for 10 seconds; `null` outside a repository |
+| `repo.path` | `session.start` only: the payload's `cwd` relative to the repository root (`git rev-parse --show-prefix` in the same call, its trailing `/` dropped), as a wire path: `/` separators, NFC, no `.` or `..` segments. Never an absolute path, which would show the machine's layout; omitted at the root. It picks the project among the source's path-prefix bindings (R2.3): the binding that covers it, as `startSession` and `resolveProject` say. Without it only a binding of the whole repository gives a project, as before. Neither stored nor journaled; other events do not send it |
 | `tool.kind` | `modify`, `create`, `delete`, `move`, `notebook`, `patch` |
 | `paths` | Wire paths ([claims.md](../docs/architecture/claims.md#paths-on-every-platform)): repository-relative, `/`, NFC; at most 10,000 per event; git-ignored paths removed (R8.8); paths outside the repository removed and counted in `outside_count`; for moves, `move_from` and `move_to` entries |
 | `outside_count` | The number of paths removed because they lie outside the repository; omitted when 0 |
@@ -648,6 +649,16 @@ Admin tokens (`baton login --admin`) need no confirmation.
 
 - **Added:** `baton run start` and `baton playbook start` print the run's calibration, which the start's answer now
   carries (`Run.calibration`, R28.9, AC-109, [ADR 0057](../docs/adr/0057-run-calibration-journal-coverage-agent-notices-and-v1-capacity.md)).
+
+### 2026-12-24: a session in a prefix-bound repository finds its project
+
+- **Added:** `repo.path` on a `session.start` event and in `SessionStartRequest.repo`: the session's working
+  directory relative to the repository root, a wire path, never an absolute one, omitted at the root. With it,
+  `startSession` gives the session the project whose path-prefix binding covers that directory (R2.3), as
+  `resolveProject` does for a path; without it, only a binding of the whole repository counts, as before. The server
+  neither stores nor journals it. Before this, a Claude Code or Codex session in a repository bound only by path
+  prefixes got no project and answered `coordinated: false`. A session at the root of such a repository still gets no
+  project from it.
 
 ### 2026-12-24: a prefix-bound repository's commits
 

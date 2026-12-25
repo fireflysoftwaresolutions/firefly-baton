@@ -1693,6 +1693,7 @@ class HookEventRepo(TypedDict):
     remote: NotRequired[str | None]
     branch: NotRequired[str | None]
     head: NotRequired[str | None]
+    path: NotRequired[str | None]
 
 
 class HookEventTool(TypedDict):
@@ -4557,6 +4558,7 @@ class SessionStartRequestRepo(TypedDict):
     remote: NotRequired[str]
     branch: NotRequired[str]
     head: NotRequired[str]
+    path: NotRequired[str]
 
 
 class SessionStartRequestClient(TypedDict):
