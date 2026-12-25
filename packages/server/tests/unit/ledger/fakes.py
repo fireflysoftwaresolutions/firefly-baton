@@ -135,6 +135,7 @@ class MemoryResults:
                 and (query.unattributed is None or r.unattributed == query.unattributed)
                 and (query.sha is None or r.details.sha == query.sha)
                 and (query.member_id is None or r.member_id == query.member_id)
+                and (query.member_ids is None or r.member_id in query.member_ids)
                 and (query.since is None or r.recorded_at >= query.since)
                 and (query.step_id is None or r.step_id == query.step_id)
                 and (query.item_ids is None or r.item_id in query.item_ids)
@@ -384,6 +385,8 @@ class MemoryGraph:
 class MemoryIntervals:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, ActiveInterval] = {}
+        self.floors: dict[uuid.UUID, dt.datetime] = {}
+        """Each organization's activity retention floor, the furthest cutoff its retention applied."""
 
     async def around(
         self, org_id: uuid.UUID, session_id: uuid.UUID, at: dt.datetime
@@ -426,12 +429,16 @@ class MemoryIntervals:
 
         return [copy.deepcopy(i) for i in self.rows.values() if keep(i)]
 
-    async def retention_cutoff(self, at: dt.datetime, months: int) -> dt.datetime:
-        """``at`` less ``months`` calendar months, the day clamped to the target month's length, as PostgreSQL computes
-        it in a UTC session."""
-        at = at.astimezone(dt.UTC)
-        year, month = divmod(at.year * 12 + at.month - 1 - months, 12)
-        return at.replace(year=year, month=month + 1, day=min(at.day, calendar.monthrange(year, month + 1)[1]))
+    async def retention_cutoff(self, org_id: uuid.UUID, at: dt.datetime, months: int | None) -> dt.datetime | None:
+        """The furthest of the organization's floor and ``at`` less ``months`` calendar months, the day clamped to the
+        target month's length, as PostgreSQL computes it in a UTC session."""
+        cutoffs = [self.floors[org_id]] if org_id in self.floors else []
+        if months is not None:
+            at = at.astimezone(dt.UTC)
+            year, month = divmod(at.year * 12 + at.month - 1 - months, 12)
+            last = calendar.monthrange(year, month + 1)[1]
+            cutoffs.append(at.replace(year=year, month=month + 1, day=min(at.day, last)))
+        return max(cutoffs, default=None)
 
 
 @dataclasses.dataclass

@@ -351,6 +351,16 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
                         and_(root.member_id.is_(None), root.on_behalf_member_id == query.member_id),
                     )
                 )
+            if query.member_ids is not None:  # a team's results at once, by the same rule; none named, none answered
+                members = sorted(query.member_ids)
+                criteria.append(
+                    or_(
+                        root.member_id.in_(members),
+                        and_(root.member_id.is_(None), root.on_behalf_member_id.in_(members)),
+                    )
+                    if members
+                    else literal_column("false")
+                )
             if query.since is not None:
                 criteria.append(root.recorded_at >= query.since)
             if query.brought_by_push is not None:
@@ -1344,10 +1354,15 @@ def _interval_values(interval: ActiveInterval) -> dict[str, Any]:
     }
 
 
-_RETENTION_CUTOFF = text("SELECT CAST(:at AS timestamptz) - make_interval(months => CAST(:months AS integer))")
-"""The cutoff of the retention of ended sessions and active intervals (``baton_sessions_apply_retention``, the
-maintenance's ``active_intervals`` cleanup) at ``at``: the same expression in the same session calendar, so a read and
-the retention agree on which months lose time. It reads no table."""
+_RETENTION_CUTOFF = text(
+    "SELECT greatest((SELECT f.cutoff FROM baton.activity_retention_floors f WHERE f.org_id = :org_id), "
+    "CAST(:at AS timestamptz) - make_interval(months => CAST(:months AS integer)))"
+)
+"""The furthest of the organization's activity retention floor, the cutoff its retention of ended sessions and active
+intervals last raised it to, and that retention's cutoff at ``at`` (``baton_sessions_apply_retention``, the
+maintenance's ``active_intervals`` cleanup): the same expression in the same session calendar, so a read and the
+retention agree on which months lose time. No months (a legal hold) gives the floor alone, ``greatest`` skipping the
+null; no floor and no months gives null. The floor is read on ``activity_retention_floors_pkey``."""
 
 
 @repository
@@ -1424,9 +1439,9 @@ class SqlIntervals(Repository[ActiveIntervalModel, tuple[uuid.UUID, uuid.UUID]],
         )
         return [_interval(row) for row in rows]
 
-    async def retention_cutoff(self, at: dt.datetime, months: int) -> dt.datetime:
-        cutoff: dt.datetime = (
-            await self._require_session().execute(_RETENTION_CUTOFF, {"at": at, "months": months})
+    async def retention_cutoff(self, org_id: uuid.UUID, at: dt.datetime, months: int | None) -> dt.datetime | None:
+        cutoff: dt.datetime | None = (
+            await self._require_session().execute(_RETENTION_CUTOFF, {"org_id": org_id, "at": at, "months": months})
         ).scalar_one()
         return cutoff
 

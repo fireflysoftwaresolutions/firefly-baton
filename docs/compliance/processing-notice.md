@@ -127,7 +127,7 @@ which basis.
 | --- | --- |
 | Journal entries (with their attribution) | The organization's retention (default 13 months; 3 months to 10 years); a legal hold stops removal. Imported history counts from its import date |
 | Text you write | As long as the record it belongs to; deleted on erasure (its hash stays) |
-| Accounting intervals, ended sessions | Same as the journal |
+| Accounting intervals, ended sessions | Same as the journal. Once removal of a month has begun, time reports no longer show that month, even if the retention is lengthened or a legal hold is set later |
 | Inbox items | Same as the journal, counted from when the item was created, open or done. A notice that still waits for someone (lessons to confirm, a placeholder to merge) stays until it closes |
 | Your account, devices and agents, and your tokens (their hashes and times) | While you are a member; after you leave, until erasure replaces them with a pseudonym |
 | Console sessions | 30 days after they expire |

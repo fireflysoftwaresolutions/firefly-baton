@@ -373,7 +373,9 @@ def retained(month: CalendarMonth, cutoff: dt.datetime | None) -> CalendarMonth:
     Retention removes an ended session's intervals whole once the session ended before the cutoff (now less the
     organization's ``retention_months``), and an interval runs up to ``ACTIVE_TAIL`` past its last event, so such a
     month loses its time one session at a time, and two reads of it a day apart would differ by one person's time.
-    A month that starts later keeps all of its own time. ``cutoff`` is None while a legal hold stops removal."""
+    A month that starts later keeps all of its own time. ``cutoff`` is never earlier than the furthest one retention
+    applied, so a longer retention or a legal hold set later never brings a month back; None when retention never
+    applied one and a legal hold stops it."""
     if cutoff is not None and month.start < cutoff + ACTIVE_TAIL:
         raise ValidationFailed(
             "The organization's retention is removing the month's activity.", errors=[("/month", PAST_RETENTION)]

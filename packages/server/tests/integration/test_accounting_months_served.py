@@ -919,3 +919,47 @@ async def test_a_month_retention_is_removing_answers_422_and_a_held_one_answers_
         227.0,
         4,
     )
+
+
+async def month_answer(application: Running, token: str, project: uuid.UUID, month: dt.date) -> Any:
+    """The reader's time report of the project for ``month``, as the server answers it."""
+    async with http(token) as rest:
+        return await rest.get(
+            f"{application.url}/v1/accounting/time",
+            params={"scope": "project", "id": encode("prj", project), "month": f"{month:%Y-%m}"},
+        )
+
+
+def past_retention(answer: Any) -> bool:
+    return answer.status_code == 422 and [(e["pointer"], e["message"]) for e in answer.json()["errors"]] == [
+        ("/month", "past retention")
+    ]
+
+
+async def test_a_month_retention_began_removing_stays_refused_under_a_longer_retention_or_a_hold_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """The retention of ended sessions records the cutoff it applies as the organization's floor. Once it ran with 3
+    months kept, it may have removed some of the sessions of the month 4 months back, so Lea's read of that month
+    answers 422 at /month even after the organization keeps 120 months, and under a legal hold: neither brings back
+    what was removed, so answering again would differ from a read before the cut by one person's time."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+    old = months_back(now, 4)
+    second = dt.datetime.combine(old.replace(day=2), dt.time(0), tzinfo=dt.UTC)
+    _, lea = await beside_xavi_served(baton, application, organization, issue, start_session, day=second)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute("UPDATE organizations SET retention_months = 3 WHERE id = $1", organization.id)
+        await connection.fetch("SELECT * FROM baton.baton_sessions_apply_retention($1, 100)", organization.id)
+        await connection.execute("UPDATE organizations SET retention_months = 120 WHERE id = $1", organization.id)
+    longer = await month_answer(application, lea, organization.project_id, old)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute("UPDATE organizations SET legal_hold = true WHERE id = $1", organization.id)
+    held = await month_answer(application, lea, organization.project_id, old)
+
+    assert past_retention(longer), longer.text
+    assert past_retention(held), held.text

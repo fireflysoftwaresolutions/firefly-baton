@@ -4,7 +4,8 @@ Retention of short-lived rows (data-model.md, "Retention, partitions and erasure
 row-level security, so organization tables are cleaned once per organization from ``baton_organizations()``, each
 batch of at most ``batch_size`` rows in its own short transaction, through the index on the age column. Active
 intervals and inbox items follow the organization's journal retention and are kept under a legal hold, as the journal
-is; an inbox item goes once it was created before the cutoff, open or done, as the export and the processing notice
+is; each batch of active intervals first raises the organization's activity retention floor to its cutoff (revision
+0086). An inbox item goes once it was created before the cutoff, open or done, as the export and the processing notice
 state, except an open standing ask (D493, D560: lessons that wait for a project's contributors, a placeholder that
 waits to be merged), which is current state dated when the wait began and goes once it closes. Each batch reads its
 cutoff in its own unit with the organization ``FOR SHARE``, so a legal hold an admin sets meanwhile waits for the batch
@@ -89,6 +90,7 @@ class Cleanup:
     kept: str | None = None  # rows past the cutoff that stay, as a condition on the row ``x``
     only: str | None = None  # the only rows it removes, as a condition on ``x``: its index's partial predicate
     erases: str | None = None  # a column naming a text of the row's that goes with it (on the age column's index)
+    floor: bool = False  # raises the organization's activity retention floor to its cutoff in each batch's unit
 
 
 STANDING_ASKS = "x.done_at IS NULL AND x.kind = 'notice' AND x.ref_type IN ('lessons', 'placeholder')"
@@ -102,7 +104,7 @@ CLEANUPS: tuple[Cleanup, ...] = (
     Cleanup("client_events", "received_at", timedelta(days=30)),
     Cleanup("watch_client_events", "received_at", timedelta(days=30)),
     Cleanup("runner_token_uses", "used_until", timedelta(0)),
-    Cleanup("active_intervals", "last_event_at", JOURNAL_RETENTION),
+    Cleanup("active_intervals", "last_event_at", JOURNAL_RETENTION, floor=True),
     Cleanup("inbox_items", "created_at", JOURNAL_RETENTION, per_member=True, kept=STANDING_ASKS),
     Cleanup("device_authorizations", "expires_at", timedelta(days=1), per_organization=False),
     Cleanup("console_login_attempts", "created_at", timedelta(minutes=10), per_organization=False),
@@ -131,6 +133,13 @@ _JOURNAL_CUTOFF = text(
 )
 """The cutoff of a journal-retention cleanup, read in the batch's own unit with the organization ``FOR SHARE``: a
 legal hold that commits while the batch runs waits for it, so no batch deletes after a hold."""
+_RAISE_FLOOR = text(
+    "INSERT INTO baton.activity_retention_floors AS f (org_id, cutoff) VALUES (:org_id, :cutoff) "
+    "ON CONFLICT (org_id) DO UPDATE SET cutoff = EXCLUDED.cutoff, raised_at = now() WHERE f.cutoff < EXCLUDED.cutoff"
+)
+"""The organization's activity retention floor raised to the cutoff a batch applies, in the batch's unit and before it
+removes, never lowered, as ``baton_sessions_apply_retention`` raises it: a month a batch may begin to remove stays
+refused to the accounting reads whatever the retention or a legal hold says later (revision 0086)."""
 _ENSURE_PARTITIONS = text("SELECT baton.baton_journal_ensure_partitions(:months_ahead)")
 _LEGAL_HOLD = text("SELECT o.legal_hold FROM baton.organizations o WHERE o.id = :org_id")
 _HISTORY_RETENTION = text("SELECT baton.baton_history_apply_retention(:org_id, :batch_size)")
@@ -317,6 +326,8 @@ class MaintenanceJobs:
                 if cutoff is None:
                     return 0
                 async with unit_session() as session:
+                    if cleanup.floor:
+                        await session.execute(_RAISE_FLOOR, {"org_id": org_id, "cutoff": cutoff})
                     result = await session.execute(statement, {"cutoff": cutoff, "batch_size": self._batch_size})
                 return int(result.rowcount)  # type: ignore[attr-defined]
 

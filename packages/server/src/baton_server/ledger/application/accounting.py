@@ -185,13 +185,12 @@ class AccountingService:
 
     async def _month(self, principal: Principal, value: str | None) -> tuple[CalendarMonth, dt.datetime]:
         """The month a read takes, unless it has not started or the organization's retention is removing it: the
-        cutoff is the database's, as the retention computes it, so no month a read answers has lost any of its own
-        time."""
+        cutoff is the database's, as the retention computes it, and never earlier than the furthest one it applied, so
+        no month a read answers has lost any of its own time, whatever the retention or a legal hold says later."""
         now = await self._clock.now()
         month = calendar_month(value, zone(await self._directory.time_zone(principal.org_id)), now)
         months = await self._directory.retention_months(principal.org_id)
-        cutoff = await self._intervals.retention_cutoff(now, months) if months is not None else None
-        return retained(month, cutoff), now
+        return retained(month, await self._intervals.retention_cutoff(principal.org_id, now, months)), now
 
     async def _labels(self, principal: Principal, spans: Sequence[Span]) -> dict[GroupBy, Callable[[Span], str]]:
         """What names a span's item, project and kind of work in a read's groups and cells; "none" for none."""

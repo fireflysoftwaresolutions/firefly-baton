@@ -2074,6 +2074,15 @@ CREATE INDEX active_intervals_member_ix ON active_intervals USING gist (org_id, 
 CREATE INDEX active_intervals_project_ix ON active_intervals USING gist (org_id, project_id, period);
 CREATE INDEX active_intervals_item_ix ON active_intervals (org_id, item_id) WHERE item_id IS NOT NULL;
 CREATE INDEX active_intervals_age_ix ON active_intervals (last_event_at);  -- retention cleanup
+
+-- The furthest cutoff an organization's retention of ended sessions and active intervals applied (0086): both
+-- retentions raise it in the unit that removes, never lower it, and the accounting reads refuse a month that starts
+-- before it, or before now less retention_months, plus an interval's 5-minute tail.
+CREATE TABLE activity_retention_floors (
+  org_id    uuid PRIMARY KEY,
+  cutoff    timestamptz NOT NULL,
+  raised_at timestamptz NOT NULL DEFAULT now()
+);
 ```
 
 An event of a session extends its open interval (`upper(period) = last_event + 5 min`) when it arrives before that
@@ -3586,7 +3595,7 @@ policy changes (D821).
 | `schema_documents` | Kept as long as the organization exists (immutable) | — |
 | `findings`, `citations`, `check_citation_outcomes`, `run_step_checkpoints` | With their results and runs (never deleted in v1); quotes and notes are erasable texts | Erasure |
 | `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). An ended session follows the journal, counted from `ended_at`, with the rows that are only its own (lanes, activities, status blocks, log lines, session tokens, client events, active intervals, notices, console links, lesson recall marks); the records that stay (results, approvals, checks, comments, decisions, handoffs, plan revisions, requests, run messages, runs, run steps and their checkpoints, other tokens, forks) let go of it, its lanes, and its activities. A session stays while a claim names it, one of its lanes or one of its activities (an activity claim another session holds, a parked claim that keeps its activity), while another session's activity names one of its lanes, and while a run, a handoff or a run step that names it changed inside the retention (a run that has not changed since the cutoff lets go of it, `Run.session` null, D573). The records that stay keep their earlier references as history versions, except checks, plan revisions, run messages and run step checkpoints, which are insert-only and have no history table: their reference is set to null in place. Legal hold stops removal | Daily at 03:05 (`SessionRetention`): `baton_sessions_apply_retention` (0057, its selection 0058), 1,000 sessions a unit, oldest first on `sessions_ended_ix`, each batch journaled as `retention.state_removed`; the session's own rows go with `baton.journal_maintenance` on, without history; every column that names a session, a lane, an activity or a token has an index for the deletes' checks |
-| `active_intervals` | Same as the journal; legal hold stops removal | Hourly, through `active_intervals_age_ix` |
+| `active_intervals` | Same as the journal; legal hold stops removal. Each batch first raises `activity_retention_floors` to its cutoff, never lowering it, as `baton_sessions_apply_retention` does (0086) | Hourly, through `active_intervals_age_ix` |
 | `inbox_items` | Same as the journal, counted from `created_at`, open or done (D501), except an open standing ask (`notice` about `lessons:` or `placeholder:`, D493), which is current state dated when its wait began and goes once it closes (D560); legal hold stops removal | Hourly, each member's items below the cutoff on `inbox_items_member_ix` (one index range per member; no index leads with `created_at`) |
 | `device_authorizations` | 1 day after expiry | Hourly, through `device_authorizations_age_ix` (0057), every status |
 | `console_login_attempts` | 10 minutes | Hourly, through `console_login_attempts_age_ix` |
@@ -3977,6 +3986,17 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: the furthest retention cutoff applied is kept per organization
+
+- **Added:** `activity_retention_floors`, one row per organization: the furthest cutoff its retention of ended
+  sessions and active intervals applied, and when it last moved. Revision 0086, expand only, takes no lock on a table
+  the running version writes; row-level security as every tenant table; the runtime role reads, inserts and updates.
+- **Changed:** `baton_sessions_apply_retention` (same signature) and the hourly `active_intervals` cleanup raise the
+  floor to the cutoff they apply, in the unit that removes and never under a legal hold, and never lower it. The
+  accounting reads refuse a month that starts before the floor, or before now less `retention_months`, plus an
+  interval's 5-minute tail, so a longer retention or a legal hold set later never brings back a month retention began
+  removing. The floor is read on its primary key (an Index Scan, 0.07 ms on PostgreSQL 17).
 
 ### 2026-12-25: pushed commits marked as pushed
 

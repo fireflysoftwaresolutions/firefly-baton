@@ -967,11 +967,11 @@ async def test_the_retention_cutoff_counts_the_months_back_in_the_database_sessi
     is 05:00 on February 28, the day clamped, which is 13:00 UTC once the offset changes, an hour after the same months
     counted in UTC; in UTC, 23:56 on December 31, 2027 less 13 months is 23:56 on November 30, 2026."""
 
-    async def cutoff(zone: str, at: dt.datetime, months: int) -> dt.datetime:
-        async def work() -> dt.datetime:
+    async def cutoff(zone: str, at: dt.datetime, months: int) -> dt.datetime | None:
+        async def work() -> dt.datetime | None:
             async with unit_session() as session:
                 await session.execute(text("SELECT set_config('TimeZone', :zone, true)"), {"zone": zone})
-            return await intervals.retention_cutoff(at, months)
+            return await intervals.retention_cutoff(organization.id, at, months)
 
         return await run(organization, work)
 

@@ -43,6 +43,9 @@ class ResultQuery:
     unattributed: bool | None = None
     sha: str | None = None
     member_id: uuid.UUID | None = None
+    member_ids: frozenset[uuid.UUID] | None = None
+    """Results of any of these members, by ``member_id``'s rule (the producer's member, else whom it acted for): a
+    team's work, read at once; none named, none answered."""
     since: dt.datetime | None = None
     step_id: uuid.UUID | None = None
     item_ids: frozenset[uuid.UUID] | None = None
@@ -330,10 +333,12 @@ class IntervalStore(Protocol):
         """Intervals that overlap ``[start, end)`` and match the query."""
         ...
 
-    async def retention_cutoff(self, at: dt.datetime, months: int) -> dt.datetime:
-        """``at`` less ``months`` calendar months, computed as the retention of ended sessions and active intervals
-        computes its cutoff from its ``now()``: in the database session's calendar, the day clamped to the target
-        month's length. With ``at`` the unit's ``now()``, it is the cutoff a retention run in this unit would use."""
+    async def retention_cutoff(self, org_id: uuid.UUID, at: dt.datetime, months: int | None) -> dt.datetime | None:
+        """The furthest of the organization's activity retention floor (the furthest cutoff its retention of ended
+        sessions and active intervals applied, never lowered) and ``at`` less ``months`` calendar months, computed as
+        that retention computes its cutoff from its ``now()``: in the database session's calendar, the day clamped to
+        the target month's length. ``months`` is None under a legal hold, which applies no new cutoff but keeps the
+        floor; None when there is neither."""
         ...
 
 

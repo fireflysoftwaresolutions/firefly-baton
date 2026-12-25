@@ -220,6 +220,41 @@ async def test_a_legal_hold_keeps_active_intervals_like_the_journal(
     assert remaining["live_events"] == 0
 
 
+async def floor_of(baton: Any, org: Any) -> Any:
+    """The organization's activity retention floor, or None before any retention applied one."""
+    async with baton.transaction("baton_app", org.id) as connection:
+        return await connection.fetchval("SELECT cutoff FROM baton.activity_retention_floors WHERE org_id = $1", org.id)
+
+
+async def months_back(baton: Any, org: Any, months: int) -> Any:
+    async with baton.transaction("baton_app", org.id) as connection:
+        return await connection.fetchval("SELECT now() - make_interval(months => $1)", months)
+
+
+async def test_the_active_intervals_cleanup_raises_the_retention_floor_to_its_cutoff_and_never_lowers_it(
+    baton: Any, jobs: MaintenanceJobs, organization: Any
+) -> None:
+    """The cleanup records the cutoff it applies, now() less retention_months, as the organization's floor in the
+    unit that removes; a later run under a longer retention, or under a legal hold, leaves the floor where it was, so a
+    month it began removing stays refused."""
+    await set_retention(baton, organization, 3)
+    await short_lived_rows(baton, organization, "400 days")
+    earliest = await months_back(baton, organization, 3)
+    await jobs.remove_expired_rows()
+    raised = await floor_of(baton, organization)
+    latest = await months_back(baton, organization, 3)
+    await set_retention(baton, organization, 120)
+    await jobs.remove_expired_rows()
+    longer = await floor_of(baton, organization)
+    await set_retention(baton, organization, 120, legal_hold=True)
+    await jobs.remove_expired_rows()
+    held = await floor_of(baton, organization)
+
+    assert raised is not None
+    assert earliest <= raised <= latest
+    assert (longer, held) == (raised, raised)
+
+
 async def test_rows_that_precede_an_organization_expire_too(baton: Any, jobs: MaintenanceJobs) -> None:
     marker = uuid.uuid4().hex[:8]
     async with baton.connect("baton_app") as connection:

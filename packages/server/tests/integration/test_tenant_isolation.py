@@ -157,6 +157,7 @@ BEGIN
     VALUES (o, gen_random_uuid(), 'result', res::text, 'wasGeneratedBy', 'activity', act::text, gen_random_uuid());
   INSERT INTO active_intervals (org_id, id, session_id, agent_id, period, last_event_at)
     VALUES (o, gen_random_uuid(), sess, agent, tstzrange(now() - interval '1 hour', now()), now());
+  INSERT INTO activity_retention_floors (org_id, cutoff) VALUES (o, now() - interval '13 months');
 
   INSERT INTO handoffs (org_id, id, sender_kind, sender_session_id, sender_member_id, receiver_kind, receiver_member_id, context, expires_at)
     VALUES (o, h, 'session', sess, m1, 'member', m1, '{}', now() + interval '1 day');
