@@ -462,9 +462,7 @@ def time_report(cells: Sequence[Cell], reader_member_id: uuid.UUID | None) -> tu
 
     def shown(members: Sequence[tuple[Cell, bool]]) -> Figure:
         part = [span for cell, _ in members for span in cell.spans]
-        if not _may_show(part, reader_member_id):
-            return figure(part, reader_member_id)
-        if all(may for _, may in members):
+        if _may_show(part, reader_member_id) and all(may for _, may in members):
             return figure(part, reader_member_id)
         return withheld(part, reader_member_id)
 
