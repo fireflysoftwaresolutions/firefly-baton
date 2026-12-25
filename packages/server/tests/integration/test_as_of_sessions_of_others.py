@@ -46,6 +46,11 @@ ENDED_THREE_DAYS_AGO = (
     "UPDATE baton.sessions SET state = 'ended', ended_at = now() - interval '3 days', end_reason = 'host_end', "
     "lease_end = now() - interval '3 days' WHERE org_id = :org AND id = :session"
 )
+WITHHELD = (
+    "Other members' sessions that ended more than 24 hours ago are left out: only an admin or an auditor reads them, "
+    "with an access reason."
+)
+"""``SessionPage.withheld``: the fixed sentence, naming no member, session or count."""
 
 
 async def sessions_as_of(rest: httpx.AsyncClient, project: str, moment: int, headers: dict[str, str]) -> Any:
@@ -59,9 +64,10 @@ async def test_a_lead_reading_as_of_a_moment_ana_worked_is_told_why_her_session_
     payments: Payments,  # noqa: F811
     client: httpx.AsyncClient,  # noqa: F811
 ) -> None:
-    """AC-234 (in part: the answer does not say why yet): Ana's session S-4 ran at a moment and ended three days ago.
-    Lea reads Payments' sessions as of that moment: S-4 is left out. Ida reads them as of the same moment with the
-    reason "refund incident review": S-4 is listed, and the journal records her read with that reason."""
+    """AC-234: Ana's session S-4 ran at a moment and ended three days ago. Lea reads Payments' sessions as of that
+    moment: S-4 is left out, and the page says why without naming it. Ida reads them as of the same moment with the
+    reason "refund incident review": S-4 is listed, nothing is left out, and the journal records her read with that
+    reason."""
     s4 = uuid.uuid4()
     values = {"org": payments.org_id, "session": s4, "member": payments.ana}
 
@@ -78,11 +84,13 @@ async def test_a_lead_reading_as_of_a_moment_ana_worked_is_told_why_her_session_
 
     lea = await sessions_as_of(client, project, moment, payments.lea.headers())
     assert encode("ses", s4) not in [one["id"] for one in lea["items"]], "S-4 ended three days ago: Lea may not see it"
+    assert lea.get("withheld") == WITHHELD
     assert len(await history_reads(baton, payments.org_id)) == reads_before, "Lea's read records nothing"
 
     reason = {"X-Baton-Access-Reason": "refund incident review"}
     ida = await sessions_as_of(client, project, moment, payments.ida.headers(**reason))
     assert encode("ses", s4) in [one["id"] for one in ida["items"]], "Ida reads S-4 with her reason"
+    assert ida.get("withheld") is None, "Ida's page leaves nothing out"
     recorded = await history_reads(baton, payments.org_id)
     assert [(entry["member_id"], entry["reason"]) for entry in recorded[reads_before:]] == [
         (payments.ida.member_id, "refund incident review")

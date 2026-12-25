@@ -73,7 +73,7 @@ from baton_server.execution.application.ports import (
     SessionRepository,
 )
 from baton_server.execution.application.runs import RunService
-from baton_server.execution.application.sessions import SessionService, SessionWork
+from baton_server.execution.application.sessions import WITHHELD, SessionService, SessionWork
 from baton_server.execution.application.takes import StepTakes
 from baton_server.execution.application.views import (
     Representations,
@@ -186,7 +186,10 @@ class ListSessionsHandler(QueryHandler[ListSessions, Body]):
         found = await self._sessions.list(query.principal, query.query, query.page, moment=query.moment)
         at = query.moment.committed_at if query.moment is not None else await self._clock.now()
         bodies = await self._views.sessions(query.principal.org_id, list(found.items), at, moment=query.moment)
-        return page(bodies, found.next_cursor)
+        body = page(bodies, found.next_cursor)
+        if query.moment is not None:
+            body["withheld"] = WITHHELD if found.withheld else None
+        return body
 
 
 @query_handler

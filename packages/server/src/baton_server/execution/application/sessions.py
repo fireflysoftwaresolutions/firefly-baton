@@ -105,6 +105,9 @@ class SessionStartRequest:
     outage_from: dt.datetime | None = None
     """An outage replay's only: the start its device buffered for a session born offline, which the session keeps
     when this start creates it (D456); a start that resumes a live session leaves the session's as it is."""
+    cloud: bool = False
+    """A cloud session's start (R38.8, D30): it runs on the member's cloud device for its host, with trust
+    ``cloud_reported``, and only advises."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +141,22 @@ class RevokedSessions:
 
     sessions_ended: int
     claims_released: int
+
+
+WITHHELD = (
+    "Other members' sessions that ended more than 24 hours ago are left out: only an admin or an auditor reads them, "
+    "with an access reason."
+)
+"""``SessionPage.withheld``: why a page read as of a past moment leaves sessions out (D51, R51.6). The sentence is
+fixed: it names no member, no session and no count."""
+
+
+@dataclass(frozen=True, slots=True)
+class SessionsPage(Page[Session]):
+    """A page of ``listSessions``. ``withheld``: the read, as of a past moment, left out at least one session of
+    another member that has ended more than 24 hours before the read (``SessionPage.withheld``)."""
+
+    withheld: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +266,8 @@ class SessionService(ConsoleSessionStarter):
         ):
             # A revocation that locked the device first has revoked the token this start authenticated with.
             raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
+        if request.cloud:
+            principal = await self._identity.cloud_principal(principal, host_kind=request.host_kind)
         now = await self._clock.now()
         project = await self._projects.resolve(principal, request.remote, request.path) if request.remote else None
         if request.project_id is not None:
@@ -624,7 +645,7 @@ class SessionService(ConsoleSessionStarter):
 
     async def list(
         self, principal: Principal, query: SessionQuery, page: PageRequest, *, moment: AsOf | None = None
-    ) -> Page[Session]:
+    ) -> SessionsPage:
         """D51: others' sessions only while live and for 24 hours after they end; a member or device filter that
         names another member's history needs the admin or auditor role and the access reason. As of ``moment``, the
         sessions that matched then, each as it stood then; the rights, and those 24 hours, are counted from now."""
@@ -668,16 +689,18 @@ class SessionService(ConsoleSessionStarter):
         )
         visible = await self.visible_projects(principal)
         items = [s for s in found.items if other or own_history or sees(principal, s.project_id, s.member_id, visible)]
+        withheld = False
         if moment is not None and ended_since is not None:
-            items = await self._within_window(principal, items, ended_since, query.access_reason)
-        return Page(items, found.next_cursor)
+            items, withheld = await self._within_window(principal, items, ended_since, query.access_reason)
+        return SessionsPage(items, found.next_cursor, withheld)
 
     async def _within_window(
         self, principal: Principal, items: list[Session], ended_since: dt.datetime, reason: str | None
-    ) -> list[Session]:
+    ) -> tuple[list[Session], bool]:
         """As of a past moment, others' sessions that have ended over 24 hours before now, counted on their row of
         today, as today's rights decide (D51, D81): an admin or auditor who gives the access reason reads them, one
-        access.member_history_read entry per member whose history it shows; anyone else reads them left out."""
+        access.member_history_read entry per member whose history it shows; anyone else reads them left out. Answers
+        the sessions shown and whether any was left out."""
         others = [s.id for s in items if s.member_id != principal.member_id]
         today = await self._sessions.many(principal.org_id, others) if others else {}
         beyond = {
@@ -686,7 +709,7 @@ class SessionService(ConsoleSessionStarter):
             if session.state is SessionState.ENDED and session.ended_at is not None and session.ended_at < ended_since
         }
         if not beyond:
-            return items
+            return items, False
         if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR) and reason is not None:
             for member in dict.fromkeys(s.member_id for s in items if s.id in beyond and s.member_id is not None):
                 await self._identity.permit_history_read(
@@ -696,8 +719,8 @@ class SessionService(ConsoleSessionStarter):
                     filters=["as_of"],
                     reason_header=reason,
                 )
-            return items
-        return [s for s in items if s.id not in beyond]
+            return items, False
+        return [s for s in items if s.id not in beyond], True
 
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._projects.visible(principal)

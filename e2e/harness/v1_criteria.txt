@@ -230,7 +230,7 @@ AC-230	named	A briefing renders the same twice
 AC-231	named	[e2e] The state agrees with the journal, and a difference is found
 AC-232	named	[e2e] A claim as of yesterday, and an item before it existed
 AC-233	named	A past moment never brings back erased data
-AC-234	open	Past sessions of others follow D51
+AC-234	named	Past sessions of others follow D51
 AC-235	named	The console's time control shows the past without actions
 AC-236	named	[e2e] A replica killed mid-transaction leaves one effect after the retry
 AC-237	named	[e2e] A step interrupted by a crash is resumed from its checkpoint
