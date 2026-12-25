@@ -43,6 +43,10 @@ HOOKLESS = (
 class StartSession(Command[Body]):
     principal: Principal
     body: Mapping[str, Any]
+    cloud_on_connector: bool = False
+    """REST ``startSession`` sets it: there a start on the member's connector token is a cloud's hook or CLI, so it
+    starts a cloud session (contracts/hooks.md "Cloud sessions"). ``baton_session`` leaves it off: a claude.ai or
+    ChatGPT chat's session runs on its connector device (contracts/mcp.md "Sessions")."""
 
 
 @dataclass(frozen=True)
@@ -119,7 +123,7 @@ class StartSessionHandler(CommandHandler[StartSession, Body]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: StartSession) -> Body:
-        connector = command.principal.token_kind == CONNECTOR_TOKEN
+        connector = command.cloud_on_connector and command.principal.token_kind == CONNECTOR_TOKEN
         started = await self._sessions.start(command.principal, start_request(command.body, connector=connector))
         return await self._started(command.principal, started)
 

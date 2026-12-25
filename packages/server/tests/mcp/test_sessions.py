@@ -17,6 +17,7 @@ from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running, add_member
 from packages.server.tests.mcp.support import HOSTILE, MODERN, VERSIONS, connected, http, path_claim, problem, text_of
+from packages.server.tests.mcp.test_live_board_snapshot import connector_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
@@ -457,3 +458,33 @@ async def test_another_members_direct_session_named_as_claims_session_answers_as
     answers = [(problem(answer)["slug"], problem(answer)["status"]) for answer in named]
     assert answers[0] == answers[1]
     assert answers[0][0] != "forbidden"
+
+
+async def test_a_claude_chats_session_runs_on_its_connector_device_and_its_next_call_acts_in_it(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """A claude.ai chat's ``baton_session`` on its connector token is an MCP connector session (contracts/mcp.md
+    "Sessions"): it runs on the chat's connector device with the connector's trust, makes no cloud device, and the
+    chat's next call that names it acts in it. Only a cloud's hook or CLI start over REST starts a cloud session."""
+    ana = await add_member(baton, organization, "Ana")
+    device = await connector_of(baton, organization, ana)
+    chat = await issue(organization, kind=TokenKind.CONNECTOR, member=device)
+    async with connected(application.url, chat, MODERN) as client:
+        opened = await client.call_tool("baton_session", {"project": encode("prj", organization.project_id)})
+        assert not opened.is_error, text_of(opened)
+        handle = (opened.structured_content or {})["session"]["id"]
+        question = {"resource": {"kind": "named", "named": "question:eu-pricing-de"}, "mode": "exclusive"}
+        claimed = await client.call_tool("baton_claim", {**question, "session": handle})
+    async with baton.transaction("baton_app", organization.id) as connection:
+        session = await connection.fetchrow(
+            "SELECT device_id, trust FROM sessions WHERE org_id = $1 AND id = $2",
+            organization.id,
+            decode(handle, "ses"),
+        )
+        clouds = await connection.fetchval(
+            "SELECT count(*) FROM devices WHERE org_id = $1 AND member_id = $2 AND kind = 'cloud'",
+            organization.id,
+            ana.member_id,
+        )
+    assert (session["device_id"], session["trust"], clouds) == (device.device_id, "mcp_connector", 0)
+    assert not claimed.is_error, text_of(claimed)

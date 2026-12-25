@@ -46,7 +46,7 @@ class HookController:
         principal = current_principal()
         return await self._gateway.send(
             request,
-            StartSession(principal, body.wire()),
+            StartSession(principal, body.wire(), cloud_on_connector=True),
             lambda started: Answer(started, 200 if started["resumed"] else 201),
             omit=SECRET,
             on_replay=self._reissued(principal),
