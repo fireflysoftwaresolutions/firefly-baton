@@ -244,17 +244,22 @@ def _part_may_show(part: Iterable[Span], rest: Iterable[Span], reader_member_id:
 
 
 def numbered_rows(
-    rows: Sequence[EstimateScope], reader_member_id: uuid.UUID | None, tz: ZoneInfo | None = None
+    rows: Sequence[EstimateScope],
+    reader_member_id: uuid.UUID | None,
+    tz: ZoneInfo | None = None,
+    whole: Callable[[EstimateScope], bool] | None = None,
 ) -> list[bool]:
     """Whether each row of an estimates report carries a number (R36.2, ADR 0055), decided in the report's order,
     innermost first (steps, runs, items, kinds of work): its time is the reader's alone or covers at least 3 people,
     and so is the part of it outside every earlier row inside it (whose steps it holds) that carries a number, so
     that no difference between rows shows the time of fewer than 3 other people. With ``tz``, a row whose time falls
     in more than one month of that zone is numbered only when its time in each month is so too (C-SN-07), so a time
-    report of one month cannot be subtracted from it."""
+    report of one month cannot be subtracted from it. With ``whole`` (:func:`whole_cells` over the row's project), a
+    row is numbered only when it holds whole cells of the time report up to the reader's own time (ADR 0058), and a
+    row that does not counts as a row without a number for the rows around it."""
     shown: list[bool] = []
     for index, row in enumerate(rows):
-        numbered = _may_show(row.spans, reader_member_id)
+        numbered = (whole is None or whole(row)) and _may_show(row.spans, reader_member_id)
         if numbered and tz is not None:
             numbered = all(_may_show(part, reader_member_id) for part in month_parts(row.spans, tz).values())
         if numbered:
@@ -462,6 +467,42 @@ def month_cells(
         Cell(*key, tuple(members), tuple(others.get(key, ())))
         for key, members in sorted(parts.items(), key=lambda bucket: bucket[0])
     ]
+
+
+def whole_cells(
+    part: Sequence[Span],
+    rest: Sequence[Span],
+    days: Sequence[tuple[str, dt.datetime, dt.datetime]],
+    labels: Mapping[GroupBy, Callable[[Span], str]],
+    reader_member_id: uuid.UUID | None,
+) -> bool:
+    """Whether time narrower than a cell (an estimates row's steps or item, up to its close) may be numbered beside
+    the time report's cells (ADR 0058): in each cell of ``days`` it touches, its part is the reader's own, or covers
+    at least 3 people while ``rest``, everyone else's time there, holds no one's time but the reader's. The time
+    report decides each cell of a narrowed read the same way."""
+    return all(
+        _part_may_show(cell.spans, cell.rest, reader_member_id) for cell in month_cells(part, days, labels, rest=rest)
+    )
+
+
+def remainder(spans: Iterable[Span], taken: Iterable[Span]) -> list[Span]:
+    """The time of ``spans`` that ``taken`` does not hold, session by session: a session's intervals never overlap,
+    so a taken span is a stretch of one of them, such as an estimates row's step up to its close."""
+    held: dict[uuid.UUID, list[tuple[dt.datetime, dt.datetime]]] = {}
+    for span in taken:
+        held.setdefault(span.session_id, []).append((span.start, span.end))
+    found: list[Span] = []
+    for span in spans:
+        pieces = [(span.start, span.end)]
+        for lower, upper in held.get(span.session_id, ()):
+            pieces = [cut for a, b in pieces for cut in ((a, min(b, lower)), (max(a, upper), b)) if cut[0] < cut[1]]
+        found += [replace(span, start=a, end=b) for a, b in pieces]
+    return found
+
+
+def day_start(at: dt.datetime, tz: ZoneInfo) -> dt.datetime:
+    """The start of ``at``'s day in ``tz``, in UTC."""
+    return _midnight(at.astimezone(tz).date(), tz)
 
 
 @dataclass(frozen=True, slots=True)

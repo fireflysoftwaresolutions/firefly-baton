@@ -40,12 +40,15 @@ from baton_server.ledger.domain.accounting import (
     calibration,
     clip,
     day_parts,
+    day_start,
     month_cells,
     numbered_rows,
     place_event,
+    remainder,
     replayable,
     settled,
     time_report,
+    whole_cells,
     withheld,
     zone,
 )
@@ -302,7 +305,7 @@ class AccountingService:
         )
         rows: list[EstimateRow] = []
         for lines, kinds in sets:
-            rows += self._project_rows(principal, query, month, now, lines, kinds, spans)
+            rows += await self._project_rows(principal, query, month, now, lines, kinds, spans)
         scope = "run" if query.run_id is not None else "project" if query.project_id is not None else "organization"
         return EstimatesView(scope, rows, month.key, month.final_from)
 
@@ -343,7 +346,7 @@ class AccountingService:
             )
         return spans
 
-    def _project_rows(
+    async def _project_rows(
         self,
         principal: Principal,
         query: AccountingEstimates,
@@ -361,7 +364,8 @@ class AccountingService:
             )
             for _, block in kinds
         ]
-        numbered = numbered_rows(scopes, principal.member_id, month.zone)
+        whole = await self._whole_cells(principal, month, now, scopes)
+        numbered = numbered_rows(scopes, principal.member_id, month.zone, whole)
         final = month.is_final(now)
         selected = self._selected(query, lines)
         rows: list[EstimateRow] = []
@@ -385,6 +389,29 @@ class AccountingService:
                     )
                 )
         return rows
+
+    async def _whole_cells(
+        self, principal: Principal, month: CalendarMonth, now: dt.datetime, scopes: Sequence[EstimateScope]
+    ) -> Callable[[EstimateScope], bool]:
+        """Whether a row of one project holds whole cells of the time report (ADR 0058): its time beside everyone's
+        time in the projects it touches, from the day its rows' time starts to the month's end, in the cells of the
+        organization's days. A row's rest is that time less the row's, session by session, so it holds other steps'
+        time and the row's own steps after its close. The month is final before a row shows a number, so no replay
+        can change the rest."""
+        parts = [span for scope in scopes for span in scope.spans]
+        if not parts:
+            return lambda row: True
+        start = day_start(min(span.start for span in parts), month.zone)
+        end = max(month.end, *(span.end for span in parts))
+        projects = frozenset(span.project_id for span in parts if span.project_id is not None)
+        around = await self._spans(principal, IntervalQuery(project_ids=projects), start, end, now) if projects else []
+        days = calendar_days(start, end, month.zone)
+        labels = await self._labels(principal, [*around, *parts])
+
+        def whole(row: EstimateScope) -> bool:
+            return whole_cells(row.spans, remainder(around, row.spans), days, labels, principal.member_id)
+
+        return whole
 
     @staticmethod
     def _selected(query: AccountingEstimates, lines: Sequence[Planned]) -> list[Planned]:

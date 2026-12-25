@@ -102,6 +102,7 @@ async def test_dans_review_step_is_never_the_difference_of_two_estimates_reads(p
     writing = uuid.UUID(int=2004)  # another kind of work, which the review filter leaves out
     for member in (ANA, BEN, CARA):
         await worked(payments, member, at(14, 13), 25, step=writing)
+    payments.execution.kinds = dict.fromkeys((*samples, together, dans, spanning), KIND) | {writing: "writing"}
     payments.execution.plans = [
         *(step_row(step, 5, at(2, 8 + n // 4, (n % 4) * 10 + 6, month=11)) for n, step in enumerate(samples)),
         step_row(spanning, 60, at(1, 10)),

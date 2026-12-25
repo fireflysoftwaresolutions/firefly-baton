@@ -15,18 +15,23 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
 from baton_server.ledger.domain.accounting import (
+    EstimateScope,
     Figure,
     GroupBy,
     Span,
     calendar_days,
+    figure,
     month_cells,
+    numbered_rows,
+    remainder,
     time_report,
+    whole_cells,
     zone,
 )
 
@@ -214,3 +219,79 @@ def test_who_did_others_stretches_and_which_lie_inside_a_scope_never_moves_a_sco
     assert {key: before[key] for key in before.keys() & after.keys()} == {
         key: after[key] for key in before.keys() & after.keys()
     }
+
+
+ROW = frozenset({uuid.UUID(int=900)})
+"""The steps of one estimates row; ``Scoped.inside`` says whether a stretch lies on them."""
+
+
+def row_of(month: list[tuple[Span, bool]], close: dt.datetime, reader: uuid.UUID) -> tuple[bool, float | None]:
+    """Whether the row is numbered, and its wall minutes: its steps' time up to its close, beside everyone's time."""
+    part = [replace(span, end=min(span.end, close)) for span, on_row in month if on_row and span.start < close]
+    everyone = [span for span, _ in month]
+
+    def whole(row: EstimateScope) -> bool:
+        return whole_cells(row.spans, remainder(everyone, row.spans), DAYS, LABELS, reader)
+
+    (numbered,) = numbered_rows([EstimateScope(ROW, tuple(part))], reader, whole=whole)
+    return numbered, figure(part, reader).wall_minutes
+
+
+@st.composite
+def closed_rows(draw: st.DrawFn) -> tuple[list[Scoped], dt.datetime]:
+    """Stretches as ``scoped_months`` draws them, and a row's close inside one of them, so its steps often went on
+    after it."""
+    stretches = draw(scoped_months())
+    cut = draw(st.sampled_from(stretches))
+    day = cut.cell[0]
+    close = NOVEMBER + dt.timedelta(days=day, minutes=cut.start + draw(st.integers(0, cut.minutes)))
+    return stretches, close
+
+
+@settings(max_examples=600, deadline=None)
+@given(closed_rows(), st.sampled_from((*PEOPLE[:2], OUTSIDER)))
+def test_an_estimates_row_numbered_holds_whole_cells_and_never_moves(
+    drawn: tuple[list[Scoped], dt.datetime], reader: uuid.UUID
+) -> None:
+    """ADR 0058, estimates rows: two months hold the same stretches at the same times in the same cells, and the
+    row's steps have time in the same cells in both; they differ only in who did stretches, among people other than
+    the reader, and in whether a stretch of someone other than the reader lies on the row's steps. A row numbered in
+    both shows the same wall minutes. And a numbered row is made of whole cells: in each cell its time touches, unless
+    its time there is the reader's own, every stretch of someone other than the reader lies on its steps and ends by
+    its close, so no time report group of those cells less the row is anyone's time but the reader's."""
+    stretches, close = drawn
+    others = [person for person in PEOPLE if person != reader]
+    months: tuple[list[tuple[Span, bool]], list[tuple[Span, bool]]] = ([], [])
+    for n, stretch in enumerate(stretches):
+        member = PEOPLE[stretch.member]
+        months[0].append((stretch.span(n, member), stretch.inside))
+        if member == reader:
+            months[1].append((stretch.span(n, member), stretch.inside))
+        else:
+            redrawn = member if stretch.other_member is None else others[stretch.other_member % len(others)]
+            within = stretch.inside if stretch.other_inside is None else stretch.other_inside
+            months[1].append((stretch.span(n, redrawn), within))
+
+    def cells(month: list[tuple[Span, bool]]) -> dict[tuple[int, int, int], bool]:
+        """Each cell the row has time in, and whether anyone but the reader has time there on the row."""
+        found: dict[tuple[int, int, int], bool] = {}
+        for stretch, (span, on_row) in zip(stretches, month, strict=True):
+            if on_row and span.start < close:
+                found[stretch.cell] = found.get(stretch.cell, False) or span.member_id != reader
+        return found
+
+    assume(cells(months[0]) == cells(months[1]))
+    (first, first_wall), (second, second_wall) = (row_of(month, close, reader) for month in months)
+
+    if first and second:
+        assert first_wall == second_wall
+    for month, numbered in zip(months, (first, second), strict=True):
+        if not numbered:
+            continue
+        for cell, others_on_row in cells(month).items():
+            if others_on_row:
+                assert all(
+                    on_row and span.end <= close
+                    for stretch, (span, on_row) in zip(stretches, month, strict=True)
+                    if stretch.cell == cell and span.member_id != reader
+                ), cell

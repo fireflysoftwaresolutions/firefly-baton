@@ -745,7 +745,8 @@ async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harn
     shared, solo = uuid.UUID(int=41), uuid.UUID(int=42)
     for n, member in enumerate((ANA, BEN, CARA)):
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=shared, project=harness.project))
-    await harness.intervals.add(interval(BEN, uuid.UUID(int=9), 0, 60, step=solo, project=harness.project))
+    # the day before: a cell of its own, so the shared step's row is all of its cell's time
+    await harness.intervals.add(interval(BEN, uuid.UUID(int=9), -1440, -1380, step=solo, project=harness.project))
     harness.execution.plans = [
         Planned(NodeRef.of(NodeType.STEP, shared), 20, "backend", frozenset({shared}), closed_at=CLOSED),
         Planned(NodeRef.of(NodeType.STEP, solo), 30, "backend", frozenset({solo}), closed_at=CLOSED),
@@ -851,7 +852,9 @@ async def test_a_run_whose_steps_leave_one_persons_time_unnumbered_shows_no_numb
     harness.items.rows[item_b.id] = item_b
     for n, member in enumerate((ANA, BEN, CARA)):
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=a, project=harness.project))
-    await harness.intervals.add(interval(OUTSIDER, uuid.UUID(int=9), 0, 60, step=b, project=harness.project))
+    await harness.intervals.add(
+        interval(OUTSIDER, uuid.UUID(int=9), 0, 60, item=item_b.id, step=b, project=harness.project)
+    )
     harness.execution.plans = [
         Planned(NodeRef.of(NodeType.STEP, a), 20, "backend", frozenset({a}), closed_at=CLOSED),
         Planned(NodeRef.of(NodeType.RUN, run_a), 20, None, frozenset({a}), ITEM_ID, closed_at=CLOSED),
@@ -880,8 +883,10 @@ async def test_a_step_of_an_ended_run_shows_against_its_estimate_and_calibrates_
     for n, step in enumerate(done):
         member = (ANA, BEN, CARA)[n % 3]
         await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=step, project=harness.project))
-    for n, member in enumerate((ANA, BEN, CARA)):
-        await harness.intervals.add(interval(member, uuid.UUID(int=n + 50), 0, 60, step=ended, project=harness.project))
+    for n, member in enumerate((ANA, BEN, CARA)):  # the day before the samples: a cell of its own
+        await harness.intervals.add(
+            interval(member, uuid.UUID(int=n + 50), -1440, -1380, step=ended, project=harness.project)
+        )
     harness.execution.plans = [
         # closed first: were it a sample, the block would hold it and 19 done steps, and estimate 410 minutes
         Planned(

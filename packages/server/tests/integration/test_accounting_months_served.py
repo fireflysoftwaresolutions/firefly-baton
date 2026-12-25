@@ -772,3 +772,97 @@ async def test_team_a_less_team_b_never_gives_xavis_minutes_on_postgresql(
     assert withheld(a)
     assert withheld(b)
     assert never_gives_47(whole, a, b)
+
+
+async def on_step(
+    baton: Any,
+    organization: Organization,
+    session_id: uuid.UUID,
+    person: tuple[uuid.UUID, uuid.UUID],
+    item: uuid.UUID,
+    step: uuid.UUID,
+    start: dt.datetime,
+    minutes: int,
+) -> None:
+    """``person`` (member, agent) active ``minutes`` from ``start`` on ``step`` of ``item``, in their session."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO active_intervals (org_id, id, session_id, member_id, agent_id, project_id, item_id, step_id, "
+            "period, last_event_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            organization.id,
+            uuid.uuid4(),
+            session_id,
+            *person,
+            organization.project_id,
+            item,
+            step,
+            Range(start, start + dt.timedelta(minutes=minutes), lower_inc=True, upper_inc=False),
+            start + dt.timedelta(minutes=minutes - 5),
+        )
+
+
+async def test_a_step_row_beside_xavis_lone_afternoon_never_gives_his_minutes_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """AB-104 on the running server: a run's two review steps are on the payouts task. Ana, Ben and Cara work an hour
+    each on the first from 09:00 on November 2 and it closes at 10:00; Xavi works 47 minutes alone on the second at
+    14:00. The time report's group of the task is the whole cell, 107 wall minutes, and the first step's row, part of
+    it beside Xavi's time, is withheld, so no numbered row less a shown group is his 47 minutes."""
+    token = await issue(organization)
+    project = encode("prj", organization.project_id)
+    async with http(token) as rest:
+        created = await rest.post(
+            f"{application.url}/v1/items",
+            json={"type": "task", "title": "Reconcile the card payouts", "project": project},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    assert created.status_code == 201, created.text
+    async with baton.transaction("baton_app", organization.id) as connection:
+        payouts = await connection.fetchval("SELECT id FROM work_items WHERE org_id = $1", organization.id)
+    sessions = {"Ana": await start_session(token, organization, project_id=organization.project_id)}
+    people = {"Ana": (organization.member_id, organization.agent_id)}
+    for name in ("Ben", "Cara", "Xavi"):
+        member = await add_member(baton, organization, name)
+        people[name] = (member.member_id, member.agent_id)
+        sessions[name] = await start_session(
+            await issue(organization, member=member), organization, project_id=organization.project_id
+        )
+    _, (first, second) = await started_run(
+        application,
+        organization,
+        token,
+        sessions["Ana"],
+        kind_of_work="review",
+        steps=[
+            {"name": "Match the payouts to the bank lines", "kind_of_work": "review", "estimate_minutes": 60},
+            {"name": "Chase the missing invoice", "kind_of_work": "review"},
+        ],
+    )
+    day = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
+    await closed_step(baton, organization, first, day + dt.timedelta(hours=10))
+    for name in ("Ana", "Ben", "Cara"):
+        await on_step(
+            baton, organization, sessions[name], people[name], payouts, first, day + dt.timedelta(hours=9), 60
+        )
+    await on_step(
+        baton, organization, sessions["Xavi"], people["Xavi"], payouts, second, day + dt.timedelta(hours=14), 47
+    )
+    lea = await issue(organization, member=await add_member(baton, organization, "Lea"))
+
+    rows = await estimate_rows(application, organization, lea, "2026-11")
+    report = await november(application, lea, "project", project)
+
+    step = f"step:{encode('stp', first)}"
+    assert [(row["actual_minutes"], row.get("ratio"), row["suppressed"]) for row in rows if row["ref"] == step] == [
+        (None, None, "fewer than 3 people")
+    ]
+    assert [group["wall_minutes"] for group in report if group.get("key") == created.json()["id"]] == [107.0]
+    numbered = [
+        row["actual_minutes"] for row in rows if row["actual_minutes"] is not None and row["suppressed"] is None
+    ]
+    shown = [group["wall_minutes"] for group in report if group.get("wall_minutes") is not None]
+    assert all(round(abs(a - b), 2) != 47.0 for a in numbered for b in shown)

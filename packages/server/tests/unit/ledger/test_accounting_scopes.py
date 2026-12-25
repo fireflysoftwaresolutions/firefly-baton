@@ -13,8 +13,10 @@ import uuid
 import pytest
 
 from baton_protocol.ids import encode
-from baton_server.ledger.application.commands import AccountingExport, AccountingTime
+from baton_server.ledger.application.commands import AccountingEstimates, AccountingExport, AccountingTime
+from baton_server.ledger.application.ports import Planned
 from baton_server.ledger.domain.accounting import ActiveInterval, Figure, WorkContext
+from baton_server.ledger.domain.refs import NodeRef, NodeType
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.work.domain.items import Actor, WorkItem
 from packages.server.tests.unit.ledger.test_ledger_services import (
@@ -326,3 +328,134 @@ async def test_anas_day_shared_with_xavi_shows_fewer_than_3_people_with_her_shar
     assert seen == [("2026-12-15", 30.0, 1, SUPPRESSED)]
     total = view.total
     assert (total.wall_minutes, total.contributors, total.suppressed) == (30.0, 1, SUPPRESSED)
+
+
+# -- estimates rows (AB-104) -------------------------------------------------------------------------------------
+
+
+def step_row(harness: Harness, step: uuid.UUID, estimate: int, closed: dt.datetime) -> Planned:
+    return Planned(
+        NodeRef.of(NodeType.STEP, step),
+        estimate,
+        "backend",
+        frozenset({step}),
+        closed_at=closed,
+        project_id=harness.project,
+    )
+
+
+async def estimates(harness: Harness) -> dict[str, tuple[float | None, float | None, str | None]]:
+    """Lea's November estimates report of Payments: each row's actual minutes, ratio and reason, by ref."""
+    view = await harness.accounting.estimates(
+        AccountingEstimates(principal(LEA), project_id=harness.project, month="2026-11")
+    )
+    return {row.ref: (row.actual_minutes, row.ratio, row.suppressed) for row in view.rows}
+
+
+def never_differ_by(
+    difference: float,
+    rows: dict[str, tuple[float | None, float | None, str | None]],
+    *reads: dict[tuple[str, str], Figure],
+) -> bool:
+    """No numbered row less a shown number of a time read, or less another numbered row, is ``difference``."""
+    numbered = [actual for actual, _, why in rows.values() if actual is not None and why is None]
+    shown = [
+        value
+        for found in reads
+        for figure in found.values()
+        if figure.suppressed is None
+        for value in (figure.wall_minutes,)
+        if value is not None
+    ]
+    pairs = [*itertools.product(numbered, shown), *itertools.combinations(numbered, 2)]
+    return all(round(abs(a - b), 2) != difference for a, b in pairs)
+
+
+STEP_S1 = f"step:{encode('stp', S1)}"
+
+
+async def test_a_step_row_beside_xavis_lone_afternoon_never_gives_his_minutes(payments: Harness) -> None:
+    """AB-104: Ana, Ben and Cara work an hour each on step s1 of PAY-1 from 09:00 on November 2 and s1 closes at
+    10:00; Xavi works 47 minutes alone on step s2 of PAY-1, of the same kind of work, at 14:00. The time report's
+    PAY-1 group is the whole cell, 107 wall minutes; s1's row is part of it beside Xavi's time, so it is withheld."""
+    await beside_xavi(payments)
+    payments.execution.plans = [step_row(payments, S1, 60, at(2, 10))]
+
+    rows = await estimates(payments)
+    report = await read(payments, LEA, "project", project(payments))
+
+    assert rows[STEP_S1] == (None, None, SUPPRESSED)
+    assert report["item", "PAY-1"].wall_minutes == 107.0
+    assert never_differ_by(47.0, rows, report)
+
+
+async def test_a_step_row_whose_step_went_on_after_its_close_is_withheld(payments: Harness) -> None:
+    """AB-104: s1 closes at 10:00 and Ana works 20 minutes more on it at 11:00 that day. The time report's cell holds
+    those 20 minutes and the row, which counts s1's time up to its close, does not, so the row is withheld."""
+    pay1 = pay(payments, 1)
+    for member in (ANA, BEN, CARA):
+        await stretch(payments, member, at(2, 9), 60, item=pay1, step=S1)
+    await stretch(payments, ANA, at(2, 11), 20, item=pay1, step=S1)
+    payments.execution.plans = [step_row(payments, S1, 60, at(2, 10))]
+    payments.clock.current = at(10, 10, month=12)
+
+    rows = await estimates(payments)
+    report = await read(payments, LEA, "project", project(payments))
+
+    assert rows[STEP_S1] == (None, None, SUPPRESSED)
+    assert report["day", "2026-11-02"].wall_minutes == 80.0
+    assert never_differ_by(20.0, rows, report)
+
+
+async def test_a_step_row_alone_in_its_cells_keeps_its_number(payments: Harness) -> None:
+    """AC-507's case beside the cell rule: Ana, Ben and Cara alone on s1, closed at 10:00 with an estimate of 60. The
+    row is the whole cell and shows 60 wall minutes and ratio 1.0, the time report's November 2 group's 60."""
+    pay1 = pay(payments, 1)
+    for member in (ANA, BEN, CARA):
+        await stretch(payments, member, at(2, 9), 60, item=pay1, step=S1)
+    payments.execution.plans = [step_row(payments, S1, 60, at(2, 10))]
+    payments.clock.current = at(10, 10, month=12)
+
+    rows = await estimates(payments)
+    report = await read(payments, LEA, "project", project(payments))
+
+    assert rows[STEP_S1] == (60.0, 1.0, None)
+    assert report["day", "2026-11-02"].wall_minutes == 60.0
+
+
+async def test_a_run_that_is_all_its_cells_work_keeps_its_number(payments: Harness) -> None:
+    """A run of s1 and s2, ended at 15:00, holds Ana, Ben and Cara's hour and Xavi's 47 minutes: all the time of its
+    cell, so it shows the PAY-1 group's 107 wall minutes, while s1's row inside it, beside Xavi's time, is withheld."""
+    await beside_xavi(payments)
+    run = Planned(
+        NodeRef.of(NodeType.RUN, RUN),
+        120,
+        "backend",
+        frozenset({S1, S2}),
+        closed_at=at(2, 15),
+        project_id=payments.project,
+    )
+    payments.execution.plans = [step_row(payments, S1, 60, at(2, 10)), run]
+
+    rows = await estimates(payments)
+    report = await read(payments, LEA, "project", project(payments))
+
+    assert rows[STEP_S1] == (None, None, SUPPRESSED)
+    assert rows[f"run:{encode('run', RUN)}"][0] == 107.0 == report["item", "PAY-1"].wall_minutes
+    assert never_differ_by(47.0, rows, report)
+
+
+async def test_a_row_whose_time_spans_months_is_decided_in_each_months_cells(payments: Harness) -> None:
+    """s1 was also worked on October 31 by Ana, Ben and Cara, with Xavi beside them on s2 that day; its November
+    cell is all its own, but its October part is not the whole cell, so the row is withheld."""
+    pay1 = pay(payments, 1)
+    for member in (ANA, BEN, CARA):
+        await stretch(payments, member, at(31, 9, month=10), 30, item=pay1, step=S1)
+        await stretch(payments, member, at(2, 9), 60, item=pay1, step=S1)
+    await stretch(payments, XAVI, at(31, 14, month=10), 47, item=pay1, step=S2)
+    payments.execution.plans = [step_row(payments, S1, 90, at(2, 10))]
+    payments.clock.current = at(10, 10, month=12)
+
+    rows = await estimates(payments)
+
+    assert rows[STEP_S1] == (None, None, SUPPRESSED)

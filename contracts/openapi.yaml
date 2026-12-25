@@ -10022,8 +10022,13 @@ paths:
         has passed after it, so the figures of a month never change between two reads. Before then every row has
         actual_minutes and ratio null and suppressed "the month is not final", and final_from says when it will be. A
         row whose work spans months (an item''s runs, a kind''s block) carries numbers only when its time in each
-        month is empty, the reader''s own, or covers at least 3 people. Breaking change from from and to (contracts
-        changelog 2026-12-25).'
+        month is empty, the reader''s own, or covers at least 3 people. A row also carries numbers only when, in each
+        cell of accountingTime (day, item, project and kind of work) its time touches, its part is the reader''s own,
+        or covers at least 3 people while the rest of the cell, the time of the row''s own steps after its close
+        included, holds no one''s time but the reader''s (D1066); otherwise it has suppressed "fewer than 3 people"
+        and the reader''s own share, so no row less a time report group of its months, or less another row, shows the
+        time of fewer than 3 people other than the reader. Breaking change from from and to (contracts changelog
+        2026-12-25).'
       parameters:
       - name: project
         in: query
