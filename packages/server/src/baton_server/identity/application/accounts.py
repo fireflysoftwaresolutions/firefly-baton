@@ -46,16 +46,14 @@ MY_AGENTS: Final = "/my-agents"
 """The console page of the member's devices, tokens and delegations."""
 
 
-def refuse_agents(principal: Principal, what: str, command: str) -> None:
-    """A member's reach as themself (a delegation, another of their tokens) changes only by the person: the console
-    session, the device CLI with a person confirmation (ADR 0047) or the admin token. A token an agent holds (a
-    session, connector, delegated or service token) answers 403 ``person-required`` (C-BE-07)."""
+def refuse_agents(principal: Principal, what: str, command: str | None) -> None:
+    """A member's reach as themself (a delegation, another of their tokens or devices) changes only by the person:
+    the console session, the device token with a person confirmation (ADR 0047) or the admin token. A token an agent
+    holds (a session, connector, delegated or service token) answers 403 ``person-required`` (C-BE-07), naming the
+    CLI command when one exists."""
     if channel_of(principal) is Channel.AGENT:
-        raise PersonRequired(
-            f"{what}, in the console or with {command} outside an agent session.",
-            console_path=MY_AGENTS,
-            command=command,
-        )
+        where = f"in the console or with {command} outside an agent session" if command else "in the console"
+        raise PersonRequired(f"{what}, {where}.", console_path=MY_AGENTS, command=command)
 
 
 @service

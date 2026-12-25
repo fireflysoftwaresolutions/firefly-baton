@@ -80,9 +80,9 @@ the import's integrity check (a modified importer gets nothing in).
      a request baton cannot summarize in full is not confirmable and answers 403 `person-required`. The refused call
      stores nothing under its idempotency key, so the retry runs the write once.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
-     agent (`person-required`), in 39 operations that carry the header (putProjectGrant and revokeProjectGrant
+     agent (`person-required`), in 40 operations that carry the header (putProjectGrant and revokeProjectGrant
      added on 2026-12-22; approvePlan, approveStep, approveResult, rejectResult and deleteProjectGrant later that
-     day, ADR 0050, D311; createDelegation, revokeDelegation and revokeToken on 2026-12-25). The parts of a write an agent may make alone need no confirmation. Admin tokens (a fresh
+     day, ADR 0050, D311; createDelegation, revokeDelegation, revokeToken and revokeDevice on 2026-12-25). The parts of a write an agent may make alone need no confirmation. Admin tokens (a fresh
      console sign-in, one hour, ADR 0024) and console sessions
      need none. At `/mcp`, a device token never counts as the person for such a write: the tool answers
      `person-required`.
@@ -190,3 +190,9 @@ C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls
 > revocation of another member's delegation or token keeps ADR 0024's recent sign-in or admin token. Rejected:
 > leaving the rule to the CLI, which refuses these commands inside an agent session, since an agent holding its
 > own token calls the API directly.
+>
+> **Amended** (2026-12-25, C-BE-07): decision 4 covers 40 operations. `revokeDevice` of another of the member's
+> devices, one the calling credential is not bound to, follows the same rule: a session, connector or delegated
+> token answers 403 `person-required` and the device token takes a person confirmation. Every credential revokes the
+> device it is bound to at once, a logout of that device, and an admin's revocation of another member's device keeps
+> ADR 0024's recent sign-in or admin token.

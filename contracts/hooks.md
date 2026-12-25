@@ -690,9 +690,10 @@ milestone, team, capacity and away commands need the device token, outside any a
 agent with a shell can run the CLI with the device token, so the device token alone never makes a write that a token
 an agent holds could not make: every command above that changes another person's work, a plan's work or settings, a
 distribution, a take answer, a project, a milestone, a board limit, a capacity, a capability or an away period, a
-delegation's grant or revocation, and the revocation of a token other than the calling one. The first call answers
-403 `person-confirmation-required` with `confirmation` (`id`, `console_path`, `expires_at`, `poll_interval_seconds`),
-and the CLI:
+delegation's grant or revocation, the revocation of a token other than the calling one, and `revokeDevice` of a
+device other than the one the device token is bound to (the console revokes devices; no command calls it). The first
+call answers 403 `person-confirmation-required` with `confirmation` (`id`, `console_path`, `expires_at`,
+`poll_interval_seconds`), and the CLI:
 
 1. prints `Confirm in the console: <origin><console_path> (expires <local time>)` and opens that page in the
    default browser (`--no-browser` only prints it); with no terminal attached it prints the line and waits the same
@@ -737,6 +738,13 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: only the person revokes another of the member's devices
+
+- **Changed:** `revokeDevice` of a device other than the one the calling credential is bound to takes a person
+  confirmation from the device token, and a token an agent holds (a session, connector or delegated token) answers
+  403 `person-required`; every credential still revokes the device it is bound to at once, a logout of that device
+  ([person confirmations](#cli-commands-of-plans-the-board-projects-and-teams)).
 
 ### 2026-12-25: only the person grants and revokes delegations and the member's other tokens
 

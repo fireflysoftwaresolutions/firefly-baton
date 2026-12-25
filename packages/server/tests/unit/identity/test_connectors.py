@@ -273,13 +273,14 @@ async def test_a_revoked_connector_stays_revoked_until_a_new_sign_in() -> None:
         world.clock,
         Teams(world.state),
     )
-    owner = Principal(
+    owner = Principal(  # Ana in her console session
         org_id=ORG,
         kind=PrincipalKind.MEMBER,
         scopes=frozenset({Scope.READ}),
         trust=TrustLevel.CONSOLE,
         surface=Surface.CONSOLE,
         member_id=ANA,
+        console_session_id=uuid.uuid4(),
     )
     await devices.revoke(owner, device.id, lost=False, reason="Not mine any more")
     world.ticks += 5

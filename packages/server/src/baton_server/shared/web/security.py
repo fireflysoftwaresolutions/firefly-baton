@@ -108,6 +108,7 @@ CONFIRMABLE_OPERATIONS: dict[tuple[str, str], str] = {
     ("POST", "/v1/delegations"): "createDelegation",
     ("POST", "/v1/delegations/{}:revoke"): "revokeDelegation",
     ("POST", "/v1/tokens/{}:revoke"): "revokeToken",
+    ("POST", "/v1/devices/{}:revoke"): "revokeDevice",
     ("POST", "/v1/projects"): "createProject",
     ("PATCH", "/v1/projects/{}"): "updateProject",
     ("POST", "/v1/projects/{}:archive"): "archiveProject",

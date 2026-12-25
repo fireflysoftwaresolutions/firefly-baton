@@ -41,6 +41,7 @@ PHRASES: Final[Mapping[str, str]] = {
     "createDelegation": "Let a service account act as you",
     "revokeDelegation": "Revoke delegation",
     "revokeToken": "Revoke token",
+    "revokeDevice": "Revoke device",
     "createProject": "Create a project",
     "updateProject": "Change project",
     "archiveProject": "Archive project",

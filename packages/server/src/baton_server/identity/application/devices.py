@@ -1,9 +1,10 @@
 """Devices and agents as their members and admins manage them (R1.3, R38.6, R46.1, C-BE-08, C-SE-04).
 
 A member sees and changes their own devices and agents; admins and auditors see everyone's. Revoking someone else's
-device is privileged (an admin with step-up). A revoked or lost device never validates again: its tokens are revoked
-in the same unit, its sessions end through ``DeviceRevoked``, and an OAuth connector device records the revocation
-watermark so a JWT signed in before it cannot re-create the device.
+device is privileged (an admin with step-up); every credential revokes the device it is bound to, and another of the
+member's devices only the person revokes (C-BE-07). A revoked or lost device never validates again: its tokens are
+revoked in the same unit, its sessions end through ``DeviceRevoked``, and an OAuth connector device records the
+revocation watermark so a JWT signed in before it cannot re-create the device.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import uuid
 
 from pyfly.container import service
 
-from baton_server.identity.application.accounts import revoked_events
+from baton_server.identity.application.accounts import refuse_agents, revoked_events
 from baton_server.identity.application.authentication import require_step_up
 from baton_server.identity.application.people import record
 from baton_server.identity.application.ports import (
@@ -141,6 +142,10 @@ class DeviceService:
             if principal.org_role is not OrgRole.ADMIN:
                 raise NotFound("device")
             require_step_up(principal, now)
+        elif device.id != principal.device_id:
+            # Every credential revokes the device it is bound to, a logout of that device; another of the member's
+            # devices only the person revokes.
+            refuse_agents(principal, "Only you revoke another of your devices", None)
         device.require_revocable()
         tokens_reason = (
             RevocationReason.LOST_DEVICE if lost else (RevocationReason.LOGOUT if own else RevocationReason.ADMIN)
