@@ -7,6 +7,7 @@ live in the same project, is never the token's: naming it answers like an unknow
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -15,6 +16,7 @@ import httpx
 import pytest
 
 from baton_protocol.ids import decode, encode
+from baton_sdk.integrations.claude_agent_sdk import BatonClaudeHooks
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.identity.application.authentication import Authenticator
 from baton_server.identity.application.ports import TokenStore
@@ -28,6 +30,7 @@ from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal,
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running server's fixtures
     Running,
+    add_member,
     application,
     issue,
     organization,
@@ -374,3 +377,86 @@ async def test_a_delegated_token_whose_delegation_names_one_project_opens_its_se
     session = (opened.structured_content or {})["session"]
     assert session["project"]["id"] == encode("prj", organization.project_id)
     assert session["place"]["source"]["id"] == encode("src", organization.source_id)
+
+
+async def edit_hook(hooks: BatonClaudeHooks, root: Any, document: str) -> dict[str, Any]:
+    """The Claude Agent SDK's ``PreToolUse`` callback for an Edit of ``document`` under ``root``."""
+    data = {
+        "session_id": "eb6a40b4-c653-47cf-8c41-c0d38782d622",
+        "transcript_path": "/home/reporting/.claude/projects/reports/eb6a40b4.jsonl",
+        "cwd": str(root),
+        "hook_event_name": "PreToolUse",
+        "permission_mode": "default",
+        "tool_name": "Edit",
+        "tool_use_id": f"toolu_{uuid.uuid4().hex}",
+        "tool_input": {"file_path": str(root / document), "old_string": "# Draft", "new_string": "# Final"},
+    }
+    return await hooks.callbacks()["PreToolUse"](data, data["tool_use_id"], {"signal": None})
+
+
+async def claims_of(baton: Any, org: Organization, session_id: str) -> tuple[Any, list[tuple[Any, ...]]]:
+    """How a session ended, and each claim journaled as granted in its name: its mode and patterns, then the state
+    and end reason the claim has now."""
+    session = decode(session_id, "ses")
+    async with baton.transaction("baton_app", org.id) as connection:
+        ended = await connection.fetchval(
+            "SELECT end_reason FROM sessions WHERE org_id = $1 AND id = $2", org.id, session
+        )
+        rows = await connection.fetch(
+            "SELECT e.payload->>'mode' AS mode, e.payload->'patterns' AS patterns, c.state, c.ended_reason "
+            "FROM journal_entries e JOIN claims c ON c.org_id = e.org_id AND c.holder_session_id = e.session_id "
+            "AND c.fencing_token = (e.payload->>'fencing_token')::bigint "
+            "WHERE e.org_id = $1 AND e.session_id = $2 AND e.type = 'claim.granted' ORDER BY e.recorded_at, e.seq",
+            org.id,
+            session,
+        )
+    return ended, [(row["mode"], json.loads(row["patterns"]), row["state"], row["ended_reason"]) for row in rows]
+
+
+async def test_a_program_with_a_delegated_token_has_its_claude_agent_sdk_edits_checked_in_its_session(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+    tmp_path: Any,
+) -> None:
+    """R17.10: a program authenticates with its delegated token, whose start issues no session token, and runs the
+    Claude Agent SDK hooks through the session it opened. In this advising project its edit inside Ben's claim is
+    warned about with Ben's claim and takes an intent claim, its edit of a free report is granted, and its end
+    releases both: every event and the end act with the start token, so none is refused as unauthorized and let
+    through unchecked."""
+    ben = await add_member(baton, organization, "Ben")
+    bens = await issue(organization, member=ben)
+    ben_session = await laptop_session(application, bens, organization)
+    held = {**path_claim(organization, "reports/quarterly/**"), "session": encode("ses", ben_session)}
+    async with httpx.AsyncClient(base_url=application.url, headers={"Authorization": f"Bearer {bens}"}) as client:
+        claimed = await client.post("/v1/claims", json=held, headers={"Idempotency-Key": uuid.uuid4().hex})
+    assert claimed.status_code == 200, claimed.text
+    for document in ("reports/quarterly/q4.md", "reports/annual/summary.md"):
+        (tmp_path / document).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / document).write_text("# Draft\n", encoding="utf-8")
+    token = await delegated_token(application, baton, organization)
+
+    hooks = BatonClaudeHooks(
+        application.url,
+        token,
+        root=tmp_path,
+        project=encode("prj", organization.project_id),
+        place={"source": encode("src", organization.source_id), "part": {"kind": "folder", "label": "reports"}},
+        agent_label="reporting",
+    )
+    async with hooks:
+        inside = await edit_hook(hooks, tmp_path, "reports/quarterly/q4.md")
+        await edit_hook(hooks, tmp_path, "reports/annual/summary.md")
+    assert hooks.session.session_id is not None
+
+    warning = inside["hookSpecificOutput"]
+    assert warning["permissionDecision"] == "allow"
+    assert "Ben" in warning["permissionDecisionReason"], warning
+    assert await claims_of(baton, organization, hooks.session.session_id) == (
+        "host_end",
+        [
+            ("intent", ["reports/quarterly/q4.md"], "released", "session_end"),
+            ("exclusive", ["reports/annual/summary.md"], "released", "session_end"),
+        ],
+    )

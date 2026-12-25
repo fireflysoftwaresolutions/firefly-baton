@@ -188,6 +188,24 @@ def test_end_releases_the_session_once_with_the_session_token(baton: Any, open_s
     assert ends[0].body == {"reason": "host_end"}
 
 
+def test_a_start_that_issues_no_session_token_acts_with_the_start_token(baton: Any, open_session: Any) -> None:
+    baton.issues_session_token = False
+    session = open_session(token=baton.delegated_token)
+    session.start()
+    baton.answer_next(decision="deny", text=CONFLICT)
+
+    reply = session.send(intent(session))
+    session.end()
+
+    assert (reply.decision, reply.text) == ("deny", CONFLICT), "the server checks the edit; no 401 lets it through"
+    calls = [(sent.path.rsplit("/", 1)[-1], sent.token) for sent in baton.sent]
+    assert calls == [
+        ("sessions", baton.delegated_token),
+        ("events", baton.delegated_token),
+        (f"{baton.session}:end", baton.delegated_token),
+    ]
+
+
 def test_a_session_that_could_not_start_starts_at_the_next_event_after_the_rest(
     baton: Any, open_session: Any, clock: Any
 ) -> None:

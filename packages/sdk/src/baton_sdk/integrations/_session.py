@@ -10,6 +10,9 @@ baton exactly as the CLI hooks do (contracts/hooks.md):
   idempotency key ``<session>:<seq>``;
 - ``endSession`` once, with the reason ``host_end``.
 
+A start that issues no session token (a delegated token's session, which has no device) leaves the start token to
+act in the session it opened (contracts/mcp.md "Sessions"), so its events and its end go with that token.
+
 What the agent sees is the server's text only (``HookAnswer.text`` and the briefing, which the server frames), plus
 the fixed offline texts below; tool arguments, file contents and prompts are never sent (C-DX-07) and never echoed.
 
@@ -116,6 +119,7 @@ class BatonAgentSession:
         self._case_insensitive = sys.platform in ("darwin", "win32") if case_insensitive is None else case_insensitive
         self._now = monotonic
         self._lock = threading.Lock()
+        self._token = token
         self._device = BatonClient(origin, token, timeout=START_TIMEOUT, retry=_ONE_CALL, transport=transport)
         self._events: BatonClient | None = None
         self.session_id: str | None = None
@@ -186,7 +190,7 @@ class BatonAgentSession:
             return False
         self.session_id = started["session"]["id"]
         secret = started.get("session_token")
-        token = secret["token"] if secret else None
+        token = secret["token"] if secret else self._token
         self._events = BatonClient(
             self._origin, token, timeout=EVENT_TIMEOUT, retry=_ONE_CALL, transport=self._transport
         )

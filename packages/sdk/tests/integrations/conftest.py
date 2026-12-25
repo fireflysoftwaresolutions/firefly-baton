@@ -16,6 +16,7 @@ import pytest
 
 ORIGIN = "https://baton.example.org"
 DEVICE_TOKEN = "btn_dev_device-secret"  # noqa: S105 (a test token)
+DELEGATED_TOKEN = "btn_del_delegated-secret"  # noqa: S105 (a test token)
 SESSION_TOKEN = "btn_ses_session-secret"  # noqa: S105 (a test token)
 SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
 BRIEFING = "baton session: ses_01jfb0q4z6x8n2m4k6h8g0f2d4\nAna holds chapters/2/** (refund chapter)."
@@ -68,10 +69,14 @@ class Sent:
 
 @dataclass
 class FakeBaton:
-    """Queue answers for the next events with :meth:`answer_next`; an empty queue answers ``allow``."""
+    """Queue answers for the next events with :meth:`answer_next`; an empty queue answers ``allow``.
+
+    ``issues_session_token`` off answers the start as the server answers a delegated token's: a deviceless session
+    with no session token, in which the start token itself acts."""
 
     origin = ORIGIN
     device_token = DEVICE_TOKEN
+    delegated_token = DELEGATED_TOKEN
     session_token = SESSION_TOKEN
     session = SESSION
     briefing = BRIEFING
@@ -80,6 +85,7 @@ class FakeBaton:
     coordinated: bool = True
     down: bool = False
     refuse_start: str | None = None
+    issues_session_token: bool = True
     sent: list[Sent] = field(default_factory=list)
     answers: list[dict[str, Any]] = field(default_factory=list)
 
@@ -107,6 +113,9 @@ class FakeBaton:
         )
         if self.down:
             raise httpx.ConnectError("connection refused", request=request)
+        if not authorization:
+            problem = {"type": "https://baton.firefly.dev/problems/unauthorized", "title": "Unauthorized"}
+            return httpx.Response(401, json={**problem, "status": 401})
         path = request.url.path
         if path == "/v1/sessions":
             return self._start()
@@ -122,7 +131,7 @@ class FakeBaton:
             return httpx.Response(403, json={**problem, "status": 403})
         started = {
             "session": {"id": SESSION, "host_kind": "claude-agent-sdk", "state": "active"},
-            "session_token": {"token": SESSION_TOKEN, "token_info": {}},
+            "session_token": {"token": SESSION_TOKEN, "token_info": {}} if self.issues_session_token else None,
             "answer": answer(text=BRIEFING, policy=self.started_policy, coordinated=self.coordinated),
             "briefing": {"session": SESSION, "coordinated": self.coordinated, "text": BRIEFING},
             "resumed": False,
@@ -162,7 +171,7 @@ def open_session(baton: FakeBaton, clock: Clock, workspace: Any) -> Callable[...
     """A factory of agent sessions against the fake server, rooted in ``workspace``."""
     from baton_sdk.integrations import BatonAgentSession
 
-    def make(**options: Any) -> Any:
+    def make(token: str = DEVICE_TOKEN, **options: Any) -> Any:
         settings: dict[str, Any] = {
             "host_kind": "claude-agent-sdk",
             "root": workspace,
@@ -172,6 +181,6 @@ def open_session(baton: FakeBaton, clock: Clock, workspace: Any) -> Callable[...
             "monotonic": clock,
             **options,
         }
-        return BatonAgentSession(ORIGIN, DEVICE_TOKEN, **settings)
+        return BatonAgentSession(ORIGIN, token, **settings)
 
     return make
