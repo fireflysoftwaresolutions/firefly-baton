@@ -673,7 +673,7 @@ def standup_markdown(report: StandupReport, project_keys: Mapping[uuid.UUID, str
         if entry.results:
             lines.append(f"- Results: {len(entry.results)}")
         if entry.handoffs:
-            lines.append(f"- Handoffs: {len(entry.handoffs)}")
+            lines.append(f"- Handoffs you can see: {len(entry.handoffs)}")
         for line in entry.session_lines:
             outcome = cast("Mapping[str, Any]", line.get("outcome", {})).get("text", "")
             lines.append(f"- Session: {_inline(str(outcome))}")
@@ -699,7 +699,7 @@ def project_markdown(report: ProjectReport, title: str) -> str:
             f"({round(coverage.share * 100)}%).",
             "",
         ]
-    lines += [f"Handoffs: {report.handoffs}.", ""]
+    lines += [f"Handoffs you can see: {report.handoffs}.", ""]
     for label, values in (
         ("Done", report.done),
         ("In progress", report.in_progress),

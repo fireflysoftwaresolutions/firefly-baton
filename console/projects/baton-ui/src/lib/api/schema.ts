@@ -9352,7 +9352,7 @@ export interface components {
                 with_session: number;
                 share: number | null;
             };
-            /** @description The handoffs proposed or decided in the report's window (its days before now, or before as_of) in the projects of its scope, as the standup lists them (R31.2, AC-114): those the reader sent, received or decided, and every one for an admin in the console, since a handoff is named only to its parties and admins (ADR 0029). format=markdown adds the line "Handoffs: 2." */
+            /** @description The handoffs proposed or decided in the report's window (its days before now, or before as_of) in the projects of its scope, as the standup lists them (R31.2, AC-114): those the reader sent, received or decided, and every one for an admin in the console, since a handoff is named only to its parties and admins (ADR 0029). format=markdown adds the line "Handoffs you can see: 2.", since two readers of one project may count differently (D1139) */
             handoffs?: number;
         };
         ProjectResolution: {

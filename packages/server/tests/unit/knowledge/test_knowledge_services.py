@@ -20,7 +20,15 @@ from baton_server.knowledge.application.cache import ReplicaLessonCache
 from baton_server.knowledge.application.facts import ProjectNoteFacts
 from baton_server.knowledge.application.lessons import LessonDeps, LessonService, LessonText
 from baton_server.knowledge.application.ports import Contribution, JournalCoverage, SessionFacts, StepToResume
-from baton_server.knowledge.application.reports import Person, ReportService, StandupTitle, project_markdown
+from baton_server.knowledge.application.reports import (
+    Person,
+    ReportService,
+    StandupEntry,
+    StandupReport,
+    StandupTitle,
+    project_markdown,
+    standup_markdown,
+)
 from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT
 from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery
@@ -951,6 +959,15 @@ async def test_the_project_report_reads_the_journal_coverage_of_its_window_and_p
     assert harness.team_sources.coverage_asked == [(now - dt.timedelta(days=30), [harness.project])]
     assert (report.coverage, report.coverage.share) == (JournalCoverage(20, 18), 0.9)
     assert "\nJournal coverage: 18 of 20 commits had a session (90%).\n" in project_markdown(report, "Payments")
+
+
+def test_the_standups_markdown_counts_a_persons_handoffs_as_those_the_reader_can_see() -> None:
+    """A standup entry holds only the handoffs its reader sent, received or decided (ADR 0029), so two readers of one
+    standup may count Ben's differently: the line a reader copies says the count is of those they can see."""
+    entry = StandupEntry(Person(BEN, "Ben"), None, handoffs=[uuid.UUID(int=1), uuid.UUID(int=2)])
+    report = StandupReport(dt.datetime(2026, 12, 1, tzinfo=dt.UTC), "UTC", [entry])
+
+    assert "- Handoffs you can see: 2" in standup_markdown(report, {}).splitlines()
 
 
 def test_a_coverage_share_rounds_half_up_and_without_a_commit_there_is_no_share() -> None:

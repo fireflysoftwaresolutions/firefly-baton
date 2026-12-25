@@ -76,7 +76,7 @@ async def test_the_14_day_report_counts_done_and_blocked_work_with_its_health_an
 
     body = checked(report, "reportProject", 200)
     assert (body["days"], body["progress"]["done"], len(body["blockers"]), body.get("handoffs")) == (14, 12, 3, 2), body
-    assert "Handoffs: 2." in markdown.text.splitlines(), markdown.text
+    assert "Handoffs you can see: 2." in markdown.text.splitlines(), markdown.text
     assert sorted(body["done"]) == sorted(done)
     assert sorted(body["blockers"]) == sorted(blocked)
     assert body["health"] == "off_track"
