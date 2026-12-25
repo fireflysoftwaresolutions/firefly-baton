@@ -1426,7 +1426,7 @@ class EstimatesReportRowsItem(TypedDict):
 
 
 class EstimatesReport(TypedDict):
-    """Estimates against actuals (R36.3). Rows, in this order: each step and each run that ended in the period, olde..."""
+    """Estimates against actuals (R36.3) for one calendar month, as accountingEstimates builds them. Rows, in this o..."""
 
     scope: str
     rows: list[EstimatesReportRowsItem]

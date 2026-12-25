@@ -17022,18 +17022,14 @@ components:
       additionalProperties: false
     EstimatesReport:
       type: object
-      description: 'Estimates against actuals (R36.3). Rows, in this order: each step and each run that ended in
-        the period, oldest first; then one row per work item that has a run row here, in the order of its first run
-        row; then one row per kind of work, by name. An item''s row covers the runs of that item in this report: its
-        estimate is the sum of their estimates (null when none has one) and its actual time the time of their
-        steps; the item''s own estimate_minutes and spent_minutes stay on the work item. A row carries a number
-        (actual_minutes and ratio) only when its time is the reader''s alone or covers at least 3 people (R36.2),
-        and, when other rows here are inside it (a run''s steps, an item''s runs and their steps, the steps and runs
-        a kind of work counts), the part of its time outside every row inside it that carries a number is the
-        reader''s alone or covers at least 3 people. Rows are decided from the innermost out (steps, runs, items,
-        kinds of work), so no difference between rows of one report shows the time of fewer than 3 other people.
-        Any other row has suppressed "fewer than 3 people" and, as for every suppressed figure, the reader''s own
-        share in actual_minutes'
+      description: 'Estimates against actuals (R36.3) for one calendar month, as accountingEstimates builds them. Rows, in this
+        order: each step and each run whose first close falls in the month, oldest first; then one row per work item
+        that has a run row here, in the order of its first run row; then one row per kind of work, by name. An item''s
+        row covers the runs of that item in this report: its estimate is the sum of their estimates (null when none
+        has one) and its actual time the time of their steps; the item''s own estimate_minutes and spent_minutes stay
+        on the work item. A row carries a number (actual_minutes and ratio) only under accountingEstimates'' rules
+        (ADR 0058 points 5 to 8). Otherwise suppressed says why: "the month is not final" or "fewer than 3 people",
+        each with the reader''s own share in actual_minutes, or "past retention", with no share'
       properties:
         scope: {type: string}
         rows:
