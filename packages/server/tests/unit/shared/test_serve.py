@@ -29,15 +29,16 @@ def test_serve_refuses_another_server_type_before_it_launches(
 def test_serve_refuses_more_workers_than_a_shared_budget_has_tokens_before_it_launches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each worker takes at least 1 token of a shared budget, so 6 workers would give a key 6 of a 5-token budget."""
+    """Each worker takes at least 1 token of a shared budget, so 6 workers would give a key 6 of a 5-token budget. Code
+    entry, also 5 tokens, is each worker's whole, so the smallest shared budget named is the journaled refusals'."""
     launched: list[object] = []
     monkeypatch.setattr(pyfly.server, "launch", lambda *arguments, **options: launched.append(arguments))
-    monkeypatch.setattr(security, "CODE_ENTRY", Limit(5, 600))
+    monkeypatch.setattr(security, "JOURNALED_REFUSALS_PER_DEVICE", Limit(5, 600))
     monkeypatch.setenv("PYFLY_PROFILES_ACTIVE", "test")
     monkeypatch.setenv("PYFLY_SERVER_WORKERS", "6")
     monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
     monkeypatch.delenv("_PYFLY_WORKERS", raising=False)
 
-    with pytest.raises(ValueError, match=r"6 workers, .*budget CODE_ENTRY has 5 tokens"):
+    with pytest.raises(ValueError, match=r"6 workers, .*budget JOURNALED_REFUSALS_PER_DEVICE has 5 tokens"):
         main.serve()
     assert launched == []

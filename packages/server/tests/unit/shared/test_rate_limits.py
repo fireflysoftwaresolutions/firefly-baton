@@ -133,7 +133,6 @@ async def test_the_bucket_map_forgets_the_least_recently_used_key_past_its_capac
     [
         (SIGN_IN_STARTS, 20),
         (DEVICE_CODES, 8),
-        (CODE_ENTRY, 4),
         (DISCOVERY, 60),
         (PER_ADDRESS, 28),
         (PER_REPLICA, 600),
@@ -144,7 +143,7 @@ async def test_the_four_workers_of_a_replica_together_give_a_key_at_most_its_bud
 ) -> None:
     """C-BE-20: each Uvicorn worker keeps its own buckets, so with the replica's worker count of 4 each takes its share
     of the budget (the budget over 4, at least 1): one client address reaching every worker gets 20 sign-in starts in
-    all, not 80, and 8 device codes of 10, 4 code entries of 5, 28 of the 30 CSP reports a minute."""
+    all, not 80, and 8 device codes of 10, 28 of the 30 CSP reports a minute."""
     monkeypatch.setenv("_PYFLY_WORKERS", "4")
     workers = [BucketMap() for _ in range(4)]
 
@@ -167,3 +166,17 @@ async def test_a_signed_in_callers_throughput_budget_is_each_workers_whole(monke
         allowed += 1
 
     assert allowed >= CLAIMS_AND_CHECKS.tokens
+
+
+async def test_a_console_sessions_code_entry_is_each_workers_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C-BE-20: code entry sits behind a signed-in console session, whose keep-alive connection reaches one worker,
+    and a user code locks after 5 failed approvals. So that worker gives the session the whole 5 at once, then one
+    every 2 minutes: a second device approval, or a retry after a typo, never waits 10 minutes there."""
+    monkeypatch.setenv("_PYFLY_WORKERS", "4")
+    worker = BucketMap()
+
+    answers = [await worker.take(f"code-entry:{ORG}:{CONSOLE}", CODE_ENTRY) for _ in range(6)]
+
+    assert answers[:5] == [None] * 5
+    assert answers[5] is not None
+    assert 115 <= answers[5] <= 120

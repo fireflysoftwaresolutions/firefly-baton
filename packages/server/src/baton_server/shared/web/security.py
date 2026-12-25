@@ -641,10 +641,15 @@ DEVICE_CODES = Limit(10, 600)
 SIGN_IN_STARTS = Limit(20, 600)
 """Sign-in starts per client address, the console's and the broker's together: each may write a 10-minute login
 attempt, and the deployment holds at most 1,000 (``console_login_attempts_cap``), so one address cannot fill them.
-Each refusal counts in ``baton_sign_in_starts_rate_limited_total`` by route."""
+Shared by the replica's workers: an address reaching one worker gets that worker's share at once, then one every 600
+seconds over the share (5, then one every 120 seconds, with 4 workers), and the replica as a whole stays within 20 at
+once, then one every 30 seconds. Each refusal counts in ``baton_sign_in_starts_rate_limited_total`` by route."""
 SIGN_IN_START_PATHS = SIGN_IN_ROUTES
 """The console's and the broker's sign-in starts: the routes that label the refusals' counter."""
-CODE_ENTRY = Limit(5, 600)
+CODE_ENTRY = Limit(5, 600, per_worker=True)
+"""Device approvals per console session: each worker's whole, since the session is signed in, its keep-alive
+connection reaches one worker, and a user code locks after 5 failed approvals; a share of 1 would hold a second
+approval, or a retry after a typo, for 10 minutes."""
 DISCOVERY = Limit(60, 60)
 JOURNALED_REFUSALS_PER_DEVICE = Limit(5, 600)
 """Refusals at sign-in journaled per device and operation: 5 at once, then one every two minutes (EC-15)."""

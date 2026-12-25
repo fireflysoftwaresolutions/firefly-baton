@@ -488,8 +488,10 @@ paths:
         authorization parameter and with the broker cookie (__Host-baton_broker), it resumes the attempt that cookie
         names after a console sign-in, and answers the redirect back with a code, or with error=access_denied when
         that console session cannot be used, or 400 when the cookie names no live attempt. Sign-in starts are limited
-        per client address, this operation''s and consoleLogin''s together: 20 at once, then one every 30 seconds; past
-        it 429 rate-limited, with no login attempt written (D478)'
+        per client address, this operation''s and consoleLogin''s together, and the replica''s workers share the
+        budget: an address reaching one worker gets that worker''s share at once, then one every 600 seconds over the
+        share (with 4 workers, 5, then one every 120 seconds), and the replica as a whole stays within 20 at once, then
+        one every 30 seconds; past it 429 rate-limited, with no login attempt written (D478)'
       parameters:
       - {name: response_type, in: query, required: false, schema: {type: string, const: code}}
       - {name: client_id, in: query, required: false, schema: {type: string, maxLength: 100}}

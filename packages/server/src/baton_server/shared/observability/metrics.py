@@ -164,8 +164,10 @@ JOB_SCHEDULED_SINCE: Final = MetricDefinition(
 SIGN_IN_STARTS_RATE_LIMITED: Final = MetricDefinition(
     "baton_sign_in_starts_rate_limited_total",
     "counter",
-    "Sign-in starts this replica refused with 429 because their client address had spent its bucket (20 at once, "
-    "then one every 30 seconds), by route: /auth/login or /auth/broker/authorize",
+    "Sign-in starts this replica refused with 429 because their client address had spent its bucket on the worker "
+    "that took them (that worker's share of the replica's 20 at once, then one every 600 seconds over the share; the "
+    "replica as a whole stays within 20 at once, then one every 30 seconds), by route: /auth/login or "
+    "/auth/broker/authorize",
     ("route",),
 )
 SIGN_IN_ATTEMPTS_HELD: Final = MetricDefinition(
