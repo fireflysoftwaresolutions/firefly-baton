@@ -3936,10 +3936,12 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   live commit result (`results_natural_uq`) nor a queued row (`ON CONFLICT DO NOTHING` on the key), and the batch
   answers; on PostgreSQL 17 a batch naming 10,000 unseen commits ran 30 s and ended at the transaction timeout
   before, and now answers in about 300 ms.
-  The recorder (`PushedCommitRecorder.record`, every second on every replica) records an organization's queued
-  commits in units of 500, each under the organization's advisory lock (`baton:pushed-commits:<org>`): one insert of
-  the results `ON CONFLICT DO NOTHING` on `results_natural_uq`, one journal call for their entries, one write of
-  their edges, then the delete of their rows. A replay records nothing twice, and a stopped unit leaves its rows.
+  The recorder (`PushedCommitRecorder.record`, every second on every worker of every replica, with no job lock)
+  records an organization's queued commits in units of 500, each under the organization's advisory lock
+  (`baton:pushed-commits:<org>`), so the workers record one organization's commits one unit after the other: one
+  insert of the results `ON CONFLICT DO NOTHING` on `results_natural_uq`, one journal call for their entries, one
+  write of their edges, then the delete of their rows. A replay records nothing twice, and a stopped unit leaves its
+  rows.
 
 - **Backups.** Physical base backups daily and continuous WAL archiving (pgBackRest or WAL-G) to storage outside
   the database host, encrypted; recovery point at most 5 minutes (`archive_timeout = 60s`), recovery time at most
