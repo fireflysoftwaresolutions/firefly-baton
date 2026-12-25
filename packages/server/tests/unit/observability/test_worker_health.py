@@ -70,3 +70,16 @@ def test_a_health_file_is_the_owners_alone_and_a_reader_takes_only_records(tmp_p
     (tmp_path / "worker-health-x.json").write_text('{"written": 1.0, "listen_down": null}')
 
     assert read(tmp_path) == [WorkerHealth(OTHER, 12.5, None)]
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX owners")
+def test_a_reader_skips_a_health_record_another_user_owns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record in the directory that this worker's user does not own, as another user of a shared host could leave
+    there, says nothing of this replica's workers: it never fails readiness or has a worker replaced."""
+    write(tmp_path, WorkerHealth(OTHER, 12.5, 60.0))
+    owner = path_of(tmp_path, OTHER).stat().st_uid
+    assert read(tmp_path) == [WorkerHealth(OTHER, 12.5, 60.0)]
+
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+
+    assert read(tmp_path) == []

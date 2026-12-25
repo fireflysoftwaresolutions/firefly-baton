@@ -95,7 +95,8 @@ EXPIRY_LAG: Final = MetricDefinition(
     "baton_claim_expiry_lag_seconds",
     "gauge",
     "Seconds the oldest granted claim past its end has waited for this replica's sweeper, growing while the sweeper "
-    "does not run; NaN until its first pass",
+    "does not run; NaN until its first pass, and with several workers, 0 for a worker until its sweeper's first pass, "
+    "so it never hides another worker's lag",
     across_workers="livemax",
 )
 CHECKPOINT_WRITE_FAILURES: Final = MetricDefinition(
@@ -364,7 +365,7 @@ class BatonMetrics:
 
     def __init__(self, registry: MetricsRegistry) -> None:
         self._registry = registry
-        self._bound: list[tuple[str, Gauge, Callable[[], float]]] = []
+        self._bound: list[tuple[MetricDefinition, Gauge, Callable[[], float]]] = []
         self._refreshing: asyncio.Task[None] | None = None
         for definition in METRICS:
             self._collector(definition)
@@ -400,16 +401,23 @@ class BatonMetrics:
             raise ValueError(f"{definition.name} is not an unlabelled baton gauge")
         gauge = _gauge(definition)
         gauge.set_function(read)
-        self._bound.append((definition.name, gauge, read))
+        self._bound.append((definition, gauge, read))
 
     def refresh(self) -> None:
         """Write each bound gauge's value now to this worker's file. A ``read`` that raises leaves its gauge as it
-        was, with a warning: one failing gauge never stops the others."""
-        for name, gauge, read in self._bound:
+        was, with a warning: one failing gauge never stops the others. Nor is a NaN written for a gauge the replica
+        combines by its largest value: prometheus_client's largest keeps a NaN it reads first, so a worker with no
+        value yet, such as a sweeper before its first pass, would hide every other worker's. Its file keeps its last
+        value, 0 before the first."""
+        for definition, gauge, read in self._bound:
             try:
-                gauge.set(read())
+                value = read()
             except Exception:  # a gauge's read is the bean's own code; the others still refresh
-                _log.warning("a computed gauge could not be read", gauge=name)
+                _log.warning("a computed gauge could not be read", gauge=definition.name)
+                continue
+            if math.isnan(value) and definition.across_workers in ("max", "livemax"):
+                continue
+            gauge.set(value)
 
     @post_construct
     async def start_refreshing(self) -> None:

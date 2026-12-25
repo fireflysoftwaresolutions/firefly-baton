@@ -13,7 +13,9 @@ Each worker is a fresh interpreter: prometheus_client picks file-backed values w
 from __future__ import annotations
 
 import asyncio
+import glob
 import json
+import math
 import os
 import stat
 import subprocess
@@ -32,6 +34,7 @@ from baton_server.shared.observability.metrics import (
     CHECK_DURATION,
     CHECKPOINT_SINK_HEALTHY,
     CHECKPOINT_WRITE_FAILURES,
+    EXPIRY_LAG,
     JOB_LAST_SUCCESS,
     JOB_SCHEDULED_SINCE,
     LISTEN_DOWN,
@@ -80,12 +83,39 @@ class Workers:
     second: int
 
 
-def _work(directory: Path, values: dict[str, object]) -> int:
-    """Run one worker over ``directory`` and return its pid."""
+BOUND_WORKER = """
+import json, sys
+from pyfly.observability.metrics import MetricsRegistry
+from baton_server.shared.observability.metrics import EXPIRY_LAG, LISTEN_DOWN, BatonMetrics
+
+values = json.loads(sys.argv[1])
+metrics = BatonMetrics(MetricsRegistry())
+
+
+def read(name):
+    def value():
+        if values[name] is None:
+            raise RuntimeError(name)
+        return values[name]
+
+    return value
+
+
+metrics.bind(EXPIRY_LAG, read("expiry_lag"))
+metrics.bind(LISTEN_DOWN, read("listen_down"))
+metrics.refresh()
+print(__import__("os").getpid())
+"""
+"""A worker whose two computed gauges read ``expiry_lag`` and ``listen_down`` once: NaN for a sweeper before its first
+pass, ``None`` for a read that raises."""
+
+
+def _work(directory: Path, values: dict[str, object], script: str = WORKER) -> int:
+    """Run one worker of ``script`` over ``directory`` and return its pid."""
     environment = {key: value for key, value in os.environ.items() if key != MULTIPROCESS_DIRECTORY}
     environment[MULTIPROCESS_DIRECTORY] = str(directory)
     done = subprocess.run(
-        [sys.executable, "-c", WORKER, json.dumps(values)], env=environment, capture_output=True, text=True, timeout=60
+        [sys.executable, "-c", script, json.dumps(values)], env=environment, capture_output=True, text=True, timeout=60
     )
     assert done.returncode == 0, done.stderr[-2000:]
     return int(done.stdout.strip().splitlines()[-1])
@@ -162,6 +192,39 @@ def test_a_stopped_workers_gauges_leave_the_scrape_and_its_counts_stay(workers: 
     assert value(samples, BREAKER_OPEN.name, dependency="identity-provider") == 0.0
     assert value(samples, CHECKPOINT_WRITE_FAILURES.name) == 5.0
     assert value(samples, JOB_LAST_SUCCESS.name, scheduled_job=JOB) == 500.0
+
+
+def test_a_worker_whose_sweeper_has_not_run_hides_no_other_workers_expiry_lag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker that just started, or replaced one, has an expiry lag of NaN until its sweeper's first pass. The
+    replica's lag is the largest of its workers', and prometheus_client's largest keeps a NaN it reads first, so that
+    worker's file, read first, would hide another worker's sweeper 9 seconds behind from BatonClaimExpiryLag."""
+    directory = tmp_path / "metrics"
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(directory))
+    assert share_across_workers(2) == str(directory)
+    _work(directory, {"expiry_lag": 9.0, "listen_down": 0.0}, BOUND_WORKER)
+    starting = _work(directory, {"expiry_lag": math.nan, "listen_down": 0.0}, BOUND_WORKER)
+    files = glob.glob
+    monkeypatch.setattr(
+        glob, "glob", lambda pattern: sorted(files(pattern), key=lambda f: not f.endswith(f"_{starting}.db"))
+    )
+
+    assert value(scrape(), EXPIRY_LAG.name) == 9.0
+
+
+def test_a_computed_gauge_whose_read_raises_keeps_its_value_and_the_next_is_still_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "metrics"
+    monkeypatch.setenv(MULTIPROCESS_DIRECTORY, str(directory))
+    assert share_across_workers(2) == str(directory)
+    _work(directory, {"expiry_lag": 9.0, "listen_down": None}, BOUND_WORKER)
+
+    samples = scrape()
+
+    assert value(samples, EXPIRY_LAG.name) == 9.0
+    assert value(samples, LISTEN_DOWN.name) == 0.0  # as it was, not the lag read before it
 
 
 def test_a_new_start_begins_with_no_values_of_the_last_one(workers: Workers) -> None:

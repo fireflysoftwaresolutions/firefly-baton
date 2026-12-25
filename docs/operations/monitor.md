@@ -75,6 +75,12 @@ The supervisor process that starts the workers replaces an unhealthy one after 3
 Liveness answers from every worker while the supervisor runs and keeps its workers serving, so your platform restarts
 the replica only when its process stops answering, never for one worker.
 
+To change how many workers a running replica has, send its supervisor process `SIGTTIN` for one more or `SIGTTOU` for
+one fewer, then `SIGHUP`. The workers share the replica's rate limits for callers that are not signed in (C-BE-20 in
+[the security controls](../security/controls.md)), each taking its share by the worker count it started with, so
+until `SIGHUP` replaces each worker, the ones that were running keep their old share. `SIGTTIN` adds no worker past
+the smallest shared limit, 5, and logs a warning instead, as `baton-server` refuses to start more workers than that.
+
 ## Metrics and alerts
 
 Scrape `/actuator/prometheus` on every replica, and load the alert rules of
@@ -96,7 +102,8 @@ series, with the replica's value:
 
 - `baton_live_listen_down_seconds`, `baton_claim_expiry_lag_seconds` and `baton_breaker_open`: the largest of the
   running workers', so one worker without its live connection, without its sweeper, or with an open breaker shows.
-  Each worker writes the first two every second, so a scrape reads them up to a second old.
+  Each worker writes the first two every second, so a scrape reads them up to a second old. A worker whose sweeper
+  has not made its first pass counts `0`, so it never hides another worker's lag.
 - `baton_checkpoint_sink_healthy`: the smallest of the running workers', `0` while a checkpoint of any of them waits.
 - `baton_checkpoint_stale_chains` and `baton_sign_in_attempts_held`: the count that ended last on a running worker.
 - `baton_job_last_success_timestamp_seconds`, `baton_job_last_failure_timestamp_seconds` and
@@ -110,7 +117,7 @@ serve them: read the replica's CPU and memory from your container platform.
 | --- | --- | --- | --- | --- |
 | `baton_live_listen_down_seconds` | gauge | Seconds the replica's live connection to the database has been down; 0 while it listens | `BatonListenConnectionDown`: more than 5 | [The live connection is lost](runbooks/listen-connection-lost.md) |
 | `baton_claim_check_duration_seconds{operation,paths}` | histogram | Seconds the claim service took for each claim check (`operation="check"`) and claim request (`claim`), from the REST API, hook events and MCP, by number of paths: `1`, at most `1000`, at most `10000`. Its buckets hold NFR-1's budgets (0.05, 0.2, 1 and 3 seconds) and the git hook's 1.5 seconds a batch | `BatonClaimChecksSlow`: the p99 of one-path checks over 200 ms for 5 minutes | [Claim checks are slow](runbooks/claim-checks-slow.md) |
-| `baton_claim_expiry_lag_seconds` | gauge | Seconds the oldest ended claim has waited for the replica's sweeper; `NaN` until its first pass | `BatonClaimExpiryLag`: more than 5 for 1 minute | [The sweeper stopped](runbooks/sweeper-stopped.md) |
+| `baton_claim_expiry_lag_seconds` | gauge | Seconds the oldest ended claim has waited for the replica's sweeper; `NaN` until its first pass on a replica of one worker, else `0` until any worker's first pass | `BatonClaimExpiryLag`: more than 5 for 1 minute | [The sweeper stopped](runbooks/sweeper-stopped.md) |
 | `baton_checkpoint_write_failures_total` | counter | Checkpoint writes to the sink that failed | `BatonCheckpointWriteFailures`: any in the last 2 hours | [The checkpoint sink is unreachable](runbooks/checkpoint-sink-unreachable.md) |
 | `baton_checkpoint_stale_chains` | gauge | Chains with an entry that has waited more than 2 hours for a checkpoint | `BatonCheckpointsStale`: more than 0 for 10 minutes | [The checkpoint sink is unreachable](runbooks/checkpoint-sink-unreachable.md) |
 | `baton_checkpoint_sink_healthy` | gauge | 1 while the sink is writable and nothing of the replica waits for it | — | — |

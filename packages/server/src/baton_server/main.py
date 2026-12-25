@@ -66,13 +66,13 @@ FORCED_WORKER_SECONDS: Final = 1.5
 """How long a supervisor waits for its workers after it forces their stop before it kills those still running: a
 worker ends a forced stop within ``FORCED_SHUTDOWN_SECONDS`` and its polls, and the replica within 2 seconds."""
 WORKER_JOIN_POLL_SECONDS: Final = 0.05
+"""How often a stopping supervisor looks for a further stop signal while it waits for its workers."""
 UNHEALTHY_WORKER_SECONDS: Final = 30.0
 """How long a worker of several may stay unhealthy before its supervisor replaces it: its LISTEN connection down while
 another worker of the replica listens, or its event loop not writing its health. Well past the 5 seconds after which
 its LISTEN connection fails the replica's readiness, so a connection that comes back by itself, as one does within a
 second whenever PostgreSQL takes it, is never cut; and only while another worker listens, so a database that refuses
 every worker does not have the supervisor replace them all."""
-"""How often a stopping supervisor looks for a further stop signal while it waits for its workers."""
 STOP_SIGNALS: Final = frozenset(
     number for number in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)) if number is not None
 )
@@ -282,13 +282,25 @@ class BatonWorkers(Multiprocess):
             self.processes[index] = new
 
     def handle_ttin(self) -> None:
+        """Uvicorn's on ``SIGTTIN``: one worker more, unless a shared rate budget has fewer tokens than the new count,
+        as :func:`serve` refuses such a start (each worker takes at least 1 token). The workers started from now on
+        read the new count."""
+        try:
+            refuse_workers_above(_shared_budgets(), self.processes_num + 1)
+        except ValueError as refused:
+            _log.warning("SIGTTIN adds no worker", workers=self.processes_num, reason=str(refused))
+            return
         self.processes_num += 1
+        self._tell_worker_count()
         self.processes.append(self._started())
 
     def handle_ttou(self) -> None:
+        """Uvicorn's on ``SIGTTOU``: one worker fewer, never none. The workers started from now on read the new
+        count."""
         if self.processes_num <= 1:
             return
         self.processes_num -= 1
+        self._tell_worker_count()
         worker = self.processes.pop()
         worker.terminate()
         worker.join()
@@ -342,6 +354,12 @@ class BatonWorkers(Multiprocess):
             number = RELAYED_CTRL_C
         with contextlib.suppress(ProcessLookupError):
             os.kill(worker.pid, number)
+
+    def _tell_worker_count(self) -> None:
+        """Tell the workers started from now on, added or replacing one, how many workers the replica runs, as
+        :func:`serve` tells the first ones: each takes its share of a shared rate budget by it, and pyfly's
+        ``server_workers`` gauge reports it. The workers already running keep the count they started with."""
+        os.environ[PYFLY_WORKERS] = str(self.processes_num)
 
     def _dead(self, worker: Process) -> None:
         if worker.pid is None:
