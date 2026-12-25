@@ -65,6 +65,7 @@ upgrade. Every install includes `baton import devkit` and `baton watch`.
 - [`baton invite`](#baton-invite)
 - [`baton token`](#baton-token)
 - [`baton service-account`](#baton-service-account)
+- [`baton delegation`](#baton-delegation)
 - [`baton inbox`](#baton-inbox)
 - [`baton lesson`](#baton-lesson)
 - [`baton log`](#baton-log)
@@ -151,6 +152,8 @@ positional arguments:
                      --admin
     service-account  service accounts and their tokens, for a program no member runs (admins, with
                      baton login --admin, in your own terminal)
+    delegation       let a service account's program act for you on a job you asked for, and the
+                     token it obtains for that
     inbox            what waits for you: handoffs, requests, decisions, mentions, work your team
                      may take
     lesson           lessons from earlier mistakes: record them, count repeats, recall them, and
@@ -3922,6 +3925,132 @@ options:
 exit codes: 0 changed, also when it already was; 2 refused (a reason under 10 characters, not an admin,
 no admin token, inside an agent session, or it changed since it was read: run it again); 4 no such
 service account
+```
+
+## baton delegation
+
+```text
+usage: baton delegation [-h] [--json] [--debug] [--no-browser] <action> ...
+
+let a service account's program act for you on a job you asked for, and the token it obtains for that
+
+positional arguments:
+  <action>
+    grant       let a service account act for you, in the projects and with the scopes you name,
+                for 1 to 30 days
+    ls          the delegations you granted, newest first (admins and auditors: everyone's)
+    revoke      revoke a delegation: every token obtained with it stops working
+    token       for the program: obtain the token that acts for the delegation's member, with the
+                service account's own token in BATON_TOKEN; shown once, the secret alone on
+                standard output
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+examples:
+  baton delegation grant sva_01jfb0q4z6x8n2m4k6h8g0f2d4 --scope read --scope claims --project acme/market-study --days 30
+  BATON_URL=https://baton.acme.example BATON_TOKEN=<service token> baton delegation token dlg_01jfb0q4z6x8n2m4k6h8g0f2d4
+  baton delegation revoke dlg_01jfb0q4z6x8n2m4k6h8g0f2d4
+```
+
+### baton delegation grant
+
+```text
+usage: baton delegation grant [-h] [--json] [--debug] [--no-browser] --scope <scope>
+                              --project <project> --days DAYS
+                              <sva_ id>
+
+let a service account act for you, in the projects and with the scopes you name, for 1 to 30 days
+
+positional arguments:
+  <sva_ id>            the service account your admin created for the program
+
+options:
+  -h, --help           show this help message and exit
+  --json               print the API's fields as JSON
+  --debug              debug output on stderr, with tokens redacted
+  --no-browser         when a change needs your confirmation in the console, print its page
+                       without opening the browser
+  --scope <scope>      what the token may do (repeat): read, claims, work, plans, ledger,
+                       handoffs, inbox, journal:read, journal:export, import
+  --project <project>  a project it may act in, by key or prj_ id (repeat)
+  --days DAYS          how long it lasts: 1 to 30 days
+
+your admin creates the service account and gives you its sva_ id (baton service-account ls)
+
+exit codes: 0 granted; 2 refused (--days outside 1 to 30, the API tokens surface is off, or inside an
+agent session); 4 no such service account or project
+```
+
+### baton delegation ls
+
+```text
+usage: baton delegation ls [-h] [--json] [--debug] [--no-browser] [--as-of <position or time>]
+
+the delegations you granted, newest first (admins and auditors: everyone's)
+
+options:
+  -h, --help            show this help message and exit
+  --json                print the API's fields as JSON
+  --debug               debug output on stderr, with tokens redacted
+  --no-browser          when a change needs your confirmation in the console, print its page
+                        without opening the browser
+  --as-of <position or time>
+                        read as of a past moment: a journal position such as 1204330, or a time
+                        such as 2026-12-20T17:00:00Z
+
+the tokens obtained with them: baton token ls --kind delegated
+
+exit codes: 0 listed
+```
+
+### baton delegation revoke
+
+```text
+usage: baton delegation revoke [-h] [--json] [--debug] [--no-browser] <dlg_ id>
+
+revoke a delegation: every token obtained with it stops working
+
+positional arguments:
+  <dlg_ id>
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+exit codes: 0 revoked, also when it was revoked already; 2 refused (inside an agent session); 4 no such
+delegation of yours
+```
+
+### baton delegation token
+
+```text
+usage: baton delegation token [-h] [--json] [--debug] [--no-browser] <dlg_ id>
+
+for the program: obtain the token that acts for the delegation's member, with the service account's own token in BATON_TOKEN; shown once, the secret alone on standard output
+
+positional arguments:
+  <dlg_ id>     the delegation the member granted
+
+options:
+  -h, --help    show this help message and exit
+  --json        print the API's fields as JSON
+  --debug       debug output on stderr, with tokens redacted
+  --no-browser  when a change needs your confirmation in the console, print its page without
+                opening the browser
+
+it carries the delegation's scopes and projects and ends with it. Rotating it: obtain a new one, switch
+the program to it, then the member revokes the old one with baton token revoke <tok_ id>
+
+exit codes: 0 issued; 2 refused (the delegation ended, or the API tokens surface is off); 4 no such
+delegation to this service account (run it with the service account's token)
 ```
 
 ## baton inbox

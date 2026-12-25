@@ -1,0 +1,2 @@
+Delegated read, claims, work in acme/market-study to sva_01jfb0q4z6x8n2m4k6h8g0f2d4 until 2027-01-24 09:30 (dlg_01jfb0q4z6x8n2m4k6h8g0f2d4).
+Its program gets the token that acts for you, with the service account's own token in BATON_TOKEN: baton delegation token dlg_01jfb0q4z6x8n2m4k6h8g0f2d4

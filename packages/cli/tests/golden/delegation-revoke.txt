@@ -1,0 +1,1 @@
+Revoked the delegation dlg_01jfb0q4z6x8n2m4k6h8g0f2d4 to sva_01jfb0q4z6x8n2m4k6h8g0f2d4: its tokens stop working within 5 seconds.
