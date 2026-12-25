@@ -15,6 +15,9 @@ contract, and the client handles idempotency keys, retries, timeouts, and error 
 | `claude-agent-sdk` | `claude-agent-sdk` | Hook callbacks for agents built on the Claude Agent SDK |
 | `openai-agents` | `openai-agents` | A tool guardrail for agents built on the OpenAI Agents SDK |
 
+For the steps per SDK and API, and the baton commands that make the program's token, see
+[Connect programs built on an agent SDK or API](https://github.com/fireflysoftwaresolutions/firefly-baton/blob/main/docs/connect-sdk-and-api.md).
+
 ## Install
 
 The SDK is on no package index: a program depends on the SDK's wheel on baton's GitHub release, by its address and

@@ -1,0 +1,22 @@
+{
+  "kind": "sequence",
+  "name": "program-token",
+  "title": "A program's delegated token",
+  "desc": "An admin creates a service account, issues its token, and gives it to the program. The member the job is for grants the service account a delegation. With its own token, the program obtains a delegated token, and with that token it starts a session and claims, so baton records the work for the member through the service account.",
+  "participants": [
+    {"id": "admin", "label": "Admin", "sub": "baton login --admin"},
+    {"id": "member", "label": "Member", "sub": "Ana"},
+    {"id": "baton", "label": "baton", "family": "firefly"},
+    {"id": "program", "label": "Program", "sub": "Weekly research digest", "family": "steel"}
+  ],
+  "messages": [
+    {"from": "admin", "to": "baton", "label": "create the service account, issue its token"},
+    {"from": "baton", "to": "admin", "label": "service token, shown once", "style": "return"},
+    {"from": "admin", "to": "program", "label": "service token, into its secret store", "style": "async"},
+    {"from": "member", "to": "baton", "label": "grant a delegation: scopes, projects, days"},
+    {"from": "program", "to": "baton", "label": "obtain a token, with the service token"},
+    {"from": "baton", "to": "program", "label": "delegated token, shown once", "style": "return"},
+    {"from": "program", "to": "baton", "label": "start a session, claim, change", "style": "primary"},
+    {"note": "recorded for Ana, through the service account", "over": ["member", "baton"]}
+  ]
+}

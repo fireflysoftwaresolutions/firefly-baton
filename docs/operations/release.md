@@ -38,7 +38,8 @@ Tags are `vYY.MM.PATCH`.
 - The repository's settings hold what the release workflow relies on ([below](#repository-settings-the-release-relies-on)).
 - You have `dev` and uv, and you are a required reviewer of the `release` and `homebrew` environments.
 - For the surface check, you have your own Claude account on an individual plan (Free, Pro, Max, or Ultra) and your
-  own ChatGPT Plus or Pro account, which includes Codex.
+  own ChatGPT Plus or Pro account, which includes Codex. For the SDK and API surfaces, you have your own
+  pay-as-you-go Claude API and OpenAI API accounts, each with an API key.
 
 ## Repository settings the release relies on
 
@@ -100,17 +101,19 @@ Then move the CHANGELOG's **Unreleased** entries under a section for the version
 ## 2. Check each surface on a real account
 
 The automated suite reaches no vendor account, so before the tag you use each surface with your own account on an
-individual plan, and write what you saw on the surface's page. Nothing here needs a Team, Business, or Enterprise
-plan ([ADR 0023](../adr/0023-individual-plans-only.md)).
+individual plan, or for the SDK and API surfaces your own pay-as-you-go API account, and write what you saw on the
+surface's page. Nothing here needs a Team, Business, or Enterprise plan
+([ADR 0023](../adr/0023-individual-plans-only.md)).
 
 1. Run the release branch's server where the vendors reach it, as
    [the connector release check](../security/connector-release-check.md#before-you-start) says, with Claude
-   connectors and the ChatGPT app switched on for your organization
+   connectors, the ChatGPT app, and API and SDK tokens switched on for your organization
    ([Deploy baton](deploy.md#5-let-claude-chatgpt-and-cloud-sessions-reach-baton)).
 2. On each surface of the table below, connect baton as its page says, then check three things: you sign in, a
    claim you make there shows on the console board, and the MCP App board shows in the chat where the host renders
    it. For the Claude and ChatGPT connectors, follow [the connector release check](../security/connector-release-check.md)
-   too.
+   too. For an SDK or API surface, signing in is the program's first call to baton with a delegated token from
+   `baton delegation token`, and no host renders the board.
 3. On the surface's page, fill the surface's row of the **Release check** table: the release's tag, your plan, the
    date, and the result.
 
@@ -122,9 +125,10 @@ plan ([ADR 0023](../adr/0023-individual-plans-only.md)).
 | Claude Code on the web | [Claude Code cloud sessions](../../integrations/claude-code-cloud/README.md#release-check) | The release waits for a fix |
 | The Codex CLI and the Codex app | [The Codex plugin](../../integrations/codex-plugin/README.md#release-check) | The release waits for a fix |
 | Codex cloud | [Codex cloud](../../integrations/codex-cloud/README.md#release-check) | The release waits for a fix |
+| The Claude Agent SDK, the Claude API's MCP connector, Claude Managed Agents, the OpenAI Agents SDK, and the Responses API with remote MCP | [Programs on an agent SDK or API](../connect-sdk-and-api.md#release-check) | The release waits for a fix |
 
-A filled row names the tag, the plan with its vendor's name, such as `Claude Pro` or `ChatGPT Plus`, and the date as
-`YYYY-MM-DD`:
+A filled row names the tag, the plan with its vendor's name, such as `Claude Pro` or `ChatGPT Plus`, or for an SDK
+or API surface the API account of its vendor, `Claude API` or `OpenAI API`, and the date as `YYYY-MM-DD`:
 
 ```markdown
 | claude.ai on the web | v26.12.0 | Claude Pro | 2026-12-29 | Passed: sign-in, a claim on the console board, the MCP App board |

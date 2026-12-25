@@ -1,8 +1,8 @@
 """AC-269 (in part: a surface page names its release check's plan and date only once a release has run that check;
 until then each page says it has not run, and the release step's run with BATON_SURFACE_CHECK=1 refuses that): every
-surface the release check covers has a page with a Release check table, the release runbook has the step that fills
-it, and the deployment guide says how the vendors reach a self-hosted baton over HTTPS on port 443 and which
-allowlist entry each cloud platform needs."""
+surface the release check covers has a page with a Release check table, the SDK and API surfaces' page among them,
+the release runbook has the step that fills it, and the deployment guide says how the vendors reach a self-hosted
+baton over HTTPS on port 443 and which allowlist entry each cloud platform needs."""
 
 from __future__ import annotations
 
@@ -18,8 +18,17 @@ ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "docs" / "operations" / "deploy.md"
 RELEASE = ROOT / "docs" / "operations" / "release.md"
 
+# The SDK and API surfaces need a vendor API account, not a chat plan: each is checked on the maintainer's own
+# pay-as-you-go account of its vendor, which its row names as that vendor's API.
+API_ACCOUNTS = {
+    "The Claude Agent SDK": "Claude API",
+    "The Claude API's MCP connector": "Claude API",
+    "Claude Managed Agents": "Claude API",
+    "The OpenAI Agents SDK": "OpenAI API",
+    "The Responses API with remote MCP": "OpenAI API",
+}
 # The surfaces the release check uses with a real account, each on the page that connects it, and the vendor whose
-# individual plans the check runs on.
+# individual plans the check runs on, or "API" for the SDK and API surfaces.
 SURFACES: dict[str, tuple[str, tuple[str, ...]]] = {
     "docs/connect-claude.md": ("Claude", ("claude.ai on the web", "Claude Desktop chat", "Cowork")),
     "docs/connect-chatgpt.md": ("ChatGPT", ("ChatGPT on the web", "ChatGPT desktop app")),
@@ -30,6 +39,7 @@ SURFACES: dict[str, tuple[str, tuple[str, ...]]] = {
     "integrations/claude-code-cloud/README.md": ("Claude", ("Claude Code on the web",)),
     "integrations/codex-plugin/README.md": ("ChatGPT", ("The Codex CLI", "The Codex app")),
     "integrations/codex-cloud/README.md": ("ChatGPT", ("Codex cloud",)),
+    "docs/connect-sdk-and-api.md": ("API", tuple(API_ACCOUNTS)),
 }
 # ChatGPT chat is best effort: its check is recorded with what the account allowed and does not stop the release.
 BEST_EFFORT = frozenset({"docs/connect-chatgpt.md"})
@@ -66,6 +76,7 @@ def tables(text: str) -> list[list[list[str]]]:
 
 def release_check(page: str) -> tuple[str, dict[str, dict[str, str]]]:
     """A surface page's Release check section and its table's rows by surface."""
+    assert (ROOT / page).is_file(), f"no page {page}"
     text = section((ROOT / page).read_text(encoding="utf-8"), "## Release check")
     [table] = tables(text)
     assert tuple(table[0]) == COLUMNS, f"{page}: columns {table[0]}"
@@ -117,11 +128,22 @@ def test_every_surface_page_names_this_release_with_the_plan_and_date_of_its_che
     unfilled = []
     for page, (vendor, _surfaces) in SURFACES.items():
         for surface, row in release_check(page)[1].items():
-            plans = {f"{vendor} {plan}" for plan in PLANS[vendor]}
-            filled = row["Release"] == f"v{project['version']}" and row["Plan"] in plans and is_date(row["Date"])
+            filled = (
+                row["Release"] == f"v{project['version']}"
+                and row["Plan"] in plans_of(vendor, surface)
+                and is_date(row["Date"])
+            )
             if not filled or (page not in BEST_EFFORT and not row["Result"].startswith("Passed")):
                 unfilled.append(f"{page}: {surface}: {' · '.join(row[column] for column in COLUMNS[1:])}")
     assert unfilled == []
+
+
+def plans_of(vendor: str, surface: str) -> set[str]:
+    """What a filled row's Plan may say: an individual plan with its vendor's name, or the API account of an SDK or
+    API surface's vendor."""
+    if vendor == "API":
+        return {API_ACCOUNTS[surface]}
+    return {f"{vendor} {plan}" for plan in PLANS[vendor]}
 
 
 def is_date(text: str) -> bool:

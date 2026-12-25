@@ -16,6 +16,9 @@ the idea you need below.
 
 - [Connect Claude](connect-claude.md): claude.ai, Claude Desktop, Cowork, the mobile apps, and Claude Code.
 - [Connect ChatGPT and Codex](connect-chatgpt.md): ChatGPT, and Codex with its hooks and MCP server.
+- [Connect programs built on an agent SDK or API](connect-sdk-and-api.md): the Claude Agent SDK, the OpenAI Agents
+  SDK, the Claude API's MCP connector, Claude Managed Agents, and the Responses API, with the token baton commands
+  make for the program.
 - [Install the clients](how-to/install-the-clients.md): the `baton` command and the hooks on macOS, Windows, and
   Linux, from the GitHub release with one command; the upgrade and the removal.
 
