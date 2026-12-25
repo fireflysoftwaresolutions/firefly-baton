@@ -198,12 +198,10 @@ class Gated(World):
             "Ana Ruiz",
             START,
             email="ana@example.org",
-            oidc_issuer=ISSUER,
-            oidc_subject="sub-ana",
         )
         self.state.members[ANA] = member
         if linked:
-            self.identities.rows.append(deployment_identity(member))
+            self.identities.rows.append(deployment_identity(member, ISSUER, "sub-ana"))
         return member
 
     def journaled(self) -> list[str]:
@@ -297,13 +295,15 @@ async def test_each_sign_in_is_recorded_on_the_linked_deployment_identity_and_li
     assert "member.identity_linked" not in world.journaled()
 
 
-async def test_a_member_whose_deployment_identity_is_unlinked_is_not_found_through_her_member_row() -> None:
-    """Ana's member row still names her deployment provider identity in ``oidc_issuer`` and ``oidc_subject``, but
-    an admin unlinked it: the sign-in finds nobody, opens no session and links nothing."""
+async def test_a_member_whose_deployment_identity_is_unlinked_is_not_found() -> None:
+    """An admin unlinked Ana's deployment provider identity: the sign-in finds nobody, opens no session and links
+    nothing."""
     world = Gated(required=False)
     world.identities.rows.append(
         dataclasses.replace(
-            deployment_identity(world.admin(linked=False)), unlinked_at=START, unlinked_reason=UnlinkReason.ADMIN
+            deployment_identity(world.admin(linked=False), ISSUER, "sub-ana"),
+            unlinked_at=START,
+            unlinked_reason=UnlinkReason.ADMIN,
         )
     )
 
@@ -359,10 +359,10 @@ async def test_a_choice_from_the_chooser_keeps_no_second_factor_and_is_refused_w
 
 
 async def test_a_choice_opens_no_session_once_its_deployment_identity_is_unlinked() -> None:
-    """The choice reads Ana's deployment provider identity, not her member's ``oidc_issuer`` and ``oidc_subject``:
-    an admin who unlinks that identity after the chooser listed Acme leaves the choice nothing to open."""
+    """The choice reads Ana's deployment provider identity again: an admin who unlinks it after the chooser listed
+    Acme leaves the choice nothing to open."""
     world = Gated(required=False)
-    linked = deployment_identity(world.admin(linked=False))
+    linked = deployment_identity(world.admin(linked=False), ISSUER, "sub-ana")
     world.identities.rows.append(dataclasses.replace(linked, unlinked_at=START, unlinked_reason=UnlinkReason.ADMIN))
     started = await world.service.start("/board")
     attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)

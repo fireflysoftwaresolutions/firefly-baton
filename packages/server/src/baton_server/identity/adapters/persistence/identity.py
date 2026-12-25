@@ -540,8 +540,6 @@ def _member_values(member: Member) -> dict[str, Any]:
         "org_role": member.org_role.value,
         "display_name": member.display_name,
         "email": member.email,
-        "oidc_issuer": member.oidc_issuer,
-        "oidc_subject": member.oidc_subject,
         "placeholder_identity": member.placeholder_identity,
         "time_zone": member.time_zone,
         "created_at": member.created_at,

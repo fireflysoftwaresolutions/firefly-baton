@@ -38,7 +38,7 @@ def with_harbor(world: World) -> World:
     return world
 
 
-def member_of(world: World, org_id: uuid.UUID, *, subject: str = "sub-ana") -> Member:
+def member_of(world: World, org_id: uuid.UUID) -> Member:
     member = Member(
         org_id=org_id,
         id=uuid.uuid4(),
@@ -48,8 +48,6 @@ def member_of(world: World, org_id: uuid.UUID, *, subject: str = "sub-ana") -> M
         display_name="Ana",
         created_at=START,
         email="ana@example.org",
-        oidc_issuer=ISSUER,
-        oidc_subject=subject,
     )
     world.state.members[member.id] = member
     return member
@@ -123,7 +121,7 @@ async def test_the_organization_that_invited_them_is_named() -> None:
             email="ana@example.org",
         )
     )
-    member_of(world, HARBOR, subject="sub-ana-before")  # her email is a member's: the invitation needs a link
+    member_of(world, HARBOR)  # her email is a member's: the invitation needs a link
 
     refusal = await refused(world)
 
@@ -134,7 +132,7 @@ async def test_an_organization_found_by_searching_the_deployment_is_never_named(
     world = Gated(required=True)
     with_harbor(world)
     # her one membership, found by searching her identities, in an organization that requires its provider
-    world.identities.rows.append(deployment_identity(member_of(world, ORG)))
+    world.identities.rows.append(deployment_identity(member_of(world, ORG), ISSUER, "sub-ana"))
 
     refusal = await refused(world)
 

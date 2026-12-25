@@ -332,8 +332,6 @@ class Member(AggregateRoot[uuid.UUID]):
     display_name: str
     created_at: dt.datetime
     email: str | None = None
-    oidc_issuer: str | None = None
-    oidc_subject: str | None = None
     time_zone: str = "UTC"
     placeholder_identity: str | None = None
     deactivated_at: dt.datetime | None = None
@@ -433,17 +431,15 @@ class Member(AggregateRoot[uuid.UUID]):
         self.version += 1
 
     def erase(self, *, pseudonym_no: int, now: dt.datetime) -> None:
-        """An approved erasure (ADR 0016): the name becomes ``former member <n>``, the email and the sign-in identity
-        go, and the status is ``erased``. The ``member.erased`` entry is written by the caller, with the count of
-        texts erased."""
+        """An approved erasure (ADR 0016): the name becomes ``former member <n>``, the email goes, and the status is
+        ``erased``. The caller unlinks the member's sign-in identities as erased and writes the ``member.erased``
+        entry, with the count of texts erased."""
         if self.status is MemberStatus.ERASED:
             raise TransitionNotAllowed("member", self.status.value, "erase", [])
         if pseudonym_no < 1:
             raise ValueError("a pseudonym number starts at 1")
         self.display_name = f"former member {pseudonym_no}"
         self.email = None
-        self.oidc_issuer = None
-        self.oidc_subject = None
         if self.kind is MemberKind.PLACEHOLDER:
             self.placeholder_identity = f"erased:{pseudonym_no}"
         self.status = MemberStatus.ERASED

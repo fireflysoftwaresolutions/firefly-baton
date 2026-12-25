@@ -55,8 +55,6 @@ from packages.server.tests.unit.shared.transactions import active_transactions
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
 BEA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
-# Ana's subject at the console's provider, which names no user of the baton realm.
-PROVIDER_SUBJECT = "4b1f0000-0000-4000-8000-0000000000aa"
 CHATGPT_CLIENT = "7c0e9f1a-2b3c-4d5e-8f60-718293a4b5c6"
 CLAUDE_CLIENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 CHATGPT_REDIRECT = ("https://chatgpt.com/connector_platform_oauth_redirect",)
@@ -101,7 +99,6 @@ class Revocations:
         self.transactions = active_transactions()
         self.store = MemoryJournal()
         ana = active_member(ORG, ANA, START)
-        ana.oidc_issuer, ana.oidc_subject = "https://id.example/realms/console", PROVIDER_SUBJECT
         self.state.members[ANA] = ana
         self.revoker = revoker or Revoker()
         self.slept: list[float] = []

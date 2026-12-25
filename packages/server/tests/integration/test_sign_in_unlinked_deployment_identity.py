@@ -1,9 +1,8 @@
 """A deployment provider identity an admin unlinked signs nobody in (ADR 0049 decision 3), through the served
 ``/auth/login`` and ``/auth/callback`` on PostgreSQL 17.
 
-Lea is a member of the organization. Her member row still names her deployment provider identity in ``oidc_issuer``
-and ``oidc_subject``, as every member did before ``member_identities``; that table links it too, and also links her
-identity at the organization's own provider. Her admin unlinks the deployment provider identity through
+Lea is a member of the organization. ``member_identities`` links her deployment provider identity and her identity
+at the organization's own provider. Her admin unlinks the deployment provider identity through
 ``unlinkMemberIdentity``. The organization does not require its provider, so the deployment provider still signs its
 members in, but Lea's identity no longer links anyone there: her next sign-in, with the organization named or found
 because it would admit her, is refused ``invitation-required``, opens no console session and links nothing again.
@@ -76,18 +75,16 @@ class DeploymentProvider:
         )
 
 
-async def add_lea(baton: Any, org: Organization, subject: str, email: str) -> uuid.UUID:
-    """Lea, an active person of ``org`` whose member row names her deployment provider identity."""
+async def add_lea(baton: Any, org: Organization, email: str) -> uuid.UUID:
+    """Lea, an active person of ``org``; ``member_identities`` links her identities."""
     member_id = uuid.uuid4()
     async with baton.transaction("baton_app", org.id) as connection:
         await connection.execute(
-            "INSERT INTO members (org_id, id, kind, status, org_role, display_name, email, oidc_issuer, oidc_subject) "
-            "VALUES ($1, $2, 'person', 'active', 'member', 'Lea Park', $3, $4, $5)",
+            "INSERT INTO members (org_id, id, kind, status, org_role, display_name, email) "
+            "VALUES ($1, $2, 'person', 'active', 'member', 'Lea Park', $3)",
             org.id,
             member_id,
             email,
-            ISSUER,
-            subject,
         )
     return member_id
 
@@ -118,7 +115,7 @@ async def test_a_deployment_identity_the_admin_unlinked_signs_nobody_in_and_is_n
     acme = organization
     await create_organization(baton)  # a second organization, so no organization is the only one
     subject, email = f"sub-lea-{uuid.uuid4().hex[:8]}", f"lea-{uuid.uuid4().hex[:8]}@example.org"
-    lea = await add_lea(baton, acme, subject, email)
+    lea = await add_lea(baton, acme, email)
     deployment = identity(acme, lea, subject)
     entra = provider(acme)
 

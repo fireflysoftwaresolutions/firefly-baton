@@ -59,11 +59,9 @@ async def chooser() -> AsyncIterator[Chooser]:
             display_name="Lea Park",
             created_at=START,
             email=LEA,
-            oidc_issuer=ISSUER,
-            oidc_subject="sub-lea",
         )
         world.state.members[member.id] = member
-        linked = deployment_identity(member)
+        linked = deployment_identity(member, ISSUER, "sub-lea")
         world.state.identities[linked.id] = linked
     overrides = {
         ConsoleLoginService: world.service,

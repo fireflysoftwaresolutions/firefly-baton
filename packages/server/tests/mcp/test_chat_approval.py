@@ -50,6 +50,7 @@ from packages.server.tests.oauth.conftest import (  # noqa: F401 - the OAuth sui
     deployment,
     environment,
     keycloak,
+    link_deployment_identity,
     organization,
     port,
     pyfly_application,
@@ -323,13 +324,7 @@ async def signing_in(
     account = await asyncio.to_thread(keycloak.server.create_person, PEOPLE, person)
     member = await add_member(deployment, org, person.display_name.split(" ")[0])
     async with deployment.transaction("baton_app", org.id) as connection:
-        await connection.execute(
-            "UPDATE members SET oidc_issuer = $3, oidc_subject = $4 WHERE org_id = $1 AND id = $2",
-            org.id,
-            member.member_id,
-            keycloak.people_issuer,
-            account.subject,
-        )
+        await link_deployment_identity(connection, org.id, member.member_id, keycloak.people_issuer, account.subject)
     return account, member
 
 

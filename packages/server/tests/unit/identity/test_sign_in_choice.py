@@ -150,11 +150,9 @@ def _member_of_two(world: World) -> None:
             org_role=OrgRole.MEMBER,
             display_name="Ana",
             created_at=START,
-            oidc_issuer=ISSUER,
-            oidc_subject="sub-ana",
         )
         world.state.members[member.id] = member
-        linked = deployment_identity(member)
+        linked = deployment_identity(member, ISSUER, "sub-ana")
         world.state.identities[linked.id] = linked
 
 

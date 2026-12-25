@@ -1,9 +1,8 @@
 """The organization chooser reads a person's deployment provider identities (ADR 0049 decisions 3 and 4, D160),
 through the whole served application on PostgreSQL 17.
 
-Ana is a member of Acme and of Harbor Studio through the same deployment provider identity. In Acme her member still
-names it in ``oidc_issuer`` and ``oidc_subject``, which stay until the contract migration; in Harbor Studio only
-``member_identities`` links it, as every member once that migration has run. She moved to Acme's own provider, and
+Ana is a member of Acme and of Harbor Studio through the same deployment provider identity, which
+``member_identities`` links in each. She moved to Acme's own provider, and
 Omar, Acme's admin, unlinked her old deployment provider identity there through ``unlinkMemberIdentity``. Her next
 deployment provider sign-in lists Harbor Studio only: choosing Acme anyway answers 403 ``membership-inactive`` and
 opens no session there, and choosing Harbor Studio opens hers.
@@ -53,6 +52,19 @@ from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running ser
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 
+async def add_ana(baton: Any, org: Organization) -> uuid.UUID:
+    """Ana, an active person of ``org``; ``member_identities`` links her identities."""
+    member_id = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO members (org_id, id, kind, status, org_role, display_name) "
+            "VALUES ($1, $2, 'person', 'active', 'member', 'Ana')",
+            org.id,
+            member_id,
+        )
+    return member_id
+
+
 async def ana_in(served: Running, baton: Any, *orgs: Organization, subject: str) -> dict[uuid.UUID, uuid.UUID]:
     """Ana in each of ``orgs``, an admin of the first, her deployment provider identity linked in each."""
     anas = {org.id: (await add_member(baton, org, "Ana")).member_id for org in orgs}
@@ -80,21 +92,6 @@ async def require_provider(served: Running, org: Organization, break_glass: uuid
         await policies.save(org.id, required, based_on=current.version)
 
     await served.in_unit(org.id, org.member_id, write)
-
-
-async def add_ana(baton: Any, org: Organization, issuer: str | None, subject: str | None) -> uuid.UUID:
-    """Ana, an active person of ``org``; her member names her deployment provider identity unless both are None."""
-    member_id = uuid.uuid4()
-    async with baton.transaction("baton_app", org.id) as connection:
-        await connection.execute(
-            "INSERT INTO members (org_id, id, kind, status, org_role, display_name, oidc_issuer, oidc_subject) "
-            "VALUES ($1, $2, 'person', 'active', 'member', 'Ana', $3, $4)",
-            org.id,
-            member_id,
-            issuer,
-            subject,
-        )
-    return member_id
 
 
 async def pending_sign_in(served: Running, issuer: str, subject: str) -> PendingSignInView:
@@ -155,7 +152,7 @@ async def test_an_unlinked_deployment_identity_is_neither_listed_nor_chosen_in_i
 ) -> None:
     acme, harbor = organization, await create_organization(baton)
     issuer, subject = "https://id.baton.test/realms/baton", f"sub-ana-{uuid.uuid4().hex[:8]}"
-    anas = {acme.id: await add_ana(baton, acme, issuer, subject), harbor.id: await add_ana(baton, harbor, None, None)}
+    anas = {acme.id: await add_ana(baton, acme), harbor.id: await add_ana(baton, harbor)}
     deployment = {org.id: identity(org, anas[org.id], subject) for org in (acme, harbor)}
     entra = provider(acme)
 

@@ -32,9 +32,9 @@ BEGIN
     FROM generate_series(1, 50) o;
   INSERT INTO baton.teams (org_id, id, name, sys_from_txn, sys_from_at)
   SELECT md5('org' || o)::uuid, md5('team' || o)::uuid, 'Core', nil, began FROM generate_series(1, 50) o;
-  INSERT INTO baton.members (org_id, id, kind, status, display_name, email, oidc_issuer, oidc_subject, sys_from_txn, sys_from_at)
+  INSERT INTO baton.members (org_id, id, kind, status, display_name, email, sys_from_txn, sys_from_at)
   SELECT md5('org' || o)::uuid, md5('member' || o || ':' || m)::uuid, 'person', CASE WHEN m % 20 = 0 THEN 'deactivated' ELSE 'active' END,
-         'Member ' || m, 'm' || m || '@org' || o || '.example', deployment, 'subject-' || o || '-' || m, nil, began
+         'Member ' || m, 'm' || m || '@org' || o || '.example', nil, began
     FROM generate_series(1, 50) o, generate_series(1, 100) m;
   INSERT INTO baton.identity_providers (org_id, id, kind, name, status, issuer, client_id, secret_ciphertext, secret_nonce,
                                         secret_key_id, secret_last4, secret_set_at, groups_from, created_by_member_id,

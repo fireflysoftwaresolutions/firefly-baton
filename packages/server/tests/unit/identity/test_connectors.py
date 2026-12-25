@@ -41,6 +41,7 @@ from packages.server.tests.unit.identity.fakes import (
     Tokens,
     Watermarks,
     active_member,
+    deployment_identity,
 )
 from packages.server.tests.unit.identity.test_identity_services import World as Accounts
 from packages.server.tests.unit.journal.fakes import MemoryJournal
@@ -50,7 +51,6 @@ from packages.server.tests.unit.shared.transactions import active_transactions
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
 ISSUER = "https://id.example/realms/baton"
-SUBJECT = "4b1f0000-0000-4000-8000-0000000000aa"
 CHATGPT_CLIENT = "7c0e9f1a-2b3c-4d5e-8f60-718293a4b5c6"
 
 
@@ -89,7 +89,6 @@ class World:
         organization.surfaces[Surface.CHATGPT_APP] = True
         self.state.organizations[ORG] = organization
         ana = active_member(ORG, ANA, START)
-        ana.oidc_issuer, ana.oidc_subject = ISSUER, SUBJECT
         self.state.members[ANA] = ana
         self.directory = directory or Directory()
         self.ticks = 0.0
@@ -202,11 +201,13 @@ async def test_an_account_that_is_no_member_is_refused() -> None:
 
 
 async def test_the_member_is_resolved_from_baton_member_never_from_keycloak_s_subject() -> None:
-    """The realm's own ``sub`` names a Keycloak user: a member whose stored OIDC subject equals it is no match."""
+    """The realm's own ``sub`` names a Keycloak user: a member whose deployment provider identity has that subject
+    is no match."""
     world = World()
     other = active_member(ORG, uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0"), START)
-    other.oidc_issuer, other.oidc_subject = ISSUER, "keycloak-user-of-bea"
     world.state.members[other.id] = other
+    linked = deployment_identity(other, ISSUER, "keycloak-user-of-bea")
+    world.state.identities[linked.id] = linked
 
     principal = await world.connect(signed_in())
 

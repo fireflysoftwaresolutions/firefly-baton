@@ -540,9 +540,9 @@ class PendingSignIns:
         return pending
 
 
-def deployment_identity(member: Member) -> MemberIdentity:
-    """The deployment provider identity the backfill of ``member_identities`` links from a member's ``oidc_*``."""
-    issuer, subject = member.oidc_issuer or "", member.oidc_subject or ""
+def deployment_identity(member: Member, issuer: str, subject: str) -> MemberIdentity:
+    """The deployment provider identity that links ``member`` to sign-ins with ``issuer`` and ``subject``, as the
+    backfill of ``member_identities`` linked every member that existed then."""
     return MemberIdentity(
         org_id=member.org_id,
         id=uuid.uuid4(),

@@ -94,15 +94,14 @@ def erasure() -> MemberErasure:
 
 
 async def backfilled_member(baton: Any, org: Any) -> uuid.UUID:
-    """Ben, deactivated, with the identity revision 0047's backfill gives a member with a sign-in subject."""
+    """Ben, deactivated, with his deployment provider identity linked as revision 0047's backfill linked it."""
     ben = uuid.uuid4()
     async with baton.transaction("baton_app", org.id) as connection:
         await connection.execute(
-            "INSERT INTO baton.members (org_id, id, kind, status, display_name, email, oidc_issuer, oidc_subject) "
-            "VALUES ($1, $2, 'person', 'deactivated', 'Ben Okafor', 'ben@acme.test', $3, 'ben-sub')",
+            "INSERT INTO baton.members (org_id, id, kind, status, display_name, email) "
+            "VALUES ($1, $2, 'person', 'deactivated', 'Ben Okafor', 'ben@acme.test')",
             org.id,
             ben,
-            ISSUER,
         )
         await connection.execute(
             "INSERT INTO baton.member_identities (org_id, id, member_id, provider_id, issuer, subject, subject_hash, "

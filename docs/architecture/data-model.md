@@ -308,8 +308,6 @@ CREATE TABLE members (
   org_role      text NOT NULL DEFAULT 'member' CHECK (org_role IN ('admin', 'auditor', 'member')),
   display_name  text NOT NULL CHECK (char_length(display_name) BETWEEN 1 AND 120),
   email         text CHECK (email IS NULL OR char_length(email) <= 320),
-  oidc_issuer   text,
-  oidc_subject  text,
   subject_hash  bytea CHECK (subject_hash IS NULL OR octet_length(subject_hash) = 32),  -- random once erased,
                                                                 -- history too (D382)
   placeholder_identity text,                                    -- 'user@machine' of an unmapped import identity
@@ -324,14 +322,11 @@ CREATE TABLE members (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, merged_into_member_id) REFERENCES members (org_id, id),
   CHECK ((status = 'erased') = (erased_at IS NOT NULL)),
-  CHECK (status <> 'erased' OR (email IS NULL AND oidc_subject IS NULL AND oidc_issuer IS NULL)),
+  CONSTRAINT members_erased_no_email_ck CHECK (status <> 'erased' OR email IS NULL),
   CHECK (kind <> 'placeholder' OR placeholder_identity IS NOT NULL)
-);
-CREATE UNIQUE INDEX members_oidc_uq ON members (org_id, oidc_issuer, oidc_subject)
-  WHERE oidc_subject IS NOT NULL;
+);                                       -- a member's sign-in identities are member_identities' rows (0046, 0089)
 CREATE UNIQUE INDEX members_email_uq ON members (org_id, lower(email)) WHERE email IS NOT NULL AND status <> 'erased';
 CREATE UNIQUE INDEX members_placeholder_uq ON members (org_id, placeholder_identity) WHERE kind = 'placeholder';
-CREATE INDEX members_oidc_subject_ix ON members (oidc_subject, oidc_issuer) WHERE oidc_subject IS NOT NULL;   -- the sign-in callback's member, before the organization is known (0033)
 
 CREATE TABLE team_members (
   org_id    uuid NOT NULL,
@@ -840,9 +835,9 @@ CREATE INDEX member_identities_lookup_ix ON member_identities (issuer, subject)
   WHERE unlinked_at IS NULL AND provider_id IS NULL;               -- baton_memberships_for_identity, across tenants:
                                                                    -- the chooser serves deployment provider sign-ins only
 -- Backfill (revision 0047, a data migration, once per organization): one row per member with oidc_subject, provider
--- null, linked_via 'backfill', linked_at the member's creation, the member's version. members.
--- oidc_issuer, oidc_subject, members_oidc_uq and baton_sign_in_memberships stay until the contract migration that
--- follows the release, which runs the backfill again first; the sign-in neither reads nor writes them.
+-- null, linked_via 'backfill', linked_at the member's creation, the member's version. Revision 0089 runs it once
+-- more under its lock, fails naming the members it could not link, then drops members.oidc_issuer, oidc_subject
+-- (in members_history too), members_oidc_uq, members_oidc_subject_ix and baton_sign_in_memberships.
 -- The backfill writes no journal entry: linked_via 'backfill' and the revision are the record, as for 0035 and 0038.
 
 CREATE TABLE identity_links (
@@ -2758,7 +2753,7 @@ validates its arguments, returns the minimum, and is granted only as the table s
 | `baton_organization_by_slug(p_slug text)` | `baton_resolver`, definer | `uuid` | The device approval page and the bootstrap name an organization | `baton_app` |
 | `baton_runner_environments_for_issuer(p_issuer text)` | `baton_resolver`, definer | `setof (org_id uuid, id uuid)`: the enabled runner environments whose `issuer` equals `p_issuer` exactly; nothing for an issuer that is not `https://…` | The runner token exchange (`exchangeToken`) must find the environments of a workload token's issuer before it knows the organization; it then sets `baton.org_id` and reads the full rows under the tenant policy | `baton_app` |
 | `baton_sign_in_route(p_domain text)` | `baton_resolver`, definer | `(org_id uuid, slug text, provider_id uuid)` or no row: the organization that verified `p_domain` (status `verified` or `failing`, not removed: the rows of `verified_domains_deployment_uq`) when its provider is `on`; `p_domain` is 3 to 253 characters and already lowercase, anything else matches nothing | `/auth/login` routes an email before it knows the organization (R61.6); it returns ids only, never a name | `baton_app` |
-| `baton_memberships_for_identity(p_issuer text, p_subject text)` | `baton_resolver`, definer | `setof (org_id uuid, member_id uuid, slug text, name text, provider_id uuid)`, by name, slug and id: the active person members a linked deployment provider identity (`provider_id IS NULL`) names, one per organization; `provider_id` is the organization's provider while its status is `on`, null otherwise. For each membership whose `provider_id` is not null, the caller then sets `baton.org_id` and reads the sign-in policy under the tenant policy: the chooser and the callback's membership count leave out an organization whose policy is required, a break-glass admin's included, who names the organization instead (ADR 0049 decision 4, D1108) | The chooser lists organizations after a deployment provider sign-in, and the callback finds the member, before the organization is set (D160, ADR 0049). `baton_sign_in_memberships` (0033), which reads `members.oidc_*`, stays for the running version until the contract migration | `baton_app` |
+| `baton_memberships_for_identity(p_issuer text, p_subject text)` | `baton_resolver`, definer | `setof (org_id uuid, member_id uuid, slug text, name text, provider_id uuid)`, by name, slug and id: the active person members a linked deployment provider identity (`provider_id IS NULL`) names, one per organization; `provider_id` is the organization's provider while its status is `on`, null otherwise. For each membership whose `provider_id` is not null, the caller then sets `baton.org_id` and reads the sign-in policy under the tenant policy: the chooser and the callback's membership count leave out an organization whose policy is required, a break-glass admin's included, who names the organization instead (ADR 0049 decision 4, D1108) | The chooser lists organizations after a deployment provider sign-in, and the callback finds the member, before the organization is set (D160, ADR 0049). `baton_sign_in_memberships` (0033), which read `members.oidc_*`, went with those columns (0089) | `baton_app` |
 | `baton_search_documents(…)`, `baton_search_titles(…)`, `baton_journal_paths_containing(…)` | `baton_search`, definer | Matches of the caller's organization only | GIN indexes are usable only without the tenant policy ([Search](#search)) | `baton_app` |
 | `baton_imported_checks(p_targets text[])` | `baton_search`, definer | `(target text, hash_checked boolean, link_checked boolean)`: for each target an `imported.audit_record` entry of `baton.org_id`'s organization names in `payload.target`, whether every such entry has `hash_checked` and whether every one has `link_checked`; nothing when the setting is unset or for more than 501 targets; no payload, hash or text | The trace's imported checks (D364, D517): `->>` is not leakproof, so under the tenant policy `journal_entries_imported_target_ix` would serve `org_id` only (0054) | `baton_app` |
 | `baton_member_payload_entries(p_member uuid)` | `baton_search`, definer | `(id, type, subject_type, subject_id, project_id, session_id, agent_id, device_id, on_behalf_member_id, trust, payload, recorded_at, member_id, text_refs)`: the entries of `baton.org_id`'s organization whose `payload ->> 'member'` is the member and whose `member_id` and `on_behalf_member_id` are not; `text_refs` as each reference's `field` and `text_id`, never its commitment; nothing when the setting is unset | A member's data export (D705, D708, D714): `->>` is not leakproof, so under the tenant policy `journal_entries_payload_member_ix` would serve `org_id` only and the read would scan every populated partition (0069) | `baton_app` |
@@ -3700,7 +3695,7 @@ SELECT id, name FROM devices WHERE org_id = $o AND member_id = $m
 SELECT placeholder_identity FROM members WHERE org_id = $o AND merged_into_member_id = $m
    AND placeholder_identity IS NOT NULL;                   -- the user@machine of each placeholder merged into her
 -- identity (MemberErasure), the member row locked first:
-UPDATE members SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
+UPDATE members SET display_name = 'former member ' || n, email = NULL,
        subject_hash = sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid())),   -- D382
        status = 'erased', erased_at = now(), pseudonym_no = n,
        placeholder_identity = CASE WHEN kind = 'placeholder' THEN 'erased:' || n END
@@ -3727,10 +3722,10 @@ UPDATE member_identities SET issuer = NULL, subject = NULL, pairwise_sub = NULL,
 DELETE FROM runner_member_subjects WHERE org_id = $o AND member_id = $m;          -- with the sign-in identities
 DELETE FROM break_glass_admins WHERE org_id = $o AND member_id = $m;              -- her break-glass naming
 DELETE FROM identity_provider_tests WHERE org_id = $o AND started_by_member_id = $m;   -- her own sign-in claims
--- history (ADR 0036): baton_erase_member_history($m) (0051), with baton.journal_maintenance on so no new history row
+-- history (ADR 0036): baton_erase_member_history($m) (0089), with baton.journal_maintenance on so no new history row
 -- is written for the rewrite; it refuses while the member has an away period or an identity that still holds an
 -- issuer, a subject or a pairwise subject:
-UPDATE members_history SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
+UPDATE members_history SET display_name = 'former member ' || n, email = NULL,
        subject_hash = <the erased row's random hash>, placeholder_identity = NULL WHERE org_id = $o AND id = $m;
 UPDATE devices_history SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
 UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND erased_at IS NULL
@@ -3870,8 +3865,8 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   each row keeps its member's version and no journal entry is written; its last transaction per organization fails
   the revision when a member whose version began 30 seconds or more before it still has none, and names the first
   ten. A member whose issuer or subject is longer than an identity holds (500 and 255 characters) is left out of the
-  insert, so that check names them instead of a constraint stopping a batch. The contract
-  migration after the release runs it again before it drops `members.oidc_issuer`, `oidc_subject`,
+  insert, so that check names them instead of a constraint stopping a batch. The contract,
+  revision 0089, runs it again before it drops `members.oidc_issuer`, `oidc_subject`,
   `members_oidc_uq` and `baton_sign_in_memberships`. Once 0047 has run, the previous version's erasure of a member
   with a sign-in subject is refused (`baton_erase_member_history` waits for the identities, and that version does
   not unlink them), so the version that unlinks them ships in the same release as 0046 and 0047. Revision 0050 adds
@@ -3923,7 +3918,15 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   mode with the same `NOWAIT` retries, then adds `run_steps.first_closed_at` (nullable, in history too, so only the
   catalog changes) and builds no index. Revision 0085 locks `projects` and `sources` in `SHARE ROW EXCLUSIVE` mode,
   which the new table's foreign keys need, with the same `NOWAIT` retries, then creates `pushed_commits`, its index
-  and `baton_pushed_commit_organizations()`; it writes no row of an existing table.
+  and `baton_pushed_commit_organizations()`; it writes no row of an existing table. Revision 0089 locks `members` and
+  `members_history` in `ACCESS EXCLUSIVE` mode with the same `NOWAIT` retries, links each member that still has a
+  sign-in subject and no deployment provider identity as 0047 did (under the backfill flag, no journal entry), fails
+  naming the first ten members it cannot link before it drops anything, then drops the two columns from both tables
+  and the partitions, `members_oidc_uq`, `members_oidc_subject_ix` and 0002's erased check, adds
+  `members_erased_no_email_ck` validated after the commit, and drops `baton_sign_in_memberships`; no row is
+  rewritten. Measured on PostgreSQL 17 with 100,000 members in 50 organizations, 1,000 of them without an identity:
+  the whole upgrade, validation included, took 0.8 s, and each organization's backfill and check read its members
+  through `members_pkey` and the identities through `member_identities_member_ix`.
 - **Agent identity by device ends with revision 0063 (D559, D624).** It ships with the server that finds and inserts
   agents by device, whose readiness waits for it, since a server that names `agents_identity_uq` as its insert's
   conflict target (`SqlAgents.add` before 0063) can register no new agent once it is gone. In its transaction it locks
@@ -3960,7 +3963,7 @@ of other principals expire within 24 hours, well inside the erasure window of AD
 - **A replaced index retires its declaration.** `env.py` builds every `CONCURRENT_INDEXES` entry of every applied
   revision that is not valid, so an index a later revision replaced would be built again on the next run. The
   replacement drops it (`drops`) once valid, and the revision lists it in `RETIRED_INDEXES`, which `env.py` leaves
-  out: 0063 retires 0056's `agents_device_uq`.
+  out: 0063 retires 0056's `agents_device_uq`, and 0089 retires 0033's `members_oidc_subject_ix` with its column.
 - **A dropped constraint retires its validation.** `env.py` validates every `VALIDATIONS` entry of every applied
   revision on each run and fails on a constraint that no longer exists, so a revision that drops a constraint an
   earlier one declared (with its column, or by name) lists it in `RETIRED_VALIDATIONS`, and `env.py` leaves it out:
@@ -4024,6 +4027,16 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: members no longer keep a copy of their sign-in identity
+
+- **Removed:** `members.oidc_issuer` and `oidc_subject` (revision 0089), in `members_history` and its partitions
+  too, with `members_oidc_uq`, `members_oidc_subject_ix` (retired, so `env.py` never builds it again) and
+  `baton_sign_in_memberships`, the chooser's lookup before `baton_memberships_for_identity`. `member_identities`
+  alone links a member to a sign-in. The revision first links each member with a subject and no deployment
+  provider identity, as 0047 did, and fails naming the members it cannot link before it drops anything.
+- **Changed:** 0002's erased check keeps its email part as `members_erased_no_email_ck`;
+  `baton_erase_member_history` no longer copies the two columns into the erased member's past versions.
 
 ### 2026-12-25: a decision asked in an initiative
 

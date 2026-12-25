@@ -74,11 +74,9 @@ async def chooser() -> AsyncIterator[Chooser]:
             display_name="Ana",
             created_at=START,
             email="ana@example.org",
-            oidc_issuer=ISSUER,
-            oidc_subject="sub-ana",
         )
         world.state.members[member.id] = member
-        linked = deployment_identity(member)
+        linked = deployment_identity(member, ISSUER, "sub-ana")
         world.state.identities[linked.id] = linked
     overrides = {
         ConsoleLoginService: world.service,
@@ -196,7 +194,8 @@ def test_choosing_opens_the_session_there_clears_the_pending_cookie_and_rotates_
     (session,) = chooser.world.state.console.values()
     assert session.org_id == HARBOR
     member = chooser.world.state.members[session.member_id]
-    assert (member.org_id, member.oidc_subject) == (HARBOR, "sub-ana")
+    links = [one.subject for one in chooser.world.state.identities.values() if one.member_id == member.id]
+    assert (member.org_id, links) == (HARBOR, ["sub-ana"])
     cookies = _cookies(response)
     assert session.session_hash == secret_hash(cookies["baton_session"][0])
     assert session.csrf_matches(cookies["baton_csrf"][0])

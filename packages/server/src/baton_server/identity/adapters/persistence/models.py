@@ -88,8 +88,6 @@ class MemberModel(Base):
     org_role: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     display_name: Mapped[str] = mapped_column(Text)
     email: Mapped[str | None] = mapped_column(Text, nullable=True)
-    oidc_issuer: Mapped[str | None] = mapped_column(Text, nullable=True)
-    oidc_subject: Mapped[str | None] = mapped_column(Text, nullable=True)
     subject_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     placeholder_identity: Mapped[str | None] = mapped_column(Text, nullable=True)
     merged_into_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)

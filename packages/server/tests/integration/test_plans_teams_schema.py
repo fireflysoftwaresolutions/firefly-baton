@@ -1,6 +1,6 @@
 """Rules revisions 0028 to 0035 give the schema, whatever code writes the rows: each organization's retention of its
-history rows and journal positions, the backfill mode only the migration job can use, the memberships a pending
-sign-in may choose from, the short life of pending sign-ins, and the trace relations of findings.
+history rows and journal positions, the backfill mode only the migration job can use, the short life of pending
+sign-ins, and the trace relations of findings.
 """
 
 from __future__ import annotations
@@ -181,35 +181,6 @@ async def test_the_runtime_role_cannot_use_the_backfill_mode_to_change_state_wit
             "SELECT title FROM baton.work_items WHERE org_id = $1 AND id = $2", organization.id, item
         )
     assert title == "Item"
-
-
-async def test_a_pending_sign_in_lists_the_organizations_where_its_identity_is_an_active_person(
-    baton: Any, organization: Any, other_organization: Any, make_organization: Any
-) -> None:
-    third = await make_organization(baton)
-    issuer, subject = "https://id.example.test/realms/baton", f"subject-{uuid.uuid4().hex}"
-    for org, status in ((organization, "active"), (other_organization, "active"), (third, "deactivated")):
-        async with baton.transaction("baton_app", org.id) as connection:
-            await connection.execute(
-                "UPDATE baton.members SET oidc_issuer = $3, oidc_subject = $4, status = $5, "
-                "deactivated_at = CASE WHEN $5 = 'deactivated' THEN now() END WHERE org_id = $1 AND id = $2",
-                org.id,
-                org.member_id,
-                issuer,
-                subject,
-                status,
-            )
-    async with baton.connect("baton_app") as connection:  # no organization is set: the person has not chosen one
-        rows = await connection.fetch("SELECT * FROM baton.baton_sign_in_memberships($1, $2)", issuer, subject)
-        none = await connection.fetch("SELECT * FROM baton.baton_sign_in_memberships($1, 'nobody')", issuer)
-    expected = sorted(
-        [
-            (organization.slug, organization.id, organization.member_id),
-            (other_organization.slug, other_organization.id, other_organization.member_id),
-        ]
-    )
-    assert [(row["slug"], row["org_id"], row["member_id"]) for row in rows] == expected
-    assert none == []
 
 
 async def test_a_pending_sign_in_lives_five_minutes_and_the_hourly_cleanup_removes_it(

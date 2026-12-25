@@ -23,6 +23,7 @@ import itertools
 import os
 import secrets
 import sys
+import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -65,6 +66,23 @@ _addresses = itertools.count()
 def sign_in_address() -> str:
     """The client address of the next sign-in."""
     return f"127.0.0.{2 + next(_addresses) % 253}"
+
+
+async def link_deployment_identity(
+    connection: Any, org_id: uuid.UUID, member_id: uuid.UUID, issuer: str, subject: str
+) -> None:
+    """Link the member to her account at the deployment's provider, as her first sign-in links it: the broker finds
+    her through this identity when she signs in there."""
+    await connection.execute(
+        "INSERT INTO member_identities (org_id, id, member_id, provider_id, issuer, subject, subject_hash, linked_via) "
+        "VALUES ($1, $2, $3, NULL, $4, $5, sha256(convert_to($4, 'UTF8') || '\\x00'::bytea || convert_to($5, 'UTF8')), "
+        "'sign_in')",
+        org_id,
+        uuid.uuid4(),
+        member_id,
+        issuer,
+        subject,
+    )
 
 
 @dataclass(frozen=True)
@@ -281,13 +299,7 @@ async def organization(
     """The deployment's one organization; its member Ana signs in as the provider's ``ana``; Claude connectors on."""
     org = await create_organization(deployment)
     async with deployment.transaction("baton_app", org.id) as connection:
-        await connection.execute(
-            "UPDATE members SET oidc_issuer = $3, oidc_subject = $4 WHERE org_id = $1 AND id = $2",
-            org.id,
-            org.member_id,
-            keycloak.people_issuer,
-            ana_person.subject,
-        )
+        await link_deployment_identity(connection, org.id, org.member_id, keycloak.people_issuer, ana_person.subject)
         await connection.execute("UPDATE organizations SET surface_claude_connectors = true WHERE id = $1", org.id)
     return org
 

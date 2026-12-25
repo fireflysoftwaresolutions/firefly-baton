@@ -106,11 +106,9 @@ async def _started(world: World) -> tuple[str, str]:
         display_name="Ana",
         created_at=START,
         email="ana@example.org",
-        oidc_issuer=ISSUER,
-        oidc_subject="sub-ana",
     )
     world.state.members[member.id] = member
-    linked = deployment_identity(member)
+    linked = deployment_identity(member, ISSUER, "sub-ana")
     world.state.identities[linked.id] = linked
     started = await world.service.start("/board")
     state = started.location.split("state=")[1].split("&")[0]

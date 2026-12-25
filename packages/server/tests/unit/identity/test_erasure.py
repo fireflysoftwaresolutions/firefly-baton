@@ -46,7 +46,7 @@ class Erasing(Directory):
     def __init__(self) -> None:
         super().__init__()
         bea = self.state.members[BEA]
-        bea.email, bea.oidc_issuer, bea.oidc_subject = "bea@example.org", "https://id.example", "sub-bea"
+        bea.email = "bea@example.org"
         bea.status = MemberStatus.DEACTIVATED  # the admin deactivates a member before the erasure (UC-22)
         self.journal = Journal(
             self.journal_store,
@@ -86,9 +86,7 @@ async def test_erasure_pseudonymizes_the_member_and_their_devices_and_deletes_th
     erased = await world.erasure.erase(ORG, BEA)
 
     bea = world.state.members[BEA]
-    assert (bea.status, bea.display_name, bea.email, bea.oidc_subject) == (
-        MemberStatus.ERASED, "former member 1", None, None,
-    )  # fmt: skip
+    assert (bea.status, bea.display_name, bea.email) == (MemberStatus.ERASED, "former member 1", None)
     assert sorted(d.name for d in world.state.devices.values() if d.member_id == BEA) == [
         "former device 1",
         "former device 2",

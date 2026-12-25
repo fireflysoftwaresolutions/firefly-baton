@@ -201,11 +201,14 @@ async def test_an_erasure_leaves_her_personal_data_in_no_view_or_export_and_ever
     lea = await add_member(baton, organization, "Lea Park")
     ben = await add_member(baton, organization, "Ben Okafor")
     async with baton.transaction("baton_app", organization.id) as connection:
-        await connection.execute(
-            "UPDATE members SET oidc_issuer = 'https://id.example.org/realms/acme', oidc_subject = $3 "
-            "WHERE org_id = $1 AND id = $2",
+        await connection.execute(  # her deployment provider identity, linked at her first sign-in
+            "INSERT INTO member_identities (org_id, id, member_id, provider_id, issuer, subject, subject_hash, "
+            "linked_via) VALUES ($1, $2, $3, NULL, $4, $5, "
+            "sha256(convert_to($4, 'UTF8') || '\\x00'::bytea || convert_to($5, 'UTF8')), 'sign_in')",
             organization.id,
+            uuid.uuid4(),
             ana.member_id,
+            "https://id.example.org/realms/acme",
             SUBJECT,
         )
         email, first_device_name = await connection.fetchrow(

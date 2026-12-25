@@ -151,7 +151,6 @@ DEFINER_FUNCTIONS = {
     ("baton_resolve_console_session", "baton_resolver"),
     ("baton_organization_by_slug", "baton_resolver"),
     ("baton_organizations", "baton_resolver"),
-    ("baton_sign_in_memberships", "baton_resolver"),
     ("baton_sign_in_route", "baton_resolver"),
     ("baton_memberships_for_identity", "baton_resolver"),
     ("baton_due_organizations", "baton_resolver"),
@@ -230,7 +229,7 @@ async def test_lookup_roles_read_through_select_only_policies(baton: Any) -> Non
             "requests",
             "journal_heads",
             "journal_checkpoints",
-            "members",  # a pending sign-in's memberships across organizations (baton_sign_in_memberships)
+            "members",  # the active members a deployment provider identity links (baton_memberships_for_identity)
             "verified_domains",  # routing an email to its organization's provider (baton_sign_in_route)
             "identity_providers",  # the same, and each membership's provider state (baton_memberships_for_identity)
             "member_identities",  # the deployment provider identities the chooser lists
