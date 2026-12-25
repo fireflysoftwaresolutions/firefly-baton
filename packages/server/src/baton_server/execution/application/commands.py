@@ -219,6 +219,8 @@ class StartRun(Command[Body]):
     project_id: uuid.UUID | None = None
     session_id: uuid.UUID | None = None
     steps: tuple[Step, ...] = ()
+    plan: str | None = None
+    """The plan (``P-…``) a run with no item starts in."""
 
 
 @dataclass(frozen=True)

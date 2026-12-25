@@ -527,6 +527,7 @@ class ExecutionController:
             project_id=body_id(body.project, "prj", "/project"),
             session_id=body_id(body.session, "ses", "/session"),
             steps=_steps(body.steps, "/steps"),
+            plan=body.plan,
         )
         return await self._gateway.send(request, command, _created)
 

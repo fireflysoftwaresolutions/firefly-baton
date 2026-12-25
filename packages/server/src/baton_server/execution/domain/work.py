@@ -496,12 +496,13 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         calibration_ratio: float | None = None,
         playbook: PinnedProcedure | None = None,
         default_accountable: uuid.UUID | None = None,
+        plan_id: uuid.UUID | None = None,
     ) -> tuple[ProgressRun, list[EntryDraft]]:
         """The run at version 1 with its first steps; ``run.started`` names how many and the calibration shown.
         ``goal`` is the stored text the run and its entry both reference. A playbook run names its pinned version,
-        the item it serves, its inputs and the steps nobody could take at the start (R45.2, R49.2). A step nobody
-        named an accountable for answers to ``default_accountable`` (its plan's, ADR 0044 decision 3), else to the
-        owner."""
+        the item it serves, its inputs and the steps nobody could take at the start (R45.2, R49.2); a run of no
+        playbook starts in ``plan_id`` when given (R26.9). A step nobody named an accountable for answers to
+        ``default_accountable`` (its plan's, ADR 0044 decision 3), else to the owner."""
         if not 1 <= len(goal.text) <= 2000:
             raise ValidationFailed("A goal is 1 to 2,000 characters.", errors=[("/goal", "length")])
         run = cls(
@@ -515,6 +516,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             mode=mode,
             kind_of_work=kind_of_work,
             estimate_minutes=estimate_minutes,
+            plan_id=plan_id,
         )
         payload: dict[str, Any] = {}
         if playbook is not None:

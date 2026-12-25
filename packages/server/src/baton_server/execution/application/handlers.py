@@ -552,6 +552,7 @@ class StartRunHandler(CommandHandler[StartRun, Body]):
             project_id=command.project_id,
             session_id=command.session_id,
             steps=command.steps,
+            plan=command.plan,
         )
         body = await self._views.body(command.principal, started.run)
         return started_run_body(body, started.run.project_id, started.calibration)

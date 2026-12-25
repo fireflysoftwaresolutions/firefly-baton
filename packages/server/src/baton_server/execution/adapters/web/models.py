@@ -93,6 +93,7 @@ class StepCreateBody(Strict):
 
 
 class RunStartBody(Strict):
+    plan: Annotated[str, Field(pattern=r"^P-[0-9a-z]{11,13}$")] | None = None
     goal: Annotated[str, Field(min_length=1, max_length=2000)]
     mode: Literal["auto", "guided"] = "auto"
     kind_of_work: Annotated[str, Field(min_length=1, max_length=60)] | None = None

@@ -28,6 +28,7 @@ from baton_server.execution.application.ports import (
     ProjectResolver,
     RunRepository,
     RunsSeen,
+    RunWork,
     samples_of,
 )
 from baton_server.execution.application.procedures import Procedures
@@ -163,9 +164,12 @@ class RunService:
         procedures: Procedures | None = None,
         activity_work: ActivityWork | None = None,
         identity: IdentityGateway | None = None,
+        run_work: RunWork | None = None,
     ) -> None:
-        """``identity`` names the asker of a waiting decision a refused run end quotes; without it, unknown."""
+        """``identity`` names the asker of a waiting decision a refused run end quotes; without it, unknown.
+        ``run_work`` admits the plan a run starts in; the application always wires it."""
         self._identity = identity
+        self._run_work = run_work
         self._procedures = procedures
         self._activity_work = activity_work
         self._projects = projects
@@ -351,6 +355,7 @@ class RunService:
         project_id: uuid.UUID | None,
         session_id: uuid.UUID | None,
         steps: Sequence[Step] = (),
+        plan: str | None = None,
     ) -> ProgressRun:
         """``start_run_with_calibration``'s run, for callers that show no calibration."""
         started = await self.start_run_with_calibration(
@@ -362,6 +367,7 @@ class RunService:
             project_id=project_id,
             session_id=session_id,
             steps=steps,
+            plan=plan,
         )
         return started.run
 
@@ -376,11 +382,14 @@ class RunService:
         project_id: uuid.UUID | None,
         session_id: uuid.UUID | None,
         steps: Sequence[Step] = (),
+        plan: str | None = None,
     ) -> StartedRun:
         """At most one live run per session (the database index enforces it too); the run with the calibration of its
         kind of work, which ``run.started`` names too. From a session of another project than the run's, 409
         ``run-in-another-project`` before anything is stored, since no step of that run could start from its own
-        session (D646); the console starts a run in any project it may see."""
+        session (D646); the console starts a run in any project it may see. ``plan`` starts the run in that plan
+        (R26.9), admitted as ``startPlaybookRun`` admits one, and its steps nobody named an accountable for answer to
+        the plan's default accountable (ADR 0044 decision 3)."""
         owner = await self._sessions.own(principal, await self._session_id(principal, session_id))
         if principal.member_id is None:
             raise Forbidden("A run belongs to a member.")
@@ -394,6 +403,7 @@ class RunService:
         await self._require_visible(principal, project)
         await self._sessions.refuse_viewer(principal, project, "start runs")
         await self._sessions.require_run_project_id(principal, project, owner)
+        plan_id = await self._admitted_plan(principal, plan, project)
         calibration = await self.calibration(
             principal, project_id=project, kind_of_work=kind_of_work, estimate=estimate_minutes
         )
@@ -426,10 +436,28 @@ class RunService:
             estimate_minutes=estimate_minutes,
             steps=steps,
             calibration_ratio=calibration.median_ratio,
+            default_accountable=await self.plan_default_accountable(principal.org_id, plan_id, project),
+            plan_id=plan_id,
         )
         await self._runs.add(run)
         await self._record(principal, project, events)
         return StartedRun(run, calibration)
+
+    async def _admitted_plan(
+        self, principal: Principal, plan: str | None, project_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """The id of the plan a run with no item starts in, admitted by work as a playbook start's plan is (its owner,
+        a maintainer or an admin adds the run); a plan's runs work in one of its projects, so a run in no project
+        starts in no plan (422 at ``/project``)."""
+        if plan is None:
+            return None
+        if project_id is None:
+            raise ValidationFailed(
+                "A run in a plan works in one of the plan's projects: name the project.",
+                errors=[("/project", "required with plan")],
+            )
+        assert self._run_work is not None  # noqa: S101 - the application wires the work a run starts in
+        return await self._run_work.admit_run(principal, plan, project_id)
 
     async def run(self, principal: Principal, run_id: uuid.UUID, *, moment: AsOf | None = None) -> ProgressRun:
         """The run the reader may see now; as of ``moment``, as it stood then (404 ``did_not_exist_as_of`` when it
