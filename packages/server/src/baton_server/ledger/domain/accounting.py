@@ -383,6 +383,18 @@ def retained(month: CalendarMonth, cutoff: dt.datetime | None) -> CalendarMonth:
     return month
 
 
+def retained_from(cutoff: dt.datetime | None, tz: ZoneInfo) -> dt.datetime | None:
+    """The start of the first month of ``tz`` that retention has not begun removing, by ``retained``'s rule: the first
+    that starts at least ``ACTIVE_TAIL`` after ``cutoff``. A read over all time starts there, so it never sums a month
+    that loses its time one session at a time. None when no cutoff applies."""
+    if cutoff is None:
+        return None
+    bound = cutoff + ACTIVE_TAIL
+    first = bound.astimezone(tz).date().replace(day=1)
+    start = _midnight(first, tz)
+    return start if start >= bound else _midnight(_next_month(first), tz)
+
+
 def month_parts(spans: Iterable[Span], tz: ZoneInfo) -> dict[str, list[Span]]:
     """The spans cut at the month boundaries of ``tz``, by month (``2026-12``)."""
     parts: dict[str, list[Span]] = {}

@@ -48,6 +48,7 @@ from baton_server.ledger.domain.accounting import (
     remainder,
     replayable,
     retained,
+    retained_from,
     settled,
     time_report,
     whole_cells,
@@ -191,6 +192,14 @@ class AccountingService:
         month = calendar_month(value, zone(await self._directory.time_zone(principal.org_id)), now)
         months = await self._directory.retention_months(principal.org_id)
         return retained(month, await self._intervals.retention_cutoff(principal.org_id, now, months)), now
+
+    async def retained_from(self, principal: Principal, now: dt.datetime) -> dt.datetime:
+        """Where a read over all time starts: the first month of the organization's calendar that the month reads
+        answer, or ``EARLIEST`` when retention never applied a cutoff and a legal hold stops it."""
+        months = await self._directory.retention_months(principal.org_id)
+        cutoff = await self._intervals.retention_cutoff(principal.org_id, now, months)
+        start = retained_from(cutoff, zone(await self._directory.time_zone(principal.org_id)))
+        return start if start is not None else EARLIEST
 
     async def _labels(self, principal: Principal, spans: Sequence[Span]) -> dict[GroupBy, Callable[[Span], str]]:
         """What names a span's item, project and kind of work in a read's groups and cells; "none" for none."""

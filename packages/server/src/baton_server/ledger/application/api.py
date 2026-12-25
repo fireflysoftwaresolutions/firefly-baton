@@ -410,12 +410,14 @@ class LedgerApi:
         self, principal: Principal, item_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, int | None]:
         """Work's ``SpentTime``: each item's active minutes as the reader may see them; None for "fewer than 3
-        people" (EC-42). Items nobody worked on are absent."""
+        people" (EC-42). Items nobody worked on are absent. They count from the first month the accounting reads
+        answer, so a month retention began removing never counts and two reads never differ by a removed session."""
         if not item_ids:
             return {}
         now = await self._clock.now()
+        start = await self._accounting.retained_from(principal, now)
         query = IntervalQuery(item_ids=frozenset(item_ids))
-        spans = clip(await self._intervals.overlapping(principal.org_id, query, EARLIEST, now), EARLIEST, now, now)
+        spans = clip(await self._intervals.overlapping(principal.org_id, query, start, now), start, now, now)
         spent: dict[uuid.UUID, int | None] = {}
         for item_id in item_ids:
             own = [span for span in spans if span.item_id == item_id]

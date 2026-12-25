@@ -558,3 +558,22 @@ async def test_a_month_is_past_retention_once_the_cutoff_is_less_than_an_interva
 
     assert answered == ("2026-12", 180.0)
     assert refusals(refused) == [("/month", PAST_RETENTION)]
+
+
+@pytest.mark.parametrize(
+    ("cutoff", "start"),
+    [
+        (at(25, 10, month=11), at(30, 23, month=11)),  # Madrid's December, 23:00 UTC on November 30
+        (at(30, 22, 55, month=11), at(30, 23, month=11)),  # the tail ends as December starts
+        (at(30, 22, 56, month=11), at(31, 23)),  # the tail runs into December: January
+        (None, None),  # no cutoff: a legal hold before retention ever ran
+    ],
+)
+def test_a_read_over_all_time_starts_at_the_first_month_retention_has_not_begun_removing(
+    cutoff: dt.datetime | None, start: dt.datetime | None
+) -> None:
+    """A month is past retention when it starts before the cutoff or less than an interval's 5-minute tail after it,
+    in the organization's calendar; a read over all time starts at the first month that is not."""
+    from baton_server.ledger.domain.accounting import retained_from, zone
+
+    assert retained_from(cutoff, zone("Europe/Madrid")) == start

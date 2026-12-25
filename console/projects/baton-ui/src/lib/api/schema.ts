@@ -11240,6 +11240,7 @@ export interface components {
             };
             criteria: components["schemas"]["Criterion"][];
             estimate_minutes?: number | null;
+            /** @description Wall minutes of active time on the item as the reader may see them, null for fewer than 3 people other than the reader (EC-42). They count from the first month the accounting reads answer, so a month the organization's retention began removing never counts, and two reads never differ by the time of one session retention removed. */
             spent_minutes?: number | null;
             /** @example T-ihu5cyodam75 */
             parent?: string | null;

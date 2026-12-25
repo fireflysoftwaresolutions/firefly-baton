@@ -963,3 +963,51 @@ async def test_a_month_retention_began_removing_stays_refused_under_a_longer_ret
 
     assert past_retention(longer), longer.text
     assert past_retention(held), held.text
+
+
+async def spent_on(application: Running, token: str, item: str) -> Any:
+    """The item's spent minutes as the reader's item read answers them."""
+    async with http(token) as rest:
+        read = await rest.get(f"{application.url}/v1/items/{item}")
+    assert read.status_code == 200, read.text
+    return read.json()["spent_minutes"]
+
+
+async def test_an_items_spent_time_counts_from_the_first_month_retention_has_not_begun_removing_on_postgresql(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """An item's spent time sums its time over every month, so while retention removes an old month's sessions one at
+    a time it would drop by one person's minutes between two reads. It counts from the first month the accounting
+    reads answer: Ana, Ben, Cara and Xavi worked the payouts task 4 months back (107 wall minutes) and Ana, Ben and
+    Cara an hour each last month (60), so Lea reads 167 minutes, and 60 once the retention of ended sessions ran with
+    3 months kept."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+    old, last = months_back(now, 4), months_back(now, 1)
+    second = dt.datetime.combine(old.replace(day=2), dt.time(0), tzinfo=dt.UTC)
+    people, lea = await beside_xavi_served(baton, application, organization, issue, start_session, day=second)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        payouts, human = await connection.fetchrow(
+            "SELECT id, human_id FROM work_items WHERE org_id = $1", organization.id
+        )
+        sessions = {
+            row["member_id"]: (row["id"], row["agent_id"])
+            for row in await connection.fetch(
+                "SELECT id, member_id, agent_id FROM sessions WHERE org_id = $1", organization.id
+            )
+        }
+    for name in ("Ana", "Ben", "Cara"):
+        session, agent = sessions[people[name]]
+        start = dt.datetime.combine(last.replace(day=2), dt.time(9), tzinfo=dt.UTC)
+        await at_work(baton, organization, session, (people[name], agent), payouts, start, 60)
+    before = await spent_on(application, lea, human)
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute("UPDATE organizations SET retention_months = 3 WHERE id = $1", organization.id)
+        await connection.fetch("SELECT * FROM baton.baton_sessions_apply_retention($1, 100)", organization.id)
+    after = await spent_on(application, lea, human)
+
+    assert (before, after) == (167, 60)
