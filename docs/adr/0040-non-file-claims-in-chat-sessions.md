@@ -5,6 +5,8 @@
 - **Deciders:** the Product owner (review 2, D93) and the tech lead (Morpheus), requirements v8 R4; designed by the
   Software architect (The Architect); Backend engineer (Tank) and Database engineer (Dozer) informed
 - **Applies:** D93, D96, D99, requirements v8 R38.24 and R35.12 to R35.14 (OQ-63), D68
+- **Revised:** 2026-12-25, decision 4 for D1111 (a connector claim renews only with a call that renews its session,
+  at most one every 15 seconds on a replica)
 - **Amends:** [ADR 0029](0029-parked-claims-after-an-accepted-handoff.md) (which session receives and adopts),
   [ADR 0005](0005-lease-model-and-grant-serialization.md) (a fifth lease class), D28 and D71 for claims that are not
   git paths
@@ -45,7 +47,8 @@ Forces:
 4. **A fifth lease class, `connector`.** A non-file claim held by a connector session (device kind `connector`:
    claude.ai, Claude Desktop chat, Cowork through the connector, ChatGPT) is granted with lease class `connector`:
    its holder is the session, and it has its own `lease_end = now() + policy.connector_claim_lease` (default 60
-   minutes, from 10 to 240). Any call of the session renews it to `GREATEST(lease_end, now() + connector_claim_lease)`
+   minutes, from 10 to 240). A call that renews the session (at most one every 15 seconds on a replica, D1111) renews
+   it to `GREATEST(lease_end, now() + connector_claim_lease)`
    when less than half of the lease is left, with one `claim.renewed` entry (`via: connector_call`), so a busy chat
    writes at most two renewals an hour per claim. The session's staleness (D28) does not end it; it ends at its
    `lease_end` (expired, `ended_reason: lease`), at its maximum hold, or at the session's end (released). A connector

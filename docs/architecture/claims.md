@@ -368,8 +368,9 @@ conflict test, check and candidate query sees it without a change.
 - A **connector** claim (lease class `connector`, [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md)) is a
   non-file claim (anything but a path in a git source) held by a connector session: claude.ai, Claude Desktop chat,
   Cowork through the connector, ChatGPT. It is granted with `lease_end = t + policy.connector_claim_lease` (default 60
-  minutes, 10 to 240) and renewed by any call of its session to `GREATEST(lease_end, t + connector_claim_lease)` when
-  less than half is left (journal `claim.renewed`, `via: connector_call`). The session's staleness does not end it;
+  minutes, 10 to 240) and renewed by a call that renews its session (at most one every 15 seconds on a replica,
+  [mcp.md](../../contracts/mcp.md)) to `GREATEST(lease_end, t + connector_claim_lease)` when less than half is left
+  (journal `claim.renewed`, `via: connector_call`). The session's staleness does not end it;
   the session's end releases it. A connector session's stale timeout counts from the later of its last call and the
   latest `lease_end` of its connector claims. Git path claims of a connector session stay `session`.
 
