@@ -12056,7 +12056,11 @@ paths:
         and dry_run whatever its commit, abandons its own stopped dry run and opens a new one, and otherwise stops
         and names the member who started it (D337). refuse_unverified makes every batch refuse an audit record
         whose hash or link baton cannot check (D339). An identity mapped to a deactivated or erased member answers 422
-        validation with the pointer /identity_map/<identity>.'
+        validation with the pointer /identity_map/<identity>. An entry may name its member by handle, as a comment
+        mentions a person: the import opens with the mbr_ id of the active person the handle names, which
+        Import.identity_map answers and every batch checks, so a member deactivated since stops a batch as for an
+        id (importBatch) and an erasure renames the entry; a handle that names no active person answers 404
+        not-found.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -18062,7 +18066,8 @@ components:
         identity_map:
           type: object
           properties: {}
-          description: '''user@machine'' → {member, device_name}. An identity the records name that the map does
+          description: '''user@machine'' → {member, device_name}, the member an mbr_ id or an active person''s
+            handle. An identity the records name that the map does
             not becomes a placeholder (R32.3), but an audit trail of an unmapped machine answers 409
             import-chain-broken: a machine''s audit trail is imported only as the trail of the member the map names
             for it (D635). A member without admin maps every identity to themself: a map that names another member
