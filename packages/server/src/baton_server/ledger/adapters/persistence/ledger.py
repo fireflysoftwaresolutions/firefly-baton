@@ -26,6 +26,7 @@ from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from pyfly.data.relational.upsert import insert_if_absent
 from sqlalchemy import (
+    Boolean,
     ColumnElement,
     Select,
     Table,
@@ -85,7 +86,7 @@ from baton_server.ledger.domain.findings import (
     Confidence,
     Finding,
 )
-from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType, Relation
+from baton_server.ledger.domain.refs import WHO_NODES, Direction, NodeRef, NodeType, Relation
 from baton_server.ledger.domain.results import (
     CheckOutcome,
     DatasetRef,
@@ -1045,13 +1046,17 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
         each side it touches the frontier on), plus one. A depth that returns that many fills the page, and the
         walk stops there, as it does before a depth once the page already holds its edges; a depth the page does
         not reach yet (before the cursor's), or one the page goes past, is read whole for the nodes it reaches.
-        Only the page's edges are read whole."""
+        Only the page's edges are read whole.
+
+        Down, a node reached only on the way to who did the work (``WHO_NODES``) is not walked down from: its edges
+        toward who did it are followed, the edges that arrive at it are not."""
         if not query.start or query.hops < 1:
             return Page([], None)
         after = self._walk_position(page)
         session = self._require_session()
         frontier = sorted({(ref.type.value, ref.id) for ref in query.start})
         reached = set(frontier)
+        attributed: set[tuple[str, str]] = set()  # down: reached only as who did the work
         seen: set[uuid.UUID] = set()
         found: list[tuple[int, dt.datetime, uuid.UUID]] = []
         needed = page.limit + 1
@@ -1067,7 +1072,9 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
                 at_cursor = after[1:] if after is not None and depth == after[0] else None
                 bound = 2 * (want + len(seen)) + 1
                 limited = list(
-                    await session.execute(self._walk_step(org_id, query, frontier, at_cursor, bound, moment=moment))
+                    await session.execute(
+                        self._walk_step(org_id, query, frontier, at_cursor, bound, moment=moment, attributed=attributed)
+                    )
                 )
                 filled = len(limited) >= bound
                 if filled or depth == query.hops or at_cursor is not None:
@@ -1079,13 +1086,18 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
                 else:
                     rows = limited  # fewer than the bound: every edge of the depth
             if rows is None:
-                rows = list(await session.execute(self._walk_step(org_id, query, frontier, moment=moment)))
+                rows = list(
+                    await session.execute(
+                        self._walk_step(org_id, query, frontier, moment=moment, attributed=attributed)
+                    )
+                )
             new = self._new_edges(depth, rows, seen)
             if after is None or depth != after[0]:
                 found.extend(new)  # at the cursor's depth, the edges read whole here lie at or before it
             fresh.update(edge_id for _, _, edge_id in new)
             following = {(row.node_type, row.node_id) for row in rows if row.id in fresh} - reached
             reached |= following
+            attributed |= following - {(row.node_type, row.node_id) for row in rows if row.id in fresh and row.descends}
             if query.stop is not None and following:  # a node the reader may not see is never gone past
                 refs = {NodeRef(NodeType(kind), node_id): (kind, node_id) for kind, node_id in following}
                 following -= {refs[ref] for ref in await query.stop(frozenset(refs))}
@@ -1125,12 +1137,15 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
         limit: int | None = None,
         *,
         moment: Moment | None = None,
+        attributed: Collection[tuple[str, str]] = (),
     ) -> Any:
         """The edges of one depth: those at the near side of a frontier node, with the node at their far side;
         with ``after``, only those past that ``(created_at, id)``, and with ``limit``, the first that many in that
         order; as of ``moment``, only the edges and retractions written by then (a plain subquery of the rows that
         began by then, which PostgreSQL pulls up into the step). The frontier arrives as two arrays (a hub's
-        thousands of nodes, never one parameter each)."""
+        thousands of nodes, never one parameter each). Down, the edges that arrive at a frontier node not in
+        ``attributed``, and those that leave any frontier node toward who did the work; ``descends`` tells the two
+        apart."""
         edges: Any = _table(TraceEdgeModel)
         retractions: Any = edges
         if moment is not None:
@@ -1146,15 +1161,17 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
             func.unnest(
                 literal([node_type for node_type, _ in frontier], ARRAY(Text)),
                 literal([node_id for _, node_id in frontier], ARRAY(Text)),
+                literal([node not in attributed for node in frontier], ARRAY(Boolean)),
             )
-            .table_valued(column("node_type", Text), column("node_id", Text))
+            .table_valued(column("node_type", Text), column("node_id", Text), column("descends", Boolean))
             .render_derived(name="frontier")
         )
         visible: list[Any] = [edges.c.project_id.is_(None)]
         if query.visible_projects:
             visible.append(edges.c.project_id.in_(sorted(query.visible_projects)))
 
-        def side(near: str, far: str) -> Any:
+        def side(near: str, far: str, *, who: bool = False) -> Any:
+            """With ``who``, only the edges toward who did the work, and the nodes they reach do not descend."""
             criteria: list[Any] = [
                 edges.c.org_id == org_id,
                 edges.c.relation != RETRACTS,
@@ -1163,6 +1180,10 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
             ]
             if query.relations:
                 criteria.append(edges.c.relation.in_(sorted(relation.value for relation in query.relations)))
+            if who:
+                criteria.append(edges.c[f"{far}_type"].in_(sorted(node_type.value for node_type in WHO_NODES)))
+            elif query.direction is Direction.DOWN:
+                criteria.append(nodes.c.descends)
             if after is not None:
                 created_at, edge_id = after
                 criteria.append(
@@ -1177,6 +1198,7 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
                     edges.c.created_at,
                     edges.c[f"{far}_type"].label("node_type"),
                     edges.c[f"{far}_id"].label("node_id"),
+                    literal(not who).label("descends"),
                 )
                 .select_from(
                     nodes.join(
@@ -1189,7 +1211,7 @@ class SqlTraceGraph(Repository[TraceEdgeModel, tuple[uuid.UUID, uuid.UUID]], Tra
 
         sides = {
             Direction.UP: [side("from", "to")],
-            Direction.DOWN: [side("to", "from")],
+            Direction.DOWN: [side("to", "from"), side("from", "to", who=True)],
             Direction.BOTH: [side("from", "to"), side("to", "from")],
         }[query.direction]
         step = (union_all(*sides) if len(sides) > 1 else sides[0]).subquery("step")

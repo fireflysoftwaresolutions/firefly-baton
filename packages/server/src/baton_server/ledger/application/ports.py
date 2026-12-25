@@ -226,7 +226,8 @@ class TraceGraph(Protocol):
     async def walk(
         self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest, *, moment: AsOf | None = None
     ) -> Page[WalkStep]:
-        """ADR 0012's recursive walk: up follows edges from a node, down edges to it, both either way; at most
+        """ADR 0012's recursive walk: up follows edges from a node, down edges to it and on to who did the work
+        (``Direction.DOWN``), both either way; at most
         ``hops`` deep; each edge once, at its smallest depth; paged by ``(depth, created_at, id)``; an edge that a
         ``baton:retracts`` edge names is not followed. As of ``moment``, only the edges written by then."""
         ...

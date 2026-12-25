@@ -81,8 +81,15 @@ class Direction(StrEnum):
     UP = "up"
     """From the start toward what caused it: along the edges that leave the start (result → activity → item)."""
     DOWN = "down"
-    """From the start toward what it caused: along the edges that arrive at it (item ← activity ← result)."""
+    """From the start toward what it caused: along the edges that arrive at it (item ← activity ← result), and from
+    each node of that work to who did it (``WHO_NODES``): an activity to its agent, a result to its session and
+    person, an agent to its person (R34.2). Who did it is where that branch ends: the other work of a session, an
+    agent or a person is not what the start caused."""
     BOTH = "both"
+
+
+WHO_NODES: Final = frozenset({NodeType.SESSION, NodeType.AGENT, NodeType.MEMBER})
+"""Who did the work a walk down reaches (R34.2): the sessions, agents and people."""
 
 
 # Nodes a result stands for, by its kind (results.result_node picks one).

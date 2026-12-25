@@ -29,7 +29,7 @@ from baton_server.ledger.domain.accounting import ActiveInterval
 from baton_server.ledger.domain.approvals import Approval, TargetKind
 from baton_server.ledger.domain.checks import Check
 from baton_server.ledger.domain.findings import Citation, CitationCheck, CitationOutcome, Finding
-from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType
+from baton_server.ledger.domain.refs import WHO_NODES, Direction, NodeRef, NodeType
 from baton_server.ledger.domain.results import DatasetRef, Result, ResultKind, ResultState
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
@@ -323,25 +323,32 @@ class MemoryGraph:
         seen_edges: set[uuid.UUID] = set()
         frontier = set(query.start)
         reached = set(query.start)
+        attributed: set[NodeRef] = set()  # down: reached only as who did the work, never walked down from
         steps: list[WalkStep] = []
         for depth in range(1, query.hops + 1):
-            found: list[tuple[TraceEdge, NodeRef]] = []
+            found: list[tuple[TraceEdge, NodeRef, bool]] = []
             for edge in self.edges:
                 if edge.id in seen_edges or (query.relations and edge.relation not in query.relations):
                     continue
                 if edge.project_id is not None and edge.project_id not in query.visible_projects:
                     continue
                 if query.direction in (Direction.UP, Direction.BOTH) and edge.from_ref in frontier:
-                    found.append((edge, edge.to_ref))
-                elif query.direction in (Direction.DOWN, Direction.BOTH) and edge.to_ref in frontier:
-                    found.append((edge, edge.from_ref))
+                    found.append((edge, edge.to_ref, True))
+                elif query.direction is not Direction.UP and edge.to_ref in frontier - attributed:
+                    found.append((edge, edge.from_ref, True))
+                elif query.direction is Direction.DOWN and edge.from_ref in frontier and edge.to_ref.type in WHO_NODES:
+                    found.append((edge, edge.to_ref, False))
             frontier = set()
-            for edge, other in sorted(found, key=lambda f: (f[0].created_at, f[0].id)):
+            descended: set[NodeRef] = set()
+            for edge, other, descends in sorted(found, key=lambda f: (f[0].created_at, f[0].id)):
                 seen_edges.add(edge.id)
                 steps.append(WalkStep(edge, depth))
+                if descends:
+                    descended.add(other)
                 if other not in reached:
                     reached.add(other)
                     frontier.add(other)
+            attributed |= frontier - descended
             if query.stop is not None and frontier:  # as the repository: never past a node the reader may not see
                 frontier -= await query.stop(frozenset(frontier))
         rows = list(steps)

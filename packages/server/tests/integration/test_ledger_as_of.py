@@ -148,8 +148,11 @@ async def test_results_findings_and_the_walk_read_as_they_stood_at_a_past_positi
     assert [[f["result"]["id"] for f in answer.json()["items"]] for answer in missing] == [[], [first_id]]
     assert [{r["id"] for r in answer.json()["items"]} >= {second_id} for answer in recorded] == [False, True]
     assert first_id in {r["id"] for r in recorded[0].json()["items"]}
-    edges = [{e["id"] for e in answer.json()["edges"]} for answer in walked]
-    assert (edges[0], link.json()["id"] in edges[1], len(edges[1])) == (set(), True, 2)  # the link and the check's
+    edges = [{e["id"]: e["relation"] for e in answer.json()["edges"]} for answer in walked]
+    # Down from the finding: who recorded it, and later also the finding derived from it (the link) and the check.
+    assert sorted(edges[0].values()) == ["wasAttributedTo"], edges[0]
+    assert sorted(edges[1].values()) == ["baton:checks", "wasAttributedTo", "wasDerivedFrom"], edges[1]
+    assert edges[1][link.json()["id"]] == "wasDerivedFrom"
     assert [answer.status_code for answer in unborn] == [404, 404]
     assert all("did_not_exist_as_of" in answer.json() for answer in unborn)
 
