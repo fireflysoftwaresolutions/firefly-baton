@@ -283,6 +283,13 @@ class Session(AggregateRoot[uuid.UUID]):
         """The session's latest contact: a heartbeat, a call, or an event with activity."""
         return max(self.last_heartbeat_at, self.last_activity_at)
 
+    def lived_at(self, at: dt.datetime, now: dt.datetime) -> bool:
+        """Whether the session lived at ``at``, a time its device buffered: from its start (for a session born
+        offline, the outage start its device buffered) to its end, or to ``now`` while it is live. A replayed event
+        counts active time only then: a time outside its session's life is no work of that session."""
+        began = self.outage_from if self.outage_from is not None else self.started_at
+        return began <= at <= (self.ended_at if self.ended_at is not None else now)
+
     def _move(self, to: SessionState, reason: str) -> EntryDraft:
         before = self.state
         self.state = to

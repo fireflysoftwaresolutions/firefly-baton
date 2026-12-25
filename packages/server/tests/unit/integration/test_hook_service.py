@@ -17,7 +17,7 @@ from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKi
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
-from baton_server.execution.domain.sessions import Session, SessionState
+from baton_server.execution.domain.sessions import EndReason, Session, SessionState
 from baton_server.execution.domain.work import Activity
 from baton_server.identity.domain.devices import Device, DeviceKind, DeviceStatus
 from baton_server.identity.domain.organization import Organization
@@ -699,7 +699,7 @@ async def test_a_replayed_event_counts_at_the_time_its_device_buffered_it_and_ne
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     assert ana.session_id is not None
-    now = world.clock.current
+    now = world.clock.advance(hours=3)
     activity = working(world, ana.session_id, now - dt.timedelta(hours=1))
     prompts = (
         buffered(1, now - dt.timedelta(minutes=30)),
@@ -723,7 +723,7 @@ async def test_a_replayed_event_buffered_before_its_activity_started_counts_to_t
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")
     assert ana.session_id is not None
-    now = world.clock.current
+    now = world.clock.advance(hours=3)
     activity = working(world, ana.session_id, now - dt.timedelta(hours=1))
     prompts = (buffered(1, now - dt.timedelta(hours=2)), buffered(2, now - dt.timedelta(minutes=30)))
 
@@ -732,6 +732,54 @@ async def test_a_replayed_event_buffered_before_its_activity_started_counts_to_t
     assert [counted[2:] for counted in world.ledger.counted] == [
         (None, None, None),
         (PAYOUTS, activity.id, RESEARCH_STEP),
+    ]
+
+
+async def test_a_replay_that_names_an_ended_session_counts_only_the_times_it_lived() -> None:
+    """A buffered time counts only while its session lived, from its start to its end. Ana's session lived ten
+    minutes and ended; a replay that names it brings a prompt from an hour before it started, one from inside its life,
+    one from after its end and one ahead of the server's clock, which would count at the replay's arrival. Only the one
+    inside its life counts."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    started = world.clock.current
+    world.state.sessions[ana.session_id].end(now=world.clock.advance(minutes=10), reason=EndReason.HOST_END)
+    arrival = world.clock.advance(hours=1)
+    prompts = (
+        buffered(1, started - dt.timedelta(hours=1)),
+        buffered(2, started + dt.timedelta(minutes=5)),
+        buffered(3, started + dt.timedelta(minutes=30)),
+        buffered(4, arrival + dt.timedelta(minutes=3)),
+    )
+
+    await world.hooks.replay(device_principal("ana"), replay_batch(ana.session_id, *prompts))
+
+    assert [counted[:2] for counted in world.ledger.counted] == [(ana.session_id, started + dt.timedelta(minutes=5))]
+
+
+async def test_a_replay_counts_nothing_before_the_buffered_start_of_the_session_it_creates() -> None:
+    """A session a replay creates lived from the start its device buffered, not from the replay's arrival: Ana's
+    laptop buffered a session's start two hours ago, a prompt an hour before that start and one an hour after it. The
+    session starts at the arrival, yet the prompt after its buffered start counts, and the one before counts nothing."""
+    world = World(CoordinationPolicy())
+    await world.session_of("ana")
+    arrival = world.clock.advance(hours=4)
+    born = arrival - dt.timedelta(hours=2)
+    prompts = [
+        {
+            **event("turn.start", seq=seq, host=OFFLINE_HOST),
+            "client": {"seq": seq, "idempotency_key": f"k:{seq}", "time": format_time(at)},
+        }
+        for seq, at in ((2, born - dt.timedelta(hours=1)), (3, born + dt.timedelta(hours=1)))
+    ]
+
+    created = (
+        await world.hooks.replay(device_principal("ana"), offline_batch(prompts, start=born_offline_start(born)))
+    ).wire()["sessions"]
+
+    assert [counted[:2] for counted in world.ledger.counted] == [
+        (decode(created[0]["session"], "ses"), born + dt.timedelta(hours=1))
     ]
 
 

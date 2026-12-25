@@ -194,6 +194,11 @@ async def test_replayed_hook_events_count_at_their_buffered_times_within_the_rep
             run,
         )
         await connection.execute(
+            "UPDATE sessions SET started_at = started_at - interval '9 days' WHERE org_id = $1 AND id = $2",
+            organization.id,
+            desk.session_id,
+        )
+        await connection.execute(
             "UPDATE devices SET install_id_hash = $3 WHERE org_id = $1 AND id = $2",
             organization.id,
             organization.device_id,
@@ -238,6 +243,11 @@ async def test_a_replay_waits_for_a_live_event_of_its_session_and_extends_that_e
             organization.device_id,
             bytes.fromhex(INSTALL),
         )
+        await connection.execute(
+            "UPDATE sessions SET started_at = started_at - interval '10 minutes' WHERE org_id = $1 AND id = $2",
+            organization.id,
+            desk.session_id,
+        )
     project = (organization.project_id, None, None, None)
     async with baton.transaction("baton_app", organization.id) as live:
         now: dt.datetime = await live.fetchval("SELECT now()")
@@ -269,4 +279,54 @@ async def test_a_replay_waits_for_a_live_event_of_its_session_and_extends_that_e
     minute = dt.timedelta(minutes=1)
     assert await stretches(baton, organization, desk.session_id) == [
         (now - 3 * minute, now + 4 * minute, now - minute, project)
+    ]
+
+
+async def test_a_replay_naming_an_ended_session_writes_no_interval_outside_its_life_on_postgresql(
+    baton: Any, organization: Organization, desk_of: Callable[..., Any]
+) -> None:
+    """Ana's session ran from three hours ago to an hour ago. Her laptop's replay names it, its own ended session, with
+    prompts buffered before it started, inside its life, after its end, and ahead of the server's clock, which would
+    count at the replay's arrival. Only the prompt inside its life writes an interval; the others write nothing."""
+    desk: Desk = await desk_of(organization)
+    async with http(desk.token) as rest:
+        ended = await rest.post(
+            f"{desk.application.url}/v1/sessions/{encode('ses', desk.session_id)}:end",
+            json={"reason": "cli"},
+            headers={"Idempotency-Key": uuid.uuid4().hex},
+        )
+    assert ended.status_code == 202, ended.text
+    async with baton.transaction("baton_app", organization.id) as connection:
+        now: dt.datetime = await connection.fetchval("SELECT now()")
+        await connection.execute(
+            "UPDATE sessions SET started_at = $3, ended_at = $4 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            desk.session_id,
+            now - dt.timedelta(hours=3),
+            now - dt.timedelta(hours=1),
+        )
+        await connection.execute(
+            "UPDATE devices SET install_id_hash = $3 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            organization.device_id,
+            bytes.fromhex(INSTALL),
+        )
+    before, inside, after, ahead = (
+        now - dt.timedelta(hours=4),
+        now - dt.timedelta(hours=2),
+        now - dt.timedelta(minutes=30),
+        now + dt.timedelta(hours=1),
+    )
+    events = [buffered(seq, at) for seq, at in enumerate((before, inside, after, ahead), start=1)]
+
+    await desk.post(
+        "/v1/replay",
+        {
+            "install_id_hash": INSTALL,
+            "sessions": [{"local_key": "laptop", "server_session": encode("ses", desk.session_id), "events": events}],
+        },
+    )
+
+    assert await stretches(baton, organization, desk.session_id) == [
+        (inside, inside + dt.timedelta(minutes=5), inside, (organization.project_id, None, None, None))
     ]

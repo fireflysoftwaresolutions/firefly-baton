@@ -541,7 +541,10 @@ library (lazy imports for everything else).
   replay's arrival: to the session's current activity, its item and its step when that activity is running and
   started no later than that time, else to the session's project alone, as the data model's `active_intervals` says.
   One with no `client.time`, or older than the 7-day replay bound, adds none, so a final month never changes; one
-  inside a stretch already counted, before its last event, adds nothing. A replay from a
+  outside its session's life adds none either, so a replay cannot count time its session never had: before the
+  session's start (for a session the replay created, before the start its device buffered) or after its end, the
+  arrival standing for the end of a live session. One inside a stretch already counted, before its last event, adds
+  nothing. A replay from a
   revoked device answers 403 and is journaled (`access.refused`, EC-15). Replayed work item changes based on an old
   version go to the member's inbox as "change not applied" (EC-23).
 
@@ -709,6 +712,11 @@ Admin tokens (`baton login --admin`) need no confirmation.
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-25: a replayed event counts only within its session's life
+
+- **Changed:** a replayed event whose `client.time` falls before its session's start (for a session the replay
+  created, before the start its device buffered) or after its end adds no active time.
 
 ### 2026-12-25: hook events and replayed events count active time
 

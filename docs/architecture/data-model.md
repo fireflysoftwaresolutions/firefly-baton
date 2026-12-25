@@ -2096,7 +2096,9 @@ CREATE TABLE activity_retention_floors (
 An event of a session counts to its active time (R36.1): a hook event, an MCP tool call that resolves the session, a
 REST call with its session token (the call that beats it, at most one every 15 seconds on a replica, D358) and an
 MCP resume, each at its server time; a replayed event but `session.end` at its buffered `client.time`, never later
-than the replay's arrival, and none without that time. The heartbeat itself adds none. An event counts to the
+than the replay's arrival, and none without that time or outside its session's life: before the session's start (for
+a session the replay created, before the start its device buffered) or after its end, the arrival standing for the
+end of a live session (`Session.lived_at`). The heartbeat itself adds none. An event counts to the
 session's activity running at its server time (a replayed event's, at its buffered time), with that activity's
 item, and its step only from the step's run's start: the session's current activity when it is running and started
 no later than the event, else the session's project alone. An event older than the 7-day replay bound adds none, so
@@ -3988,6 +3990,11 @@ of other principals expire within 24 hours, well inside the erasure window of AD
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-25: a replayed event counts only within its session's life
+
+- **Changed:** a replayed event whose `client.time` falls before its session's start (for a session the replay
+  created, before the start its device buffered) or after its end adds no interval. No schema change.
 
 ### 2026-12-25: every session event counts to `active_intervals`
 

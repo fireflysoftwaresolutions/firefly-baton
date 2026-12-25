@@ -917,11 +917,15 @@ class HookService:
         outcome.accepted += 1
         buffered_at = client_info(event).time
         if buffered_at is not None and name != "session.end":
-            # R36.1 at the time the device buffered it, never after the replay's arrival; the ledger adds nothing for
-            # an event older than the replay bound. The event's client row, written above, holds a key share lock on
-            # the session's row, so a live event's unit holding that row (its heartbeat) commits first and the replay
-            # places its intervals around the live ones.
-            await self._sessions.count_activity(session, min(buffered_at, await self._clock.now()))
+            # R36.1 at the time the device buffered it, never after the replay's arrival, and only while its session
+            # lived, so a replay naming a session cannot count time before its start or after its end; the ledger adds
+            # nothing for an event older than the replay bound. The event's client row, written above, holds a key
+            # share lock on the session's row, so a live event's unit holding that row (its heartbeat) commits first
+            # and the replay places its intervals around the live ones.
+            now = await self._clock.now()
+            at = min(buffered_at, now)
+            if session.lived_at(at, now):
+                await self._sessions.count_activity(session, at)
         if name == "edit.done":
             paths = await self._edit_done(principal, session, event, client_info(event, outage=True), replayed=True)
             await self._after_outage(principal, session, paths, outage_from, outcome)
