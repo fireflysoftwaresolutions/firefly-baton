@@ -256,6 +256,17 @@ describe('History, Standup', () => {
     expect(visibleText(row)).toContain('Not open to you, or removed');
   });
 
+  it('reads a report without a titles map as an empty one: every id as it is, with no link, each card in its place', async () => {
+    const withoutTitles: StandupReport = {...friday};
+    delete withoutTitles.titles;
+    const fixture = await open(withoutTitles);
+    const cards = [...element(fixture).querySelectorAll('section.standup-person')];
+    expect(cards.map((card) => visibleText(card.querySelector('h3')))).toEqual(['Ana Ruiz', 'Ben Okafor', 'Cara Lind', 'Lea Park (you)']);
+    const rows = [...element(fixture).querySelectorAll('dd.standup-entry')].filter((row) => row.querySelector('code'));
+    expect(rows.map((row) => visibleText(row.querySelector('code')))).toEqual(['RES-1', 'RES-2', 'hof_1', 'res_1', 'FEA-1', 'DOC-1']);
+    expect(rows.every((row) => row.querySelector('a') === null && visibleText(row).includes('Not open to you, or removed'))).toBe(true);
+  });
+
   it('lists History’s two views, Standup the current one', async () => {
     const fixture = await open();
     const tabs = [...element(fixture).querySelectorAll('nav.tabs a')];
