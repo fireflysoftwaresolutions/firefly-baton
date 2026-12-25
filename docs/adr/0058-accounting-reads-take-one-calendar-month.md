@@ -1,6 +1,6 @@
 # ADR 0058: Accounting reads take one calendar month, and a month's estimates are final before they carry numbers
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-25
 - **Deciders:** Software architect (The Architect); approval: the tech lead (Morpheus). The Security engineer (The
   Keymaker) wrote the rule (C-SN-07, C-SN-08); the Backend engineer (Tank) builds it, and the Frontend engineer
@@ -8,9 +8,10 @@
 - **Applies:** D986; C-SN-07, C-SN-08; AB-100, AB-101, AB-102, AB-103; TM-39; OQ-171, OQ-172; R36.2, R36.8; D1019 (a
   day's time waits for the replay bound); D1048 (a time report's numbers are decided over its cells); D1060 (a read
   narrower than a cell numbers only whole cells); D1063 (the reader counts among the 3); D1066 (an estimates row
-  numbers only whole cells)
+  numbers only whole cells); D1078 (reads over all time start at the first retained month); D1081 (an item's spent
+  time numbers only whole cells)
 - **Amends:** the parameters of `accountingTime`, `accountingEstimates` and `accountingExport`, a breaking change made
-  before v1 is released
+  before v1 is released; what a work item's `spent_minutes` counts
 
 ## Context
 
@@ -26,9 +27,13 @@ every finished step.
 1. **One partition: the calendar month.** The three reads take `month=YYYY-MM`, required, in the organization's time
    zone. `from`, `to` and `tz` answer 422 validation, and `group_by=week` too, since weeks do not nest in months.
    A month past retention answers 422 validation at `/month`: one that starts before the organization's retention
-   cutoff (now less `retention_months`), or less than an active interval's 5-minute tail after it, since retention
-   removes its activity one ended session at a time and two reads a day apart would differ by one person's time; no
-   cutoff while a legal hold stops removal.
+   cutoff, or less than an active interval's 5-minute tail after it, since retention removes its activity one ended
+   session at a time and two reads a day apart would differ by one person's time. The cutoff is the furthest of now
+   less `retention_months` (none while a legal hold stops removal) and the furthest cutoff retention has applied,
+   which the server keeps per organization and never lowers, so lengthening the retention or setting a hold after
+   retention began removing a month never brings that month back without the sessions already removed. A read over
+   all time starts at the first month these reads answer (D1078): an item's spent time (point 7) never counts a month
+   retention began removing.
 2. **Estimates: final months, canonical rows, fixed blocks.** A month's rows are the steps and runs whose first close
    falls in it, their items, and one row per kind of work, built once per project and month; filters select rows of
    that set and never rebuild one. A kind of work's row is its last complete block of 20 samples, blocks fixed from
@@ -79,6 +84,20 @@ every finished step.
    row is then made of whole cells that may be shown and the reader's own time, as every number of the time report,
    so no row less a time report group of its months, or less another row, gives less than a whole cell (AB-104).
 
+7. **An item's spent time numbers only whole cells too (D1081).** A work item's `spent_minutes` is the time of its
+   cells, from the first month the accounting reads answer (point 1) up to now, that may be shown, counting others'
+   time only on days the 7-day replay bound has passed (point 3), plus the reader's own time in every cell, a younger
+   day and a cell that may not be shown included. A cell is the time report's: one day of the organization's time
+   zone, the item, its project and one kind of work; it may be shown when it holds no one's time but the reader's or
+   covers at least 3 people, the reader among them (D1063). It is null when the item has time and none of it is the
+   reader's or in a cell that may be shown. Every value is then made of whole cells that may be shown and the
+   reader's own time, as every number of the time report: two reads days apart differ only by cells that became
+   final and may be shown, by the reader's own time, or by whole months the retention cutoff passed, never by a
+   withheld cell, and no value less a time report group, or less another item's value, gives less than a whole cell.
+   A running total numbered once 3 people had ever worked the item did not hold: two reads days apart went from 60 to
+   107 minutes, and the 47 between them were one person's time alone on the item on November 3, which the time
+   report withholds.
+
 ## Options considered
 
 | Option | Gains | Costs | Verdict |
@@ -106,6 +125,14 @@ For an estimates row against the time report (point 6):
 | K. Rows show others only the reader's own share | Simplest sound rule | Ends estimates against actuals for a lead (R36.3, AC-507) | Rejected |
 | L. Withhold a time report group that holds a numbered row | The estimates keep their numbers | The time report would have to know rows that are final only 7 days after the month, and a group less a row less another row still nests | Rejected |
 
+For an item's spent time (point 7):
+
+| Option | Gains | Costs | Verdict |
+| --- | --- | --- | --- |
+| **M. Sum the item's cells that may be shown and the reader's own time (chosen)** | The rule of points 3 and 5, one decision per cell for every read; sound against every later read and every time report | Others' time shows 7 days after its day; an item worked by one or two people besides the reader shows only the reader's own time | Chosen (D1081) |
+| N. Drop `spent_minutes` from the item read | Nothing to subtract | The work item and the work board lose spent time against the estimate (R36.3) | Rejected |
+| O. Keep the running total, numbered once 3 people have worked the item | Shows more, at once | Two reads days apart differ by one person's time, as do two reads either side of a retention month | Rejected |
+
 ## Consequences
 
 - Clients change: the console's item page reads `accountingTime` without a period today and must send the month; the
@@ -123,6 +150,10 @@ For an estimates row against the time report (point 6):
   each part against the rest of its cell (point 5). A team that works its items alone keeps its numbers; a step, a
   run or an activity often shows the reader only their own share, since other work of its kind on the same item and
   day is common. The project and item reads are unchanged.
+- An item's spent time reads its active time since the first retained month, cut into the organization's days, to
+  decide each cell (point 7). Others' time on it shows 7 days after its day, as in the time report; the reader's own
+  time shows at once. When the retention cutoff passes a month, spent time drops by that month's cells that may be
+  shown and the reader's own time there, never by one person's time.
 - The estimates report reads its projects' whole cells over the months its rows' time falls in, to decide each row
   (point 6). A run or an item that is all the work of its kind on its items and days keeps its numbers; a step row
   beside other steps of its kind on the same item and day shows the reader only their own share.

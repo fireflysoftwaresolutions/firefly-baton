@@ -1,12 +1,13 @@
 # ADR 0057: A new run shows its calibration, the project report reads journal coverage, agents see changes of their work, and the capacity of a v1 deployment
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
 - **Deciders:** Software architect (The Architect); approval: the tech lead (Morpheus). The Senior engineer (Neo)
   builds the calibration and the coverage; the Backend engineer (Tank) the agent notices and the per-check CPU; the
   SRE (Niobe) the release check
 - **Applies:** D977 (R28.9, AC-109); D976 (R13.7, R34.5, AC-124, the Metrics' journal coverage); D978 (R54.3, R37.6,
-  AC-293); D975 (NFR-1, NFR-6), replacing D961's measurement; D1009 (`getCalibration` counts the same block)
+  AC-293); D975 (NFR-1, NFR-6), replacing D961's measurement; D1009 (`getCalibration` counts the same block); D1059,
+  D1068, D1076 (rate budgets across workers)
 - **Amends:** nothing
 
 ## Context
@@ -87,6 +88,23 @@
   release check's host, so the burst share can be gated once a runner can measure it.
 - `deploy/postgres/postgresql.baton.conf`'s connection arithmetic counts workers: replicas × workers × (pool +
   overflow + 2 LISTEN connections).
+- Four workers a replica cost what one process got for free, and the server holds each part. The workers write their
+  metrics to one directory that a scrape of any worker sums, so one scrape counts the whole replica; an
+  operator-chosen directory is made owner-only, and a start refuses one that another user owns or that its group or
+  others can write. Readiness answers for the whole replica: each worker writes its health to that directory every
+  second, a probe fails while any worker's LISTEN connection has been down for more than 5 seconds, and after 30
+  seconds the supervisor replaces a worker whose LISTEN connection stayed down while another listens, or whose event
+  loop stopped writing. The replica stops as one server: the supervisor tells each worker the stop it was told, a
+  second stop forces them, and on POSIX a terminal's Ctrl+C reaches the workers only through the supervisor, so one
+  Ctrl+C lets requests in flight finish. C-BE-20's budgets that guard unauthenticated or guessing callers (sign-in
+  starts, device codes, discovery, the journaled refusals per device, C-BE-38's CSP reports) are split among the
+  workers, each the budget over the worker count and at least 1, so a replica never gives a key more than its budget;
+  a start refuses more workers than the smallest shared budget has tokens, and `SIGTTIN` adds none past it, while a
+  worker started after `SIGTTIN` or `SIGTTOU` takes its share by the new count (D1059, D1068). Mutations,
+  `createClaim` and checks, and code entry stay each worker's whole budget: they serve signed-in callers whose
+  keep-alive connection reaches one worker, a share would refuse NFR-6's load and make a second device approval wait
+  10 minutes, and a user code locks after 5 failed approvals (D1068, D1076). A replica then gives a signed-in caller
+  up to 4 times those budgets.
 - Journal coverage counts commit results, so a commit nobody's hook reported (no `commit.done`, no `pre-push` of it)
   is in no count; the metric measures what baton saw. A commit made where no hook runs counts once a `pre-push`
   names it: `push.intent` queues it, and baton records it as a commit result without a session shortly after the

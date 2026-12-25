@@ -195,5 +195,8 @@ Pending the Security engineer's review.
   them.
 - The outbox tables (`pyfly_outbox_*`) move from next release into v1 (data-model.md).
 - Every release runs the restore test and the state verification; their timings are release evidence.
+- With several workers a replica, readiness's LISTEN reason covers every worker: a probe fails while any worker's
+  LISTEN connection has been down for more than 5 seconds, whichever worker answers it, and the supervisor replaces a
+  worker whose LISTEN connection stays down 30 seconds while another worker listens (ADR 0057).
 - A restore runs three lists in order (revocations with sign-in and hold changes, erasures, data requests), each
   ids only and deleted after its command exits 0; the restore drill and its runbook cover all three.

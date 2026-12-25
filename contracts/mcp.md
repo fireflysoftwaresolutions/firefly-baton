@@ -97,7 +97,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_claim` | no | no | `createClaim` | Idempotent by key; a repeated request renews the claim (UC-4) |
 | `baton_renew` | no | no | `renewClaim` | Needs the fencing token |
 | `baton_release` | no | yes | `releaseClaim` | Needs the fencing token; the next waiter gets the claim (C-AI-04) |
-| `baton_who` | yes | no | `reportWho`, `checkPaths` | Each session with the step it runs (`run_step`, as `WhoReport`, D547); the who report stops reading claims once the listed sessions alone pass the tool's 64 KiB structured ceiling, which the tool hands it (D610) |
+| `baton_who` | yes | no | `reportWho`, `checkPaths` | Each session with the step it runs (`run_step`, as `WhoReport`, D547); the who report stops reading claims once the listed sessions alone pass the tool's 64 KiB structured ceiling, which the tool hands it (D610); that stop and the fit of sessions and holders measure the answer as sent, each authored text in its frame (ADR 0038) |
 | `baton_handoff` | no | yes | `createHandoff` | `accept_now` for one's own next session (R35.10); claims move to someone else (C-AI-04) |
 | `baton_handoff_respond` | no | yes | `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff` | Board action (R38.11); accepting moves claims and tokens (C-AI-04) to `claims_session`, else the latest coding session, else reserves them for the next one (D63, D65, D66); `park` reserves them all for the next one (ADR 0046) |
 | `baton_request_handoff` | no | no | `createRequest` (kind handoff) | Board action (R38.11) |
