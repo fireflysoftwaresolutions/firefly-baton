@@ -1,7 +1,7 @@
 import {Component, ElementRef, inject, input, signal, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Icon, Toasts, problemSentence, problemSlug, type Project} from 'baton-ui';
+import {CopyDetails, Icon, Toasts, problemSlug, said, saidFor, type Project, type Said} from 'baton-ui';
 import {BatonApi, newIdempotencyKey, toApiError, type ApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 
@@ -12,21 +12,25 @@ import {ConsoleSession} from '../../core/session';
  */
 @Component({
   selector: 'bt-start-run-dialog',
-  imports: [Icon, RouterLink],
+  imports: [CopyDetails, Icon, RouterLink],
   template: `
     <dialog #dialog aria-labelledby="start-run-title" (cancel)="busy() && $event.preventDefault()">
       <form class="dlg" novalidate (submit)="submit($event)">
         <h1 id="start-run-title">Start a run in {{ project().name }}?</h1>
         @if (refusal(); as refusal) {
-          <p class="error-line" role="alert">
+          <!-- Copy details stays outside the alert, which is read whole whenever it changes. -->
+          <div class="error-line">
             <bt-icon name="circle-x" />
-            <span>
-              {{ refusal }}
-              @if (running(); as running) {
-                <a [routerLink]="['/runs', running.id]" (click)="close()">Open {{ running.goal }}</a>
-              }
-            </span>
-          </p>
+            <div class="said">
+              <p role="alert">
+                {{ refusal.text }}
+                @if (running(); as running) {
+                  <a [routerLink]="['/runs', running.id]" (click)="close()">Open {{ running.goal }}</a>
+                }
+              </p>
+              <bt-copy-details [failure]="refusal.failure" />
+            </div>
+          </div>
         }
         <div class="field">
           <label for="start-run-goal">What is it for?</label>
@@ -56,6 +60,18 @@ import {ConsoleSession} from '../../core/session';
       border-radius: var(--radius-sm);
       padding: var(--space-2) var(--space-3);
     }
+    .error-line .said {
+      display: flex;
+      flex: 1;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+    }
+    .error-line [role='alert'] {
+      flex-basis: 100%;
+      margin: 0;
+    }
     .error-line a {
       margin-left: var(--space-1);
       color: inherit;
@@ -75,7 +91,7 @@ export class StartRunDialog {
   protected readonly goal = signal('');
   protected readonly empty = signal(false);
   protected readonly busy = signal(false);
-  protected readonly refusal = signal<string | null>(null);
+  protected readonly refusal = signal<Said | null>(null);
   /** The run her console session runs already, when baton refused a second one. */
   protected readonly running = signal<{id: string; goal: string} | null>(null);
 
@@ -125,18 +141,22 @@ export class StartRunDialog {
   }
 }
 
-/** A refused Start a run…, in its dialog; `running` names the run her console session runs already. */
-export function startRunRefusal(failure: ApiError, project: string, running?: string): string {
+/**
+ * A refused Start a run…, in its dialog; `running` names the run her console session runs already. It keeps the
+ * failure, so Copy details shows beside the generic sentence for a problem the console has no words for.
+ */
+export function startRunRefusal(failure: ApiError, project: string, running?: string): Said {
+  const fallback = saidFor(failure, 'baton did not answer, so nothing changed. Try again in a moment.');
   const problem = failure.problem;
-  if (!problem) return 'baton did not answer, so nothing changed. Try again in a moment.';
+  if (!problem) return fallback;
   switch (problemSlug(problem)) {
     case 'transition-not-allowed':
-      return `Your console session already runs ${running ?? 'a run'}. Carry it into a session of ${project} first, then start this one.`;
+      return said(`Your console session already runs ${running ?? 'a run'}. Carry it into a session of ${project} first, then start this one.`, failure);
     case 'forbidden':
-      return `You view ${project}, so you cannot start runs in it.`;
+      return said(`You view ${project}, so you cannot start runs in it.`, failure);
     case 'archived-project':
-      return `${project} is archived: it takes no new runs.`;
+      return said(`${project} is archived: it takes no new runs.`, failure);
     default:
-      return problemSentence(problem);
+      return fallback;
   }
 }

@@ -6,6 +6,8 @@ import {AuthoredTextBlock} from '../authored-text/authored-text';
 import {Command} from '../command/command';
 import {Icon} from '../icon/icon';
 import {Meter} from '../meter/meter';
+import {FailureLine} from '../problem/failure-line';
+import type {Said} from '../problem/said';
 import {StateChip} from '../state-chip/state-chip';
 import {Clock, READER_TIME_ZONE} from '../time/clock';
 import {calendarDay} from '../time/format';
@@ -50,8 +52,8 @@ export interface RunPlaybook {
 export interface RunControlsState {
   /** The step a call is sending for, with the busy words its button reads ("Starting step 6…"); slow after 10 s. */
   readonly busy?: {readonly step: string; readonly words: string; readonly slow: boolean} | null;
-  /** A refusal of the step's last call, said in place under its controls. */
-  readonly refusal?: {readonly step: string; readonly text: string} | null;
+  /** A refusal of the step's last call, said in place under its controls, with baton's failure behind it for Copy details. */
+  readonly refusal?: {readonly step: string; readonly text: string | Said} | null;
 }
 
 /** An orphaned run's banner for its owner (docs/design/run-view.md, Carry into a session…). */
@@ -102,7 +104,7 @@ const NATIVE_FOCUSGROUP = typeof HTMLElement !== 'undefined' && 'focusGroup' in 
  */
 @Component({
   selector: 'bt-run-view',
-  imports: [AuthoredTextBlock, Command, Icon, Meter, NgTemplateOutlet, RouterLink, StateChip, Time],
+  imports: [AuthoredTextBlock, Command, FailureLine, Icon, Meter, NgTemplateOutlet, RouterLink, StateChip, Time],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   styleUrl: './run-view.css',
@@ -381,7 +383,7 @@ export class RunView {
     return busy?.step === step.id && busy.slow;
   }
 
-  protected refusalOn(step: Step): string | null {
+  protected refusalOn(step: Step): string | Said | null {
     const refusal = this.controls()?.refusal;
     return refusal?.step === step.id ? refusal.text : null;
   }

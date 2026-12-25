@@ -1,12 +1,12 @@
 import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {Clock, READER_TIME_ZONE, ReasonDialog, Toasts, possessive, problemSlug, sessionName, stepControls, timePhrase, type CarryBanner, type Result, type Run, type RunControlsState, type RunView, type Session, type Step, type StepAct, type StepMove} from 'baton-ui';
+import {Clock, READER_TIME_ZONE, ReasonDialog, Toasts, possessive, problemSlug, sessionName, stepControls, timePhrase, type CarryBanner, type Result, type Run, type RunControlsState, type RunView, type Said, type Session, type Step, type StepAct, type StepMove} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {CarryDialog} from './carry-dialog';
 import {CloseStepDialog, type StepClose} from './close-step-dialog';
-import {actToast, carryBannerOf, carryChoices, carryRefusal, closeRefusal, stepRefusal} from './run-control-words';
+import {actToast, carryBannerOf, carryChoices, carryRefusal, closeRefusal, stepRefusal, type CloseRefusal} from './run-control-words';
 
 const SLOW_MS = 10_000;
 
@@ -127,9 +127,9 @@ export class RunControls {
   );
 
   protected readonly closing = signal<Step | null>(null);
-  protected readonly closeFailure = signal<{lines: string[]; hint: string | null} | null>(null);
+  protected readonly closeFailure = signal<CloseRefusal | null>(null);
   private readonly reasonMove = signal<{step: Step; move: StepMove} | null>(null);
-  protected readonly reasonFailure = signal<string | null>(null);
+  protected readonly reasonFailure = signal<Said | null>(null);
   protected readonly dialogBusy = signal(false);
   protected readonly reasonFor = computed(() => {
     const asked = this.reasonMove();
@@ -142,7 +142,7 @@ export class RunControls {
   private readonly sessions = signal<readonly Session[]>([]);
   protected readonly sessionsLoading = signal(false);
   protected readonly sessionsFailed = signal(false);
-  protected readonly carryFailure = signal<string | null>(null);
+  protected readonly carryFailure = signal<Said | null>(null);
   protected readonly carryOver = signal(false);
   protected readonly choices = computed(() => carryChoices(this.sessions(), this.run().project ?? null));
   protected readonly projectNames = computed(() => new Map(this.projects.all().map((one) => [one.id, one.name])));

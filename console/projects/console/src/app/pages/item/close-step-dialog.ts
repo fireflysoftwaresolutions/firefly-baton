@@ -1,6 +1,6 @@
 import {Component, ElementRef, computed, input, output, signal, viewChild} from '@angular/core';
-import {Icon, outcomeWord, resultTitle, type Result, type Run, type Step} from 'baton-ui';
-import {closeConsequence} from './run-control-words';
+import {CopyDetails, Icon, outcomeWord, resultTitle, type Result, type Run, type Step} from 'baton-ui';
+import {closeConsequence, type CloseRefusal} from './run-control-words';
 
 /** What the person closes a step with (StepTransition close: outcome, glyph, and text or results, R28.2). */
 export interface StepClose {
@@ -23,22 +23,26 @@ const GLYPHS: readonly {glyph: StepClose['glyph']; label: string}[] = [
  */
 @Component({
   selector: 'bt-close-step-dialog',
-  imports: [Icon],
+  imports: [CopyDetails, Icon],
   template: `
     <dialog #dialog class="wide" aria-labelledby="close-step-title" (close)="closed.emit()" (cancel)="busy() && $event.preventDefault()">
       @if (step(); as step) {
         <form class="dlg" novalidate (submit)="submit($event)">
           <h1 id="close-step-title">Close step {{ step.number }}, {{ step.name }}?</h1>
           @if (refusal(); as refusal) {
-            <div class="error-line" role="alert">
+            <!-- Copy details stays outside the alert, which is read whole whenever it changes. -->
+            <div class="error-line">
               <bt-icon name="circle-x" />
-              <div>
-                @for (line of refusal.lines; track $index) {
-                  <p>{{ line }}</p>
-                }
-                @if (refusal.hint; as hint) {
-                  <p class="hint">{{ hint }}</p>
-                }
+              <div class="said">
+                <div role="alert">
+                  @for (line of refusal.lines; track $index) {
+                    <p>{{ line }}</p>
+                  }
+                  @if (refusal.hint; as hint) {
+                    <p class="hint">{{ hint }}</p>
+                  }
+                </div>
+                <bt-copy-details [failure]="refusal.failure" />
               </div>
             </div>
           }
@@ -98,6 +102,17 @@ const GLYPHS: readonly {glyph: StepClose['glyph']; label: string}[] = [
       border-radius: var(--radius-sm);
       padding: var(--space-2) var(--space-3);
     }
+    .error-line .said {
+      display: flex;
+      flex: 1;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+    }
+    .error-line [role='alert'] {
+      flex-basis: 100%;
+    }
     .error-line .hint {
       margin-top: var(--space-1);
       color: var(--text);
@@ -125,7 +140,7 @@ export class CloseStepDialog {
   readonly run = input.required<Run>();
   readonly results = input<readonly Result[]>([]);
   readonly busy = input(false);
-  readonly refusal = input<{lines: readonly string[]; hint: string | null} | null>(null);
+  readonly refusal = input<CloseRefusal | null>(null);
   readonly confirmed = output<StepClose>();
   readonly closed = output<void>();
 

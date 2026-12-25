@@ -1,5 +1,5 @@
 import {Component, ElementRef, computed, input, output, signal, viewChild} from '@angular/core';
-import {Command, Icon, relativeTime, sessionName, type Session} from 'baton-ui';
+import {Command, FailureLine, Icon, relativeTime, sessionName, type Said, type Session} from 'baton-ui';
 
 /**
  * Carry a run into a session? (docs/design/run-view.md, Carry into a session…; D1125): the owner's live sessions in
@@ -8,14 +8,14 @@ import {Command, Icon, relativeTime, sessionName, type Session} from 'baton-ui';
  */
 @Component({
   selector: 'bt-carry-dialog',
-  imports: [Command, Icon],
+  imports: [Command, FailureLine, Icon],
   template: `
     <dialog #dialog aria-labelledby="carry-title" (close)="closed.emit()" (cancel)="busy() && $event.preventDefault()">
       <form class="dlg" novalidate (submit)="submit($event)">
         <h1 id="carry-title">Carry {{ runName() }} into a session?</h1>
         <p class="lead">It belongs to {{ project() }}, so a session of {{ project() }} runs it.</p>
         @if (refusal(); as refusal) {
-          <p class="error-line" role="alert"><bt-icon name="circle-x" /> <span>{{ refusal }}</span></p>
+          <div class="error-line"><bt-icon name="circle-x" /><bt-failure-line [said]="refusal" /></div>
         }
         @if (failed()) {
           <div class="error-line" role="alert">
@@ -88,7 +88,8 @@ import {Command, Icon, relativeTime, sessionName, type Session} from 'baton-ui';
       border-radius: var(--radius-sm);
       padding: var(--space-2) var(--space-3);
     }
-    .error-line > span {
+    .error-line > span,
+    .error-line bt-failure-line {
       flex: 1;
       min-width: 12rem;
     }
@@ -121,7 +122,8 @@ export class CarryDialog {
   readonly loading = input(false);
   readonly failed = input(false);
   readonly busy = input(false);
-  readonly refusal = input<string | null>(null);
+  /** The refusal of the last carry: a plain sentence, or one with baton's failure behind it for Copy details. */
+  readonly refusal = input<string | Said | null>(null);
   /** Someone carried it first: nothing is left to choose, so the dialog offers Close only. */
   readonly over = input(false);
   readonly now = input.required<Date>();

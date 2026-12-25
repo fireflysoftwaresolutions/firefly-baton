@@ -1,6 +1,6 @@
 import {Component, signal, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {RunView, Toasts, type Result, type Run, type Session, type Step} from 'baton-ui';
 import {finding, lea, run, session, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
@@ -33,6 +33,25 @@ const withSix = (fields: Partial<Step>, more: Partial<Run> = {}): Run => run({..
 /** AC-453's moment: step 6 is Lea's with Claude Code and pending, step 5 closed. */
 const ready = () => withSix({state: 'pending', marks: [], last_checkpoint: null, started_at: null, assignee: {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, agent: leaCode, team: null}});
 const running = () => withSix({state: 'running', started_at: '2026-12-21T09:43:00Z', assignee: {kind: 'agent', member: {id: 'mbr_lea', display_name: 'Lea Park'}, agent: leaCode, team: null}});
+
+/** baton failed with an error the console has no sentence of its own for: an admin needs the details. */
+const UNAVAILABLE = {type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-8d2c4e6a0b1f3957'};
+const FAILED = {status: 500, statusText: 'Internal Server Error'};
+
+/** The generic sentence as the alert of `place`, and Copy details after it, outside the alert, copying what an admin needs. */
+async function expectCopyDetails(place: HTMLElement, look: 'quiet' | 'secondary', settle: () => Promise<void>): Promise<void> {
+  const writes: string[] = [];
+  vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+  const alert = place.querySelector<HTMLElement>('[role="alert"]')!;
+  expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+  const copy = [...place.querySelectorAll('button')].find((one) => visibleText(one) === 'Copy details');
+  expect(copy, 'Copy details beside the sentence').toBeDefined();
+  expect(alert.contains(copy!)).toBe(false);
+  expect(copy!.classList.contains('quiet')).toBe(look === 'quiet');
+  copy!.click();
+  await settle();
+  expect(writes[0]).toMatch(/^type: unavailable\nstatus: 500\ntime: \S+\nrequest: req-8d2c4e6a0b1f3957$/);
+}
 
 async function render(of: Run, results: readonly Result[] = []) {
   const fixture = TestBed.createComponent(Host);
@@ -87,6 +106,69 @@ describe('RunControls', () => {
     expect(visibleText(element.querySelector<HTMLElement>('#step-6 [role="alert"]')!)).toBe('Step 6 cannot start yet: it needs 5. Extract findings with citations closed.');
     expect(button('Start step 6, Fact check')!.getAttribute('aria-disabled')).toBeNull();
     expect(host.changes).toBe(1);
+  });
+
+  it('offers Copy details in the step’s place, a quiet button, when baton fails a start with an error the console has no sentence for', async () => {
+    const {button, transitions, settle, element} = await render(ready());
+    button('Start step 6, Fact check')!.click();
+    await settle();
+    transitions()[0].flush(UNAVAILABLE, FAILED);
+    await settle();
+    answer(`/v1/runs/${RUN}`, ready());
+    await settle();
+    await expectCopyDetails(element.querySelector<HTMLElement>('#step-6 .refusal')!, 'quiet', settle);
+  });
+
+  it('offers Copy details in the Block dialog when baton fails a move with an error the console has no sentence for', async () => {
+    const {button, transitions, settle, element} = await render(running());
+    button('Block step 6…')!.click();
+    await settle();
+    const block = element.querySelector<HTMLDialogElement>('bt-reason-dialog dialog')!;
+    const reason = block.querySelector<HTMLTextAreaElement>('textarea')!;
+    reason.value = 'Lea’s decision on Italy';
+    reason.dispatchEvent(new Event('input'));
+    await settle();
+    block.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settle();
+    transitions()[0].flush(UNAVAILABLE, FAILED);
+    await settle();
+    answer(`/v1/runs/${RUN}`, running());
+    await settle();
+    await expectCopyDetails(block, 'secondary', settle);
+  });
+
+  it('offers Copy details in the Close dialog when baton fails a close with an error the console has no sentence for', async () => {
+    const {button, transitions, settle, element} = await render(running());
+    button('Close step 6…')!.click();
+    await settle();
+    const close = element.querySelector<HTMLDialogElement>('bt-close-step-dialog dialog')!;
+    close.querySelector<HTMLInputElement>('input[name="close-glyph"][value="✓"]')!.click();
+    const text = close.querySelector<HTMLTextAreaElement>('textarea')!;
+    text.value = 'Checked 3 findings against their sources: NL, DE and FR hold.';
+    text.dispatchEvent(new Event('input'));
+    close.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settle();
+    transitions()[0].flush(UNAVAILABLE, FAILED);
+    await settle();
+    answer(`/v1/runs/${RUN}`, running());
+    await settle();
+    await expectCopyDetails(close, 'secondary', settle);
+  });
+
+  it('offers Copy details in the Carry dialog when baton fails a carry with an error the console has no sentence for', async () => {
+    const orphaned = run({id: RUN, goal: {text: 'Fee table refresh', author: lea}, owner: {id: 'mbr_lea', display_name: 'Lea Park'}, state: 'orphaned', session: 'ses_lea_old', project: 'prj_eu_fee_launch'});
+    const {button, settle, element} = await render(orphaned);
+    answer('/v1/sessions/ses_lea_old', {type: 'https://baton.firefly.dev/problems/not-found', title: 'Not found', status: 404}, 404);
+    await settle();
+    button('Carry into a session…')!.click();
+    await settle();
+    answer('/v1/sessions', {items: [session({id: 'ses_lea_cc', member: lea, project: {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'}})], next_cursor: null});
+    await settle();
+    element.querySelector<HTMLButtonElement>('bt-carry-dialog button[type="submit"]')!.click();
+    await settle();
+    http().expectOne(`/v1/runs/${RUN}:carry`).flush(UNAVAILABLE, FAILED);
+    await settle();
+    await expectCopyDetails(element.querySelector<HTMLDialogElement>('bt-carry-dialog dialog')!, 'secondary', settle);
   });
 
   it('closes a running step only with how it went and what shows it, and keeps what was typed when baton refuses', async () => {

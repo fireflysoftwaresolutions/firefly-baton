@@ -1,7 +1,7 @@
 import {Component, viewChild} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
-import {beforeEach, describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Toasts} from 'baton-ui';
 import {run, session, visibleText} from 'baton-ui/testing';
 import {ConsoleSession} from '../../core/session';
@@ -112,10 +112,29 @@ describe('StartRunDialog', () => {
     expect(visibleText(dialog.querySelector<HTMLElement>('[role="alert"]')!)).toBe('You view EU fee launch, so you cannot start runs in it.');
   });
 
+  it('offers Copy details beside the sentence when baton fails to start the run with an error the console has no sentence for', async () => {
+    const writes: string[] = [];
+    vi.spyOn(navigator.clipboard, 'writeText').mockImplementation(async (text: string) => void writes.push(text));
+    const {write, submit, settle, dialog} = await open();
+    await write('DE fee check');
+    await submit();
+    http().expectOne('/v1/runs').flush({type: 'https://baton.firefly.dev/problems/unavailable', title: 'Internal error', status: 500, instance: 'req-8d2c4e6a0b1f3957'}, {status: 500, statusText: 'Internal Server Error'});
+    await settle();
+    const alert = dialog.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(visibleText(alert)).toBe('baton could not do this (unavailable). Try again; if it keeps failing, copy the details for your admin.');
+    const copy = [...dialog.querySelectorAll('button')].find((one) => visibleText(one) === 'Copy details')!;
+    expect(copy).toBeDefined();
+    expect(alert.contains(copy)).toBe(false);
+    expect(copy.classList.contains('quiet')).toBe(false);
+    copy.click();
+    await settle();
+    expect(writes[0]).toMatch(/^type: unavailable\nstatus: 500\ntime: \S+\nrequest: req-8d2c4e6a0b1f3957$/);
+  });
+
   it('says each refusal of Start a run', () => {
     const refused = (status: number, slug: string) => new ApiError(status, {type: `https://baton.firefly.dev/problems/${slug}`, title: slug, status} as Problem, null);
-    const say = (failure: ApiError) => startRunRefusal(failure, 'EU fee launch');
-    expect(startRunRefusal(refused(409, 'transition-not-allowed'), 'EU fee launch', 'Fee check')).toBe('Your console session already runs Fee check. Carry it into a session of EU fee launch first, then start this one.');
+    const say = (failure: ApiError) => startRunRefusal(failure, 'EU fee launch').text;
+    expect(startRunRefusal(refused(409, 'transition-not-allowed'), 'EU fee launch', 'Fee check').text).toBe('Your console session already runs Fee check. Carry it into a session of EU fee launch first, then start this one.');
     expect(say(refused(403, 'forbidden'))).toBe('You view EU fee launch, so you cannot start runs in it.');
     expect(say(refused(409, 'archived-project'))).toBe('EU fee launch is archived: it takes no new runs.');
   });

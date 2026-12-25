@@ -84,6 +84,7 @@
 .run-view .step-body .slow{margin:0 0 var(--space-3);font:var(--type-caption);color:var(--muted)}
 .run-view .step-body .refusal{display:flex;gap:var(--space-2);align-items:flex-start;margin:0 0 var(--space-3);padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);color:var(--danger-ink);background:var(--danger-bg)}
 .run-view .step-body .refusal bt-icon{margin-top:2px;flex:none}
+.run-view .step-body .refusal bt-failure-line{flex:1}
 @media (max-width:759px){
   .run-view .controls{display:grid;grid-template-columns:minmax(0,1fr)}
   .run-view .controls > .btn{width:100%;min-height:var(--layout-target-touch);justify-content:center}

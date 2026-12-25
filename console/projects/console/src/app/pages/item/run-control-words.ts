@@ -1,9 +1,10 @@
-import {canReceive, isCodingSession, listOf, outcomeWord, possessive, problemSentence, problemSlug, sessionName, timePhrase, firstName, type CarryBanner, type Run, type Session, type Step, type StepMove} from 'baton-ui';
+import {canReceive, isCodingSession, listOf, outcomeWord, possessive, problemSlug, said, saidFor, sessionName, timePhrase, firstName, type CarryBanner, type FailureDetails, type Run, type Said, type Session, type Step, type StepMove} from 'baton-ui';
 import type {ApiError} from '../../core/api';
 
 // The words of the Run view's run controls (docs/design/run-view.md, Run controls; console.md, Errors): one sentence
 // per refusal, a toast per done move, the orphaned run's banner and the sessions a carry may go to. Every sentence
-// comes from the problem the API answered and the run as baton reads it again, never a guess.
+// comes from the problem the API answered and the run as baton reads it again, never a guess. A refusal keeps its
+// failure, so Copy details shows beside the generic sentence the console has for a problem it has no words for.
 
 const STATE_WORDS: Record<Step['state'], string> = {pending: 'pending', running: 'running', blocked: 'blocked', done: 'done', skipped: 'skipped', unverified: 'unverified'};
 
@@ -23,45 +24,54 @@ function stepNow(step: Step, reader: string | null, now: Date, zone: string): st
 }
 
 /** What failed when baton gave no answer at all, or an answer the controls have no sentence of their own for. */
-function fallback(failure: ApiError): string {
-  if (!failure.problem) return 'baton did not answer, so nothing changed. Try again in a moment.';
-  return problemSentence(failure.problem);
+function fallback(failure: ApiError): Said {
+  return saidFor(failure, 'baton did not answer, so nothing changed. Try again in a moment.');
 }
 
 /**
  * The refusal of Start step n or of a move, said in place (Start) or in its dialog (a move): `step` is the step as
  * baton reads it after the refusal, `run` the run it belongs to, `reader` the member reading it.
  */
-export function stepRefusal(act: 'start' | StepMove, failure: ApiError, step: Step, run: Run, context: {project: string | null; reader: string | null; now: Date; zone: string}): string {
+export function stepRefusal(act: 'start' | StepMove, failure: ApiError, step: Step, run: Run, context: {project: string | null; reader: string | null; now: Date; zone: string}): Said {
   const problem = failure.problem;
   if (!problem) return fallback(failure);
   const project = context.project ?? 'This project';
+  const says = (text: string) => said(text, failure);
   switch (problemSlug(problem)) {
     case 'entry-criteria-unmet':
     case 'run-in-another-project':
-      return problem.detail ?? fallback(failure);
+      return problem.detail ? says(problem.detail) : fallback(failure);
     case 'transition-not-allowed':
-      return stepNow(step, context.reader, context.now, context.zone);
+      return says(stepNow(step, context.reader, context.now, context.zone));
     case 'reason-required':
-      return 'Write a reason of at least 10 characters.';
+      return says('Write a reason of at least 10 characters.');
     case 'forbidden': {
       const holder = step.assignee?.member?.display_name;
       const owner = run.owner.display_name;
-      return holder
-        ? `Step ${step.number} is ${possessive(holder)} now, so ${firstName(holder)} or ${owner}, the run’s owner, ${act === 'start' ? 'starts' : 'moves'} it.`
-        : `Only the step’s assignee or ${owner}, the run’s owner, ${act === 'start' ? 'starts' : 'moves'} step ${step.number}.`;
+      return says(
+        holder
+          ? `Step ${step.number} is ${possessive(holder)} now, so ${firstName(holder)} or ${owner}, the run’s owner, ${act === 'start' ? 'starts' : 'moves'} it.`
+          : `Only the step’s assignee or ${owner}, the run’s owner, ${act === 'start' ? 'starts' : 'moves'} step ${step.number}.`,
+      );
     }
     case 'archived-project':
-      return `${project} is archived: its runs take no changes.`;
+      return says(`${project} is archived: its runs take no changes.`);
     case 'not-found':
-      return 'This run no longer exists, or you cannot see it.';
+      return says('This run no longer exists, or you cannot see it.');
     default:
       return fallback(failure);
   }
 }
 
+/** A refused close as its dialog says it: its lines, then a hint, and the failure behind them for Copy details. */
+export interface CloseRefusal {
+  readonly lines: readonly string[];
+  readonly hint: string | null;
+  readonly failure: FailureDetails | null;
+}
+
 /** A refused close: the server's sentence, what is still missing, and that changes requested needs no check. */
-export function closeRefusal(failure: ApiError, step: Step): {lines: string[]; hint: string | null} {
+export function closeRefusal(failure: ApiError, step: Step): CloseRefusal {
   const problem = failure.problem;
   if (problem && problemSlug(problem) === 'exit-criteria-unmet') {
     const missing = problem.missing ?? [];
@@ -69,9 +79,10 @@ export function closeRefusal(failure: ApiError, step: Step): {lines: string[]; h
     return {
       lines: [problem.detail ?? `Step ${step.number} cannot close yet.`, ...(missing.length ? [`Still missing: ${listOf(missing)}.`] : [])],
       hint: back ? `Closing as ${outcomeWord(back)} needs no check.` : null,
+      failure,
     };
   }
-  return {lines: [fallback(failure)], hint: null};
+  return {lines: [fallback(failure).text], hint: null, failure};
 }
 
 /** "7. Write the report is ready for Ana Ruiz’s Claude Code agent": who a step goes to next. */
@@ -168,18 +179,19 @@ export function carryChoices(sessions: readonly Session[], project: string | nul
 }
 
 /** A refused carry, in the dialog's danger banner. */
-export function carryRefusal(failure: ApiError, words: {run: string; owner: string; session: string; sessionProject: string | null; project: string; carriedInto?: {session: string; at: string}}): string {
+export function carryRefusal(failure: ApiError, words: {run: string; owner: string; session: string; sessionProject: string | null; project: string; carriedInto?: {session: string; at: string}}): Said {
   const problem = failure.problem;
   if (!problem) return fallback(failure);
+  const says = (text: string) => said(text, failure);
   switch (problemSlug(problem)) {
     case 'run-in-another-project':
-      return `${words.run} belongs to ${words.project}, and ${words.session} works in ${words.sessionProject ?? 'another project'}. Carry it into a session of ${words.project}.`;
+      return says(`${words.run} belongs to ${words.project}, and ${words.session} works in ${words.sessionProject ?? 'another project'}. Carry it into a session of ${words.project}.`);
     case 'not-found':
-      return `${words.session} ended before you carried the run. Nothing changed; choose a session again.`;
+      return says(`${words.session} ended before you carried the run. Nothing changed; choose a session again.`);
     case 'transition-not-allowed':
-      return words.carriedInto ? `${words.run} runs again: your ${words.carriedInto.session} carried it at ${words.carriedInto.at}.` : `${words.run} runs again: it was carried first, so nothing changed.`;
+      return says(words.carriedInto ? `${words.run} runs again: your ${words.carriedInto.session} carried it at ${words.carriedInto.at}.` : `${words.run} runs again: it was carried first, so nothing changed.`);
     case 'forbidden':
-      return `Only ${words.owner}, its owner, carries ${words.run}.`;
+      return says(`Only ${words.owner}, its owner, carries ${words.run}.`);
     default:
       return fallback(failure);
   }

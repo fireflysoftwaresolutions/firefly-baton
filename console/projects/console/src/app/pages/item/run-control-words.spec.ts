@@ -19,7 +19,7 @@ const withSix = (fields: Partial<Step>): Run => run({steps: run().steps.map((one
 describe('run control words', () => {
   it('says each refusal of Start step 6 in one sentence, from the step as baton reads it again', () => {
     const pending = numbered(withSix({state: 'pending', assignee: {kind: 'agent', member: lea, agent: leaCode, team: null}}), 6);
-    const say = (failure: ApiError, step = pending, of = run()) => stepRefusal('start', failure, step, of, context);
+    const say = (failure: ApiError, step = pending, of = run()) => stepRefusal('start', failure, step, of, context).text;
     expect(say(refused(409, 'entry-criteria-unmet', {detail: 'Step 6 cannot start yet: it needs 5. Extract findings with citations closed.'}))).toBe('Step 6 cannot start yet: it needs 5. Extract findings with citations closed.');
     const startedByAna = numbered(withSix({state: 'running', started_at: '2026-12-21T09:43:00Z', assignee: {kind: 'person', member: ana, agent: null, team: null}}), 6);
     expect(say(refused(409, 'transition-not-allowed'), startedByAna)).toBe('Step 6 is running now: Ana Ruiz has it, since 10:43.');
@@ -37,14 +37,14 @@ describe('run control words', () => {
 
   it('says a step her own agent started first is hers, never in the third person', () => {
     const startedByHerAgent = numbered(withSix({state: 'running', started_at: '2026-12-21T09:43:00Z', assignee: {kind: 'agent', member: lea, agent: leaCode, team: null}}), 6);
-    expect(stepRefusal('start', refused(409, 'transition-not-allowed'), startedByHerAgent, run(), context)).toBe('Step 6 is running now: it is yours, since 10:43.');
+    expect(stepRefusal('start', refused(409, 'transition-not-allowed'), startedByHerAgent, run(), context).text).toBe('Step 6 is running now: it is yours, since 10:43.');
   });
 
   it('says the refusals of a move: a short reason, and a step someone moved first', () => {
     const done = numbered(withSix({state: 'done', ended_at: '2026-12-21T09:44:00Z'}), 6);
-    expect(stepRefusal('block', refused(422, 'reason-required'), done, run(), context)).toBe('Write a reason of at least 10 characters.');
-    expect(stepRefusal('unblock', refused(409, 'transition-not-allowed'), done, run(), context)).toBe('Step 6 is done now: it closed at 10:44.');
-    expect(stepRefusal('skip', refused(409, 'archived-project'), done, run(), context)).toBe('EU fee launch is archived: its runs take no changes.');
+    expect(stepRefusal('block', refused(422, 'reason-required'), done, run(), context).text).toBe('Write a reason of at least 10 characters.');
+    expect(stepRefusal('unblock', refused(409, 'transition-not-allowed'), done, run(), context).text).toBe('Step 6 is done now: it closed at 10:44.');
+    expect(stepRefusal('skip', refused(409, 'archived-project'), done, run(), context).text).toBe('EU fee launch is archived: its runs take no changes.');
   });
 
   it('says why a close was refused, with what is still missing and that changes requested needs no check', () => {
@@ -52,6 +52,7 @@ describe('run control words', () => {
     expect(closeRefusal(failure, numbered(run(), 6))).toEqual({
       lines: ['Step 6 cannot close yet: it needs a passed fact check of every finding, by someone other than its author.', 'Still missing: a passed fact check of DE fees and a passed fact check of FR fees.'],
       hint: 'Closing as Changes requested needs no check.',
+      failure,
     });
   });
 
@@ -121,11 +122,11 @@ describe('run control words', () => {
 
   it('says each refusal of a carry, naming the run, the session and the projects', () => {
     const words = {run: 'Fee table refresh', owner: 'Lea Park', session: 'Claude Code on lea-mbp', sessionProject: 'Payments', project: 'EU fee launch'};
-    const say = (failure: ApiError) => carryRefusal(failure, words);
+    const say = (failure: ApiError) => carryRefusal(failure, words).text;
     expect(say(refused(409, 'run-in-another-project', {detail: 'Fee table refresh belongs to EU fee launch (acme/eu-fee-launch).'}))).toBe('Fee table refresh belongs to EU fee launch, and Claude Code on lea-mbp works in Payments. Carry it into a session of EU fee launch.');
     expect(say(refused(404, 'not-found'))).toBe('Claude Code on lea-mbp ended before you carried the run. Nothing changed; choose a session again.');
     expect(say(refused(409, 'transition-not-allowed'))).toBe('Fee table refresh runs again: it was carried first, so nothing changed.');
-    expect(carryRefusal(refused(409, 'transition-not-allowed'), {...words, carriedInto: {session: 'Claude Cowork', at: '10:43'}})).toBe('Fee table refresh runs again: your Claude Cowork carried it at 10:43.');
+    expect(carryRefusal(refused(409, 'transition-not-allowed'), {...words, carriedInto: {session: 'Claude Cowork', at: '10:43'}}).text).toBe('Fee table refresh runs again: your Claude Cowork carried it at 10:43.');
     expect(say(refused(403, 'forbidden'))).toBe('Only Lea Park, its owner, carries Fee table refresh.');
   });
 });

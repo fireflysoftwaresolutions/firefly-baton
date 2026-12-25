@@ -143,7 +143,7 @@
             }
           }
           @if (refusalOn(step); as refusal) {
-            <p class="refusal" role="alert"><bt-icon name="circle-x" [size]="16" /><span dir="auto">{{ refusal }}</span></p>
+            <div class="refusal"><bt-icon name="circle-x" [size]="16" /><bt-failure-line quiet dir="auto" [said]="refusal" /></div>
           }
         }
         @if (step.needs_recheck) {
