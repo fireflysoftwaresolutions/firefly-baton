@@ -33,6 +33,8 @@ from baton_server.coordination.application.api import (
     PathAnswer,
 )
 from baton_server.execution.application.api import (
+    Activity,
+    ActivityState,
     EndReason,
     LaneOutcome,
     PartKind,
@@ -417,7 +419,14 @@ class HookService:
             turn_started_at=await self._clock.now() if name == "turn.start" else None,
         )
         now = session.last_heartbeat_at
-        await self._ledger.record_activity(session, item_id=None, at=now)
+        work = running_at(await self._sessions.current_activity(session), now)
+        await self._ledger.record_activity(
+            session,
+            at=now,
+            item_id=work.item_id if work is not None else None,
+            activity_id=work.id if work is not None else None,
+            step_id=work.step_id if work is not None else None,
+        )
         if host.get("kind") == "unknown" and event.get("unknown_keys"):
             await self._unknown_payload(principal, session, host, name, event["unknown_keys"])
         if not answer.coordinated:
@@ -973,6 +982,16 @@ class HookService:
                     _, edited = outcome.told.setdefault((claim.holder.member_id, claim.id), (claim.project_id, []))
                     if checked.path not in edited:
                         edited.append(checked.path)
+
+
+def running_at(activity: Activity | None, at: dt.datetime) -> Activity | None:
+    """The activity a session event at ``at``, its server time, counts to (R36.1): the session's current activity when
+    it is running and started no later than ``at``. A paused activity's time stops, as its own active time does; an
+    activity whose unit committed while the event's was open started after the event, when its step's run may not have
+    started either. The event then counts to the session's project only."""
+    if activity is None or activity.state is not ActivityState.RUNNING or activity.started_at > at:
+        return None
+    return activity
 
 
 def replay_notice(paths: Sequence[str]) -> str:

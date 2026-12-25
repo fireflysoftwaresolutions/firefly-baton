@@ -927,6 +927,45 @@ async def test_each_session_event_extends_its_interval_or_starts_the_next(harnes
     ]
 
 
+async def recorded_at(
+    harness: Harness, context: WorkContext, *moments: dt.datetime
+) -> list[tuple[dt.datetime, WorkContext]]:
+    """Ana's session's events in ``context`` at ``moments``, and the session's intervals by start: each one's start and
+    the context it carries."""
+    for at in moments:
+        await harness.api.record_activity(
+            ORG, session_id=ANAS_SESSION, agent_id=AGENT, member_id=ANA, context=context, at=at
+        )
+    return [(i.start, i.context) for i in sorted(harness.intervals.rows.values(), key=lambda i: i.start)]
+
+
+async def test_an_events_step_counts_only_from_its_runs_start(harness: Harness) -> None:
+    """No interval carries a step before its run started, which the estimates rows' past retention rule rests on: an
+    event a second before the run's start, as a hook event whose unit began before the run's own committed, carries
+    the item and activity without the step; the next event, at the start, opens the step's interval there."""
+    started = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+    run, step = uuid.UUID(int=70), uuid.UUID(int=71)
+    harness.execution.runs[run] = frozenset({step})
+    harness.execution.run_started[run] = started
+    context = WorkContext(harness.project, uuid.UUID(int=99), uuid.UUID(int=72), step)
+    early = started - dt.timedelta(seconds=1)
+
+    recorded = await recorded_at(harness, context, early, started)
+
+    assert recorded == [(early, dataclasses.replace(context, step_id=None)), (started, context)]
+
+
+async def test_an_event_of_a_step_no_run_holds_carries_no_step(harness: Harness) -> None:
+    """An activity may name a step id no run of the organization holds; its time counts to the activity and its item,
+    never to a step, so no step's time can precede a run's start."""
+    at = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+    context = WorkContext(harness.project, uuid.UUID(int=99), uuid.UUID(int=72), uuid.UUID(int=73))
+
+    recorded = await recorded_at(harness, context, at)
+
+    assert recorded == [(at, dataclasses.replace(context, step_id=None))]
+
+
 # -- handlers ----------------------------------------------------------------------------------------------------
 
 

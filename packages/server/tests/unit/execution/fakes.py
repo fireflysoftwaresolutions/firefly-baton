@@ -397,6 +397,11 @@ class Runs:
             if step.id in step_ids
         }
 
+    async def run_starts(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dt.datetime]:
+        return {
+            step.id: run.started_at for run in self.state.runs.values() for step in run.steps if step.id in step_ids
+        }
+
     def _closed_work(self, project_ids: Collection[uuid.UUID]) -> list[PlannedWork]:
         """Every closed step and done run of the projects, by close, a step before a run at the same moment, then
         by id, as ``closed_between`` and ``last_blocks`` number them."""

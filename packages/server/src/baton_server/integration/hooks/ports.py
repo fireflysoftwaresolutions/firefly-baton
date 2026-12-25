@@ -15,8 +15,18 @@ from baton_server.shared.kernel.principal import Principal
 
 
 class HookLedger(Protocol):
-    async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
-        """Every session event extends the session's active interval or starts the next one (R36.1)."""
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
+        """Every session event extends the session's active interval or starts the next one (R36.1), in the session's
+        project and the work it ran at ``at``, the event's server time: the activity, its item and its run step, none
+        when it ran none; a change of any of them starts the next interval."""
         ...
 
     async def record_commit(

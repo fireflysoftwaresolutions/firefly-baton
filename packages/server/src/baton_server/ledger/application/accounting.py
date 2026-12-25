@@ -59,6 +59,7 @@ from baton_server.ledger.domain.accounting import (
     spent,
     time_report,
     withheld,
+    within_run,
     zone,
 )
 from baton_server.ledger.domain.refs import NodeRef, NodeType
@@ -131,9 +132,12 @@ class AccountingService:
     ) -> None:
         """One event of a session: extend its interval or start the next (R36.1). Intervals are derived state and
         are not journaled (events.md, ``accounting.interval_closed``). An event older than the replay bound adds no
-        time, so a final month never changes (OQ-172)."""
+        time, so a final month never changes (OQ-172). The event carries its step only from the step's run's start."""
         if not replayable(at, await self._clock.now()):
             return
+        if context.step_id is not None:
+            started = (await self._execution.run_starts(org_id, [context.step_id])).get(context.step_id)
+            context = within_run(context, started, at)
         current, following = await self._intervals.around(org_id, session_id, at)
 
         def new_interval(start: dt.datetime, end: dt.datetime) -> ActiveInterval:

@@ -335,6 +335,10 @@ class RunRepository(Protocol):
         """Each step's ``(run_id, project_id, kind_of_work, estimate_minutes)``."""
         ...
 
+    async def run_starts(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dt.datetime]:
+        """Each step's run's ``started_at``; absent for a step no run of the organization holds."""
+        ...
+
     async def closed_between(
         self,
         org_id: uuid.UUID,

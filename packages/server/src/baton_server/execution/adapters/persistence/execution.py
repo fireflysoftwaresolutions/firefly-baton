@@ -1972,6 +1972,20 @@ class SqlRuns(
         )
         return {row[0]: (row[1], row[2], row[3], row[4]) for row in rows}
 
+    async def run_starts(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dt.datetime]:
+        """Each step's run's ``started_at``, through the steps' and the runs' primary keys."""
+        if not step_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(RunStepModel.id, ProgressRunModel.started_at)
+            .join(
+                ProgressRunModel,
+                and_(ProgressRunModel.org_id == RunStepModel.org_id, ProgressRunModel.id == RunStepModel.run_id),
+            )
+            .where(RunStepModel.org_id == org_id, RunStepModel.id.in_(list(dict.fromkeys(step_ids))))
+        )
+        return {row[0]: row[1] for row in rows}
+
     async def closed_between(
         self,
         org_id: uuid.UUID,

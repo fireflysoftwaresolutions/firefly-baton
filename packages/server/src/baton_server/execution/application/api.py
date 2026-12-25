@@ -78,6 +78,7 @@ from baton_server.execution.domain.sessions import (
 )
 from baton_server.execution.domain.work import (
     Activity,
+    ActivityState,
     Decision,
     Notice,
     ProgressRun,
@@ -106,6 +107,7 @@ from baton_server.shared.kernel.text import sanitize_inline
 
 __all__ = [
     "Activity",
+    "ActivityState",
     "Decision",
     "EndReason",
     "ExecutionApi",
@@ -898,6 +900,11 @@ class ExecutionApi:
         moves to another run, so the answer holds at any past moment too."""
         sites = await self._run_rows.step_sites(org_id, step_ids) if step_ids else {}
         return {step_id: run_id for step_id, (run_id, _, _, _) in sites.items()}
+
+    async def run_starts(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, dt.datetime]:
+        """When the run of each of these steps started, in one read; a run's start never changes, so the ledger dates
+        a step's first time by it."""
+        return await self._run_rows.run_starts(org_id, step_ids) if step_ids else {}
 
     async def planned(
         self,

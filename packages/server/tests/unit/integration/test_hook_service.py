@@ -18,6 +18,7 @@ from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcem
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.execution.domain.sessions import Session, SessionState
+from baton_server.execution.domain.work import Activity
 from baton_server.identity.domain.devices import Device, DeviceKind, DeviceStatus
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.tokens import TokenKind
@@ -84,6 +85,8 @@ class ClientEvents:
 class HookRecords:
     def __init__(self) -> None:
         self.activity: list[uuid.UUID] = []
+        self.contexts: list[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]] = []
+        """Each recorded event's item, activity and step, in the order the events were recorded."""
         self.commits: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
         self.resolutions: list[tuple[str, tuple[uuid.UUID, ...]]] = []
         """Each commit's session resolution and candidates, in the order the commits were recorded."""
@@ -93,8 +96,17 @@ class HookRecords:
         self.queued: list[tuple[uuid.UUID, uuid.UUID, str, str]] = []
         """Each commit a push named that no record holds: (project, source, branch, sha), each sha once."""
 
-    async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
         self.activity.append(session.id)
+        self.contexts.append((item_id, activity_id, step_id))
 
     async def record_commit(
         self,
@@ -634,6 +646,55 @@ async def test_the_devices_own_hook_event_still_acts_in_its_session() -> None:
     validate(wire, schema_named("HookAnswer"))
     assert world.records.activity == [ana.session_id]
     assert "claim.granted" in world.types()
+
+
+PAYOUTS, RESEARCH_STEP = uuid.UUID(int=0xA1), uuid.UUID(int=0xA2)
+
+
+def working(world: World, session_id: uuid.UUID, started: dt.datetime) -> Activity:
+    """The session's activity on the research step of the payouts task, started at ``started``, server time."""
+    activity, _ = Activity.start(
+        org_id=ORG,
+        activity_id=uuid.uuid4(),
+        session_id=session_id,
+        item_id=PAYOUTS,
+        title="Compare the regional programmes",
+        now=started,
+        step_id=RESEARCH_STEP,
+    )
+    world.state.activities[activity.id] = activity
+    return activity
+
+
+async def test_a_hook_event_counts_to_the_item_activity_and_step_its_session_runs() -> None:
+    """R36.1: a session's time inside an activity is that activity's, its item's and its step's. Ana's session runs an
+    activity on the research step of the payouts task, so her prompt's interval carries all three."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    activity = working(world, ana.session_id, world.clock.current)
+
+    await world.hooks.handle(ana, ana.session_id, event("turn.start"))
+
+    assert world.records.contexts == [(PAYOUTS, activity.id, RESEARCH_STEP)]
+
+
+@pytest.mark.parametrize("state", ["paused", "started after the event"])
+async def test_a_hook_event_counts_to_the_project_only_when_no_activity_ran_at_its_server_time(state: str) -> None:
+    """An interval takes the work running at its event's server time. A paused activity's time stops, as its own
+    active time does; and an activity whose unit committed while the event's was open started after the event, when
+    its step's run may not have started either. Either way Ana's prompt counts to the session's project only."""
+    world = World(CoordinationPolicy())
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    if state == "paused":
+        working(world, ana.session_id, world.clock.current).transition("pause", world.clock.current)
+    else:
+        working(world, ana.session_id, world.clock.current + dt.timedelta(seconds=1))
+
+    await world.hooks.handle(ana, ana.session_id, event("turn.start"))
+
+    assert world.records.contexts == [(None, None, None)]
 
 
 @DEVICELESS

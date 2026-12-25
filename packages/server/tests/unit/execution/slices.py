@@ -200,7 +200,15 @@ class HookRecords(HookLedger):
         self.recorders: list[Principal] = []
         """Who recorded each commit, in the order the commits were recorded."""
 
-    async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
         self.activity.append(session.id)
 
     async def record_commit(

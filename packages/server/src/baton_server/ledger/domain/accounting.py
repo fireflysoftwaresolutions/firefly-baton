@@ -100,6 +100,15 @@ class Placement:
     insert: ActiveInterval | None = None
 
 
+def within_run(context: WorkContext, run_started_at: dt.datetime | None, at: dt.datetime) -> WorkContext:
+    """``context`` as an event at ``at`` may carry it: its step only from the start of the step's run, so no step's
+    time precedes its run's start, which the estimates rows' past retention rests on; a step no run holds is no one's
+    step. Either way the event keeps its project, item and activity."""
+    if context.step_id is None or (run_started_at is not None and run_started_at <= at):
+        return context
+    return replace(context, step_id=None)
+
+
 def replayable(at: dt.datetime, now: dt.datetime) -> bool:
     """Whether an event at ``at`` may still add time: at most ``REPLAY_BOUND`` old, so a final month never changes."""
     return at >= now - REPLAY_BOUND

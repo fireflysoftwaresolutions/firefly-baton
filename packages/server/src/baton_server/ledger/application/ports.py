@@ -483,6 +483,10 @@ class Execution(Protocol):
         """The run of each of these steps that exists, in one read (``Result.run``)."""
         ...
 
+    async def run_starts(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, dt.datetime]:
+        """When the run of each of these steps started, in one read; absent for a step no run holds."""
+        ...
+
     async def planned(
         self,
         principal: Principal,

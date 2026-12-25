@@ -27,13 +27,21 @@ class LedgerRecords(HookLedger):
     def __init__(self, ledger: Provider[LedgerApi]) -> None:
         self._ledger = ledger
 
-    async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
+    async def record_activity(
+        self,
+        session: Session,
+        *,
+        at: dt.datetime,
+        item_id: uuid.UUID | None = None,
+        activity_id: uuid.UUID | None = None,
+        step_id: uuid.UUID | None = None,
+    ) -> None:
         await self._ledger.get().record_activity(
             session.org_id,
             session_id=session.id,
             agent_id=session.agent_id,
             member_id=session.member_id,
-            context=WorkContext(project_id=session.project_id, item_id=item_id),
+            context=WorkContext(session.project_id, item_id, activity_id, step_id),
             at=at,
         )
 
