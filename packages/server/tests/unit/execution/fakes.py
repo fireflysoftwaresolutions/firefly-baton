@@ -436,6 +436,18 @@ class Runs:
         earliest = dt.datetime.min.replace(tzinfo=dt.UTC)
         return sorted(found, key=lambda w: (w.closed_at or earliest, w.kind != "step", w.id))
 
+    def _sampled(self, work: PlannedWork) -> dt.datetime | None:
+        """When ``work`` is a calibration sample: a step at the later of its first close and its run's end, a run at
+        its end."""
+        if work.kind != "step" or work.closed_at is None:
+            return work.closed_at
+        ended = next(run.ended_at for run in self.state.runs.values() if any(s.id == work.id for s in run.steps))
+        return work.closed_at if ended is None else max(work.closed_at, ended)
+
+    def _sampled_before(self, work: PlannedWork, end: dt.datetime) -> bool:
+        sampled = self._sampled(work)
+        return sampled is not None and sampled < end
+
     async def closed_between(
         self,
         org_id: uuid.UUID,
@@ -448,7 +460,9 @@ class Runs:
     ) -> list[PlannedWork]:
         runs = {run.id: run for run in self.state.runs.values()}
         return [
-            work
+            dataclasses.replace(work, calibrates=work.calibrates and self._sampled_before(work, end))
+            if work.kind == "step"
+            else work
             for work in self._closed_work(project_ids)
             if work.closed_at is not None
             and start <= work.closed_at < end
@@ -465,11 +479,15 @@ class Runs:
     ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
         blocks: dict[tuple[uuid.UUID, str], list[PlannedWork]] = {}
         for project_id, kind in kinds:
-            samples = [
-                work
-                for work in self._closed_work([project_id])
-                if work.calibrates and work.kind_of_work == kind and work.closed_at is not None and work.closed_at < end
-            ]
+            earliest = dt.datetime.min.replace(tzinfo=dt.UTC)
+            samples = sorted(
+                (
+                    work
+                    for work in self._closed_work([project_id])
+                    if work.calibrates and work.kind_of_work == kind and self._sampled_before(work, end)
+                ),
+                key=lambda w: (self._sampled(w) or earliest, w.kind != "step", w.id),
+            )
             complete = len(samples) // BLOCK
             if complete:
                 blocks[project_id, kind] = samples[(complete - 1) * BLOCK : complete * BLOCK]

@@ -344,16 +344,19 @@ class RunRepository(Protocol):
     ) -> list[PlannedWork]:
         """The steps whose first close and the done runs whose end fall in ``[start, end)``, in ``project_ids`` (none
         for an empty collection), each step whatever its run's state; oldest first by that close, a step before a
-        run at the same moment, then by id. A step calibrates only when its run is done (D534)."""
+        run at the same moment, then by id. A step calibrates only when its run is done (D534) and ended before
+        ``end``: it is a sample of the month its run ends, when that is later than its first close (C-SN-07)."""
         ...
 
     async def last_blocks(
         self, org_id: uuid.UUID, kinds: Collection[tuple[uuid.UUID, str]], end: dt.datetime
     ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
         """Per project and kind of work in ``kinds``, its calibration samples (the steps of done runs and the done
-        runs of that kind) numbered by first close in the order of ``closed_between``, in fixed blocks of 20 from the
-        kind's first close in the project: the last block complete before ``end``, absent before the first one
-        completes (C-SN-07). The samples are counted in the database, never loaded to be counted."""
+        runs of that kind) numbered by when each became a sample, a step at the later of its first close and its
+        run's end and a run at its end, a step before a run at the same moment, then by id, in fixed blocks of 20 from
+        the kind's first sample in the project: the last block complete before ``end``, absent before the first one
+        completes (C-SN-07). A step's ``closed_at`` stays its first close, up to which its time counts. The samples
+        are counted in the database, never loaded to be counted."""
         ...
 
     async def add(self, run: ProgressRun) -> None: ...

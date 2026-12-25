@@ -402,3 +402,121 @@ async def test_a_kinds_block_counts_every_finished_run_of_the_project_past_the_f
     assert [(row["ref"], row["estimate_minutes"]) for row in october if row["ref"].startswith("kind_of_work:")] == [
         ("kind_of_work:research", sum(range(501, 521)))
     ]
+
+
+async def done_runs(baton: Any, organization: Organization, run: str, estimates: range, ended: dt.datetime) -> None:
+    """Copies of the done ``run``, the n-th of ``estimates`` estimated at n minutes and ended n minutes after
+    ``ended``."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO progress_runs (org_id, id, session_id, owner_member_id, goal_text_id, project_id, mode, "
+            "kind_of_work, estimate_minutes, state, started_at, ended_at) "
+            "SELECT r.org_id, gen_random_uuid(), r.session_id, r.owner_member_id, r.goal_text_id, r.project_id, "
+            "r.mode, r.kind_of_work, n, 'done', r.started_at, $3::timestamptz + n * interval '1 minute' "
+            "FROM progress_runs r, generate_series($4::int, $5::int) AS n WHERE r.org_id = $1 AND r.id = $2",
+            organization.id,
+            decode(run, "run"),
+            ended,
+            estimates.start,
+            estimates.stop - 1,
+        )
+
+
+async def research_samples(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    token: str,
+    session_id: uuid.UUID,
+    ended: dt.datetime,
+) -> str:
+    """20 done research runs, the n-th estimated at n minutes and ended n minutes after ``ended``: a block of 20
+    samples whose estimates add up to 210 minutes. The first run, the one the others copy, has a research step that
+    never closed, so it is no sample."""
+    first, _ = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        kind_of_work="research",
+        estimate_minutes=1,
+        steps=[{"name": "Read the programme's rules", "kind_of_work": "research"}],
+    )
+    await ended_run(baton, organization, first, ended + dt.timedelta(minutes=1))
+    await done_runs(baton, organization, first, range(2, 21), ended)
+    return first
+
+
+def kind_rows(rows: list[Any]) -> list[tuple[str, int, float | None]]:
+    return [
+        (row["ref"], row["estimate_minutes"], row["actual_minutes"])
+        for row in rows
+        if row["ref"].startswith("kind_of_work:")
+    ]
+
+
+async def test_a_step_closed_in_october_of_a_run_ending_after_october_is_final_leaves_its_block_and_joins_november(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """The comparison step closed on October 1 after 20 minutes and its run ended on November 20, after October was
+    final: October's report reads the same as before the run ended, research's block still the 20 runs of October 2
+    (210 minutes), and the step is a sample of November, after its 19 runs: November's second block is those runs and
+    the step, with the step's 20 minutes up to its close and not the 30 worked on it after."""
+    token = await issue(organization)
+    session_id = await start_session(token, organization, project_id=organization.project_id)
+    template = await research_samples(baton, application, organization, token, session_id, utc(2, 0))
+    await done_runs(baton, organization, template, range(101, 120), dt.datetime(2026, 11, 2, tzinfo=dt.UTC))
+    run, (compare,) = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        kind_of_work="research",
+        steps=[{"name": "Compare the regional programmes", "kind_of_work": "research", "estimate_minutes": 1000}],
+    )
+    await closed_step(baton, organization, compare, utc(1, 10))
+    await worked(baton, organization, session_id, compare, utc(1, 9, 40), 20)
+    await worked(baton, organization, session_id, compare, utc(5, 10), 30)
+    before = await estimate_rows(application, organization, token, "2026-10")
+
+    await ended_run(baton, organization, run, dt.datetime(2026, 11, 20, 12, tzinfo=dt.UTC))
+
+    october = await estimate_rows(application, organization, token, "2026-10")
+    november = await estimate_rows(application, organization, token, "2026-11")
+    assert kind_rows(before) == [("kind_of_work:research", 210, None)]
+    assert october == before
+    assert kind_rows(november) == [("kind_of_work:research", sum(range(101, 120)) + 1000, 20.0)]
+
+
+async def test_a_step_closed_in_october_of_a_run_ending_after_october_is_final_gives_october_no_kind_row(
+    baton: Any,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+    start_session: Callable[..., Any],
+) -> None:
+    """Research's only October work is the comparison step, closed on October 10, of a run that ended on November 20:
+    the step is a sample of November, so October, final before the run ended, gains no research row then."""
+    token = await issue(organization)
+    session_id = await start_session(token, organization, project_id=organization.project_id)
+    await research_samples(baton, application, organization, token, session_id, dt.datetime(2026, 9, 2, tzinfo=dt.UTC))
+    run, (compare,) = await started_run(
+        application,
+        organization,
+        token,
+        session_id,
+        kind_of_work="research",
+        steps=[{"name": "Compare the regional programmes", "kind_of_work": "research", "estimate_minutes": 1000}],
+    )
+    await closed_step(baton, organization, compare, utc(10, 10))
+    before = await estimate_rows(application, organization, token, "2026-10")
+
+    await ended_run(baton, organization, run, dt.datetime(2026, 11, 20, 12, tzinfo=dt.UTC))
+
+    october = await estimate_rows(application, organization, token, "2026-10")
+    assert [row["ref"] for row in before] == [f"step:{encode('stp', compare)}"]
+    assert october == before

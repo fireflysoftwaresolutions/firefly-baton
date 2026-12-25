@@ -25,11 +25,13 @@ every finished step.
    zone. `from`, `to` and `tz` answer 422 validation, and `group_by=week` too, since weeks do not nest in months.
 2. **Estimates: final months, canonical rows, fixed blocks.** A month's rows are the steps and runs whose first close
    falls in it, their items, and one row per kind of work, built once per project and month; filters select rows of
-   that set and never rebuild one. A kind of work's row is its last complete block of 20 by first close, blocks fixed
-   from the kind's first close in the project. Rows carry numbers only once the month is final: ended, and 7 days
-   past, the longest replay the server accepts for activity (the outage buffer's limit, R8.12, D643; OQ-172). A row
-   whose work spans months carries numbers only when each month's part is empty, the reader's own, or covers at least
-   3 people.
+   that set and never rebuild one. A kind of work's row is its last complete block of 20 samples, blocks fixed from
+   the kind's first sample in the project. A run is a sample at its end, and a step of a done run at its first close,
+   or at its run's end when that is later: a step whose run ends after its month is final joins the month the run
+   ends, and never changes or renumbers a final month's block. Rows carry numbers only once the month is final: ended,
+   and 7 days past, the longest replay the server accepts for activity (the outage buffer's limit, R8.12, D643;
+   OQ-172). A row whose work spans months carries numbers only when each month's part is empty, the reader's own, or
+   covers at least 3 people.
 3. **Time: ended days and a total that cannot be subtracted.** The time report and the export cover the month through
    its last ended day. The total carries a number only when the groups the answer withholds together are none, the
    reader's own, or cover at least 3 people, and, in the current month, when each ended day's part is so too. An

@@ -1152,13 +1152,24 @@ def _run_of_step() -> Any:
     return and_(ProgressRunModel.org_id == RunStepModel.org_id, ProgressRunModel.id == RunStepModel.run_id)
 
 
+def _sampled() -> Any:
+    """When a step of a done run becomes a calibration sample: the later of its first close and its run's end. A step
+    closed in a month its run outlives is a sample of the month the run ends, so it never joins, or renumbers, the
+    blocks of a month that is already final (C-SN-07)."""
+    return func.greatest(func.coalesce(RunStepModel.first_closed_at, RunStepModel.closed_at), ProgressRunModel.ended_at)
+
+
 def _samples(org_id: uuid.UUID, project_id: uuid.UUID, kind: str, end: dt.datetime) -> Any:
-    """A project's calibration samples of ``kind`` closed before ``end``: ``(closed, rank, id, estimate, item)``, the
-    steps of done runs (rank 0) and the done runs (rank 1)."""
-    closed = _first_close()
+    """A project's calibration samples of ``kind`` sampled before ``end``: ``(closed, first_closed, rank, id,
+    estimate, item)``, the steps of done runs (rank 0) and the done runs (rank 1). ``closed`` numbers them: a step's is
+    ``_sampled``, a run's its end; ``first_closed`` is the step's first close, up to which its time counts, or the
+    run's end."""
+    first = func.coalesce(RunStepModel.first_closed_at, RunStepModel.closed_at)
+    sampled = _sampled()
     steps = (
         select(
-            closed,
+            sampled.label("closed"),
+            first.label("first_closed"),
             literal(0).label("rank"),
             RunStepModel.id.label("id"),
             RunStepModel.estimate_minutes.label("estimate_minutes"),
@@ -1168,13 +1179,15 @@ def _samples(org_id: uuid.UUID, project_id: uuid.UUID, kind: str, end: dt.dateti
         .where(
             RunStepModel.org_id == org_id,
             RunStepModel.kind_of_work == kind,
-            closed < end,
+            first.isnot(None),
+            sampled < end,
             ProgressRunModel.project_id == project_id,
             ProgressRunModel.state == RunState.DONE.value,
         )
     )
     runs = select(
         ProgressRunModel.ended_at.label("closed"),
+        ProgressRunModel.ended_at.label("first_closed"),
         literal(1).label("rank"),
         ProgressRunModel.id.label("id"),
         ProgressRunModel.estimate_minutes.label("estimate_minutes"),
@@ -1968,7 +1981,8 @@ class SqlRuns(
         end: dt.datetime,
     ) -> list[PlannedWork]:
         """Two reads and the run rows' steps: the steps by first close in the window, through the projects' runs and
-        each run's steps, and the done runs by end on ``progress_runs_calibration_ix``."""
+        each run's steps, and the done runs by end on ``progress_runs_calibration_ix``. A step calibrates in the
+        window only when its run ended in it too, since it is a sample of the month its run ends (``_sampled``)."""
         if not project_ids:
             return []
         projects = sorted(set(project_ids))
@@ -1980,6 +1994,7 @@ class SqlRuns(
                 RunStepModel.kind_of_work,
                 ProgressRunModel.project_id,
                 ProgressRunModel.state,
+                ProgressRunModel.ended_at,
                 closed,
             )
             .join(ProgressRunModel, _run_of_step())
@@ -2008,11 +2023,11 @@ class SqlRuns(
                 estimate,
                 kind,
                 frozenset({step_id}),
-                calibrates=state == RunState.DONE.value,
+                calibrates=state == RunState.DONE.value and (ended is None or ended < end),
                 closed_at=at,
                 project_id=project_id,
             )
-            for step_id, estimate, kind, project_id, state, at in await session.execute(steps)
+            for step_id, estimate, kind, project_id, state, ended, at in await session.execute(steps)
         ]
         done = await session.execute(
             select(
@@ -2032,7 +2047,8 @@ class SqlRuns(
     ) -> dict[tuple[uuid.UUID, str], list[PlannedWork]]:
         """Per kind, one count of its samples and one read of its last complete block at an offset, both over the
         steps of the project's done runs (``run_steps (org_id, run_id, number)``) and its done runs of the kind
-        (``progress_runs_calibration_ix``)."""
+        (``progress_runs_calibration_ix``), numbered as ``_samples`` says; each sample's ``closed_at`` is its own
+        close, up to which its time counts."""
         session = self._require_session()
         blocks: dict[tuple[uuid.UUID, str], list[PlannedWork]] = {}
         for project_id, kind in dict.fromkeys(kinds):
@@ -2041,14 +2057,18 @@ class SqlRuns(
             if not complete:
                 continue
             rows = await session.execute(
-                select(samples.c.closed, samples.c.rank, samples.c.id, samples.c.estimate_minutes, samples.c.item_id)
+                select(
+                    samples.c.first_closed, samples.c.rank, samples.c.id, samples.c.estimate_minutes, samples.c.item_id
+                )
                 .order_by(samples.c.closed, samples.c.rank, samples.c.id)
                 .offset((complete - 1) * BLOCK)
                 .limit(BLOCK)
             )
             block: list[PlannedWork] = []
             runs: list[tuple[Any, ...]] = []
+            numbered: dict[uuid.UUID, int] = {}
             for at, rank, sample_id, estimate, item_id in rows:
+                numbered[sample_id] = len(numbered)
                 if rank == 0:
                     block.append(
                         PlannedWork(
@@ -2063,7 +2083,9 @@ class SqlRuns(
                     )
                 else:
                     runs.append((sample_id, estimate, kind, item_id, at, project_id))
-            blocks[project_id, kind] = sorted([*block, *await self._run_rows(org_id, runs)], key=_by_close)
+            blocks[project_id, kind] = sorted(
+                [*block, *await self._run_rows(org_id, runs)], key=lambda sample: numbered[sample.id]
+            )
         return blocks
 
     async def _run_rows(self, org_id: uuid.UUID, runs: Sequence[tuple[Any, ...]]) -> list[PlannedWork]:
