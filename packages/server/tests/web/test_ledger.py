@@ -433,6 +433,17 @@ def test_accounting_answers_one_month_and_refuses_any_other_period(web: Web) -> 
         assert [error["pointer"] for error in answer(refused, "accountingTime", 422)["errors"]] == ["/month"]
 
 
+def test_a_month_the_pattern_admits_whose_bounds_no_date_holds_answers_422_at_month(web: Web) -> None:
+    """Year 0 has no January, December 9999 ends in year 10,000, and January of year 1 starts before year 1 in UTC
+    for an organization east of UTC: each answers 422 at /month, never a server error."""
+    pointers: list[list[str]] = []
+    for month, zone in (("0000-01", None), ("9999-12", None), ("0001-01", "Asia/Tokyo")):
+        web.harness.members.zone = zone
+        refused = web.client.get(f"/v1/accounting/time?scope=member&id=me&month={month}", headers=bearer("ana"))
+        pointers.append([error["pointer"] for error in answer(refused, "accountingTime", 422)["errors"]])
+    assert pointers == [["/month"]] * 3
+
+
 def test_reads_need_read_and_records_need_the_ledger_scope(web: Web) -> None:
     assert answer(web.client.get("/v1/results"), "listResults", 401)["slug"] == "unauthorized"
     assert Scope.LEDGER in CALLERS["cara"].scopes
