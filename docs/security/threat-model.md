@@ -1489,7 +1489,7 @@ its groups (C-SN-08).
 | # | Severity | Finding | Fix | Owner |
 | --- | --- | --- | --- | --- |
 | 1 | Medium | Two estimates reports, or one report read before and after a step finishes, show a withheld person's time by difference (above) | C-SN-07, D986 as refined: one calendar month in the organization's time zone, numbers only once it ended, rows the same whatever the filters, fixed blocks of 20 samples | Software architect (contract), Backend engineer |
-| 2 | Medium | One time report read with `group_by` shows a withheld group's time as the total minus the shown groups; two reads over overlapping periods show a withheld slice's time | C-SN-08: the same month partition, figures through the last ended day, others' time only on days the replay bound has passed, and the total and every group numbered only when every cell (a day, an item, a project and a kind of work) it covers is empty, the reader's own, or covers at least 3 people; the export under the same rule | Software architect (contract), Backend engineer |
+| 2 | Medium | One time report read with `group_by` shows a withheld group's time as the total minus the shown groups; two reads over overlapping periods show a withheld slice's time | C-SN-08: the same month partition, figures through the last ended day, others' time only on days the replay bound has passed, and the total and every group numbered only when every cell (a day, an item, a project, and a kind of work) it covers is empty, the reader's own, or covers at least 3 people; the export under the same rule | Software architect (contract), Backend engineer |
 | 3 | Low | Even under both rules, a row whose work spans months differs from a month's time report by its time in the other months | C-SN-07's last clause: numbered only when its time in each month is empty, the reader's own, or covers at least 3 people | Backend engineer |
 
 ### Accounting by month as built (reviewed 2026-12-25)
@@ -1530,13 +1530,13 @@ aa5ed87e), pushed commits under row-level security (e8af0393), request summaries
 
 ### Accounting cells re-checked (2026-12-25)
 
-The re-check of the fix for the finding above (2b11f6b6, D1048, ADR 0058), with the two security changes beside it:
+The re-check of the fix for the preceding finding (2b11f6b6, D1048, ADR 0058), with the two security changes beside it:
 pushed commits sent with a session token are recorded under no session (eaa3651a), and readiness waits for revision
 0085 (61a05668).
 
 **Across groupings of one scope the cell rule holds; two scopes that share a cell still show one person's time.**
 
-- Cells. `time_report` (`ledger/domain/accounting.py`) decides each cell of a day, an item, a project and a kind of
+- Cells. `time_report` (`ledger/domain/accounting.py`) decides each cell of a day, an item, a project, and a kind of
   work once, and numbers the total and a group of any grouping only when every cell it covers may be shown, so no
   shown number holds a withheld cell's time. Probes through the service, each read twice with the lone person's
   minutes at 47 and 53: AB-102's layout on the cells; a lone person on the same item and day as three others but
