@@ -38,7 +38,7 @@ class Host {
   readonly version = input<string | undefined>(undefined);
 }
 
-async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: string} = {}) {
+async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: string; revisions?: typeof revisions} = {}) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   // The plan's project is one the reader can see, so its requirements trace in that project's History.
   const loading = TestBed.inject(Projects).load();
@@ -52,7 +52,7 @@ async function render(answers: {drift?: JournalEntry[]; plan?: Plan; version?: s
     for (const request of open) {
       const url = request.request.url;
       if (url === `/v1/plans/${spec.id}` && request.request.params.get('version') === '4') request.flush({...spec, version: 4, body: {text: '# Refunds redesign\n\nVersion four.\n', author: lea}});
-      else if (url === `/v1/plans/${spec.id}/revisions`) request.flush({items: revisions, next_cursor: null});
+      else if (url === `/v1/plans/${spec.id}/revisions`) request.flush({items: answers.revisions ?? revisions, next_cursor: null});
       else if (url === `/v1/plans/${spec.id}/anchors`) request.flush([{anchor: 'R4.3', ref: 'plan:P-ii8hmdz02jjq#R4.3', first_version: 2}]);
       else if (url === '/v1/journal/entries') request.flush({items: answers.drift ?? [], next_cursor: null});
       else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
@@ -86,6 +86,20 @@ describe('PlanText', () => {
     const past = await render({version: '4'});
     expect(visibleText(past.querySelector('bt-banner'))).toContain('You are reading version 4, read only. The current version is 5.');
     expect(visibleText(past.querySelector('.plan-body'))).toContain('Version four.');
+  });
+
+  it('ends the changelog line of version 4 with the approval of version 2 it reset, after version 3 kept the text (AC-101)', async () => {
+    // Lea approved version 2, which the server wrote again as version 3; Ana's revision with a new body made version 4,
+    // a draft, and the server answers it with no approved version and version 4 naming version 2 (approvePlan, revisePlan).
+    const revision = (version: number, extra: Partial<(typeof revisions)[number]>) => ({...revisions[0], version, sha256: `${version}c4e1a9b0d7f2`, approval_reset_from: null, ...extra});
+    const story = [
+      revision(4, {approval_reset_from: 2, reason: {text: 'Add partial refunds', author: lea}}),
+      revision(3, {sha256: '2c4e1a9b0d7f2', body_changed: false, reason: {text: 'Approved', author: lea}}),
+      revision(2, {reason: {text: 'Ready for approval', author: lea}}),
+    ];
+    const element = await render({plan: {...spec, version: 4, state: 'draft', approved_version: null, approved_by: null}, revisions: story});
+    const lines = [...element.querySelectorAll('.revisions .row-item')].map((row) => visibleText(row.querySelectorAll('.cell')[1] as HTMLElement));
+    expect(lines).toEqual(['sha 4c4e1a9b…, the approval of version 2 no longer holds', 'sha 2c4e1a9b…, same text', 'sha 2c4e1a9b…']);
   });
 
   it('warns when the body changed outside a revision, and says what a doc is', async () => {
