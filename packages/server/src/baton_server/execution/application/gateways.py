@@ -181,6 +181,10 @@ class PortfolioInitiatives(InitiativeReaders):
     async def require_member(self, principal: Principal, initiative_id: uuid.UUID) -> None:
         await self._portfolio.get().require_initiative(principal, initiative_id, write=True)
 
+    async def views_only(self, principal: Principal, initiative_id: uuid.UUID) -> bool:
+        access = (await self._portfolio.get().initiatives(principal)).get(initiative_id)
+        return access is not None and not access.member
+
     async def read_by(self, org_id: uuid.UUID, member_id: uuid.UUID, initiative_id: uuid.UUID) -> bool:
         """The member as a reader of the organization with their organization role, which no token limits."""
         role = (await self._identity.get().people_roles(org_id)).get(member_id)

@@ -1390,7 +1390,7 @@ class RunService:
         decision = await self.decision(principal, decision_id)
         if principal.member_id is None:
             raise Forbidden("A member decides.")
-        await self._sessions.refuse_marked_viewer(principal, decision.project_id)
+        await self._refuse_viewer_of_decision(principal, decision)
         require_version(decision.version, base_version)
         based_on = decision.version
         as_person = channel_of(principal) is not Channel.AGENT
@@ -1401,10 +1401,28 @@ class RunService:
         await self._inbox.decision_answered(decision)
         return decision
 
+    async def _refuse_viewer_of_decision(self, principal: Principal, decision: Decision) -> None:
+        """Taking or withdrawing a decision refuses viewers (``Principal.viewer_refused``): a viewer of the project it
+        was asked in, or, for one asked in an initiative, a viewer of every member project (403, role viewer). A
+        caller who reads none of the initiative's projects now is no viewer of it: the addressee rule decides, as it
+        does for a project the caller no longer sees."""
+        if decision.initiative_id is None:
+            await self._sessions.refuse_marked_viewer(principal, decision.project_id)
+            return
+        if (
+            principal.viewer_refused
+            and self._initiatives is not None
+            and await self._initiatives.views_only(principal, decision.initiative_id)
+        ):
+            raise Forbidden(
+                "You view this initiative's projects, so you cannot change it.",
+                extensions={"role": ProjectRole.VIEWER.value},
+            )
+
     async def withdraw_decision(self, principal: Principal, decision_id: uuid.UUID, reason: str) -> Decision:
         """The asking session, the run's owner or an admin withdraws an open decision, with a reason."""
         decision = await self.decision(principal, decision_id)
-        await self._sessions.refuse_marked_viewer(principal, decision.project_id)
+        await self._refuse_viewer_of_decision(principal, decision)
         owner = None
         if decision.run_id is not None:
             run = await self._runs.get(principal.org_id, decision.run_id)

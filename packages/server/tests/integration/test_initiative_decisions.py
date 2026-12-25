@@ -3,7 +3,8 @@ contracts/openapi.yaml ``createDecision``): a decision is asked in a run, a proj
 asking in an initiative takes a contributor role in one of its member projects, and its addressee reads one of them;
 it is read by its addressee and by whoever reads one of its member projects now; its journal entries go to the
 initiative's chain; and the addressee's inbox marks it with the initiative, beside the items marked with their
-projects.
+projects. Taking or withdrawing one refuses a viewer of every member project, as a project's decision refuses a
+viewer of its project (``decide``, ``withdrawDecision``).
 
 The organization: Ana and Ben work in Payments and Ledger, the refunds initiative's two member projects, which only
 their teams see; Dee views Payments; Cy works in neither.
@@ -11,6 +12,7 @@ their teams see; Dee views Payments; Cy works in neither.
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +22,7 @@ import httpx
 import pytest
 
 from baton_protocol.ids import decode, encode
+from baton_server.identity.domain.tokens import TokenKind
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.integration.test_console_claim_release import console_headers
 from packages.server.tests.integration.test_direct_record import checked
@@ -31,12 +34,14 @@ from packages.server.tests.mcp.conftest import (  # noqa: F401 - the running ser
     issue,
     organization,
     port,
+    start_session,
 )
 from packages.server.tests.mcp.support import http
 
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 ONE_PLACE = "A decision is asked in a run, a project or an initiative."
+VIEWS_THE_PROJECTS = "You view this initiative's projects, so you cannot change it."
 
 
 @dataclass(frozen=True)
@@ -430,3 +435,127 @@ async def test_decisions_of_projects_and_of_an_initiative_list_in_one_order_acro
     newest_first = made[::-1]
     assert now == [newest_first[0:2], newest_first[2:4], newest_first[4:]]
     assert then == now
+
+
+async def journaled(baton: Any, org: Organization, decision: dict[str, Any]) -> list[str]:
+    """The types of the decision's entries in the initiative's chain, in order."""
+    async with baton.transaction("baton_app", org.id) as connection:
+        return [
+            row["type"]
+            for row in await connection.fetch(
+                "SELECT e.type FROM baton.journal_entries e "
+                "JOIN baton.journal_chains c ON c.org_id = e.org_id AND c.id = e.chain_id "
+                "WHERE e.org_id = $1 AND c.kind = 'initiative' AND e.subject_type = 'decision' AND e.subject_id = $2 "
+                "ORDER BY e.seq",
+                org.id,
+                str(decode(decision["id"], "dec")),
+            )
+        ]
+
+
+def refused_as_viewer(response: Any, operation_id: str) -> None:
+    problem = checked(response, operation_id, 403)
+    assert (problem["slug"], problem["role"], problem["detail"]) == ("forbidden", "viewer", VIEWS_THE_PROJECTS)
+
+
+async def test_a_viewer_of_every_member_project_takes_no_decision_asked_in_an_initiative(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """Dee, who only views Payments, is refused the decision Ben addressed to her, from her own console, and it stays
+    open with no ``decision.taken``; Ana, who works in both member projects, takes the one addressed to her."""
+    place = await refunds(baton, organization)
+    bens, url = await issue(organization, member=place.ben), application.url
+    async with http(bens) as rest:
+        to_dee, to_ana = [
+            checked(
+                await rest.post(
+                    f"{url}/v1/decisions",
+                    json=asked(
+                        initiative=encode("ini", place.initiative), mode="guided", addressee=encode("mbr", member)
+                    ),
+                    headers=keyed(),
+                ),
+                "createDecision",
+                201,
+            )
+            for member in (place.dee.member_id, organization.member_id)
+        ]
+    dees = await console_headers(application, dataclasses.replace(organization, member_id=place.dee.member_id))
+    anas = await console_headers(application, organization)
+    async with httpx.AsyncClient(base_url=url) as console:
+        dee_decides = await console.post(
+            f"/v1/decisions/{to_dee['id']}:decide",
+            json={"chosen": "A", "base_version": to_dee["version"]},
+            headers={**dees, **keyed()},
+        )
+        ana_decides = await console.post(
+            f"/v1/decisions/{to_ana['id']}:decide",
+            json={"chosen": "A", "base_version": to_ana["version"]},
+            headers={**anas, **keyed()},
+        )
+        still = checked(await console.get(f"/v1/decisions/{to_dee['id']}", headers=dees), "getDecision", 200)
+
+    refused_as_viewer(dee_decides, "decide")
+    assert (still["state"], still["chosen"]) == ("open", None)
+    assert await journaled(baton, organization, to_dee) == ["decision.opened"]
+    assert checked(ana_decides, "decide", 200)["state"] == "taken"
+    assert await journaled(baton, organization, to_ana) == ["decision.opened", "decision.taken"]
+
+
+async def test_an_asking_session_lowered_to_viewer_of_every_member_project_withdraws_no_decision_of_the_initiative(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    start_session: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """Ben's session asks a decision in the refunds initiative; once Ben only views Payments and Ledger, the same
+    session cannot withdraw it and it stays open; Cy, the organization's admin, withdraws it from the console."""
+    place = await refunds(baton, organization)
+    bens = await issue(organization, member=place.ben)
+    session = await start_session(bens, organization)
+    bens_session = await issue(organization, kind=TokenKind.SESSION, session_id=session, member=place.ben)
+    url = application.url
+    async with http(bens_session) as rest:
+        decision = checked(
+            await rest.post(
+                f"{url}/v1/decisions",
+                json=asked(
+                    initiative=encode("ini", place.initiative),
+                    mode="guided",
+                    addressee=encode("mbr", organization.member_id),
+                ),
+                headers=keyed(),
+            ),
+            "createDecision",
+            201,
+        )
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "UPDATE baton.team_members SET role = 'viewer' WHERE org_id = $1 AND member_id = $2 AND team_id <> $3",
+            organization.id,
+            place.ben.member_id,
+            organization.team_id,
+        )
+        await connection.execute(
+            "UPDATE baton.members SET org_role = 'admin' WHERE org_id = $1 AND id = $2",
+            organization.id,
+            place.cy.member_id,
+        )
+    reason = {"reason": "The fee rule moved to the card team."}
+    async with http(bens_session) as rest:
+        ben_withdraws = await rest.post(f"{url}/v1/decisions/{decision['id']}:withdraw", json=reason, headers=keyed())
+        still = checked(await rest.get(f"{url}/v1/decisions/{decision['id']}"), "getDecision", 200)
+    cys = await console_headers(application, dataclasses.replace(organization, member_id=place.cy.member_id))
+    async with httpx.AsyncClient(base_url=url) as console:
+        cy_withdraws = await console.post(
+            f"/v1/decisions/{decision['id']}:withdraw", json=reason, headers={**cys, **keyed()}
+        )
+
+    refused_as_viewer(ben_withdraws, "withdrawDecision")
+    assert still["state"] == "open"
+    assert checked(cy_withdraws, "withdrawDecision", 200)["state"] == "withdrawn"
+    assert await journaled(baton, organization, decision) == ["decision.opened", "decision.withdrawn"]

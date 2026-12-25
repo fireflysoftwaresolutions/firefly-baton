@@ -689,6 +689,11 @@ class InitiativeReaders(Protocol):
         caller; False for any other member (a placeholder, a former member)."""
         ...
 
+    async def views_only(self, principal: Principal, initiative_id: uuid.UUID) -> bool:
+        """Whether the caller reads the initiative now as a viewer of every member project it sees: it reads one,
+        and holds a contributor or maintainer role in none. False when it reads none of them, or works in one."""
+        ...
+
 
 class IdentityGateway(Protocol):
     """What execution asks of identity (``IdentityApi``)."""

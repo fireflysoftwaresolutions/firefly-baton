@@ -3428,7 +3428,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Take or change a decision (a guided one only by its person: R37.7) */
+        /**
+         * Take or change a decision (a guided one only by its person: R37.7)
+         * @description For a decision asked in an initiative, a viewer (x-baton-authorization) is a viewer of every member project: a caller who reads one of its member projects with a contributor or maintainer role in none answers 403 forbidden with role viewer, "You view this initiative's projects, so you cannot change it.", and the decision stays open. An addressee who reads none of them now is no viewer of it, and the addressee rule decides, as for a decision of a project the caller no longer sees
+         */
         post: operations["decide"];
         delete?: never;
         options?: never;
@@ -3445,7 +3448,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Withdraw a decision that no longer applies */
+        /**
+         * Withdraw a decision that no longer applies
+         * @description For a decision asked in an initiative, a viewer (x-baton-authorization) is a viewer of every member project: an asking session or a run owner whose member reads one of its member projects with a contributor or maintainer role in none answers 403 forbidden with role viewer, "You view this initiative's projects, so you cannot change it.", and the decision stays open. An admin maintains every project, so is never such a viewer
+         */
         post: operations["withdrawDecision"];
         delete?: never;
         options?: never;
