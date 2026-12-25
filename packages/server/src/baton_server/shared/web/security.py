@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final, cast
 from urllib.parse import parse_qsl, quote, urlencode
@@ -616,6 +617,20 @@ class Limit:
         if self.per_worker or workers <= 1:
             return self
         return dataclasses.replace(self, tokens=max(1, self.tokens // workers))
+
+
+def refuse_workers_above(budgets: Mapping[str, Limit], workers: int) -> None:
+    """Refuse a replica of more workers than a shared budget of ``budgets`` has tokens, naming the smallest: each worker
+    takes at least 1 token (:meth:`Limit.share`), so such a replica would give a key more than its budget."""
+    over = sorted(
+        (limit.tokens, name) for name, limit in budgets.items() if not limit.per_worker and limit.tokens < workers
+    )
+    if over:
+        tokens, name = over[0]
+        raise ValueError(
+            f"pyfly.server.workers asks for {workers} workers, but the shared rate budget {name} has {tokens} "
+            f"tokens and each worker takes at least 1: run at most {tokens} workers a replica"
+        )
 
 
 MUTATIONS = Limit(50, 1, per_worker=True)

@@ -47,6 +47,8 @@ from baton_server.privacy.adapters import data_requests_command, restore_command
 from baton_server.shared import jobs_command
 from baton_server.shared.observability import worker_health
 from baton_server.shared.observability.metrics import MULTIPROCESS_DIRECTORY, share_across_workers
+from baton_server.shared.web import security
+from baton_server.shared.web.security import Limit, refuse_workers_above
 from baton_server.shared.web.shutdown import RELAYED_CTRL_C, take_stop_from_supervisor
 
 APP = "baton_server.main:app"
@@ -457,10 +459,24 @@ def serve() -> int:
 
     config = Config.from_file(configuration_path(), active_profiles=_active_profiles())
     properties = config.bind(ServerProperties)
+    refuse_workers_above(_shared_budgets(), properties.workers)
     share_across_workers(properties.workers)
     os.environ[PYFLY_WORKERS] = str(max(1, properties.workers))
     launch(APP, properties, server=application_server(properties))
     return 0
+
+
+def _shared_budgets() -> dict[str, Limit]:
+    """Every rate budget a replica's workers share, by name: the security filter's and the console reports', read from
+    their modules so a budget added there counts."""
+    from baton_server.integration.console import reports
+
+    return {
+        name: value
+        for module in (security, reports)
+        for name, value in vars(module).items()
+        if isinstance(value, Limit) and not value.per_worker
+    }
 
 
 def _active_profiles() -> list[str]:
