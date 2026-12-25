@@ -19,6 +19,7 @@ from baton_cli.context import (
     CommandError,
     Context,
     server_failure,
+    version,
 )
 from baton_cli.registry import AS_OF_HELP, Commands
 from baton_sdk import BatonError, BatonProblemError, BatonUnavailableError
@@ -104,10 +105,29 @@ when it prints {} (the MCP server then answers 401):
 """
 
 
+class _Version(argparse.Action):
+    """``--version``: ``baton <V>`` from the installed firefly-baton-cli's metadata, read only when it is asked for, so
+    no other command pays for the lookup."""
+
+    def __init__(self, option_strings: list[str], dest: str, help: str | None = None) -> None:
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, help=help)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        sys.stdout.write(f"baton {version()}\n")
+        parser.exit()
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="baton", description=DESCRIPTION, epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--version", action=_Version, help="print the installed version of baton and exit")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print the API's fields as JSON")
     common.add_argument("--debug", action="store_true", help="debug output on stderr, with tokens redacted")

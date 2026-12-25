@@ -36,6 +36,14 @@ The script installs the newest release and ends by printing its version, the pat
 `baton doctor` as the next command to run. When the command's folder was not on your `PATH`, the script adds it to
 your shell's profile (on Windows, to your user `Path`): open a new terminal before you run `baton`.
 
+To check which release the command runs, before you sign in:
+
+```bash
+baton --version
+```
+
+It prints `baton` and the installed version, such as `baton 26.12.0`.
+
 Every install holds the whole command, the devkit importer behind `baton import devkit` and the folder watcher
 behind `baton watch` included.
 

@@ -397,6 +397,9 @@ no `direct_url.json`, or one that names no file of the release, came from an ind
 distribution's name) and the paste command. Messages that tell a person to install
 part of the CLI, such as the devkit importer's, give the paste command, never an index install.
 
+`baton --version` prints `baton <V>`, the version in the installed metadata of `firefly-baton-cli`, and exits 0. It
+needs no login and no server, so it is the first check of an install; `baton --help` lists it.
+
 ### Programs and the SDK
 
 A program depends on the SDK wheel of a release by URL, with its hash from the release's `SHA256SUMS`; extras go
@@ -459,6 +462,11 @@ so a re-run of a published release pushes, signs and attests nothing; the draft 
 error other than `release not found`.
 
 ## Changelog
+
+### 2026-12-25: the installed version on the command line
+
+- **Added:** `baton --version` prints `baton <V>` from the installed metadata of `firefly-baton-cli` and exits 0,
+  with no login and no server.
 
 ### 2026-12-24: the install's folder check
 

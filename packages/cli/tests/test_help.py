@@ -7,6 +7,7 @@ import argparse
 import io
 import json
 import re
+import tomllib
 from collections.abc import Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -17,6 +18,7 @@ from baton_cli.cli import _parser, run
 from baton_cli.context import Context
 
 HOOKS = Path(__file__).resolve().parents[3] / "contracts" / "hooks.md"
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 # baton watch ships as the extra firefly-baton-cli[watch] (ADR 0039), built after these commands.
 SEPARATE_EXTRA = ("watch",)
 # AGENTS.md: git, branches and commits appear only where the work really is code. The pull request check is.
@@ -162,6 +164,19 @@ def test_handoff_accept_help_says_documents_go_to_the_chat_working_in_their_sour
     assert files in text
     assert text.index(documents) < text.index(files)
     assert "with no fitting session the claims park" in text
+
+
+def test_baton_version_prints_the_installed_release_and_exits_0(capsys: pytest.CaptureFixture[str]) -> None:
+    """A teammate checking an install runs it first: no command, no login and no server, only the version that the
+    installed firefly-baton-cli's metadata holds (here the checkout's, installed from its pyproject.toml)."""
+    from baton_cli.main import main
+
+    project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
+
+    code = main(["--version"])
+
+    shown = capsys.readouterr()
+    assert (code, shown.out, shown.err) == (0, f"baton {project['version']}\n", "")
 
 
 def test_help_written_to_a_code_page_without_a_character_replaces_it_instead_of_failing(

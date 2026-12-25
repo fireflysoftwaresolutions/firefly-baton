@@ -83,7 +83,7 @@ upgrade. Every install includes `baton import devkit` and `baton watch`.
 ## baton
 
 ```text
-usage: baton [-h] <command> ...
+usage: baton [-h] [--version] <command> ...
 
 baton coordinates people and their AI agents on any shared work: research, documents, data and code. Plan who does
 what, claim a part of the work before anyone collides, hand work over, and keep a ledger of every result and change.
@@ -162,6 +162,7 @@ positional arguments:
 
 options:
   -h, --help     show this help message and exit
+  --version      print the installed version of baton and exit
 
 examples:
   baton plan work P-ii8hy6i0cnzb                     who does what in a market research plan
