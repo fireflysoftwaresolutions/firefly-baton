@@ -131,6 +131,7 @@ class TraceService:
                     result.state.value,
                     result.id,
                     result.project_id,
+                    attribution=result.producer,
                     at=result.recorded_at,
                     member_id=result.member_id,
                     unattributed=result.unattributed,
@@ -147,7 +148,12 @@ class TraceService:
                 parent = parents.get(check.result_id)
                 if parent is not None and (parent.project_id is None or parent.project_id in visible):
                     out[ref] = NodeFacts(
-                        check.command, check.outcome.value, check.id, parent.project_id, at=check.ran_at
+                        check.command,
+                        check.outcome.value,
+                        check.id,
+                        parent.project_id,
+                        attribution=check.ran_by,
+                        at=check.ran_at,
                     )
             elif ref.type is NodeType.APPROVAL and record_id in approvals:
                 approval = approvals[record_id]

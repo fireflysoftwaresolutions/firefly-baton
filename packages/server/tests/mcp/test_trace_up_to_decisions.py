@@ -71,7 +71,8 @@ async def test_a_trace_up_from_a_commit_reaches_the_requirement_the_decisions_an
     """AC-122: from Ben's commit, Ida reaches A-1 and T-1, then P-1's R4, which T-1 implements, and Lea's approval
     of the commit, one hop away, approved by Lea; T-1's run leads to the decision D-3 that run took within 4 hops,
     with the session, Ben's agent and device and Ben; that run's plan P-1 leads to the decision D-4 of another run of
-    P-1 within 5; the run is part of T-1 and P-1."""
+    P-1 within 5; the run is part of T-1 and P-1. The commit, the analysis Ben's agent derived from it and Ben's check
+    of it each name who recorded them, as their own records do: the commit Ben's session, agent, device and Ben."""
     await join_team(baton, organization)
     ida = await issue(organization)
     ben_member = await add_member(baton, organization, "Ben")
@@ -93,6 +94,10 @@ async def test_a_trace_up_from_a_commit_reaches_the_requirement_the_decisions_an
         details = {"repository": encode("src", organization.source_id), "sha": sha, "branch": "main"}
         record = {"session": session, "activity": started["id"], "kind": "commit", "details": details}
         commit = body(await client.call_tool("baton_activity_record", record))["id"]
+        method = {"method_uri": "https://notebooks.example.org/fee-tables.ipynb", "method_sha256": "b" * 64}
+        analysis = {**method, "inputs": [commit], "language": "notebook", "output_digest": "c" * 64}
+        derived = {"session": session, "activity": started["id"], "kind": "analysis", "details": analysis}
+        analyzed = body(await client.call_tool("baton_result_record", derived))["id"]
         study = await market_study(client, organization, session, item=item)
         in_run = await decided(client, session, study["id"], "Which markets does the study survey?")
         other = await session_in(client, organization)
@@ -115,12 +120,22 @@ async def test_a_trace_up_from_a_commit_reaches_the_requirement_the_decisions_an
     approval = f"approval:{json.loads(approved.body)['id']}"
     async with http(ida) as rest:
         near = await rest.get(f"{application.url}/v1/trace", params={"node": f"commit:{sha}", "hops": 1})
+        recorded = [(await rest.get(f"{application.url}/v1/results/{result}")).json() for result in (commit, analyzed)]
     assert near.status_code == 200, near.text
     approvers = {
         node["ref"]: node["attribution"]["member"]["id"]
         for node in near.json()["nodes"]
         if node["type"] == "approval" and node["attribution"] is not None
     }
+    walked = {node["ref"]: node["attribution"] for node in [near.json()["start"], *near.json()["nodes"]]}
+    check_node = f"check:{checked.json()['id']}"
+    as_recorded = {
+        f"commit:{sha}": recorded[0]["attribution"],
+        f"result:{analyzed}": recorded[1]["attribution"],
+        check_node: next(check["ran_by"] for check in recorded[0]["checks"] if f"check:{check['id']}" == check_node),
+    }
+    by_ben = walked[f"commit:{sha}"] or {}
+    who = [(by_ben.get(key) or {}).get("id") for key in ("session", "member", "device")]
 
     four = {link for page in await rest_pages(application.url, ida, f"commit:{sha}", 4, 100) for link in page}
     five = {link for page in await rest_pages(application.url, ida, f"commit:{sha}", 5, 100) for link in page}
@@ -134,6 +149,9 @@ async def test_a_trace_up_from_a_commit_reaches_the_requirement_the_decisions_an
     }
     assert expected <= four
     assert approvers == {approval: encode("mbr", lea_member.member_id)}
+    assert {ref: walked.get(ref) for ref in as_recorded} == as_recorded
+    assert who == [session, encode("mbr", ben_member.member_id), encode("dev", ben_member.device_id)]
+    assert by_ben.get("agent") is not None
     reached = {node for link in four for node in (link[0], link[2])}
     ben_node = f"member:{encode('mbr', ben_member.member_id)}"
     assert {f"activity:{started['id']}", f"session:{session}", ben_node} <= reached
