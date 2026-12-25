@@ -88,7 +88,9 @@
 - `deploy/postgres/postgresql.baton.conf`'s connection arithmetic counts workers: replicas × workers × (pool +
   overflow + 2 LISTEN connections).
 - Journal coverage counts commit results, so a commit nobody's hook reported (no `commit.done`, no `pre-push` of it)
-  is in no count; the metric measures what baton saw.
+  is in no count; the metric measures what baton saw. A commit made where no hook runs counts once a `pre-push`
+  names it: `push.intent` records it as a commit result without a session (contracts/hooks.md "Pushed commits",
+  D1020), in the window of the push that named it, once per commit by the commit kind's natural key.
 - An agent's two sessions that start close together show the same notices; a change that happens during an agent's
   session is shown at its next start.
 - A run started with the MCP tool `baton_playbook_start` shows its calibration as `baton playbook start` does; every
