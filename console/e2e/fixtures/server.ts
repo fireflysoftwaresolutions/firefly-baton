@@ -57,7 +57,12 @@ export type Scenario =
   // and nobody waits for it.
   | 'needs-attention'
   // Ana's device was revoked as lost, so a claim her handoff to Lea carried was released: Lea's inbox has the notice.
-  | 'handoff-released';
+  | 'handoff-released'
+  // Work types (routes/definitions.ts, AC-273): Lea publishes version 2 of the type an admin edits while he edits it,
+  // so his publish answers stale-version and the type's versions lead with hers.
+  | 'definition-stale'
+  // Work types: Acme's Market brief version 2 fixes version 1, which still serves items, so an admin may withdraw it.
+  | 'definition-withdrawable';
 
 /** What a route module of routes/ receives: the request, its URL and body, and the helpers to answer. */
 export interface RouteContext {

@@ -4,7 +4,7 @@ import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {PlaybookSummary, SchemaVersion} from '../../../projects/baton-ui/src/lib/api/index.ts';
-import {ref} from '../world.ts';
+import {ref, type Person} from '../world.ts';
 
 const PLAYBOOKS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../contracts/playbooks');
 
@@ -51,8 +51,37 @@ export function summaryOf(document: PlaybookDocument): PlaybookSummary {
   return {ref: document.ref, namespace: namespaceOf(document), name: document.name, version: document.version, title: document.title, description: document.description, item_type: document.item_type, project: null, steps: document.steps.length, capabilities};
 }
 
-/** The versions of one definition, newest first: one for the built-in ones, two for Vendor due diligence. */
-export function versionsOf(kind: 'item-type' | 'playbook', name: string, document: {ref: string; title: string; version: number}): SchemaVersion[] {
+/** A withdrawal an admin made since the last reset: the version that fixes it and the reason, by its version's ref. */
+export interface Withdrawal {
+  readonly fixedBy: string;
+  readonly reason: string;
+  readonly by: Person;
+  readonly at: string;
+}
+
+/**
+ * What the Work types scenarios changed since the last reset: the types whose admin's publish met a version someone
+ * else published meanwhile (definition-stale), and the versions withdrawn (definition-withdrawable).
+ */
+export const definitionChanges = {meanwhile: new Set<string>(), withdrawn: new Map<string, Withdrawal>()};
+
+export function resetDefinitionChanges(): void {
+  definitionChanges.meanwhile.clear();
+  definitionChanges.withdrawn.clear();
+}
+
+/** A version as listSchemaVersions answers it once withdrawn: when, by which version, and why. */
+export function withWithdrawal(version: SchemaVersion): SchemaVersion {
+  const withdrawal = definitionChanges.withdrawn.get(version.ref);
+  if (!withdrawal) return version;
+  return {...version, withdrawn_at: withdrawal.at, withdrawn_by: withdrawal.fixedBy, withdraw_reason: {text: withdrawal.reason, author: ref(withdrawal.by)}} as SchemaVersion;
+}
+
+/**
+ * The versions of one definition, newest first: one for the built-in ones, two for Vendor due diligence. `published`
+ * names who published an Acme version and when, where the scenario says so.
+ */
+export function versionsOf(kind: 'item-type' | 'playbook', name: string, document: {ref: string; title: string; version: number}, published?: {at: string; by: Person}): SchemaVersion[] {
   const base = {namespace: namespaceOf(document), kind, name, title: document.title, digest: '3e91c0b4'.padEnd(64, '0'), meta: `baton:meta/${kind}@1`};
   if (kind === 'playbook' && name === 'vendor-due-diligence') {
     return [
@@ -70,5 +99,6 @@ export function versionsOf(kind: 'item-type' | 'playbook', name: string, documen
     ] as SchemaVersion[];
   }
   const own = base.namespace === 'org';
-  return [{...base, ref: document.ref, version: document.version, published_at: own ? '2026-12-18T10:05:00Z' : '2026-11-02T09:00:00Z', published_by: own ? ref('omar') : null}] as SchemaVersion[];
+  const at = published?.at ?? (own ? '2026-12-18T10:05:00Z' : '2026-11-02T09:00:00Z');
+  return [{...base, ref: document.ref, version: document.version, published_at: at, published_by: own ? ref(published?.by ?? 'omar') : null}] as SchemaVersion[];
 }

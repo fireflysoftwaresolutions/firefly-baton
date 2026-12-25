@@ -16,7 +16,10 @@ test.describe('Organization, Work types', () => {
     await expect(types.locator('.row-item').first()).toContainText('Market brief');
     await expect(types.locator('.row-item').nth(1)).toContainText('Research');
     await expect(types.locator('.row-item').last()).toContainText('Spike');
-    await expect(types.locator('.row-item').filter({hasText: 'Market brief'})).toContainText('Acme, version 1');
+    // Its template's version has a column of its own; From says whose the type is.
+    const brief = types.locator('.row-item').filter({hasText: 'Market brief'});
+    await expect(brief.locator('.cell[data-label="Template"]')).toHaveText('Version 1');
+    await expect(brief.locator('.cell[data-label="From"]')).toHaveText('Acme');
     await expect(page.locator('main .btn.primary')).toHaveCount(0);
     await expectAccessible(page);
     await types.getByRole('link', {name: 'Research'}).click();
@@ -72,6 +75,47 @@ test.describe('Organization, Work types', () => {
     await registry.getByRole('button', {name: 'Copy the reference org:playbook/vendor-due-diligence@1'}).click();
     await expect(page.getByRole('status').filter({hasText: 'org:playbook/vendor-due-diligence@1'})).toBeVisible();
     await expect(page.locator('main .btn.primary')).toHaveCount(0);
+  });
+
+  // AC-273: Lea published version 2 of Research while Omar edited it; his publish keeps his edits and names hers.
+  test('keeps an admin’s edits when someone published meanwhile, and publishes them after hers', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'The editor’s flow is the same on a phone; it runs once, on desktop.');
+    await world('definition-stale', 'omar');
+    await signIn(page, '/org/work-types/research/publish');
+    const doc = page.locator('textarea#doc');
+    await expect(page.locator('#check-state')).toHaveText(/Valid against/);
+    const edited = (await doc.inputValue()).replace('"result_kinds": [', '"result_kinds": [\n    "dataset",');
+    await doc.fill(edited);
+    await page.getByRole('button', {name: 'Review version 2…'}).click();
+    const dialog = page.locator('bt-reason-dialog dialog');
+    await dialog.getByRole('textbox').fill('Leads asked for the datasets a study reads.');
+    await dialog.getByRole('button', {name: 'Publish version 2'}).click();
+    const stale = page.locator('bt-banner.stale');
+    await expect(stale).toContainText(/Lea Park published version 2 at .+ while you were editing\. Your edits are kept below; check them against version 2, then publish them as version 3\./);
+    await expect(doc).toHaveValue(edited);
+    await stale.getByRole('button', {name: 'Compare with version 2'}).click();
+    await expect(page.getByRole('heading', {level: 1})).toHaveText('Publish version 3 of Research');
+    await expect(page.locator('#changes')).toContainText('Removes the done-when criterion “Every source is dated.”.');
+    await page.getByRole('button', {name: 'Review version 3…'}).click();
+    await dialog.getByRole('textbox').fill('Leads asked for the datasets a study reads.');
+    await dialog.getByRole('button', {name: 'Publish version 3'}).click();
+    await expect(page.getByRole('status').filter({hasText: 'Published version 3 of Research.'})).toBeVisible();
+  });
+
+  // A version a later one fixes may be withdrawn: Acme's Market brief version 2 fixes version 1, which still serves items.
+  test('withdraws a version that a later one fixes, naming the fix', async ({page, world, isMobile}) => {
+    test.skip(isMobile, 'The withdraw dialog is the same on a phone; it runs once, on desktop.');
+    await world('definition-withdrawable', 'omar');
+    await signIn(page, '/org/work-types/market-brief');
+    const versions = page.getByRole('region', {name: 'Versions'});
+    await expect(versions.locator('.row-item').first()).toContainText('Current');
+    await versions.getByRole('button', {name: 'Withdraw version 1…'}).click();
+    const dialog = page.locator('bt-reason-dialog dialog[open]');
+    await expect(dialog.getByRole('heading', {level: 1})).toHaveText('Withdraw version 1 of Market brief?');
+    await dialog.getByRole('textbox').fill('Version 1 asked the pricing lead to approve every brief.');
+    await dialog.getByRole('button', {name: 'Withdraw version 1'}).click();
+    await expect(page.getByRole('status').filter({hasText: 'Withdrew version 1'})).toHaveText('Withdrew version 1 of Market brief. Writes are sent to version 2.');
+    await expect(versions.locator('.row-item').nth(1)).toContainText('Withdrawn');
   });
 
   test('the sidebar’s foot leads to the organization, whose place block lists Work types', async ({page, world, isMobile}) => {
