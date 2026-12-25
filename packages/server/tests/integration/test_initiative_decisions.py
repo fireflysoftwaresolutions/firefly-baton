@@ -437,6 +437,41 @@ async def test_decisions_of_projects_and_of_an_initiative_list_in_one_order_acro
     assert then == now
 
 
+async def test_decisions_of_one_project_that_fill_a_page_point_to_the_next_while_the_initiative_has_none(
+    application: Running,  # noqa: F811
+    organization: Organization,  # noqa: F811
+    issue: Callable[..., Any],  # noqa: F811
+    baton: Any,
+) -> None:
+    """Ben's three decisions, all asked in Payments, list two a page: the first page holds the newest two and a
+    cursor to the third, though the refunds initiative he reads has none and none is addressed to him, now and as of
+    the moment after the last one."""
+    place = await refunds(baton, organization)
+    bens, url = await issue(organization, member=place.ben), application.url
+    async with http(bens) as rest:
+        made = [
+            checked(
+                await rest.post(
+                    f"{url}/v1/decisions", json=asked(project=encode("prj", place.payments)), headers=keyed()
+                ),
+                "createDecision",
+                201,
+            )["id"]
+            for _ in range(3)
+        ]
+        position = (await rest.get(f"{url}/v1/decisions")).headers["Baton-Journal-Position"]
+        newest_first = made[::-1]
+        for moment in ({}, {"as_of": position}):
+            first = checked(
+                await rest.get(f"{url}/v1/decisions", params={"limit": "2", **moment}), "listDecisions", 200
+            )
+            assert ids(first) == newest_first[:2]
+            assert first["next_cursor"] is not None, moment
+            params = {"limit": "2", "cursor": first["next_cursor"], **moment}
+            last = checked(await rest.get(f"{url}/v1/decisions", params=params), "listDecisions", 200)
+            assert (ids(last), last["next_cursor"]) == (newest_first[2:], None)
+
+
 async def journaled(baton: Any, org: Organization, decision: dict[str, Any]) -> list[str]:
     """The types of the decision's entries in the initiative's chain, in order."""
     async with baton.transaction("baton_app", org.id) as connection:
