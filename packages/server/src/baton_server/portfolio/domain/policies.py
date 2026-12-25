@@ -43,7 +43,8 @@ DEFAULT_EXEMPT_PATHS: Final = (
 )
 
 ORGANIZATION_DEFAULTS: Final[Mapping[str, Any]] = {
-    "kinds_needing_claims": ["path", "item", "named"],
+    # Documents and their parts are coordinated as paths are (ADR 0056); datasets and activities are not.
+    "kinds_needing_claims": ["path", "item", "named", "doc", "doc_part"],
     "enforcement": "advise",
     "store_quotes": True,
     "lease_minutes": 10,

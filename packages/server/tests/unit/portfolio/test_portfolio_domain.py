@@ -426,11 +426,12 @@ BY_ANA = Attribution(ORG, TrustLevel.CONSOLE, member_id=ANA)
 
 
 def test_the_organization_defaults_are_the_values_of_r8_1() -> None:
+    """R8.1's values, with documents and their parts coordinated as paths are (ADR 0056)."""
     defaults = ORGANIZATION_DEFAULTS
     assert defaults["enforcement"] == "advise"
     assert (defaults["lease_minutes"], defaults["max_hold_minutes"], defaults["wait_minutes"]) == (10, 480, 30)
     assert (defaults["lock_hours"], defaults["handoff_window_hours"], defaults["fail"]) == (8, 16, "open")
-    assert defaults["kinds_needing_claims"] == ["path", "item", "named"]
+    assert defaults["kinds_needing_claims"] == ["path", "item", "named", "doc", "doc_part"]
     assert "uv.lock" in defaults["exempt_paths"]
     assert "**/node_modules/**" in defaults["exempt_paths"]
 

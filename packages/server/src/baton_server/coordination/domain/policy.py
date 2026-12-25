@@ -48,7 +48,7 @@ class CoordinationPolicy:
     auto_mode: Mode = Mode.EXCLUSIVE
     auto_claim: bool = True
     fail_closed: bool = False
-    kinds_needing_claims: tuple[str, ...] = ("path", "item", "named")
+    kinds_needing_claims: tuple[str, ...] = ("path", "item", "named", "doc", "doc_part")
     policy_version: int = 1
 
     def exempt(self) -> tuple[Pattern, ...]:
