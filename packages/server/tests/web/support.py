@@ -233,6 +233,18 @@ def schema_named(name: str) -> dict[str, str]:
     return {"$ref": f"#/components/schemas/{name}"}
 
 
+def contract_schema(node: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``node`` itself, or the contract schema its ``$ref`` names."""
+    return _resolve(node)
+
+
+def request_schema(operation_id: str) -> Mapping[str, Any]:
+    """The schema of ``operation_id``'s request body in contracts/openapi.yaml."""
+    body = _resolve(_operations()[operation_id]["requestBody"])
+    media = cast("Mapping[str, Mapping[str, Any]]", body["content"])
+    return _resolve(next(iter(media.values()))["schema"])
+
+
 def answer(response: Any, operation_id: str, status: int | None = None) -> Any:
     """The body of ``response`` after checking it against ``operation_id``'s declared answer for its status."""
     operation = _operations()[operation_id]

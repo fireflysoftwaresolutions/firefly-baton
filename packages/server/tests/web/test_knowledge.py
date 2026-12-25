@@ -3,11 +3,12 @@ contracts/openapi.yaml, versioned changes with If-Match, and the lesson rules (D
 recall once per session) as the contract's problems."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 import pytest
+from pydantic import BaseModel
 from pyfly.testing import PyFlyTestClient
 from pyfly.testing.client import TestResponse
 
@@ -16,6 +17,17 @@ from baton_server.identity.application.api import TeamRoster
 from baton_server.integration.mcp.tools.knowledge import recall_text, recalled_lines
 from baton_server.journal.application.api import Journal
 from baton_server.knowledge.adapters.web.controller import LessonController
+from baton_server.knowledge.adapters.web.models import (
+    LessonConfirm,
+    LessonCreate,
+    LessonMerge,
+    LessonRecur,
+    LessonRetire,
+    LessonsConfirm,
+    LessonSupersede,
+    LessonUpdate,
+    RecallRequest,
+)
 from baton_server.knowledge.adapters.web.reports import ReportController
 from baton_server.knowledge.application.bodies import KnowledgeBodies
 from baton_server.knowledge.application.handlers import (
@@ -61,7 +73,14 @@ from packages.server.tests.unit.knowledge.test_knowledge_services import (
     principal,
 )
 from packages.server.tests.unit.knowledge.test_lessons import imported
-from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
+from packages.server.tests.web.support import (
+    FakeReferences,
+    answer,
+    bearer,
+    contract_schema,
+    request_schema,
+    web_client,
+)
 
 BEANS = (
     LessonController,
@@ -143,6 +162,48 @@ def test_a_lesson_on_files_and_commands_is_stored_open_and_one_anchored_on_a_dat
     assert (created["anchors"]["files"], created["anchors"]["commands"]) == (anchors["files"], anchors["commands"])
     refused = record(web, anchors={"resources": [{"kind": "dataset", "name": "sales.orders"}]})
     assert answer(refused, "createLesson", 422)["slug"] == "validation"
+
+
+LESSON_BODIES: dict[str, type[BaseModel]] = {
+    "createLesson": LessonCreate,
+    "updateLesson": LessonUpdate,
+    "recurLesson": LessonRecur,
+    "supersedeLesson": LessonSupersede,
+    "retireLesson": LessonRetire,
+    "confirmLesson": LessonConfirm,
+    "confirmLessons": LessonsConfirm,
+    "mergeLessons": LessonMerge,
+    "recallLessons": RecallRequest,
+}
+
+
+def _model_in(annotation: object) -> type[BaseModel] | None:
+    """The request model a field's annotation holds, through ``| None`` and ``Annotated``; None for a plain value."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    return next((found for arg in get_args(annotation) if (found := _model_in(arg)) is not None), None)
+
+
+def body_mismatches(model: type[BaseModel], schema: Mapping[str, Any], at: str) -> list[str]:
+    """Where ``model``, a body the server reads, and ``schema``, the contract's, name different fields, however deep."""
+    declared = set(schema.get("properties", {}))
+    taken = {info.alias or name: info for name, info in model.model_fields.items()}
+    problems = [f"{at}/{name}: declared, but the server refuses it" for name in sorted(declared - set(taken))]
+    problems += [f"{at}/{name}: taken, but not declared" for name in sorted(set(taken) - declared)]
+    if (model.model_config.get("extra") == "forbid") != (schema.get("additionalProperties") is False):
+        problems.append(f"{at}: one side refuses other fields and the other does not")
+    for name in sorted(declared & set(taken)):
+        nested = _model_in(taken[name].annotation)
+        if nested is not None:
+            problems += body_mismatches(nested, contract_schema(schema["properties"][name]), f"{at}/{name}")
+    return problems
+
+
+@pytest.mark.parametrize("operation", sorted(LESSON_BODIES))
+def test_each_lesson_body_takes_exactly_the_fields_the_contract_declares(operation: str) -> None:
+    """A lesson body the contract allows is never a 422, and the server takes no field it leaves out: anchors on
+    resources were declared while the server refused them."""
+    assert body_mismatches(LESSON_BODIES[operation], request_schema(operation), operation) == []
 
 
 def test_a_change_needs_the_version_it_was_based_on(web: Web) -> None:
