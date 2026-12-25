@@ -158,9 +158,13 @@ class TransitionNotAllowed(DomainError, ConflictException):
     status = 409
     title = "Transition not allowed"
 
-    def __init__(self, machine: str, state: str, event: str, allowed: Sequence[str]) -> None:
+    def __init__(
+        self, machine: str, state: str, event: str, allowed: Sequence[str], *, detail: str | None = None
+    ) -> None:
+        """``detail`` says why in the machine's own words when the generic sentence would not (a doc that has no
+        approval at all)."""
         super().__init__(
-            f"{machine} in state {state} cannot {event}.", extensions={"allowed_transitions": sorted(allowed)}
+            detail or f"{machine} in state {state} cannot {event}.", extensions={"allowed_transitions": sorted(allowed)}
         )
         self.machine = machine
         self.state = state

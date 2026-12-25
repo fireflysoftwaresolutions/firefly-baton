@@ -12,7 +12,14 @@ from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.confirmations import confirmed
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, StaleVersion
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    Forbidden,
+    NotFound,
+    PersonRequired,
+    StaleVersion,
+    TransitionNotAllowed,
+)
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.plans import PlanDeps, PlanService
@@ -45,6 +52,7 @@ BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")  # member: contributor
 CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")  # viewer
 AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
 SPEC = "# Export\n\n- **R1** (v1) Export a month.\n- **R2** (v1) As CSV, ask @ben.\n"
+MIGRATION = "# Migration\n\nThe refunds move from the old ledger in three steps.\n"
 
 
 def principal(member: uuid.UUID, *, agent: uuid.UUID | None = None) -> Principal:
@@ -303,6 +311,37 @@ async def test_a_body_hash_from_devkit_that_differs_is_recorded_as_drift(harness
     other = await harness.service.verify_body(principal(BEN), human_id, sha256="0" * 64)
     assert (same.matches, other.matches, other.version) == (True, False, 1)
     assert len(harness.entries("plan.body_drift_detected")) == 1
+
+
+async def test_an_initiative_doc_revises_to_its_next_version_and_refuses_an_approval(harness: Harness) -> None:
+    """AC-150: the import made MIGRATION.md of the initiative Refunds a plan of kind doc. Ana revises it with a
+    reason: it is at version 2 with the new body's hash, and the reason is its changelog line. Ben's approval is
+    refused with "A doc has no approval.", and the doc stays a doc, with no state."""
+    refunds = await harness.portfolio.create_initiative(
+        principal(ANA), slug="refunds", name="Refunds", project_ids=[harness.project]
+    )
+    imported = await harness.service.create_plan(
+        principal(ANA),
+        kind="doc",
+        title="MIGRATION.md",
+        body=MIGRATION,
+        initiative_id=refunds.initiative.id,
+        reason="imported from the handoff repository",
+    )
+    doc = imported.plan.human_id
+    revised_body = MIGRATION + "- **R1** (v1) Refunds move per currency.\n"
+
+    revised = await harness.service.revise_plan(
+        principal(ANA), doc, body=revised_body, title=None, reason="Refunds now move per currency", based_on=1
+    )
+    with pytest.raises(TransitionNotAllowed) as refused:
+        await harness.service.approve_plan(principal(BEN), doc, version=2, reason=None)
+
+    latest = (await harness.service.revisions(principal(ANA), doc, limit=1, cursor=None)).items[0].revision
+    assert (revised.plan.version, revised.plan.sha256) == (2, body_sha256(revised_body))
+    assert (latest.version, latest.reason.text if latest.reason else None) == (2, "Refunds now move per currency")
+    assert (refused.value.status, refused.value.detail) == (409, "A doc has no approval.")
+    assert (await harness.service.plan(principal(ANA), doc)).plan.state is None
 
 
 async def test_revisions_list_newest_first_with_their_reasons(harness: Harness) -> None:

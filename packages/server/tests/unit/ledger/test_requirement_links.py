@@ -16,6 +16,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import ANA, ORG, Har
 from packages.server.tests.unit.work.fakes import MemoryPlans
 
 PLAN = "P-ii8hy6i0cnzb"
+MIGRATION = "P-ii8hy6i0cnzc"
 REQUIREMENTS = "# Refunds\n\n## Requirements\n\n" + "".join(
     f"- **R{n}** (v1) Refund rule number {n}.\n" for n in range(1, 10)
 )
@@ -26,6 +27,7 @@ class Linking:
 
     def __init__(self, harness: Harness, plans: MemoryPlans) -> None:
         self.harness = harness
+        self.plans = plans
         self.trace = TraceService(
             harness.graph,
             harness.results,
@@ -85,3 +87,27 @@ async def test_an_item_links_to_a_requirement_its_plan_carries_and_an_id_the_pla
         await linking.link_item_to(f"{PLAN}#R10")
     assert not any(to_ref == f"requirement:{PLAN}#R10" for _, _, to_ref in harness.edges())
     assert len(harness.entries("trace.linked")) == 1
+
+
+async def test_a_requirement_id_in_a_doc_is_no_anchor_to_link_to(linking: Linking) -> None:
+    """AC-150: MIGRATION.md is a doc whose body carries **R1**, and Ana reads it; a doc has versions but no
+    requirement ids (R26.7), so her link of T-1 to R1 of it is refused as unknown and nothing is linked."""
+    harness = linking.harness
+    doc, revision, _ = Plan.create(
+        id=uuid.uuid4(),
+        org_id=ORG,
+        human_id=MIGRATION,
+        kind=PlanKind.DOC,
+        project_id=harness.project,
+        initiative_id=None,
+        title="MIGRATION.md",
+        body=TextField("body", "# Migration\n\n- **R1** (v1) Refunds move per currency.\n", ANA, text_id=uuid.uuid4()),
+        reason=TextField("reason", "imported", ANA, text_id=uuid.uuid4()),
+        member_id=ANA,
+        now=harness.clock.current,
+    )
+    await linking.plans.add(doc, revision)
+
+    with pytest.raises((NotFound, ValidationFailed)):
+        await linking.link_item_to(f"{MIGRATION}#R1")
+    assert harness.entries("trace.linked") == []

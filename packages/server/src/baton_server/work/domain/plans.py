@@ -378,9 +378,12 @@ class Plan(AggregateRoot[uuid.UUID]):
         now: dt.datetime,
         approval_id: uuid.UUID | None = None,
     ) -> tuple[Revision, list[DomainEvent]]:
-        """Approve the current version; the plan moves to the next version with the same body."""
-        if self.kind is PlanKind.DOC or self.state is not PlanState.DRAFT:
-            state = self.state.value if self.state is not None else "doc"
+        """Approve the current version; the plan moves to the next version with the same body. A doc has versions
+        but no approval (R26.7)."""
+        if self.kind is PlanKind.DOC:
+            raise TransitionNotAllowed("plan", "doc", "approve", [], detail="A doc has no approval.")
+        if self.state is not PlanState.DRAFT:
+            state = self.state.value if self.state is not None else "none"
             raise TransitionNotAllowed("plan", state, "approve", ["revise"] if self.state is PlanState.APPROVED else [])
         if version != self.version:
             raise StaleVersion(self.version)
