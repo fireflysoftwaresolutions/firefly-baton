@@ -162,6 +162,34 @@ describe('RunControls', () => {
     expect(document.activeElement).toBe(move);
   });
 
+  // Someone moved step 6 first: its session ended (unverified, no moves), or it was blocked (Unblock stays).
+  it.each<{now: string; said: string; focus: 'its row' | 'Move step 6'; moved: Partial<Step>}>([
+    {now: 'unverified', said: 'Step 6 is unverified now.', focus: 'its row', moved: {state: 'unverified'}},
+    {now: 'blocked', said: 'Step 6 is blocked now: it is yours, since 10:43.', focus: 'Move step 6', moved: {state: 'blocked', started_at: '2026-12-21T09:43:00Z', needs: [{type: 'decision', detail: 'Lea’s decision on Italy'}]}},
+  ])('gives focus to $focus when a refused close finds step 6 $now', async ({said, focus, moved}) => {
+    const {button, transitions, settle, element, host} = await render(running());
+    button('Close step 6…')!.click();
+    await settle();
+    const dialog = element.querySelector<HTMLDialogElement>('bt-close-step-dialog dialog')!;
+    dialog.querySelector<HTMLInputElement>('input[name="close-glyph"][value="✓"]')!.click();
+    const text = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    text.value = 'Checked 3 findings against their sources: NL, DE and FR hold.';
+    text.dispatchEvent(new Event('input'));
+    dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settle();
+    transitions()[0].flush({type: 'https://baton.firefly.dev/problems/transition-not-allowed', title: 'Transition not allowed', status: 409, allowed_transitions: []}, {status: 409, statusText: 'Conflict'});
+    await settle();
+    const after = withSix({...moved, assignee: running().steps[5].assignee});
+    answer(`/v1/runs/${RUN}`, after);
+    await settle();
+    // The Run tab reads the run again after the dialog closed.
+    host.run.set(after);
+    await settle();
+    expect(dialog.open).toBe(false);
+    expect(visibleText(element.querySelector<HTMLElement>('#step-6 [role="alert"]')!)).toBe(said);
+    expect(document.activeElement).toBe(focus === 'its row' ? element.querySelector('#step-6 > details > summary') : button('Move step 6, Fact check'));
+  });
+
   it('carries an orphaned run into a live session of hers in its project, listing her others apart, and says a refusal in the dialog (AC-456)', async () => {
     const orphaned = run({id: RUN, goal: {text: 'Fee table refresh', author: lea}, owner: {id: 'mbr_lea', display_name: 'Lea Park'}, state: 'orphaned', session: 'ses_lea_old', project: 'prj_eu_fee_launch'});
     const {button, settle, element, host} = await render(orphaned);

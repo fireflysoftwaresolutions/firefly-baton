@@ -1,6 +1,6 @@
 import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
-import {Clock, READER_TIME_ZONE, ReasonDialog, Toasts, possessive, problemSlug, sessionName, timePhrase, type CarryBanner, type Result, type Run, type RunControlsState, type RunView, type Session, type Step, type StepAct, type StepMove} from 'baton-ui';
+import {Clock, READER_TIME_ZONE, ReasonDialog, Toasts, possessive, problemSlug, sessionName, stepControls, timePhrase, type CarryBanner, type Result, type Run, type RunControlsState, type RunView, type Session, type Step, type StepAct, type StepMove} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
@@ -314,6 +314,11 @@ export class RunControls {
     if (inDialog && act === 'close') this.closeFailure.set(closeRefusal(failure, fresh));
     else if (inDialog) this.reasonFailure.set(words);
     else {
+      // Focus returns to Move step n, or to the step's row when the step as baton reads it now has no menu.
+      if (act !== 'start' && !stepControls(fresh, after ?? this.run(), reader, false)?.moves.length) {
+        this.trigger = null;
+        this.view()?.focusStep(step.number);
+      }
       this.closeDialogs();
       this.current.set({refusal: {step: step.id, text: words}});
     }
