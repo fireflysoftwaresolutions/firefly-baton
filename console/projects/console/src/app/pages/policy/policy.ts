@@ -1,4 +1,4 @@
-import {Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -89,6 +89,8 @@ export class PolicyPage {
   private readonly clock = inject(Clock);
   private readonly zone = inject(READER_TIME_ZONE);
   private readonly toasts = inject(Toasts);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly reviewDialog = viewChild.required<ReasonDialog>('reviewDialog');
   private readonly leaveDialog = viewChild.required<ElementRef<HTMLDialogElement>>('leaveDialog');
 
@@ -358,6 +360,7 @@ export class PolicyPage {
     const policy = this.policy();
     const form = this.form();
     if (!project || !policy || !form) return;
+    const changed = new Set(this.changes());
     this.saving.set(true);
     this.saveError.set(null);
     try {
@@ -373,6 +376,9 @@ export class PolicyPage {
       const version = (saved as Policy | undefined)?.version ?? policy.version + 1;
       this.toasts.show(`Saved as version ${version}.`);
       await this.load();
+      // The dialog hands focus back to the save bar's button, and the bar leaves with the saved version: focus moves
+      // to the first change in the page once the bar is gone, never to the page.
+      afterNextRender(() => this.controlOf(changed)?.focus(), {injector: this.injector});
     } catch (error) {
       const failure = toApiError(error);
       if (failure.status === 412 || (failure.problem && problemSlug(failure.problem) === 'stale-version')) {
@@ -392,6 +398,13 @@ export class PolicyPage {
     } finally {
       this.saving.set(false);
     }
+  }
+
+  /** The control of the first of `fields` in the page: a choice's checked radio, otherwise the field's first box. */
+  private controlOf(fields: ReadonlySet<PolicyField>): HTMLElement | undefined {
+    return [...this.host.nativeElement.querySelectorAll<HTMLElement>('[data-field]')].find(
+      (control) => fields.has(control.dataset['field'] as PolicyField) && !(control instanceof HTMLInputElement && control.type === 'radio' && !control.checked),
+    );
   }
 
   /** The fresh sign-in in a window, keeping the reason the reader typed (ADR 0024, ADR 0043). */

@@ -48,12 +48,12 @@
       <legend>When two agents want the same part</legend>
       <div class="choice">
         <label class="opt">
-          <input type="radio" name="enforcement" value="advise" [checked]="doc.enforcement === 'advise'" (change)="set('enforcement', 'advise')" />
+          <input type="radio" name="enforcement" data-field="enforcement" value="advise" [checked]="doc.enforcement === 'advise'" (change)="set('enforcement', 'advise')" />
           <span>Warn, and let the work go ahead</span>
           <span class="explain">The agent is told who holds it and gets an intent claim.</span>
         </label>
         <label class="opt">
-          <input type="radio" name="enforcement" value="enforce" [checked]="doc.enforcement === 'enforce'" (change)="set('enforcement', 'enforce')" />
+          <input type="radio" name="enforcement" data-field="enforcement" value="enforce" [checked]="doc.enforcement === 'enforce'" (change)="set('enforcement', 'enforce')" />
           <span>Stop it until the holder lets go</span>
           <span class="explain">The agent is stopped with the holder’s name and how to ask for a handoff. Documents and data claims stay advisory: baton cannot stop an edit in another app.</span>
         </label>
@@ -64,12 +64,12 @@
     <fieldset [disabled]="!editable()">
       <legend>What agents claim</legend>
       @for (kind of kinds; track kind) {
-        <label class="check"><input type="checkbox" [checked]="doc.kinds_needing_claims.includes(kind)" (change)="toggleKind(kind, $any($event.target).checked)" />{{ kindWords[kind] }}</label>
+        <label class="check"><input type="checkbox" data-field="kinds_needing_claims" [checked]="doc.kinds_needing_claims.includes(kind)" (change)="toggleKind(kind, $any($event.target).checked)" />{{ kindWords[kind] }}</label>
       }
-      <label class="check"><input type="checkbox" [checked]="doc.auto_claim" (change)="set('auto_claim', $any($event.target).checked)" />Claim automatically when an agent works on a part</label>
+      <label class="check"><input type="checkbox" data-field="auto_claim" [checked]="doc.auto_claim" (change)="set('auto_claim', $any($event.target).checked)" />Claim automatically when an agent works on a part</label>
       <label class="field">
         An automatic claim is
-        <select [value]="doc.auto_mode" (change)="set('auto_mode', $any($event.target).value)">
+        <select data-field="auto_mode" [value]="doc.auto_mode" (change)="set('auto_mode', $any($event.target).value)">
           <option value="exclusive">Exclusive: only its holder works there</option>
           <option value="shared">Shared: others may join</option>
           <option value="intent">Intent: says who plans to, blocks nobody</option>
@@ -88,6 +88,7 @@
               type="number"
               inputmode="numeric"
               [id]="'num-' + field"
+              [attr.data-field]="field"
               [min]="ranges[field].min"
               [max]="ranges[field].max"
               [value]="doc[field]"
@@ -111,17 +112,17 @@
       <legend>Who approves results</legend>
       <div class="choice">
         <label class="opt">
-          <input type="radio" name="approvers" value="maintainers" [checked]="doc.approvals.plan_approvers === 'maintainers'" (change)="setApprovers('maintainers')" />
+          <input type="radio" name="approvers" data-field="approvals" value="maintainers" [checked]="doc.approvals.plan_approvers === 'maintainers'" (change)="setApprovers('maintainers')" />
           <span>Maintainers and admins</span>
           <span class="explain">Never the person the work was done for, nor the session that made it</span>
         </label>
         <label class="opt">
-          <input type="radio" name="approvers" value="contributors" [checked]="doc.approvals.plan_approvers === 'contributors'" (change)="setApprovers('contributors')" />
+          <input type="radio" name="approvers" data-field="approvals" value="contributors" [checked]="doc.approvals.plan_approvers === 'contributors'" (change)="setApprovers('contributors')" />
           <span>Any contributor</span>
           <span class="explain">Still never the person the work was done for</span>
         </label>
       </div>
-      <label class="check"><input type="checkbox" [checked]="doc.approvals.agent_approvals_for.length > 0" (change)="setAgentApprovals($any($event.target).checked)" />An agent may approve for a person who may approve, from another session than the one that made it</label>
+      <label class="check"><input type="checkbox" data-field="approvals" [checked]="doc.approvals.agent_approvals_for.length > 0" (change)="setAgentApprovals($any($event.target).checked)" />An agent may approve for a person who may approve, from another session than the one that made it</label>
       @if (oneMember(); as line) {
         <p class="why">One-member organizations may approve their own agents’ work, labeled self-approved. {{ line }}</p>
       }
@@ -153,6 +154,7 @@
             type="text"
             class="key-input"
             [id]="'pat-' + field"
+            [attr.data-field]="field"
             autocomplete="off"
             spellcheck="false"
             [value]="patternDrafts()[field] ?? doc[field].join(', ')"
@@ -169,7 +171,7 @@
           }
         </label>
       }
-      <label class="check"><input type="checkbox" [checked]="doc.path_case === 'insensitive'" (change)="set('path_case', $any($event.target).checked ? 'insensitive' : 'sensitive')" />Letter case does not matter in paths, so Windows and Linux sessions see the same file</label>
+      <label class="check"><input type="checkbox" data-field="path_case" [checked]="doc.path_case === 'insensitive'" (change)="set('path_case', $any($event.target).checked ? 'insensitive' : 'sensitive')" />Letter case does not matter in paths, so Windows and Linux sessions see the same file</label>
       @if (doc.path_case === 'sensitive') {
         <p class="why">Sessions on case-insensitive file systems may then miss a conflict.</p>
       }
@@ -180,12 +182,12 @@
       <legend>When baton cannot be reached</legend>
       <div class="choice">
         <label class="opt">
-          <input type="radio" name="fail" value="open" [checked]="doc.fail === 'open'" (change)="set('fail', 'open')" />
+          <input type="radio" name="fail" data-field="fail" value="open" [checked]="doc.fail === 'open'" (change)="set('fail', 'open')" />
           <span>Keep working and warn</span>
           <span class="explain">Hooks let work through, warn once, and tell baton when it is back</span>
         </label>
         <label class="opt">
-          <input type="radio" name="fail" value="closed" [checked]="doc.fail === 'closed'" (change)="set('fail', 'closed')" />
+          <input type="radio" name="fail" data-field="fail" value="closed" [checked]="doc.fail === 'closed'" (change)="set('fail', 'closed')" />
           <span>Pause edits that need a claim</span>
           <span class="explain">Reading, and parts nobody claims, still work</span>
         </label>

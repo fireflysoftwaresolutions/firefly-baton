@@ -27,6 +27,8 @@ test.describe('Surfaces, and whom to ask', () => {
     await expect(page.getByRole('status').filter({hasText: 'Whom to ask saved.'})).toHaveText('Whom to ask saved. A refused agent now says: ask the IT service desk.');
     await expect(section.locator('.savebar')).toHaveCount(0);
     await expect(section.getByRole('radio', {name: 'A contact you write'})).toBeChecked();
+    // The bar that opened the dialog is gone: focus is on the saved choice, never on the page.
+    await expect(section.getByRole('radio', {name: 'A contact you write'})).toBeFocused();
     for (const text of [await section.textContent(), await page.getByRole('status').filter({hasText: 'Whom to ask saved.'}).textContent()]) expect(text).not.toContain('desk..');
     expect(consoleErrors).toEqual([]);
   });

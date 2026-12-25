@@ -186,6 +186,24 @@ describe('SurfacesSection, an admin’s Whom to ask', () => {
     expect(TestBed.inject(Toasts).message()?.text).toBe('Whom to ask saved. A refused agent now names Lea Park and Omar Haddad.');
   });
 
+  it('puts focus on the saved card’s choice once a keyboard save takes the save bar away, never on the page', async () => {
+    const {fixture, element, pick, dialog} = await render('manage');
+    // The page shows what baton saved, as the Devices page does with the section's saved event.
+    fixture.componentInstance.saved.subscribe((saved) => fixture.componentRef.setInput('organization', saved));
+    await pick('Acme’s admins, by name');
+    element.querySelector<HTMLButtonElement>('.savebar .btn.primary')!.focus();
+    await userEvent.keyboard('{Enter}');
+    await fixture.whenStable();
+    await userEvent.type(dialog().querySelector('textarea')!, 'Name the admins from now on');
+    [...dialog().querySelectorAll('button')].find((one) => visibleText(one) === 'Save whom to ask')!.focus();
+    await userEvent.keyboard('{Enter}');
+    patched(200, {...organization({setting: 'admins', text: null}), version: 4});
+    await settle(fixture);
+    expect(dialog().open).toBe(false);
+    expect(element.querySelector('.savebar')).toBeNull();
+    expect(document.activeElement).toBe(element.querySelector('#whom-admins'));
+  });
+
   it('says the console’s own sentence when baton refuses a contact, never its detail, and Edit the contact keeps the reason', async () => {
     const {fixture, element, pick, dialog} = await render('manage');
     await pick('A contact you write');

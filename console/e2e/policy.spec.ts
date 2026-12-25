@@ -26,6 +26,8 @@ test.describe('Project policy', () => {
     // The fixture stamps the save with the machine's clock, so the day reads "today" or that day's date.
     await expect(context).toHaveText(/^Version 7 by Lea Park, (today|[A-Z][a-z]{2} \d{1,2}): “Hard stops while the fee engine changes\.”$/);
     await expect(page.getByRole('region', {name: 'Unsaved changes'})).toHaveCount(0);
+    // The bar that opened the review is gone: focus is on the saved choice, never on the page.
+    await expect(page.getByLabel('Stop it until the holder lets go')).toBeFocused();
     if (!isMobile) await expect(page.getByText('Set for EU fee launch').first()).toBeVisible();
     expect(consoleErrors).toEqual([]);
   });

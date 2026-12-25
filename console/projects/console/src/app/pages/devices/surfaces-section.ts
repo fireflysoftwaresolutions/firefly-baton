@@ -208,7 +208,11 @@ export class SurfacesSection {
       this.typed.set(null);
       this.stale.set(false);
       this.saved.emit(answer);
-      this.toasts.show(savedToast(answer.surface_contact ?? draft, this.orgName(), this.adminNames()));
+      const contact = answer.surface_contact ?? draft;
+      this.toasts.show(savedToast(contact, this.orgName(), this.adminNames()));
+      // The dialog hands focus back to Save whom to ask…, whose bar leaves now that nothing differs from the saved
+      // setting: focus moves to the saved card's choice once the bar is gone, never to the page.
+      afterNextRender(() => this.host.nativeElement.querySelector<HTMLInputElement>(`#whom-${contact.setting}`)?.focus(), {injector: this.injector});
     } catch (error) {
       const failure = toApiError(error);
       const slug = failure.problem ? problemSlug(failure.problem) : null;

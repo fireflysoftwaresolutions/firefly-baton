@@ -8,6 +8,7 @@ import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {PolicyPage} from './policy';
+import {POLICY_FIELDS} from './policy-model';
 
 const document: PolicyDocument = {
   kinds_needing_claims: ['named', 'item', 'path'],
@@ -43,12 +44,13 @@ const launch = (extra: Partial<Project> = {}) => ({...project('acme/eu-fee-launc
 @Component({imports: [PolicyPage], template: `<bt-policy-page org="acme" project="eu-fee-launch" />`})
 class Host {}
 
-async function serve(fixture: {whenStable(): Promise<unknown>}) {
+/** Answers the page's reads with `current` as the project's policy, and a save with `current` too. */
+async function serve(fixture: {whenStable(): Promise<unknown>}, current: Policy = policy) {
   for (let round = 0; round < 6; round++) {
     const open: TestRequest[] = http().match(() => true);
     for (const request of open) {
       const url = request.request.url;
-      if (url === '/v1/projects/prj_eu/policy') request.flush(policy);
+      if (url === '/v1/projects/prj_eu/policy') request.flush(current);
       else if (url === '/v1/policy-defaults') request.flush({...policy, project: null, overrides: []});
       else if (url === '/v1/projects/prj_eu/sources') request.flush([{id: 'b', project: 'prj_eu', path_prefix: '', source: {id: 's', kind: 'git', normalized_url: 'github.com/acme/fee-engine', display_url: 'github.com/acme/fee-engine'}}]);
       else request.flush({items: [], next_cursor: null});
@@ -58,11 +60,13 @@ async function serve(fixture: {whenStable(): Promise<unknown>}) {
   }
 }
 
-async function render(role: 'maintainer' | 'contributor', admin = false) {
+/** `fresh`: the reader signed in less than 15 minutes ago, so a save asks no fresh sign-in. */
+async function render(role: 'maintainer' | 'contributor', admin = false, fresh = false) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const session = TestBed.inject(ConsoleSession);
   const signedIn = session.load();
-  answer('/v1/me', me(admin ? 'admin' : 'member'));
+  const reader = me(admin ? 'admin' : 'member');
+  answer('/v1/me', fresh ? {...reader, principal: {...reader.principal, signed_in_at: '2026-12-21T09:40:00Z', recent_sign_in_until: '2026-12-21T09:55:00Z'}} : reader);
   await signedIn;
   const projects = TestBed.inject(Projects);
   const loading = projects.load();
@@ -99,6 +103,33 @@ describe('PolicyPage', () => {
     await fixture.whenStable();
     expect(element.querySelector('.savebar')).toBeNull();
     expect(window.document.documentElement.style.scrollPaddingBottom).toBe('');
+  });
+
+  it('puts focus on the first change in the page once a keyboard save takes the save bar away, never on the page itself', async () => {
+    const fixture = await render('maintainer', false, true);
+    const element: HTMLElement = fixture.nativeElement;
+    const control = (selector: string) => element.querySelector<HTMLInputElement>(selector)!;
+    // The later field first: focus goes to the change that comes first in the page, not the last one made.
+    await userEvent.click(control('input[name="fail"][value="closed"]'));
+    await userEvent.click(control('input[name="enforcement"][value="enforce"]'));
+    await fixture.whenStable();
+    [...element.querySelectorAll<HTMLButtonElement>('.savebar button')].find((button) => button.classList.contains('primary'))!.focus();
+    await userEvent.keyboard('{Enter}');
+    await fixture.whenStable();
+    const dialog = element.querySelector('bt-reason-dialog dialog') as HTMLDialogElement;
+    await userEvent.type(dialog.querySelector('textarea')!, 'Stop overlapping edits during the launch week');
+    dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.focus();
+    await userEvent.keyboard('{Enter}');
+    const saved = {...document, enforcement: 'enforce', fail: 'closed'} satisfies PolicyDocument;
+    await serve(fixture, {...policy, version: 7, document: saved, effective: saved, overrides: ['wait_minutes', 'enforcement', 'fail']});
+    expect(dialog.open).toBe(false);
+    expect(element.querySelector('.savebar')).toBeNull();
+    expect(window.document.activeElement).toBe(control('input[name="enforcement"][value="enforce"]'));
+  });
+
+  it('marks the control of every field a save can change, so focus finds any of them after a save', async () => {
+    const element: HTMLElement = (await render('maintainer')).nativeElement;
+    expect(POLICY_FIELDS.filter((field) => !element.querySelector(`form [data-field="${field}"]`))).toEqual([]);
   });
 
   it('is read-only for a contributor, naming the maintainers to ask', async () => {
