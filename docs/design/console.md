@@ -1769,8 +1769,9 @@ History                                         [←] [Fri, Dec 18 ▾] [→]   
 - **The context line** counts the people listed and names the first blocked item, as Live names the first wait:
   **4 people worked in EU fee launch on Fri, Dec 18; Cap EU fees in the fee engine is blocked**; two or more:
   **…; 2 items are blocked**; none blocked: **4 people worked in EU fee launch on Fri, Dec 18**. Today: **3 people
-  worked in EU fee launch today, so far**. With All projects: **6 people worked across Acme on Fri, Dec 18**. It
-  never totals what people closed (principle 6).
+  worked in EU fee launch today, so far**. With All projects: **6 people worked across Acme on Fri, Dec 18**. A day
+  whose only entries name no person: **Work with no person named in EU fee launch on Fri, Dec 18**. It never totals
+  what people closed (principle 6).
 - **One card per person** who has an entry that day, the card of Live's People: the person's mark, name (`h3`) with
   **(you)** on the reader's, and their team and what they do. The cards follow name order, the reader's too: a
   standup goes round the team, and the order never depends on what anyone did (principle 6). A person with nothing
