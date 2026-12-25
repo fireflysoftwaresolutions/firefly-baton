@@ -76,10 +76,10 @@ test.describe('Confirm a request of the device CLI', () => {
     await expect(page.getByRole('heading', {level: 1})).toHaveText('Approve this change?');
   });
 
-  test('says baton did not answer when the request cannot be read, with Retry', async ({page, world}) => {
+  test('says baton did not answer when the request cannot be read, with Try again', async ({page, world}) => {
     await world('error', 'lea');
     await signIn(page, `/confirm/${PENDING}`);
     await expect(page.locator('bt-banner')).toContainText('baton could not read this request');
-    await expect(page.getByRole('button', {name: 'Retry'})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Try again'})).toBeVisible();
   });
 });

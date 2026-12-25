@@ -60,7 +60,7 @@ const rulesOf = (policy: SignInPolicy) => ({required: policy.required, breakGlas
             <label for="sp-window">Days without a sign-in through {{ providerName() }} before a member’s agents and devices stop</label>
             <input id="sp-window" type="number" inputmode="numeric" min="1" max="30" [value]="days()" aria-describedby="sp-window-hint sp-window-line" (input)="setDays($any($event.target).value)" />
             <span class="hint" id="sp-window-hint">1 to 30 days. Members get a notice 2 days before; their next sign-in lifts it at once.</span>
-            <p class="window-line"><span id="sp-window-line" role="status" [class.warn-text]="line().retry">{{ line().text ?? '' }}</span>@if (line().retry) { <button type="button" class="btn" (click)="count()">Try again</button>}</p>
+            <p class="window-line"><span id="sp-window-line" role="status" [class.warn-text]="line().retry">{{ line().text ?? '' }}</span>@if (line().retry) { <button type="button" class="btn" (click)="count()">Retry</button>}</p>
           </div>
         </fieldset>
         @if (changed()) {

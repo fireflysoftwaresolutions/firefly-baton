@@ -16,7 +16,7 @@
 } @else if (failure() && !lessons()) {
   <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the lessons.">
     Nothing changed: waiting lessons still reach only their authors. The page retries in 10 seconds.
-    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+    <button actions type="button" class="btn" (click)="load()">Try again</button>
   </bt-banner>
 } @else {
   @if (readOnlyRole(); as role) {

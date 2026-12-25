@@ -56,7 +56,7 @@ const BROKER_AUTHORIZE = '/auth/broker/authorize';
           @case ('error') {
             <bt-banner tone="danger" icon="wifi-off" live="alert" heading="baton did not answer">
               Nothing was chosen. Try again in a moment.
-              <button actions type="button" class="btn" (click)="retry()">Retry</button>
+              <button actions type="button" class="btn" (click)="retry()">Try again</button>
             </bt-banner>
           }
         }

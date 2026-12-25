@@ -185,6 +185,6 @@ describe('InboxPage', () => {
     const alert = element.querySelector('bt-banner')!;
     expect(visibleText(alert)).toContain('baton could not load your inbox');
     expect(visibleText(alert)).toContain('Handoffs and requests still end on time.');
-    expect([...alert.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Retry now']);
+    expect([...alert.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Try again']);
   });
 });

@@ -17,7 +17,7 @@
 @if (failure() && !devices()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load your devices">
     Your devices keep working.
-    <button actions type="button" class="btn" (click)="load()">Retry</button>
+    <button actions type="button" class="btn" (click)="load()">Try again</button>
   </bt-banner>
 } @else if (!devices()) {
   <section class="card list devices-list" btSkeleton>
@@ -47,12 +47,12 @@
   @if (agentsFailed()) {
     <bt-banner tone="danger" live="alert" heading="baton could not load your agents">
       Your agents keep working. They show here once they load.
-      <button actions type="button" class="btn" (click)="load()">Retry</button>
+      <button actions type="button" class="btn" (click)="load()">Try again</button>
     </bt-banner>
   } @else if (sessionsFailed()) {
     <bt-banner tone="danger" live="alert" heading="baton could not load your agents’ sessions">
       Your agents keep working. Where each runs and whether it works now show once they load.
-      <button actions type="button" class="btn" (click)="load()">Retry</button>
+      <button actions type="button" class="btn" (click)="load()">Try again</button>
     </bt-banner>
   }
   @if (!everyone()) {

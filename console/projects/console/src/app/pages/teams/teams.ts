@@ -17,7 +17,7 @@ import {teamsContext} from './teams-model';
     @if (failed()) {
       <bt-banner tone="danger" live="alert" heading="baton could not load the teams">
         Nothing changed. Try again in a moment.
-        <button actions type="button" class="btn" (click)="load()">Retry</button>
+        <button actions type="button" class="btn" (click)="load()">Try again</button>
       </bt-banner>
     } @else if (!teams()) {
       <section class="card list teams-list" btSkeleton>

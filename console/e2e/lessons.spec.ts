@@ -107,7 +107,7 @@ test.describe('Lessons to confirm', () => {
     await expect(alert).toContainText('Nothing changed: waiting lessons still reach only their authors. The page retries in 10 seconds.');
     await expect(page.locator('.answer')).toHaveText('Lessons could not load.');
     await world('full', 'lea');
-    await alert.getByRole('button', {name: 'Retry now'}).click();
+    await alert.getByRole('button', {name: 'Try again'}).click();
     await expect(page.locator('.answer')).toHaveText('2,403 lessons wait for confirmation; 2,400 came from the import');
   });
 });

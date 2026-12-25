@@ -57,7 +57,7 @@ export type PlanTab = 'who' | 'text' | 'changes';
       <bt-banner tone="danger" live="alert" [heading]="failure.status === 404 ? 'This plan is not one you can see' : 'Who does what could not load'">
         {{ failure.status === 404 ? 'Check the id; ids never change once given. The plans you can see are in each project’s Plans.' : 'Nothing changed. The work board still shows each item with its responsible.' }}
         @if (failure.status !== 404) {
-          <button actions type="button" class="btn" (click)="reload()">Retry</button>
+          <button actions type="button" class="btn" (click)="reload()">Try again</button>
         }
       </bt-banner>
     } @else if (plan(); as plan) {

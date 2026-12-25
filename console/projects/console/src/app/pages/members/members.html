@@ -7,7 +7,7 @@
 @if (failure() && !members()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load the members">
     Nobody’s access changes because of this.
-    <button actions type="button" class="btn" (click)="load()">Retry</button>
+    <button actions type="button" class="btn" (click)="load()">Try again</button>
   </bt-banner>
 } @else if (!members()) {
   <section class="card list org-members" btSkeleton>

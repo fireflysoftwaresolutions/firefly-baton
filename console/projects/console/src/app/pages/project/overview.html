@@ -31,7 +31,7 @@
 } @else if (failure() && !loaded()) {
   <bt-banner tone="danger" live="alert" [heading]="'baton could not load ' + name()">
     Your agents keep working; the page retries in 10 seconds.
-    <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+    <button actions type="button" class="btn" (click)="retry()">Try again</button>
   </bt-banner>
 } @else if (loaded(); as loaded) {
   @if (isNew()) {

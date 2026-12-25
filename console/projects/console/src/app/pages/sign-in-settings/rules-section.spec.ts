@@ -118,7 +118,7 @@ describe('RulesSection', () => {
     expect(put.request.body).toEqual({required: false, break_glass_admins: ['mbr_omar'], suspend_after_days: 10, reason: 'Omar covers the night shift'});
   });
 
-  it('keeps Save unavailable while the count does not load, and offers Try again (AC-411)', async () => {
+  it('keeps Save unavailable while the count does not load, and offers Retry (AC-411)', async () => {
     const {fixture, element} = await render();
     await typeWindow(element, '3');
     await settle(fixture);
@@ -128,7 +128,7 @@ describe('RulesSection', () => {
     await settle(fixture);
     expect(visibleText(element.querySelector('#sp-window-line'))).toBe('baton could not count who this stops. Nothing is saved.');
     expect(button(element, 'Save the sign-in rules')?.disabled).toBe(true);
-    await userEvent.click(button(element, 'Try again')!);
+    await userEvent.click(button(element, 'Retry')!);
     http().expectOne((request) => request.url === '/v1/organization/sign-in/policy:preview').flush({suspend_after_days: 3, stopped_at_once: 0, warned_at_once: 0, members: []});
     await settle(fixture);
     expect(visibleText(element.querySelector('#sp-window-line'))).toBe('Stops nobody at once');

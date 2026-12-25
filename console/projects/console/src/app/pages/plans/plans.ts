@@ -48,7 +48,7 @@ function holdsWork(plan: Plan): boolean {
     } @else if (failure() && !list()) {
       <bt-banner tone="danger" live="alert" heading="baton could not load the plans">
         Nothing changed, and your agents keep working; the list retries in 10 seconds.
-        <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+        <button actions type="button" class="btn" (click)="retry()">Try again</button>
       </bt-banner>
     } @else if (list(); as list) {
       @if (list.length) {

@@ -9,7 +9,7 @@
 @if (failure() && !requests()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load your data requests">
     Nothing you asked for is lost; the page tries again in 10 seconds.
-    <button actions type="button" class="btn" (click)="load()">Retry</button>
+    <button actions type="button" class="btn" (click)="load()">Try again</button>
   </bt-banner>
 } @else if (!requests()) {
   <section class="card region" btSkeleton>

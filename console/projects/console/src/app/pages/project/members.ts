@@ -32,7 +32,7 @@ import {memberRows, membersContext, type MemberRow} from './tabs-model';
     } @else if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load who works in ' + name()">
         Nothing changed. Try again in a moment.
-        <button actions type="button" class="btn" (click)="reload()">Retry</button>
+        <button actions type="button" class="btn" (click)="reload()">Try again</button>
       </bt-banner>
     } @else if (rows(); as rows) {
       <section class="card list members-list" [attr.aria-label]="'Members of ' + name()">

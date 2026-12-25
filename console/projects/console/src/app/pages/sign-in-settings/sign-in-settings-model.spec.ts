@@ -278,7 +278,7 @@ describe('a new suspension window', () => {
     expect(windowLine({...shorter, chosen: 21, preview: null, failed: false})).toEqual({text: null, retry: false, ready: true});
   });
 
-  it('keeps Save unavailable until the count of a shorter window shows, with Try again when it fails (AC-411)', () => {
+  it('keeps Save unavailable until the count of a shorter window shows, with Retry when it fails (AC-411)', () => {
     expect(windowLine({...shorter, preview: null, failed: false})).toEqual({text: null, retry: false, ready: false});
     expect(windowLine({...shorter, preview: null, failed: true})).toEqual({text: 'baton could not count who this stops. Nothing is saved.', retry: true, ready: false});
     // A count of another window than the one shown does not count.

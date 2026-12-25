@@ -538,7 +538,7 @@ describe('Types and playbooks', () => {
     await serve(fixture, {'/v1/item-types': 404});
     const element = fixture.nativeElement as HTMLElement;
     expect(visibleText(element.querySelector('bt-banner'))).toContain('Types and playbooks in use keep working.');
-    expect(visibleText(element.querySelector('bt-banner button'))).toBe('Retry');
+    expect(visibleText(element.querySelector('bt-banner button'))).toBe('Try again');
   });
 
   it('shows what a type asks for, its reference to copy and its versions', async () => {

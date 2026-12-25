@@ -388,7 +388,7 @@ test.describe('Live', () => {
     await expect(page.getByRole('alert')).toContainText('baton could not load Live');
     await expect(page.getByRole('alert')).toContainText('Your agents keep working. Live tries again in 10 seconds.');
     await world('empty', 'lea');
-    await page.getByRole('button', {name: 'Retry now'}).click();
+    await page.getByRole('button', {name: 'Try again'}).click();
     await expect(page.getByRole('heading', {name: 'How sessions get here'})).toBeVisible();
   });
 

@@ -16,7 +16,7 @@
 @if (failure() && !items()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load your inbox">
     Handoffs and requests still end on time. Answer them from your agent or the CLI if this lasts. The inbox tries again in 10 seconds.
-    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+    <button actions type="button" class="btn" (click)="load()">Try again</button>
   </bt-banner>
 } @else if (!items()) {
   <section class="card list inbox-list" btSkeleton>

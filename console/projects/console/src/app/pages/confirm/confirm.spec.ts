@@ -172,13 +172,13 @@ describe('ConfirmPage', () => {
     expect(visibleText(cut.element.querySelector('h1'))).toBe('No request waits here');
   });
 
-  it('says baton did not answer and reads the request again on Retry', async () => {
+  it('says baton did not answer and reads the request again on Try again', async () => {
     let fail = true;
     const reply = (request: TestRequest) => (fail ? request.flush(problem('unavailable', 503), {status: 503, statusText: 'Unavailable'}) : request.flush(view()));
     const {fixture, element} = await render(ID, reply);
-    expect(visibleText(element.querySelector('bt-banner'))).toBe('baton could not read this request Nothing was approved. Your terminal keeps waiting for up to 5 minutes; try again in a moment. Retry');
+    expect(visibleText(element.querySelector('bt-banner'))).toBe('baton could not read this request Nothing was approved. Your terminal keeps waiting for up to 5 minutes; try again in a moment. Try again');
     fail = false;
-    await userEvent.click(button(element, 'Retry')!);
+    await userEvent.click(button(element, 'Try again')!);
     await settle(fixture, reply);
     expect(visibleText(element.querySelector('h1'))).toBe('Approve this change?');
   });

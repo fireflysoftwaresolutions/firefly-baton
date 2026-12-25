@@ -34,7 +34,7 @@ const STATE_WORDS: Record<string, string> = {backlog: 'in the backlog', ready: '
     } @else if (failure(); as failure) {
       <bt-banner tone="danger" live="alert" [heading]="'baton could not load the milestones of ' + name()">
         Nothing changed. Try again in a moment.
-        <button actions type="button" class="btn" (click)="reload()">Retry</button>
+        <button actions type="button" class="btn" (click)="reload()">Try again</button>
       </bt-banner>
     } @else if (list(); as list) {
       @if (list.length) {

@@ -17,7 +17,7 @@
 } @else if (failure() && !policy()) {
   <bt-banner tone="danger" live="alert" heading="baton could not load the policy">
     The policy in force still applies to every agent.
-    <button actions type="button" class="btn" (click)="load()">Retry</button>
+    <button actions type="button" class="btn" (click)="load()">Try again</button>
   </bt-banner>
 } @else if (!policy() || !form()) {
   <div class="form" btSkeleton>

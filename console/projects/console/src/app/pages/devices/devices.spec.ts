@@ -342,7 +342,7 @@ describe('DevicesPage', () => {
     const element = await render('member', true, [mbp], undefined, undefined, [code, codex], 503);
     const banner = element.querySelector('bt-banner')!;
     expect(visibleText(banner)).toContain('baton could not load your agents’ sessions');
-    expect(visibleText(banner.querySelector('button'))).toBe('Retry');
+    expect(visibleText(banner.querySelector('button'))).toBe('Try again');
     const groups = [...element.querySelectorAll('.group-head')].map((head) => [visibleText(head), [...element.querySelector(`[aria-labelledby="${head.id}"]`)!.querySelectorAll('.row-item')].map((row) => visibleText(row))]);
     expect(groups).toEqual([
       ['lea-mbp · macOS 15', ['LP Claude Code Software and review Not known Manage']],
@@ -406,11 +406,11 @@ describe('DevicesPage', () => {
     expect(visibleText(banner(after))).toContain('Your connector token ended on Jan 19');
   });
 
-  it('says when the agents could not be read, with Retry, and claims no empty place or agent-free page', async () => {
+  it('says when the agents could not be read, with Try again, and claims no empty place or agent-free page', async () => {
     const element = await render('member', true, [mbp, studio], undefined, undefined, 'fails');
     const banner = [...element.querySelectorAll('bt-banner')].find((one) => visibleText(one).includes('baton could not load your agents'))!;
     expect(visibleText(banner)).toContain('Your agents keep working. They show here once they load.');
-    expect(visibleText(banner.querySelector('button'))).toBe('Retry');
+    expect(visibleText(banner.querySelector('button'))).toBe('Try again');
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('baton could not load your agents');
     // Nothing says a place has no agent, or that no agent acts for the reader.
     expect(element.querySelector('.agents-by-place')).toBeNull();

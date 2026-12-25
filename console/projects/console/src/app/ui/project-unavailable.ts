@@ -14,7 +14,7 @@ import {Projects} from '../core/projects';
       @if (state() === 'failed') {
         <bt-banner tone="danger" live="alert" heading="baton could not load your projects">
           So this page cannot tell whether {{ name() }} is one you can see. Your agents keep working.
-          <button actions type="button" class="btn" (click)="retry()">Retry</button>
+          <button actions type="button" class="btn" (click)="retry()">Try again</button>
         </bt-banner>
       } @else {
         <section class="empty" aria-labelledby="unavailable-title">

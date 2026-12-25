@@ -299,7 +299,7 @@ test.describe('Live, In use', () => {
     await expect(page.getByRole('alert')).toContainText('baton could not load what is in use');
     await expect(page.getByRole('alert')).toContainText('Claims still apply, and your agents keep working; only this view is missing.');
     await world('empty', 'lea');
-    await page.getByRole('button', {name: 'Retry now'}).click();
+    await page.getByRole('button', {name: 'Try again'}).click();
     await expect(page.locator('.answer')).toHaveText('Nothing is in use in EU fee launch right now');
     await expect(page.getByRole('heading', {name: 'How parts get here'})).toBeVisible();
     await world('denied', 'lea');

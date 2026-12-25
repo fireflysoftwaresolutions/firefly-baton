@@ -80,9 +80,10 @@ describe('A project address the reader cannot use', () => {
     expect(organizationWide()).toEqual([]);
   });
 
-  it('says the project list did not load, with Retry, when it fails', async () => {
+  it('says the project list did not load, with Try again, when it fails', async () => {
     const element = await open(LivePage, true);
     expect(visibleText(element.querySelector('.unavailable bt-banner'))).toContain('baton could not load your projects');
+    expect(visibleText(element.querySelector('.unavailable bt-banner button'))).toBe('Try again');
     expect(organizationWide()).toEqual([]);
   });
 
@@ -103,7 +104,7 @@ describe('A project address the reader cannot use', () => {
     });
   }
 
-  it('a project settings page says the project list did not load, with Retry, when it fails', async () => {
+  it('a project settings page says the project list did not load when it fails', async () => {
     const element = await open(ProjectSourcesPage, true);
     expect(visibleText(element.querySelector('.unavailable bt-banner'))).toContain('baton could not load your projects');
     expect(visibleText(element.querySelector('.page-head .context'))).toBe('baton could not load your projects');

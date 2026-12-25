@@ -90,7 +90,7 @@ type Stage =
             <h1 class="page">Move your sign-in</h1>
             <bt-banner tone="danger" live="alert" heading="baton could not read this link">
               Nothing changed. Try again in a moment.
-              <button actions type="button" class="btn" (click)="load()">Retry</button>
+              <button actions type="button" class="btn" (click)="load()">Try again</button>
             </bt-banner>
           }
         }
