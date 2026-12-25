@@ -80,9 +80,9 @@ function waitingRows(theme: string): Record<'busy' | 'waiting' | 'free', HTMLBut
   box.id = 'rows';
   box.innerHTML = `
     <div class="row-list lined">
-      <div class="row-item"><span class="cell"><button type="button" class="row-link busy" aria-disabled="true" aria-busy="true">Opening Acme…</button></span><span class="cell end">›</span></div>
-      <div class="row-item"><span class="cell"><button type="button" class="row-link waiting" disabled>Globex</button></span><span class="cell end">›</span></div>
-      <div class="row-item"><span class="cell"><button type="button" class="row-link free">Initech</button></span><span class="cell end">›</span></div>
+      <div class="row-item"><span class="cell"><button type="button" class="row-link busy" aria-disabled="true" aria-busy="true">Opening Acme…</button></span><span class="cell end"><bt-icon name="chevron-right"></bt-icon></span></div>
+      <div class="row-item"><span class="cell"><button type="button" class="row-link waiting" disabled>Globex</button></span><span class="cell end"><bt-icon name="chevron-right"></bt-icon></span></div>
+      <div class="row-item"><span class="cell"><button type="button" class="row-link free">Initech</button></span><span class="cell end"><bt-icon name="chevron-right"></bt-icon></span></div>
     </div>`;
   document.body.append(box);
   const link = (name: string) => box.querySelector<HTMLButtonElement>(`.row-link.${name}`)!;
@@ -132,7 +132,8 @@ describe('Rows', () => {
 
   it.each(['light', 'dark'])('draws a waiting row’s chevron in the disabled ink, and a free row’s in its own, in the %s theme', (theme) => {
     const rows = waitingRows(theme);
-    const chevron = (link: HTMLButtonElement) => getComputedStyle(link.closest('.row-item')!.querySelector('.cell.end')!).color;
-    expect([chevron(rows.waiting) === tokenColor('--disabled-ink'), chevron(rows.free) === tokenColor('--disabled-ink')]).toEqual([true, false]);
+    // The chevron is an icon of its own, as on Choose organization: its color is the icon's, not its cell's.
+    const chevron = (link: HTMLButtonElement) => getComputedStyle(link.closest('.row-item')!.querySelector('.cell.end bt-icon')!).color;
+    expect({waiting: chevron(rows.waiting), free: chevron(rows.free)}).toEqual({waiting: tokenColor('--disabled-ink'), free: tokenColor('--muted')});
   });
 });
