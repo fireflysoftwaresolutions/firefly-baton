@@ -38,7 +38,8 @@ const claudeAi: Session = session({
   id: 'ses_lea_web',
   member: lea,
   host_kind: 'claude',
-  host_detected: 'claude.ai',
+  host_detected: 'declared',
+  surface: 'claude.ai',
   agent: {id: 'agt_web', host_kind: 'claude', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
@@ -391,14 +392,14 @@ describe('InboxDetail', () => {
     const checked = pick.querySelector<HTMLInputElement>('input:checked')!;
     expect(visibleText(checked.closest('label'))).toContain('Split them: code waits for your next Claude Code or Codex session, the section goes to this chat');
     expect(visibleText(element.querySelector('.outcome'))).toBe(
-      'When you accept, your claude.ai chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next Claude Code or Codex session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your Claude chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next Claude Code or Codex session in Payments until 18:42. Others see it as parked for you.',
     );
     await expectNoAxeViolations(element);
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({});
     expect(TestBed.inject(Toasts).message()?.text).toBe(
-      'Accepted. Your claude.ai chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next Claude Code or Codex session in Payments, until 18:42.',
+      'Accepted. Your Claude chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next Claude Code or Codex session in Payments, until 18:42.',
     );
   });
 
@@ -422,7 +423,7 @@ describe('InboxDetail', () => {
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, record, [claudeAi], posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({session: 'ses_lea_web'});
-    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Your claude.ai chat holds src/api/users.py and rollout.docx › Rollout/Plan now.');
+    expect(TestBed.inject(Toasts).message()?.text).toBe('Accepted. Your Claude chat holds src/api/users.py and rollout.docx › Rollout/Plan now.');
   });
 });
 

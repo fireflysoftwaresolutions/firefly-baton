@@ -172,7 +172,7 @@ describe('the live board in a chat', () => {
     expect(text()).toContain('1 thing waits for you: a handoff from Lea Park');
     expect((root.querySelector('bt-session-pick input:checked') as HTMLInputElement | null)?.closest('label')?.textContent).toContain('Claude Cowork');
     await userEvent.click(button(root, 'Accept handoff'));
-    await until(() => expect(text()).toContain('Accepted. Your Cowork session holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.'));
+    await until(() => expect(text()).toContain('Accepted. Your Claude chat holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.'));
     expect(host.callsOf('baton_handoff_respond')[0].arguments).toEqual({session: 'ses_ben_cowork', handoff: 'hof_lea_to_ben', action: 'accept', claims_session: 'ses_ben_cowork'});
     expect(root.querySelector('.cards')).toBeNull();
     expect(document.activeElement?.id).toBe('who-title');

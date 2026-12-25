@@ -94,7 +94,8 @@ const leaChat = session({
   member: lea,
   agent: leaCowork,
   device: connector,
-  host_detected: 'Claude Desktop',
+  host_detected: 'declared',
+  surface: 'claude.ai',
   project: EU,
   place: {source: {id: 'src_pricing', kind: 'documents', name: 'Pricing'}, part: {kind: 'document', label: 'EU fee report.docx'}},
   current_activity: {id: 'act_drafting', session: 'ses_lea_chat', item: 'DLV-ii8vx3n5p7rs', title: 'Drafting 3 Fees by country', state: 'running', started_at: '2026-12-21T09:05:00Z'},
@@ -106,6 +107,8 @@ const benFactCheck = session({
   member: ben,
   agent: cowork,
   device: chatsOf('ben'),
+  host_detected: 'declared',
+  surface: 'claude.ai',
   project: EU,
   started_at: '2026-12-21T09:06:00Z',
   place: {source: {id: 'src_benchmarks', kind: 'corpus', name: 'EU fee benchmarks'}, part: null},
@@ -121,6 +124,8 @@ const anaClaude = session({
   member: ana,
   agent: anaChat,
   device: chatsOf('ana'),
+  host_detected: 'declared',
+  surface: 'claude.ai',
   project: EU,
   place: {source: {id: 'src_benchmarks', kind: 'corpus', name: 'EU fee benchmarks'}, part: null},
   current_activity: {id: 'act_check', session: 'ses_ana_claude', item: 'RS-ii8vx2k4m9pq', title: 'Rechecks DE and FR fees for step 6', state: 'running', started_at: '2026-12-21T09:30:00Z'},
@@ -349,7 +354,7 @@ export const euEmpty: World = {
 };
 
 /** Tom connected Claude a minute ago: his chat is his only session, and he never held or waited for a claim. */
-const tomChat = session({id: 'ses_tom_chat', member: tom, agent: tomChatAgent, device: chatsOf('tom'), project: EU, host_detected: 'claude.ai', started_at: '2026-12-21T09:41:00Z'});
+const tomChat = session({id: 'ses_tom_chat', member: tom, agent: tomChatAgent, device: chatsOf('tom'), project: EU, host_detected: 'declared', surface: 'claude.ai', started_at: '2026-12-21T09:41:00Z'});
 export const firstBoard: World = {
   input: {project: 'acme/eu-fee-launch'},
   status: {text: statusText('acme/eu-fee-launch'), structured: status(tomChat)},
@@ -378,6 +383,8 @@ const benCowork = session({
   member: ben,
   agent: cowork,
   device: chatsOf('ben'),
+  host_detected: 'declared',
+  surface: 'claude.ai',
   project: EU,
   place: {source: {id: 'src_pricing', kind: 'documents', name: 'Pricing'}, part: {kind: 'document', label: 'EU fee report.docx'}},
 });
@@ -394,7 +401,7 @@ const leaQuestion = claim({
 export const leaToBen: Handoff = {
   id: 'hof_lea_to_ben',
   project: EU.id,
-  sender: {surface: 'Claude Desktop', member: lea, agent: leaCowork, device: connector, session: {id: leaChat.id, host_kind: 'claude', started_at: leaChat.started_at, state: 'active'}, trust: 'mcp_connector', at: '2026-12-21T09:40:00Z'},
+  sender: {surface: 'claude.ai', member: lea, agent: leaCowork, device: connector, session: {id: leaChat.id, host_kind: 'claude', started_at: leaChat.started_at, state: 'active'}, trust: 'mcp_connector', at: '2026-12-21T09:40:00Z'},
   sender_kind: 'session',
   receiver: {kind: 'member', member: ben},
   state: 'proposed',
@@ -422,7 +429,7 @@ export const benHandoff: World = {
   approvals: [],
 };
 
-/** After Ben accepted: his Cowork session holds the section and the question. */
+/** After Ben accepted: his Claude chat holds the section and the question. */
 export const benAccepted: World = {
   ...benHandoff,
   board: snapshot(EU_PROJECT, readerAs(ben), {
@@ -441,7 +448,7 @@ export const benAccepted: World = {
 // ------------------------------------------------------------ Payments, the code journeys, as Lea sees it
 
 // Lea's chat agent in claude.ai: the same Claude Cowork agent as in EU fee launch, with the same name (AC-434).
-const leaPayChat = session({id: 'ses_lea_paychat', member: lea, agent: leaCowork, device: connector, project: PAY, host_detected: 'claude.ai', claims_held: 1});
+const leaPayChat = session({id: 'ses_lea_paychat', member: lea, agent: leaCowork, device: connector, project: PAY, host_detected: 'declared', surface: 'claude.ai', claims_held: 1});
 const leaCode = session({
   id: 'ses_lea_cc',
   member: lea,
@@ -557,6 +564,8 @@ export const euCrowded: World = (() => {
       member: {id: `mbr_more_${index}`, display_name: name},
       agent: {id: `agt_more_${index}`, host_kind: 'claude', label: 'Claude'},
       device: chatsOf(`more_${index}`),
+      host_detected: 'declared',
+      surface: 'claude.ai',
       project: EU,
       place: {source: {id: 'src_pricing', kind: 'documents', name: 'Pricing'}, part: {kind: 'document', label: 'EU fee report.docx'}},
     }),

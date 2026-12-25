@@ -24,15 +24,19 @@ const claudeAi = session({
   id: 'ses_lea_web',
   member: lea,
   host_kind: 'claude',
-  host_detected: 'claude.ai',
+  host_detected: 'declared',
+  surface: 'claude.ai',
   agent: {id: 'a2', host_kind: 'claude', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
 });
+// Ben's chat agent, which he labelled Claude Cowork: a Claude chat like any other through the connector (D1039).
 const cowork = session({
   id: 'ses_ben_cowork',
   member: ben,
   host_kind: 'claude',
+  host_detected: 'declared',
+  surface: 'claude.ai',
   agent: {id: 'a3', host_kind: 'claude', label: 'Claude Cowork'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
@@ -75,43 +79,44 @@ describe('where accepted claims go', () => {
     expect(preselected?.kind).toBe('split');
     const plain = {...facts, claims: mixed, firstWaiters: [], items: [], runs: 0};
     expect(acceptOutcome(preselected, plain)).toBe(
-      'When you accept, your claude.ai chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next Claude Code or Codex session in Payments until 18:42. Others see it as parked for you.',
+      'When you accept, your Claude chat holds rollout.docx › Rollout/Plan with a new token, and baton parks src/api/users.py for your next Claude Code or Codex session in Payments until 18:42. Others see it as parked for you.',
     );
     expect(acceptToast(preselected, mixed, 'Payments', '18:42')).toBe(
-      'Accepted. Your claude.ai chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next Claude Code or Codex session in Payments, until 18:42.',
+      'Accepted. Your Claude chat holds rollout.docx › Rollout/Plan; src/api/users.py is parked for your next Claude Code or Codex session in Payments, until 18:42.',
     );
     expect(acceptOutcome({kind: 'session', session: claudeAi}, plain, {code: '10:52', other: '10:42'})).toBe(
-      'When you accept, your claude.ai chat holds src/api/users.py and rollout.docx › Rollout/Plan with new tokens. Its claim on src/api/users.py ends 10 minutes after its last call to baton, at 10:52 unless you use it again; rollout.docx › Rollout/Plan lasts 60 minutes after that call and renews while you use it.',
+      'When you accept, your Claude chat holds src/api/users.py and rollout.docx › Rollout/Plan with new tokens. Its claim on src/api/users.py ends 10 minutes after its last call to baton, at 10:52 unless you use it again; rollout.docx › Rollout/Plan lasts 60 minutes after that call and renews while you use it.',
     );
     expect(acceptOutcome({kind: 'next'}, plain)).toContain(
-      'Your next Claude Code or Codex session in Payments adopts src/api/users.py, and your next session there, a chat or Cowork session included, adopts rollout.docx › Rollout/Plan, with new tokens.',
+      'Your next Claude Code or Codex session in Payments adopts src/api/users.py, and your next session there, a chat included, adopts rollout.docx › Rollout/Plan, with new tokens.',
     );
   });
 
-  it('gives documents and questions to the latest Cowork session, and to a coding session when one is live', () => {
+  it('gives documents and questions to the latest chat, and to a coding session when one is live', () => {
     const docs = [europe, question];
     const study = {...facts, claims: docs, firstWaiters: [], items: [], runs: 0, project: 'Fee pricing study'};
     const alone = claimTargets([cowork], null, docs);
     expect(ids(alone.choices)).toEqual(['ses_ben_cowork']);
     expect(alone.preselected?.kind === 'session' && alone.preselected.session.id).toBe('ses_ben_cowork');
     expect(acceptOutcome(alone.preselected, study, {code: null, other: '11:42'})).toBe(
-      'When you accept, your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de until 11:42, and longer while it keeps working on them. No one waits for them.',
+      'When you accept, your Claude chat holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de until 11:42, and longer while it keeps working on them. No one waits for them.',
     );
     // With no end time known, the connector lease says how long: never tokens or calls to baton.
     expect(acceptOutcome(alone.preselected, study)).toBe(
-      'When you accept, your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de for 60 minutes, and longer while it keeps working on them. No one waits for them.',
+      'When you accept, your Claude chat holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de for 60 minutes, and longer while it keeps working on them. No one waits for them.',
     );
-    expect(acceptToast(alone.preselected, docs, 'Fee pricing study', null)).toBe('Accepted. Your Cowork session holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de now.');
+    expect(acceptToast(alone.preselected, docs, 'Fee pricing study', null)).toBe('Accepted. Your Claude chat holds EU fee study.docx › Market sizing/Europe and Question: eu-fees-de now.');
     const withCoding = claimTargets([cowork, coding], null, docs);
     expect(withCoding.preselected?.kind === 'session' && withCoding.preselected.session.id).toBe('ses_lea_cc');
     const none = claimTargets([signIn], null, docs);
     expect(ids(none.choices)).toEqual(['next']);
+    expect(acceptOutcome(none.preselected, study)).toContain('Your next session in Fee pricing study, a chat included, adopts them with new tokens.');
     expect(acceptToast(none.preselected, docs, 'Fee pricing study', '18:42')).toBe(
       'Accepted. EU fee study.docx › Market sizing/Europe and Question: eu-fees-de are parked for your next session in Fee pricing study, until 18:42.',
     );
   });
 
-  it('gives documents and questions to the latest chat or Cowork session working in their source, before a live coding session (D384)', () => {
+  it('gives documents and questions to the latest chat working in their source, before a live coding session (D384)', () => {
     const pricing = {id: 'src_pricing', kind: 'documents' as const, name: 'Pricing'};
     const docs = [{...europe, source: pricing}, question];
     const inPricing = {...cowork, place: {source: pricing, part: null}};

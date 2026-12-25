@@ -32,7 +32,7 @@ afterEach(() => document.querySelectorAll('bt-live-board').forEach((element) => 
 describe('accepting a handoff in a chat', () => {
   it('parks git paths for the next coding session by default, with the hold’s end, and offers this chat with its lapse (AC-196)', async () => {
     // Ana's handoff carries src/api/** and docs/refunds.md, git paths of Payments; the reader's only live session in
-    // Payments is this claude.ai chat, and Payments holds parked claims for 2 hours.
+    // Payments is this Claude chat, and Payments holds parked claims for 2 hours.
     const {host, fixture, options, outcome, accept} = await open(paymentsChatOnly);
     expect(options()).toEqual([
       {text: 'Your next Claude Code or Codex session in Payments baton parks them for you until 12:42 (Payments’ maximum hold of 2 hours).', checked: true},
@@ -58,12 +58,12 @@ describe('accepting a handoff in a chat', () => {
     const mixed: World = {...paymentsChatOnly, board: {...paymentsChatOnly.board, my_pending_handoffs: [{...anaToLea, claims: [anaToLea.claims[0], feesByCountry]}]}};
     const {host, options, outcome, accept} = await open(mixed);
     expect(options()[0]).toEqual({
-      text: 'Split them: code waits for your next Claude Code or Codex session, the section goes to this chat src/api/** parks for your next Claude Code or Codex session in Payments, until 12:42. EU fee report.docx › 3 Fees by country goes to your claude.ai chat now.',
+      text: 'Split them: code waits for your next Claude Code or Codex session, the section goes to this chat src/api/** parks for your next Claude Code or Codex session in Payments, until 12:42. EU fee report.docx › 3 Fees by country goes to your Claude chat now.',
       checked: true,
     });
     // Before it runs, the accept says what happens to each claim.
     expect(outcome()).toBe(
-      'When you accept, your claude.ai chat holds EU fee report.docx › 3 Fees by country with a new token, and baton parks src/api/** for your next Claude Code or Codex session in Payments until 12:42. Others see it as parked for you. You become the assignee of Refunds API and T-ih0ledger0001.',
+      'When you accept, your Claude chat holds EU fee report.docx › 3 Fees by country with a new token, and baton parks src/api/** for your next Claude Code or Codex session in Payments until 12:42. Others see it as parked for you. You become the assignee of Refunds API and T-ih0ledger0001.',
     );
     await userEvent.click(accept());
     await until(() => expect(host.callsOf('baton_handoff_respond')).toHaveLength(1));

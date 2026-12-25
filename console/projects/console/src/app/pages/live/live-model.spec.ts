@@ -9,6 +9,7 @@ import {
   changeSummary,
   claimOrder,
   doingLink,
+  endedLine,
   groupByPerson,
   lastSeen,
   liveRows,
@@ -259,6 +260,14 @@ describe('board model', () => {
     expect(change).toEqual({claims: 1, stale: 1, ended: ['Ana Ruiz’s session ended.']});
     expect(changeSummary(change)).toBe('Board updated: 1 claim changed, 1 session went stale, 1 session ended.');
     expect(changeSummary(boardChange(rows, rows))).toBeNull();
+  });
+
+  it('says a chat that leaves the board ended as a Claude chat, whatever its agent’s label (D1039)', () => {
+    // Ben's chat agent, labelled Claude Cowork, through the Claude connector: the server names its surface claude.ai.
+    const benChat = session({id: 'ses_ben_chat', member: ben, agent: agentOf('agt_ben_cowork', 'claude', 'Claude Cowork'), host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', device: {id: 'dev_ben_claude', name: 'Claude', kind: 'connector'}});
+    const before = [{session: benChat, step: null, claims: []}, {session: anaSession, step: null, claims: []}];
+    expect(boardChange(before, []).ended).toEqual(['Ben Okafor’s Claude chat ended.', 'Ana Ruiz’s session ended.']);
+    expect(endedLine(benChat)).toBe('Ben Okafor’s Claude chat ended.');
   });
 
   it('lists every project in All projects with who works now and its first wait, waits first, then by name', () => {

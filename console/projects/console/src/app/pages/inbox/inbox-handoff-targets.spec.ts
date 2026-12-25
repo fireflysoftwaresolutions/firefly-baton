@@ -37,12 +37,13 @@ const record: Handoff = {
   created_at: '2026-12-21T09:00:00Z',
   version: 1,
 };
-/** Cara's claude.ai chat, working in the study. */
+/** Cara's Claude chat, working in the study. */
 const claudeAi: Session = session({
   id: 'ses_cara_web',
   member: cara,
   host_kind: 'claude',
-  host_detected: 'claude.ai',
+  host_detected: 'declared',
+  surface: 'claude.ai',
   agent: {id: 'agt_cara_web', host_kind: 'claude', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   place: {source: study, part: null},
@@ -110,6 +111,6 @@ describe('InboxDetail, where a handoff’s claims go', () => {
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('button')].find((button) => visibleText(button) === 'Accept handoff')!);
     await serve(fixture, posts);
     expect(posts.find((post) => post.url.endsWith(':accept'))?.body).toEqual({session: 'ses_cara_web'});
-    expect(fixture.componentInstance.answered()).toBe('Accepted. Your claude.ai chat holds EU fee study.docx › Market sizing/Europe now.');
+    expect(fixture.componentInstance.answered()).toBe('Accepted. Your Claude chat holds EU fee study.docx › Market sizing/Europe now.');
   });
 });

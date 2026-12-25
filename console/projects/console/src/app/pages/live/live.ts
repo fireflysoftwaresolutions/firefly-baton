@@ -66,6 +66,7 @@ import {
   changeSummary,
   claimOrder,
   doingLink,
+  endedLine,
   groupByPerson,
   lastSeen,
   liveRows,
@@ -719,8 +720,7 @@ export class LivePage {
         () => {
           const all = [...this.host.nativeElement.querySelectorAll<HTMLElement>('[data-session] button.session')];
           (all[focused.index] ?? all[focused.index - 1] ?? all[0])?.focus();
-          const name = gone?.session.member?.display_name;
-          this.announcer.announce(name ? `${name}’s session ended.` : 'The session ended.');
+          this.announcer.announce(gone ? endedLine(gone.session) : 'The session ended.');
         },
         {injector: this.injector},
       );

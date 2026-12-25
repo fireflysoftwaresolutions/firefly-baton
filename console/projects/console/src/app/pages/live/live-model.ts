@@ -1,4 +1,4 @@
-import {agentKey, agentName, agentOnDevice, chatAgentName, count, isDirect, isDirectSession, firstName, personKey, possessive, resourceWords, type Agent, type Claim, type IconName, type Lane, type Project, type Session, type WhoReport} from 'baton-ui';
+import {agentKey, agentName, agentOnDevice, chatAgentName, chatName, count, isDirect, isDirectSession, firstName, personKey, possessive, resourceWords, type Agent, type Claim, type IconName, type Lane, type Project, type Session, type WhoReport} from 'baton-ui';
 import type {StepFacts} from '../../sessions/sub-agents';
 
 /** The step a session runs, as the who report names it (R16.24, D547). */
@@ -262,6 +262,14 @@ export interface BoardChange {
   readonly subAgents?: number;
 }
 
+/**
+ * What the live region says when a session's row leaves the board: "Ana Ruiz’s session ended.", and a chat by what it
+ * is, "Ben Okafor’s Claude chat ended." (D1039).
+ */
+export function endedLine(session: Session): string {
+  return `${possessive(personName(session))} ${session.device.kind === 'connector' ? chatName(session) : 'session'} ended.`;
+}
+
 /** What changed between two board readings, for the live region's summary. */
 export function boardChange(before: readonly SessionRow[], after: readonly SessionRow[]): BoardChange {
   const claimKey = (claim: Claim) => `${claim.id}|${claim.state}|${claim.mode}|${claim.lease_end?.at ?? ''}|${claim.queue_length}`;
@@ -273,7 +281,7 @@ export function boardChange(before: readonly SessionRow[], after: readonly Sessi
   const wasStale = new Set(before.filter((row) => row.session.state === 'stale').map((row) => row.session.id));
   const stale = after.filter((row) => row.session.state === 'stale' && !wasStale.has(row.session.id)).length;
   const afterIds = new Set(after.map((row) => row.session.id));
-  const ended = before.filter((row) => !afterIds.has(row.session.id)).map((row) => `${possessive(personName(row.session))} session ended.`);
+  const ended = before.filter((row) => !afterIds.has(row.session.id)).map((row) => endedLine(row.session));
   const liveLanes = (rows: readonly SessionRow[]) => new Set(rows.flatMap((row) => (row.session.lanes ?? []).filter((lane) => !lane.ended_at).map((lane) => `${row.session.id}|${lane.id}`)));
   const lanesAfter = liveLanes(after);
   const subAgents = [...liveLanes(before)].filter((key) => afterIds.has(key.split('|')[0]) && !lanesAfter.has(key)).length;

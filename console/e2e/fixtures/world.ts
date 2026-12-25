@@ -257,8 +257,6 @@ interface SessionSeed {
   leaseMinutes?: number;
   /** Its sub-agents (lanes): a run step it runs (an stp_ id of RUNNING_STEPS, labelled by the step), or a sub-agent. */
   lanes?: (string | LaneSeed)[];
-  /** The chat app a chat session runs in: one chat agent works in claude.ai and in Cowork alike (AC-434). */
-  app?: 'claude.ai' | 'Claude Cowork';
   /** The work item its activity is on. */
   item?: string;
   /** Where it works: a source and a part of it. */
@@ -287,6 +285,12 @@ function laneOf(seed: SessionSeed, lane: string | LaneSeed, index: number): Lane
     outcome: sub.ended?.outcome ?? null,
   };
 }
+
+/**
+ * The surface a session runs on, as the server names it from the session's host (R46.5): every chat through the Claude
+ * connector is claude.ai, in a browser, Claude Desktop's chat or Cowork alike (D791, D1039).
+ */
+const SURFACES: Record<string, string> = {claude_code: 'Claude Code', codex: 'Codex', claude: 'claude.ai', chatgpt: 'ChatGPT', direct: 'API'};
 
 function sessionOf(seed: SessionSeed, claims: number): Session {
   const agent = AGENTS[seed.agent];
@@ -320,7 +324,9 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
     lanes: (seed.lanes ?? []).map((lane, index) => laneOf(seed, lane, index)),
     claims_held: claims,
     place: seed.place ?? null,
-    ...(seed.app ? {host_detected: seed.app} : {}),
+    // As the server records them: how it detected the host, never an app, and the surface the host runs on.
+    host_detected: chat ? 'declared' : 'payload',
+    surface: SURFACES[agent.host_kind],
   };
 }
 
@@ -331,7 +337,7 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
  * CLI. listAgents never answers either record; Live lists only the second, which holds a claim.
  */
 function directSessions(reader: Person, launch: Project, held: (id: string) => number): Session[] {
-  const direct = {host_kind: 'direct', hooks_state: 'none', liveness: 'calls', enforcement_cap: 'none', branch: null, state: 'active', current_activity: null, latest_status: null, run: null, ended_at: null, end_reason: null, place: null} as const;
+  const direct = {host_kind: 'direct', host_detected: 'declared', surface: 'API', hooks_state: 'none', liveness: 'calls', enforcement_cap: 'none', branch: null, state: 'active', current_activity: null, latest_status: null, run: null, ended_at: null, end_reason: null, place: null} as const;
   const signIn = `ses_${reader}_console`;
   return [
     {
@@ -392,7 +398,7 @@ interface ClaimSeed {
   carriedBy?: string;
   /** A resource that is not a path of the Payments repository: a document part, a dataset, a named question. */
   resource?: Claim['resource'];
-  /** The claim's lease follows a chat or Cowork session's calls (ADR 0040). */
+  /** The claim's lease follows a chat's calls (ADR 0040). */
   connector?: boolean;
   /** The source of a path claim, when it is not the Payments repository. */
   source?: string;
@@ -450,7 +456,6 @@ export function buildWorld(reader: Person = 'lea'): World {
       id: 'ses_lea_cowork',
       who: 'lea',
       agent: 'lea-cowork',
-      app: 'Claude Cowork',
       project: launch,
       state: 'active',
       branch: null,
@@ -466,7 +471,6 @@ export function buildWorld(reader: Person = 'lea'): World {
       id: 'ses_ana_claude',
       who: 'ana',
       agent: 'ana-claude',
-      app: 'claude.ai',
       project: launch,
       state: 'active',
       branch: null,
@@ -508,7 +512,6 @@ export function buildWorld(reader: Person = 'lea'): World {
       id: 'ses_ben_factcheck',
       who: 'ben',
       agent: 'ben-cowork',
-      app: 'Claude Cowork',
       project: launch,
       state: 'active',
       branch: null,
@@ -525,7 +528,6 @@ export function buildWorld(reader: Person = 'lea'): World {
       id: 'ses_tom_cowork',
       who: 'tom',
       agent: 'tom-cowork',
-      app: 'Claude Cowork',
       project: launch,
       state: 'stale',
       branch: null,
@@ -553,7 +555,6 @@ export function buildWorld(reader: Person = 'lea'): World {
       id: 'ses_ben_cowork',
       who: 'ben',
       agent: 'ben-cowork',
-      app: 'Claude Cowork',
       project: study,
       state: 'active',
       branch: null,
@@ -564,7 +565,7 @@ export function buildWorld(reader: Person = 'lea'): World {
       status: '**Done:** fact checked 3 findings\n**Check:** ⚠ DE source changed, FR source gone\n**Next:** Ana rechecks DE and FR',
       leaseMinutes: 58,
     },
-    {id: 'ses_lea_study', who: 'lea', agent: 'lea-cowork', app: 'Claude Cowork', project: study, state: 'ended', branch: null, startedMinutesAgo: 120, lastSeenSecondsAgo: 5400},
+    {id: 'ses_lea_study', who: 'lea', agent: 'lea-cowork', project: study, state: 'ended', branch: null, startedMinutesAgo: 120, lastSeenSecondsAgo: 5400},
     // Ben's ChatGPT updated the fee model sheet and waits, so the study's people work in Claude Cowork and ChatGPT
     // alike; his Claude Cowork is the latest chat he used, which a handoff to him picks first (R35.12).
     {
@@ -630,8 +631,8 @@ export function buildWorld(reader: Person = 'lea'): World {
       ],
       status: '**Done:** merged the fee rounding fix\n**Check:** ✓ 214 tests\n**Next:** refunds review with Ana',
     },
-    // Lea's chat agent in claude.ai: the same agent as her Cowork sessions, with the same name (AC-434).
-    {id: 'ses_lea', who: 'lea', agent: 'lea-cowork', app: 'claude.ai', project: payments, state: 'active', branch: null, startedMinutesAgo: 12, lastSeenSecondsAgo: 30, activity: 'Reviewing the refunds plan'},
+    // Lea's chat agent, labelled Claude Cowork, in a Claude chat: the same agent as her other chats, with the same name (AC-434).
+    {id: 'ses_lea', who: 'lea', agent: 'lea-cowork', project: payments, state: 'active', branch: null, startedMinutesAgo: 12, lastSeenSecondsAgo: 30, activity: 'Reviewing the refunds plan'},
     {
       id: 'ses_cara',
       who: 'cara',

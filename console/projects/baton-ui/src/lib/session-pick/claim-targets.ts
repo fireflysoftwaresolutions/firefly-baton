@@ -13,11 +13,11 @@ const ready = (session: Session) => session.state === 'active' || session.state 
 /**
  * Where the carried claims can go. `session` sends them all to that session; `split` and `next` send none, so each
  * claim takes its own default (D96): git paths the latest active or idle coding session, else they park; other
- * claims the latest coding session, else the latest chat or Cowork session, else they park.
+ * claims the latest coding session, else the latest chat, else they park.
  */
 export type ClaimTarget =
   | {readonly kind: 'session'; readonly session: Session}
-  /** Mixed handoff with only a chat or Cowork session live: code parks for the next coding session, the rest goes to it. */
+  /** Mixed handoff with only a chat live: code parks for the next coding session, the rest goes to it. */
   | {readonly kind: 'split'; readonly chat: Session}
   /** Nothing live can take them: they park for the next session. */
   | {readonly kind: 'next'};
@@ -25,11 +25,11 @@ export type ClaimTarget =
 
 /**
  * The choices of "Give the claims to" and the preselected one, which matches the claims (D384): documents, sections
- * and questions go to the latest active chat or Cowork session working in their source; otherwise R35.12's default,
+ * and questions go to the latest active chat working in their source; otherwise R35.12's default,
  * which the server applies to an accept that names no session (D63, D65, D71, D93, D96): the latest active coding
  * session; with none, a mixed handoff splits and the rest goes to the latest chat, and a handoff of documents and
  * questions goes to that chat; git paths never go to a chat unless the reader picks it. "Your next session" is
- * offered only when the server can park everything, that is when no chat or Cowork session would take the claims
+ * offered only when the server can park everything, that is when no chat would take the claims
  * that are not git paths.
  */
 export function claimTargets(sessions: readonly Session[], sendingSession: string | null, claims: readonly Claim[]): {choices: ClaimTarget[]; preselected: ClaimTarget | null} {
@@ -79,7 +79,7 @@ export interface AcceptFacts {
   /** "18:42", the end of the policy's maximum hold from now, for parked claims. */
   readonly parkedUntil: string;
   readonly maxHoldHours: number;
-  /** How long a chat or Cowork session keeps a claim that is not a git path after its last call (ADR 0040). */
+  /** How long a chat keeps a claim that is not a git path after its last call (ADR 0040). */
   readonly connectorLeaseMinutes: number;
 }
 
@@ -124,8 +124,8 @@ function parkLine(facts: AcceptFacts, code: readonly Claim[], other: readonly Cl
   const adopts = !other.length
     ? `Your next Claude Code or Codex session in ${facts.project} adopts them with new tokens.`
     : !code.length
-      ? `Your next session in ${facts.project}, a chat or Cowork session included, adopts them with new tokens.`
-      : `Your next Claude Code or Codex session in ${facts.project} adopts ${claimList(code)}, and your next session there, a chat or Cowork session included, adopts ${claimList(other)}, with new tokens.`;
+      ? `Your next session in ${facts.project}, a chat included, adopts them with new tokens.`
+      : `Your next Claude Code or Codex session in ${facts.project} adopts ${claimList(code)}, and your next session there, a chat included, adopts ${claimList(other)}, with new tokens.`;
   return [
     `baton parks ${claimList(all)} for you: others see them as parked for you and wait behind them. ${adopts}`,
     `If none starts by ${facts.parkedUntil} (${possessive(facts.project)} maximum hold of ${count(facts.maxHoldHours, 'hour')}), ${after}. Your inbox warns you 10 minutes before.`,

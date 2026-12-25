@@ -8,17 +8,19 @@ import {acceptOutcome, claimTargets, type ClaimTarget} from './claim-targets';
 import {SessionPick} from './session-pick';
 
 const coding = session({id: 'ses_lea_cc', member: lea, branch: 'feat/export-paging', device: {id: 'dev_lea', name: 'lea-mbp', kind: 'local'}, last_seen_at: '2026-12-21T09:42:00Z'});
-const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'claude', agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
+const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
 const claudeAi = session({
   id: 'ses_lea_web',
   member: lea,
   host_kind: 'claude',
-  host_detected: 'claude.ai',
+  host_detected: 'declared',
+  surface: 'claude.ai',
   agent: {id: 'a2', host_kind: 'claude', label: 'Claude'},
   device: {name: 'Claude', kind: 'connector'},
   last_seen_at: '2026-12-21T09:42:00Z',
 });
-const cowork = session({id: 'ses_ben_cowork', member: ben, host_kind: 'claude', agent: {id: 'a3', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:42:00Z'});
+// Ben's chat agent, which he labelled Claude Cowork: a Claude chat like any other through the connector (D1039).
+const cowork = session({id: 'ses_ben_cowork', member: ben, host_kind: 'claude', host_detected: 'declared', surface: 'claude.ai', agent: {id: 'a3', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:42:00Z'});
 const code = [claim({id: 'clm_api'}), claim({id: 'clm_docs', resource: {kind: 'path', patterns: ['docs/refunds.md'], branches: '**'}})];
 const users = claim({id: 'clm_users', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
 const section = claim({id: 'clm_section', enforcement: 'advisory', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Plan']}, branches: '**'}});
@@ -69,7 +71,7 @@ describe('SessionPick', () => {
   });
 
   // AC-191: Ben opens Ana's handoff of git path claims at 09:12 with Claude Code on ben-xps last active at 09:10, Codex
-  // on ben-xps at 09:05 and a claude.ai chat, while Cara waits for src/api/users.py
+  // on ben-xps at 09:05 and a Claude chat, while Cara waits for src/api/users.py
   it('preselects the latest coding session, lists the other coding session, then the chat with its lapse, and names the waiter', async () => {
     const xps = {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local' as const};
     const benCode = session({id: 'ses_ben_cc', member: ben, branch: 'feat/refunds', device: xps, last_seen_at: '2026-12-21T09:10:00Z'});
@@ -100,11 +102,15 @@ describe('SessionPick', () => {
   it('splits a mixed handoff when only a chat is live, preselecting the split', async () => {
     const {element, options, radio} = await render([claudeAi], [users, section]);
     expect(options()).toEqual([
-      'Split them: code waits for your next Claude Code or Codex session, the section goes to this chat src/api/users.py parks for your next Claude Code or Codex session in Payments, until 18:42. rollout.docx › Rollout/Plan goes to your claude.ai chat now.',
+      'Split them: code waits for your next Claude Code or Codex session, the section goes to this chat src/api/users.py parks for your next Claude Code or Codex session in Payments, until 18:42. rollout.docx › Rollout/Plan goes to your Claude chat now.',
       'Claude in claude.ai, active now All of them. A chat does not work in your checkout: its claim on src/api/users.py ends 10 minutes after its last call to baton.',
     ]);
     expect(radio(/Split them/).checked).toBe(true);
     await expectNoAxeViolations(element);
+    // A chat agent labelled Claude Cowork is still a Claude chat in a sentence; the console never says Cowork for it.
+    TestBed.resetTestingModule();
+    const labelled = await render([{...cowork, member: lea}], [users, section]);
+    expect(labelled.options()[0]).toMatch(/^Split them: code waits for your next Claude Code or Codex session, the section goes to this chat .* goes to your Claude chat now\.$/);
   });
 
   it('names each session’s surface once, then when it was active (D385)', async () => {
@@ -112,7 +118,7 @@ describe('SessionPick', () => {
     expect(options().map((option) => option.split(' Your latest')[0].split(' It can')[0])).toEqual(['Claude Code on lea-mbp, active now', 'Claude in claude.ai, active now']);
   });
 
-  it('preselects the Cowork session working in the documents’ source, and says why (D384)', async () => {
+  it('preselects the chat working in the documents’ source, and says why (D384)', async () => {
     const pricing = {id: 'src_pricing', kind: 'documents' as const, name: 'Pricing'};
     const inPricing = {...cowork, place: {source: pricing, part: null}};
     const {radio, options} = await render([coding, inPricing], [{...europe, source: pricing}, question], 'Fee pricing study');
@@ -120,7 +126,7 @@ describe('SessionPick', () => {
     expect(options()[1]).toBe('Claude Cowork, active now Your latest session working in Pricing, and it can work on documents and questions.');
   });
 
-  it('gives documents and questions to the Cowork session, and parks them when nothing is live', async () => {
+  it('gives documents and questions to the chat, and parks them when nothing is live', async () => {
     const alone = await render([cowork], [europe, question], 'Fee pricing study');
     expect(alone.options()).toEqual(['Claude Cowork, active now Your latest session in Fee pricing study, and it can work on documents and questions.']);
     expect(alone.radio(/Cowork/).checked).toBe(true);

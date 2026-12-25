@@ -56,7 +56,7 @@ test('accepts a handoff from the keyboard, through the host, and moves focus to 
   await page.keyboard.press('Tab');
   await expect(board.getByRole('button', {name: 'Accept handoff'})).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(board.getByText('Accepted. Your Cowork session holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.')).toBeVisible();
+  await expect(board.getByText('Accepted. Your Claude chat holds EU fee report.docx › 3 Fees by country and Question: eu-fees-de now.')).toBeVisible();
   const accept = (await calls(page)).find((call) => call.name === 'baton_handoff_respond');
   expect(accept?.arguments).toEqual({session: 'ses_ben_cowork', handoff: 'hof_lea_to_ben', action: 'accept', claims_session: 'ses_ben_cowork'});
   await expect(board.getByRole('heading', {name: 'Who works here'})).toBeFocused();

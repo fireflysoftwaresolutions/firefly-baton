@@ -41,7 +41,7 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     expect(consoleErrors).toEqual([]);
   });
 
-  test('gives a research handoff to the receiver’s Cowork session, the latest chat they used there, with ChatGPT as the other choice', async ({page, world}) => {
+  test('gives a research handoff to the latest chat the receiver used there, with ChatGPT as the other choice', async ({page, world}) => {
     await world('full', 'ben', ['inb_study']);
     await signInTo(page, '/inbox/inb_study');
     const detail = page.locator('dialog.sheet');
@@ -285,7 +285,7 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
   test('accepts a handoff, giving the claims to the latest Claude Code or Codex session', async ({page, world}) => {
     // The sheet names the carried run by its goal, and after the answer it opens the next item that waits, Ben's
     // commit to approve.
-    test.skip(realServer, unseeded('claude.ai chat of Lea’s in Payments'));
+    test.skip(realServer, unseeded('Claude chat of Lea’s in Payments'));
     await world('full', 'lea', ['inb_handoff']);
     await signInTo(page, '/inbox/inb_handoff');
     const detail = page.locator('dialog.sheet');
@@ -300,9 +300,9 @@ const FULL_INBOX = unseeded('inbox of the fixture’s twelve waiting items');
     await expect(pick).toContainText('A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.');
     await expect(detail.locator('.outcome')).toContainText('When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md with new tokens');
     await expect(detail.locator('.outcome')).toContainText('Ben Okafor keeps waiting for src/api/users.py, now behind you.');
-    // Lea's chat agent keeps its own name, Claude Cowork, in claude.ai too (AC-434).
+    // Lea's chat agent keeps its own name, Claude Cowork, in the choices; in a sentence it is her Claude chat (AC-434, D1039).
     await pick.getByRole('radio', {name: /Claude Cowork/}).check();
-    await expect(detail.locator('.outcome')).toContainText('When you accept, your claude.ai chat holds src/api/** and docs/refunds.md while you use it.');
+    await expect(detail.locator('.outcome')).toContainText('When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it.');
     await pick.getByRole('radio', {name: /Claude Code on lea-mbp/}).check();
     await detail.getByRole('button', {name: 'Accept handoff'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Accepted.'})).toHaveText('Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.');

@@ -11,7 +11,7 @@ let next = 0;
 
 /**
  * "Give the claims to": the reader's live sessions in the handoff's project as a radio group, coding sessions first,
- * then chats and Cowork sessions, each named once by its surface with when it was active (D385); a split for a mixed
+ * then chats, each named once by its surface with when it was active (D385); a split for a mixed
  * handoff when only a chat is live; or "Your next session" when nothing live would take the claims (D63, D65, D71,
  * D93, D96). The chosen target is a model.
  */
@@ -85,7 +85,7 @@ export class SessionPick {
   readonly chosen = model<ClaimTarget | null>(null);
   /** "Payments": the handoff's project. */
   readonly project = input.required<string>();
-  /** The carried claims: git paths only a coding session works on; the rest a chat or Cowork session can. */
+  /** The carried claims: git paths only a coding session works on; the rest a chat can. */
   readonly claims = input.required<readonly Claim[]>();
   /** "18:42": until when parked claims wait, the policy's maximum hold from now. */
   readonly parkedUntil = input.required<string>();
@@ -112,8 +112,7 @@ export class SessionPick {
     if (choice.kind === 'next') return this.code().length ? `Your next Claude Code or Codex session in ${this.project()}` : `Your next session in ${this.project()}`;
     if (choice.kind === 'split') {
       const noun = otherNoun(this.other());
-      const where = chatName(choice.chat) === 'Cowork session' ? 'this Cowork session' : 'this chat';
-      return `Split them: code waits for your next Claude Code or Codex session, ${noun} ${noun.endsWith('s') && noun !== 'the rest' ? 'go' : 'goes'} to ${where}`;
+      return `Split them: code waits for your next Claude Code or Codex session, ${noun} ${noun.endsWith('s') && noun !== 'the rest' ? 'go' : 'goes'} to this chat`;
     }
     // "Claude in claude.ai, active now", "Claude Code on lea-mbp, active now": the surface once (D385).
     return `${sessionName(choice.session)}, ${this.when(choice.session)}`;
