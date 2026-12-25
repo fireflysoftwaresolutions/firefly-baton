@@ -101,9 +101,11 @@ COPY --chown=root:root packages/server/migrations /app/migrations
 # connections the replica takes from PostgreSQL's max_connections (deploy/postgres/postgresql.baton.conf). With more
 # than one worker, baton-server keeps the workers' metrics in a directory of its own that it makes at each start,
 # under /tmp unless PROMETHEUS_MULTIPROC_DIR names another, so one scrape of the management port answers for every
-# worker.
+# worker. OTEL_TRACES_SAMPLER=always_on traces every request: the OpenTelemetry SDK's default sampler follows the
+# caller's traceparent, so a request sent with its sampled flag off would not be traced. Sample in a collector instead.
 ENV PATH=/app/.venv/bin:$PATH \
     BATON_CONTRACTS_DIR=/app/contracts \
+    OTEL_TRACES_SAMPLER=always_on \
     PYFLY_BATON_CONSOLE_DIR=/app/console \
     PYFLY_SERVER_WORKERS=4 \
     PYTHONDONTWRITEBYTECODE=1 \

@@ -150,9 +150,11 @@ The server span carries the correlation ID as `baton.correlation_id`. The OpenTe
 exporter that `PYFLY_OBSERVABILITY_TRACING_EXPORTER` names: `console` writes it to the standard output as JSON,
 where a log shipper or an OpenTelemetry Collector's file log receiver can pick it up, and `none`, the default, drops
 it. The image does not include the OTLP exporter, so leave `OTEL_EXPORTER_OTLP_ENDPOINT` unset: with it the server
-stops at start with `OTLP metrics requires opentelemetry-exporter-otlp-proto-http`. A request whose `traceparent`
-has the sampled flag off (`-00`) is not traced unless `OTEL_TRACES_SAMPLER=always_on` is set; its log lines still
-carry its trace ID.
+stops at start with `OTLP metrics requires opentelemetry-exporter-otlp-proto-http`.
+
+The image sets `OTEL_TRACES_SAMPLER=always_on`, so every request is traced whatever its caller sends. Keep it: it is a
+security default. Without it the SDK's sampler follows the caller's `traceparent`, and a caller that sends the sampled
+flag off (`-00`) keeps its requests out of the traces. To keep fewer traces, sample in an OpenTelemetry Collector.
 
 ## Scheduled jobs
 

@@ -29,6 +29,7 @@ from tools.ci_image import (
     notice_problems,
     page_problems,
     repository_revisions,
+    sampler_problems,
     server_license_problems,
     session_problems,
     text_problems,
@@ -379,3 +380,16 @@ def test_a_claim_that_waits_or_is_refused_through_the_image_is_named() -> None:
         "POST /v1/claims through the image answered 404 (https://baton.dev/problems/not-found Not found), "
         "not a granted claim"
     ]
+
+
+def test_an_image_that_traces_every_request_passes() -> None:
+    assert sampler_problems(["PATH=/app/.venv/bin", "OTEL_TRACES_SAMPLER=always_on"]) == []
+
+
+def test_an_image_whose_sampler_follows_the_caller_or_is_unset_is_named() -> None:
+    named = [
+        "the image does not set OTEL_TRACES_SAMPLER=always_on: a caller's traceparent could switch its tracing off"
+    ]
+
+    assert sampler_problems(["PATH=/app/.venv/bin"]) == named
+    assert sampler_problems(["OTEL_TRACES_SAMPLER=parentbased_always_on"]) == named

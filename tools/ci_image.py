@@ -19,7 +19,9 @@ its health check, and a start of the whole application.
    dbm's library, which only ``_gdbm`` used, is not in the image.
 6. **Migrations.** ``alembic history``, run in the image from ``/app`` as the deploy and upgrade guides run it from
    ``packages/server``, lists every revision of ``packages/server/migrations/versions`` and the same head.
-7. **Health check.** The image declares a ``HEALTHCHECK``.
+7. **Health check and sampler.** The image declares a ``HEALTHCHECK``, and its environment sets
+   ``OTEL_TRACES_SAMPLER=always_on``: the OpenTelemetry SDK's default sampler follows the caller's ``traceparent``,
+   so a request whose sampled flag is off would not be traced.
 8. **The application starts.** On PostgreSQL 17 (the digest-pinned image of ``deploy/compose/compose.yaml``, in
    Testcontainers), a database is installed as a deployment installs it (the end-to-end harness's
    ``BatonDatabase``) and migrated by the image itself: ``alembic upgrade head`` as ``baton_owner``, then
@@ -91,6 +93,7 @@ NONCE_PLACEHOLDER = "BATON_CSP_NONCE"
 _STYLE_NONCE = re.compile(r"style-src [^;]*'nonce-(?P<nonce>[A-Za-z0-9_-]+=*)'")
 IMAGE_USER = "10001:10001"
 SERVER_PORT = 8080
+TRACES_SAMPLER = "OTEL_TRACES_SAMPLER=always_on"
 CLAIM_PATTERN = "reports/q4-refunds.md"
 # The source binding the MCP suite's organization gets (packages/server/tests/mcp/conftest.py): the source as a whole.
 SOURCE_BINDING = (
@@ -462,6 +465,21 @@ def check_migrations(image: str) -> list[str]:
     return problems
 
 
+def sampler_problems(environment: Sequence[str]) -> list[str]:
+    """What is wrong with the image's environment (``KEY=value`` entries) for tracing: every request is traced."""
+    if TRACES_SAMPLER not in environment:
+        return [f"the image does not set {TRACES_SAMPLER}: a caller's traceparent could switch its tracing off"]
+    return []
+
+
+def check_sampler(image: str) -> list[str]:
+    environment = json.loads(_docker("image", "inspect", "--format", "{{json .Config.Env}}", image))
+    problems = sampler_problems(cast(list[str], environment) if isinstance(environment, list) else [])
+    if not problems:
+        print(f"tracing: the image sets {TRACES_SAMPLER}")
+    return problems
+
+
 def check_healthcheck(image: str) -> list[str]:
     declared = json.loads(_docker("image", "inspect", "--format", "{{json .Config.Healthcheck}}", image))
     if not isinstance(declared, dict) or not cast(dict[str, Any], declared).get("Test"):
@@ -737,7 +755,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         console, index_sha256 = check_console(image)
         problems = check_contracts(image) + console + check_board(image) + check_licenses(image)
-        problems += check_migrations(image) + check_healthcheck(image)
+        problems += check_migrations(image) + check_healthcheck(image) + check_sampler(image)
         if not problems:
             problems = check_application(image, index_sha256)
     except ImageCheckError as error:
