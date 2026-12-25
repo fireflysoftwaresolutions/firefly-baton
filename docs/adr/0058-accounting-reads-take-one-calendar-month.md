@@ -28,7 +28,9 @@ every finished step.
    that set and never rebuild one. A kind of work's row is its last complete block of 20 samples, blocks fixed from
    the kind's first sample in the project. A run is a sample at its end, and a step of a done run at its first close,
    or at its run's end when that is later: a step whose run ends after its month is final joins the month the run
-   ends, and never changes or renumbers a final month's block. Rows carry numbers only once the month is final: ended,
+   ends, and never changes or renumbers a final month's block. A kind's row appears only in a month where work of
+   that kind closed: a step sampled in the month its run ends counts toward its kind's blocks there, but adds no
+   row when that month has no other work of its kind (D1041). Rows carry numbers only once the month is final: ended,
    and 7 days past, the longest replay the server accepts for activity (the outage buffer's limit, R8.12, D643;
    OQ-172). A row whose work spans months carries numbers only when each month's part is empty, the reader's own, or
    covers at least 3 people.
