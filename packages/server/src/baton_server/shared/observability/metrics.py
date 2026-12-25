@@ -244,6 +244,9 @@ at most a second old, well inside the alerts' 5-second bounds."""
 
 MULTIPROCESS_DIRECTORY: Final = "PROMETHEUS_MULTIPROC_DIR"
 """Where prometheus_client's multiprocess mode keeps the workers' files; set, it turns the mode on."""
+HEALTH_FILE_PREFIX: Final = "worker-health-"
+"""The start of the name of each worker's health file in the directory, followed by its pid
+(:mod:`~baton_server.shared.observability.worker_health`)."""
 _DIRECTORY_PREFIX: Final = "baton-metrics-"
 """The start of the name of a server's workers' directory, followed by its launcher's pid and a random end."""
 
@@ -266,13 +269,15 @@ def share_across_workers(workers: int) -> str | None:
     random end and its owner-only mode keep another user of the host from making or reading it.
 
     When the operator sets ``PROMETHEUS_MULTIPROC_DIR``, that directory serves, and the files a stopped server left in
-    it are removed first: their counts would add to the new workers'."""
+    it are removed first: their counts would add to the new workers', and their workers' health would count for the
+    new replica."""
     chosen = os.environ.get(MULTIPROCESS_DIRECTORY)
     if chosen:
         directory = Path(chosen)
         directory.mkdir(parents=True, exist_ok=True)
-        for stale in directory.glob("*.db"):
-            stale.unlink(missing_ok=True)
+        for pattern in ("*.db", f"{HEALTH_FILE_PREFIX}*", f".{HEALTH_FILE_PREFIX}*"):
+            for stale in directory.glob(pattern):
+                stale.unlink(missing_ok=True)
         return str(directory)
     if workers <= 1:
         return None

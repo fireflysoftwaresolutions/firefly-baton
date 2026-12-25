@@ -28,6 +28,7 @@ import socket
 import sys
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, Final
 
 import uvicorn
@@ -44,7 +45,8 @@ from baton_server.app import BatonApplication, configuration_path, create_applic
 from baton_server.identity.adapters import admin_command, revocations_command
 from baton_server.privacy.adapters import data_requests_command, restore_command
 from baton_server.shared import jobs_command
-from baton_server.shared.observability.metrics import share_across_workers
+from baton_server.shared.observability import worker_health
+from baton_server.shared.observability.metrics import MULTIPROCESS_DIRECTORY, share_across_workers
 
 APP = "baton_server.main:app"
 PYFLY_WORKERS: Final = "_PYFLY_WORKERS"
@@ -61,6 +63,12 @@ FORCED_WORKER_SECONDS: Final = 1.5
 """How long a supervisor waits for its workers after it forces their stop before it kills those still running: a
 worker ends a forced stop within ``FORCED_SHUTDOWN_SECONDS`` and its polls, and the replica within 2 seconds."""
 WORKER_JOIN_POLL_SECONDS: Final = 0.05
+UNHEALTHY_WORKER_SECONDS: Final = 30.0
+"""How long a worker of several may stay unhealthy before its supervisor replaces it: its LISTEN connection down while
+another worker of the replica listens, or its event loop not writing its health. Well past the 5 seconds after which
+its LISTEN connection fails the replica's readiness, so a connection that comes back by itself, as one does within a
+second whenever PostgreSQL takes it, is never cut; and only while another worker listens, so a database that refuses
+every worker does not have the supervisor replace them all."""
 """How often a stopping supervisor looks for a further stop signal while it waits for its workers."""
 STOP_SIGNALS: Final = frozenset(
     number for number in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGBREAK", None)) if number is not None
@@ -150,7 +158,14 @@ class BatonWorkers(Multiprocess):
       the workers stop serving;
     - forces the workers' stop on a further stop signal while they stop, and kills a worker still running
       ``FORCED_WORKER_SECONDS`` later, so a forced stop ends within 2 seconds, as with one worker;
-    - marks a worker that died, or that it retired, as dead for the metrics, so its live gauges leave the scrape.
+    - marks a worker that died, or that it retired, as dead for the metrics, so its live gauges leave the scrape, and
+      removes its health file, so its health leaves the replica's readiness;
+    - replaces a worker that stays unhealthy for ``UNHEALTHY_WORKER_SECONDS``, as its health file says
+      (:mod:`~baton_server.shared.observability.worker_health`): one whose LISTEN connection stays down while another
+      worker listens is told to stop at once, as Ctrl+C tells it, so its requests in flight finish; one whose event
+      loop stopped writing is killed, since it cannot stop. Either way Uvicorn's check of the workers then starts its
+      replacement. Uvicorn's own check replaces only a worker that died or whose process stopped answering it, which a
+      worker answers from a thread of its own, event loop or not.
 
     In a terminal, Ctrl+C reaches the workers as well as the supervisor, so each worker is told twice and stops at
     once, cutting the requests in flight; ``SIGTERM`` to the supervisor stops a replica gracefully.
@@ -159,6 +174,10 @@ class BatonWorkers(Multiprocess):
     def __init__(self, config: uvicorn.Config, sockets: list[socket.socket]) -> None:
         super().__init__(config, sockets)
         self._stop_signal: int = signal.SIGTERM
+        self._stopping: set[int] = set()
+        """The workers told to stop for their LISTEN connection, until they have exited."""
+        self._killed: set[int] = set()
+        """The workers killed for their silence, until they have exited."""
 
     def _started(self) -> BatonWorker:
         worker = BatonWorker(self.config, self.sockets)
@@ -169,12 +188,14 @@ class BatonWorkers(Multiprocess):
         self.processes.extend(self._started() for _ in range(self.processes_num))
 
     def keep_subprocess_alive(self) -> None:
-        """Uvicorn's: replace a worker that died or stopped answering, unless it never started."""
+        """Uvicorn's: replace a worker that died or stopped answering, unless it never started; then stop the workers
+        that stayed unhealthy, which the next pass replaces once they have exited."""
         if self.should_exit.is_set():
             return
         for index, worker in enumerate(self.processes):
             if worker.is_alive(timeout=self.config.timeout_worker_healthcheck):
                 continue
+            retired = worker.pid in self._stopping or worker.pid in self._killed
             worker.kill()
             worker.join()
             self._dead(worker)
@@ -184,8 +205,52 @@ class BatonWorkers(Multiprocess):
                 return
             if self.should_exit.is_set():
                 return
-            _log.info("a worker died; a new one takes its place", pid=worker.pid)
+            if retired:
+                _log.info("an unhealthy worker has stopped; a new one takes its place", pid=worker.pid)
+            else:
+                _log.info("a worker died; a new one takes its place", pid=worker.pid)
             self.processes[index] = self._started()
+        self._stop_unhealthy()
+
+    def _stop_unhealthy(self) -> None:
+        """Stop each worker whose health file says it stayed unhealthy for ``UNHEALTHY_WORKER_SECONDS``. A file its
+        worker stopped writing says nothing of its LISTEN connection any more, only that its event loop is silent, so a
+        worker told to stop that then hangs is killed as well."""
+        chosen = os.environ.get(MULTIPROCESS_DIRECTORY)
+        if not chosen:
+            return
+        now = time.monotonic()
+        health = {record.pid: record for record in worker_health.read(Path(chosen))}
+        running = {
+            worker.pid: worker
+            for worker in self.processes
+            if worker.exitcode is None and worker.pid is not None and worker.pid not in self._killed
+        }
+        listening = {
+            pid
+            for pid in running
+            if (record := health.get(pid)) and record.fresh(now) and record.listen_down_at(now) is None
+        }
+        for pid, worker in running.items():
+            record = health.get(pid)
+            if record is None:  # it has not served yet, or it is stopping
+                continue
+            silent = now - record.written
+            if silent > UNHEALTHY_WORKER_SECONDS:
+                _log.warning("a worker's event loop stopped; it is killed and replaced", pid=pid, seconds=round(silent))
+                self._killed.add(pid)
+                worker.process.kill()
+                continue
+            down = record.listen_down_at(now) if record.fresh(now) else None
+            if pid in self._stopping or down is None or down <= UNHEALTHY_WORKER_SECONDS or not listening - {pid}:
+                continue
+            _log.warning(
+                "a worker's LISTEN connection stayed down while another worker listens; it is replaced",
+                pid=pid,
+                seconds=round(down, 1),
+            )
+            self._stopping.add(pid)
+            self._tell(worker, signal.SIGINT)
 
     def restart_all(self) -> None:
         """Uvicorn's on ``SIGHUP``: replace each worker once its replacement serves."""
@@ -262,10 +327,14 @@ class BatonWorkers(Multiprocess):
         with contextlib.suppress(ProcessLookupError):
             os.kill(worker.pid, signal.CTRL_BREAK_EVENT if os.name == "nt" else number)
 
-    @staticmethod
-    def _dead(worker: Process) -> None:
-        if worker.pid is not None:
-            mark_worker_dead(worker.pid)
+    def _dead(self, worker: Process) -> None:
+        if worker.pid is None:
+            return
+        mark_worker_dead(worker.pid)
+        self._stopping.discard(worker.pid)
+        self._killed.discard(worker.pid)
+        if chosen := os.environ.get(MULTIPROCESS_DIRECTORY):
+            worker_health.remove(Path(chosen), worker.pid)
 
 
 class BatonUvicornServer(UvicornServerAdapter):

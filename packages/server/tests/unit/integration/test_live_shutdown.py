@@ -17,6 +17,7 @@ import uvicorn
 from pyfly.core import Config
 
 from baton_server.integration.live.components import ListenReadiness
+from baton_server.shared.observability.worker_health import WorkerHealthFile
 from baton_server.shared.web import shutdown as shutdown_module
 from baton_server.shared.web.health import ShutdownReadiness
 from baton_server.shared.web.shutdown import GracefulShutdown
@@ -206,6 +207,8 @@ async def test_the_listen_connection_fails_readiness_only_after_five_seconds_dow
     """AC-510 (in part: no two replicas): Readiness fails while PostgreSQL is unreachable."""
     source = Source([])
     source.down = down
-    found: Any = await ListenReadiness(source).health()
+    found: Any = await ListenReadiness(
+        source, WorkerHealthFile(GracefulShutdown(ShutdownReadiness(), Config({})))
+    ).health()
     assert found.status == expected
     assert (found.details.get("down_seconds") if expected == "DOWN" else None) == (5.1 if down == 5.1 else None)

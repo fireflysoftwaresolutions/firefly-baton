@@ -79,11 +79,101 @@ def _answers(url: str) -> bool:
         return False
 
 
+HOOKED_SERVER = '''"""baton-server with test hooks. multiprocessing's spawn runs this script in every worker too, as
+__mp_main__, so the hooks reach the workers: a worker refuses its LISTEN connections while the hooks directory holds
+no-listen-<its pid>, and its event loop stops at its next metrics refresh while it holds stuck-<its pid>; readiness
+names the worker that answers it. The supervisor stops an unhealthy worker after BATON_TEST_UNHEALTHY_SECONDS instead
+of its 30."""
+import os
+import sys
+import threading
+from pathlib import Path
+
+import asyncpg
+from pyfly.actuator import HealthStatus
+
+from baton_server import main
+from baton_server.integration.live import components
+from baton_server.shared.observability import metrics
+from baton_server.shared.persistence import live_source
+
+hooks = Path(os.environ["BATON_TEST_HOOKS"])
+
+
+class RefusingAsyncpg:
+    def __getattr__(self, name):
+        return getattr(asyncpg, name)
+
+    async def connect(self, *arguments, **options):
+        if (hooks / f"no-listen-{os.getpid()}").exists():
+            raise OSError("the test refuses this worker's LISTEN connection")
+        return await asyncpg.connect(*arguments, **options)
+
+
+refresh = metrics.BatonMetrics.refresh
+
+
+def refresh_unless_stuck(self):
+    if (hooks / f"stuck-{os.getpid()}").exists():
+        threading.Event().wait()  # the event loop stops here; the worker's other threads go on
+    refresh(self)
+
+
+readiness = components.ListenReadiness.health
+
+
+async def readiness_naming_the_worker(self):
+    answer = await readiness(self)
+    return HealthStatus(answer.status, {**answer.details, "worker": str(os.getpid())})
+
+
+live_source.asyncpg = RefusingAsyncpg()
+metrics.BatonMetrics.refresh = refresh_unless_stuck
+components.ListenReadiness.health = readiness_naming_the_worker
+main.UNHEALTHY_WORKER_SECONDS = float(os.environ["BATON_TEST_UNHEALTHY_SECONDS"])
+
+if __name__ == "__main__":
+    sys.exit(main.main())
+'''
+UNHEALTHY_SECONDS = 10.0
+"""The hooked replica's bound on an unhealthy worker: past the 5 seconds after which readiness fails, with time to
+probe it."""
+
+
+@dataclass(frozen=True)
+class Hooked:
+    replica: Replica
+    hooks: Path
+
+
 @pytest.fixture
 def replica(database_factory: Callable[..., BatonDatabase], tmp_path: Path) -> Iterator[Replica]:
-    """``baton-server`` with 2 workers on free loopback ports and a database of its own. It runs in a process group
-    of its own, so the end of the test stops the workers with the supervisor."""
-    database = database_factory("baton_workers")
+    """``baton-server`` with 2 workers on free loopback ports and a database of its own."""
+    with _served(database_factory("baton_workers"), tmp_path, ["-m", "baton_server.main"], {}) as running:
+        yield running
+
+
+@pytest.fixture
+def hooked(database_factory: Callable[..., BatonDatabase], tmp_path: Path) -> Iterator[Hooked]:
+    """The replica of :func:`replica`, started by :data:`HOOKED_SERVER`, its health answered with details."""
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    script = tmp_path / "hooked_server.py"
+    script.write_text(HOOKED_SERVER, encoding="utf-8")
+    environment = {
+        "BATON_TEST_HOOKS": str(hooks),
+        "BATON_TEST_UNHEALTHY_SECONDS": str(UNHEALTHY_SECONDS),
+        "PYFLY_MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS": "always",
+        "PYFLY_MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS": "always",
+    }
+    with _served(database_factory("baton_workers"), tmp_path, [str(script)], environment) as running:
+        yield Hooked(running, hooks)
+
+
+@contextlib.contextmanager
+def _served(database: BatonDatabase, tmp_path: Path, arguments: list[str], extra: dict[str, str]) -> Iterator[Replica]:
+    """``baton-server`` started with ``arguments`` after the interpreter. It runs in a process group of its own, so
+    the end of the test stops the workers with the supervisor."""
     port, management = free_port(), free_port()
     public_url, management_url = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{management}"
     environment = {
@@ -101,12 +191,13 @@ def replica(database_factory: Callable[..., BatonDatabase], tmp_path: Path) -> I
             "PYFLY_MANAGEMENT_SERVER_PORT": str(management),
             "PYFLY_BATON_PUBLIC_URL": public_url,
             "PYTHONUTF8": "1",
+            **extra,
         }
     )
     log_path = tmp_path / "baton-server.log"
     log = log_path.open("wb")
     process = subprocess.Popen(
-        [sys.executable, "-m", "baton_server.main"],
+        [sys.executable, *arguments],
         env=environment,
         stdout=log,
         stderr=subprocess.STDOUT,
@@ -257,3 +348,100 @@ async def test_one_worker_without_its_listen_connection_shows_in_every_scrape(re
             assert min(seen) > LISTEN_GRACE_SECONDS, f"the scrapes read {seen}; log: {replica.logs()}"
         finally:
             await superuser.execute(f'ALTER DATABASE "{name}" CONNECTION LIMIT -1')
+
+
+def _probe(replica: Replica) -> int | None:
+    """Readiness as one probe on a connection of its own reads it, or ``None`` when no worker answered."""
+    try:
+        return replica.status("/actuator/health/readiness")
+    except httpx.HTTPError:
+        return None
+
+
+def _answering_worker(replica: Replica) -> str:
+    """The worker that answers a readiness probe, as the hooked server names it."""
+    answer = httpx.get(f"{replica.management_url}/actuator/health/readiness", timeout=5).json()
+    [worker] = {
+        component["details"]["worker"]
+        for component in answer["components"].values()
+        if "worker" in component.get("details", {})
+    }
+    return str(worker)
+
+
+def _live_now(replica: Replica) -> set[str]:
+    """The workers a scrape serves now; none while the scrape's connection is reset by a worker that went away."""
+    try:
+        return _live_workers(replica.scrape())
+    except httpx.TransportError:
+        return set()
+
+
+def _until(condition: Callable[[], bool], seconds: float) -> bool:
+    """Whether ``condition`` holds within ``seconds``, looked at every 100 ms."""
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _terminate_live_listeners(database: BatonDatabase) -> None:
+    async def terminate() -> None:
+        async with database.connect() as superuser:
+            for backend in await _live_listeners(superuser, database.name):
+                assert await superuser.fetchval("SELECT pg_terminate_backend($1)", backend)
+
+    asyncio.run(terminate())
+
+
+def test_a_worker_that_cannot_listen_fails_readiness_from_every_worker_until_the_supervisor_replaces_it(
+    hooked: Hooked,
+) -> None:
+    replica = hooked.replica
+    # Where the kernel hands every connection to one worker (macOS), only the other one losing its connection shows
+    # whether readiness reads the replica rather than the worker that answers.
+    healthy = _answering_worker(replica)
+    [sick] = _live_workers(replica.scrape()) - {healthy}
+    (hooked.hooks / f"no-listen-{sick}").touch()
+    _terminate_live_listeners(replica.database)  # the healthy worker listens again within a second
+
+    assert _until(lambda: _probe(replica) == 503, LISTEN_GRACE_SECONDS + 3), replica.logs()
+    probed = [_probe(replica) for _ in range(SCRAPES)]
+    assert probed == [503] * SCRAPES, f"readiness answered {probed} while one worker could not listen"
+
+    def replaced() -> bool:
+        live = _live_now(replica)
+        return sick not in live and healthy in live and len(live) == WORKERS
+
+    assert _until(replaced, UNHEALTHY_SECONDS + STARTUP_SECONDS), replica.logs()
+    assert _until(lambda: all(_probe(replica) == 200 for _ in range(SCRAPES)), STARTUP_SECONDS), replica.logs()
+
+
+def test_a_worker_whose_event_loop_stops_is_replaced(hooked: Hooked) -> None:
+    replica = hooked.replica
+    stuck, running = sorted(_live_workers(replica.scrape()))
+    (hooked.hooks / f"stuck-{stuck}").touch()
+
+    def replaced() -> bool:
+        live = _live_now(replica)
+        return stuck not in live and running in live and len(live) == WORKERS
+
+    assert _until(replaced, UNHEALTHY_SECONDS + STARTUP_SECONDS), replica.logs()
+
+
+def test_no_worker_is_replaced_while_none_of_them_can_listen(hooked: Hooked) -> None:
+    replica = hooked.replica
+    workers = _live_workers(replica.scrape())
+    refused = [hooked.hooks / f"no-listen-{pid}" for pid in workers]
+    for hook in refused:
+        hook.touch()
+    _terminate_live_listeners(replica.database)
+
+    # A new worker would fare no better than these: each listens again once the database takes it.
+    assert _until(lambda: _probe(replica) == 503, LISTEN_GRACE_SECONDS + 3), replica.logs()
+    assert not _until(lambda: _live_now(replica) != workers, UNHEALTHY_SECONDS + 3), replica.logs()
+    for hook in refused:
+        hook.unlink()
+    assert _until(lambda: all(_probe(replica) == 200 for _ in range(SCRAPES)), LISTEN_GRACE_SECONDS), replica.logs()

@@ -39,7 +39,7 @@ dev and test profiles start with such a setting and log a warning.
 | --- | --- |
 | `http://<replica>:9090/actuator/health` | `200` and `{"status":"UP"}` while the server and its database are up, `503` otherwise; the image's health check calls it |
 | `http://<replica>:9090/actuator/health/liveness` | Whether the process runs |
-| `http://<replica>:9090/actuator/health/readiness` | Whether the replica takes requests. It fails while PostgreSQL does not answer within 1 second, while the replica's live connection to the database has been down for more than 5 seconds, while the database's migrations are behind the code, and from the first second of shutdown |
+| `http://<replica>:9090/actuator/health/readiness` | Whether the replica takes requests. It fails while PostgreSQL does not answer within 1 second, while the live connection to the database of any of the replica's workers has been down for more than 5 seconds, while the database's migrations are behind the code, and from the first second of shutdown |
 | `http://<replica>:9090/actuator/prometheus` | Metrics in the Prometheus format for the whole replica, whichever worker answers: pyfly's HTTP and server metrics, and baton's own, below |
 | `https://<your baton>/v1/meta` | On the public port, without a token: the service, its version, its limits, and the sign-in endpoints |
 
@@ -53,6 +53,27 @@ It answers `{"status":"UP"}` on a ready replica. A replica that cannot reach Pos
 The checkpoint sink never fails readiness. Every replica writes to the same sink, so failing readiness for it would
 take every replica out of the load balancer at once while nothing is lost: checkpoints wait and are retried, and
 verification answers `sink_unreadable` until the sink is back. Its alerts are the signal.
+
+### How the workers of a replica answer
+
+A replica runs 4 workers (ADR 0057), and each probe reaches one of them, but every probe answers for the whole
+replica. Each worker writes its health every second to a file of its own, owner-only, in the directory the workers
+share for their metrics (below): when it wrote, and how long its live connection has been down. Readiness reads the
+other workers' files too, so one worker whose live connection has been down for more than 5 seconds fails readiness
+from every worker, not one probe in four. A worker that is stopping, or has not written for 5 seconds, no longer
+counts.
+
+The supervisor process that starts the workers replaces an unhealthy one after 30 seconds:
+
+- a worker whose live connection has stayed down for 30 seconds while another worker listens is told to stop at once,
+  its requests in flight finish, and a new worker takes its place. While no worker listens, as when PostgreSQL refuses
+  every connection, none is replaced: each reconnects by itself once the database takes it, and readiness keeps the
+  replica out of the load balancer meanwhile;
+- a worker whose event loop has not written its health for 30 seconds is killed and replaced, since it cannot stop by
+  itself. The supervisor already replaces a worker that dies or whose process stops answering it.
+
+Liveness answers from every worker while the supervisor runs and keeps its workers serving, so your platform restarts
+the replica only when its process stops answering, never for one worker.
 
 ## Metrics and alerts
 

@@ -7,13 +7,15 @@ from inside every context's transaction, so resolving them at construction would
 A stream ends when the process is asked to stop (Ctrl+C, SIGTERM; ``GracefulShutdown`` runs the hub's stop), not
 when the application shuts down: the server waits for every open answer before it shuts the application down, and a
 stream never ends on its own, so a reader's open stream would hold the stop for the whole graceful-shutdown timeout.
-The LISTEN connection's readiness (``ListenReadiness``) fails while it has been down for more than 5 seconds.
+The LISTEN connection's readiness (``ListenReadiness``) fails while it, or another worker's of the replica, has been
+down for more than 5 seconds.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
@@ -49,6 +51,7 @@ from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import frame
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+from baton_server.shared.observability.worker_health import WorkerHealthFile
 from baton_server.shared.persistence.live import LiveEvent, LiveEventRepository, LiveEventWriter, LiveRow
 from baton_server.shared.persistence.live_source import RECONNECTED, PostgresLiveSource
 from baton_server.shared.web.shutdown import GracefulShutdown
@@ -285,18 +288,40 @@ class LiveFanOut:
 
 @component
 class ListenReadiness:
-    """Readiness of the replica's LISTEN connection (ADR 0037): DOWN while it has been down for more than 5 seconds,
-    with how long; a connection that comes back within them leaves readiness up."""
+    """Readiness of the replica's LISTEN connections (ADR 0037): DOWN while one has been down for more than 5 seconds,
+    with how long; a connection that comes back within them leaves readiness up.
+
+    Each worker of a replica holds its own LISTEN connection, and a probe reaches one worker. So that the probe answers
+    for the replica, each worker writes how long its connection has been down to its health file, and this check reads
+    the other workers' files as well as its own connection (:class:`WorkerHealthFile`): one worker without its
+    connection fails readiness from every worker, until it listens again or its supervisor replaces it."""
 
     probe_groups = frozenset({ProbeGroup.READINESS})
 
-    def __init__(self, source: LiveSource) -> None:
+    def __init__(self, source: LiveSource, workers: WorkerHealthFile) -> None:
         self._source = source
+        self._workers = workers
+        workers.watch_listen(source.down_for)
 
     async def health(self) -> HealthStatus:
         down = self._source.down_for()
         if down is not None and down > LISTEN_GRACE_SECONDS:
             return HealthStatus("DOWN", {"reason": "the LISTEN connection is down", "down_seconds": round(down, 1)})
+        now = time.monotonic()
+        elsewhere = [
+            seconds
+            for record in self._workers.others(now)
+            if (seconds := record.listen_down_at(now)) is not None and seconds > LISTEN_GRACE_SECONDS
+        ]
+        if elsewhere:
+            return HealthStatus(
+                "DOWN",
+                {
+                    "reason": "the LISTEN connection of another worker of the replica is down",
+                    "down_seconds": round(max(elsewhere), 1),
+                    "workers": len(elsewhere),
+                },
+            )
         return HealthStatus("UP")
 
 
