@@ -17516,6 +17516,11 @@ components:
           type: string
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
           examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'The sending session: one of the caller''s own sessions her token may act in (D613); left out,
+            the token''s own session. The console and a token bound to no session send as the member and leave it out,
+            even to hand over a claim her session holds: the claim is named in claims with its fencing token. Naming a
+            session the caller may not act in, such as her laptop''s session from the console, answers 404 not-found
+            as an unknown session and proposes nothing.'
         accept_now: {type: boolean}
       required: [receiver, context]
       additionalProperties: false

@@ -6874,7 +6874,10 @@ export interface components {
             context: components["schemas"]["HandoffContext"];
             evidence?: components["schemas"]["ItemLink"][];
             window_hours?: number;
-            /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @description The sending session: one of the caller's own sessions her token may act in (D613); left out, the token's own session. The console and a token bound to no session send as the member and leave it out, even to hand over a claim her session holds: the claim is named in claims with its fencing token. Naming a session the caller may not act in, such as her laptop's session from the console, answers 404 not-found as an unknown session and proposes nothing.
+             * @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             session?: string;
             accept_now?: boolean;
         };
