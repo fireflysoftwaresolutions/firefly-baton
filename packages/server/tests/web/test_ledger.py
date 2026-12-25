@@ -433,6 +433,21 @@ def test_accounting_answers_one_month_and_refuses_any_other_period(web: Web) -> 
         assert [error["pointer"] for error in answer(refused, "accountingTime", 422)["errors"]] == ["/month"]
 
 
+def test_lea_reading_the_estimates_from_and_to_one_day_answers_422_validation(web: Web) -> None:
+    """AC-522: Lea asks the estimates report for 14 December with from and to and no month: 422 validation, naming
+    both."""
+    refused = web.client.get(
+        f"/v1/accounting/estimates?project={encode('prj', web.harness.project)}"
+        "&from=2026-12-14T00:00:00Z&to=2026-12-15T00:00:00Z",
+        headers=bearer("ana"),
+    )
+    problem = answer(refused, "accountingEstimates", 422)
+    assert (problem["type"].rsplit("/", 1)[-1], [e["pointer"] for e in problem["errors"]]) == (
+        "validation",
+        ["/from", "/to"],
+    )
+
+
 def test_a_month_the_pattern_admits_whose_bounds_no_date_holds_answers_422_at_month(web: Web) -> None:
     """Year 0 has no January, December 9999 ends in year 10,000, and January of year 1 starts before year 1 in UTC
     for an organization east of UTC: each answers 422 at /month, never a server error."""

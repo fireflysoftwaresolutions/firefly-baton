@@ -29,8 +29,9 @@ from pyfly.context import ApplicationContext
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
 from baton_server.coordination.application.api import CoordinationApi, HeldToken
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec
+from baton_server.coordination.application.revocations import DeviceRevocations
 from baton_server.coordination.application.views import ClaimViews
-from baton_server.coordination.domain.claims import ResourceKind
+from baton_server.coordination.domain.claims import ClaimState, ResourceKind
 from baton_server.coordination.domain.events import CarriedClaimsReleased
 from baton_server.execution.adapters.persistence.execution import (
     SqlActivities,
@@ -42,17 +43,19 @@ from baton_server.execution.adapters.persistence.execution import (
     SqlStatusBlocks,
 )
 from baton_server.execution.application.gateways import CoordinationClaims
-from baton_server.execution.application.handoff_reactions import ParkedClaimAdoption
+from baton_server.execution.application.handoff_reactions import HandoffRuns, ParkedClaimAdoption
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.sessions import RevokedSessions, SessionService, SessionStartRequest
 from baton_server.execution.domain.sessions import EndReason
 from baton_server.handoffs.adapters.persistence.handoffs import SqlHandoffs
 from baton_server.handoffs.application.api import HandoffsApi
 from baton_server.handoffs.application.bodies import HandoffBodies
-from baton_server.handoffs.application.ports import SessionFacts
+from baton_server.handoffs.application.ports import RunFacts, SessionFacts
 from baton_server.handoffs.application.services import HandoffService, HandoffSpec, ReceiverSpec
+from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.handoffs.domain.handoffs import Handoff, HandoffState, ReceiverKind
 from baton_server.identity.domain.devices import Agent
+from baton_server.identity.domain.events import DeviceRevoked
 from baton_server.identity.domain.organization import Organization as OrganizationRecord
 from baton_server.journal.adapters.persistence import ChainRepository, JournalRepository, TextRepository
 from baton_server.journal.application.api import Journal
@@ -102,6 +105,7 @@ class Revocation:
     sessions: SessionService
     executions: MemorySessions
     inbox: MemoryInbox
+    facts: FactBus
 
     async def unit(self, member: uuid.UUID, work: Any) -> Any:
         return await in_unit(TransactionSettings(self.org.id, member, "revocation"), work)
@@ -182,7 +186,7 @@ def revocation_for(org: Any, ben: Ben) -> Revocation:
         clock,
         ParkedClaimAdoption(coordination),
     )
-    return Revocation(org, ben, claims, handoffs, sessions, executions, inbox)
+    return Revocation(org, ben, claims, handoffs, sessions, executions, inbox, facts)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -377,3 +381,108 @@ async def test_a_revocation_that_commits_first_takes_the_claim_out_before_the_ac
     assert await stored_handoff(baton, org, handed.handoff_id) == ("accepted", 3, [])
     (accept_entry,) = await entries(baton, org, "handoff.accepted")
     assert accept_entry[2]["new_claims"] == [], "the accept found no claim left to move"
+
+
+async def test_a_lost_laptop_releases_the_claim_an_ended_sessions_handoff_carries_and_the_accept_takes_only_the_run(
+    context: ApplicationContext, baton: Any, organization: Any
+) -> None:
+    """AC-389: Ana's session on her laptop hands Ben her claim, her run and its context, then ends; Raj waits for the
+    claim. Marking the laptop lost releases it, journaled with the revocation as its cause, and Raj is granted it;
+    the handoff stays proposed to Ben with the run and the context and without the claim, and Ben's accept makes him
+    the run's owner and transfers no claim."""
+    org = organization
+    flow = revocation_for(org, await second_member(baton, org))
+    flow.facts.subscribe(HandoffAccepted, HandoffRuns(SqlRuns(), flow.handoffs._journal).on_handoff_accepted)
+    start = SessionStartRequest(host_kind="claude-code", host_session_id="ana-1", remote=f"github.com/{org.slug}/repo")
+    started = await flow.unit(
+        org.member_id, lambda: flow.sessions.start(caller(org, org.member_id, org.device_id), start)
+    )
+    ana = caller(org, org.member_id, org.device_id, started.session.id)
+    flow.executions.sessions[started.session.id] = SessionFacts(started.session.id, org.member_id, org.project_id)
+    run = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        goal = uuid.uuid4()
+        await connection.execute(
+            "INSERT INTO baton.texts (org_id, id, field, author_member_id, body, salt, commitment) "
+            "VALUES ($1, $2, 'goal', $3, 'DE fee screening', $4, $5)",
+            org.id,
+            goal,
+            org.member_id,
+            b"s" * 16,
+            b"c" * 32,
+        )
+        await connection.execute(
+            "INSERT INTO baton.progress_runs (org_id, id, session_id, owner_member_id, project_id, goal_text_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6)",
+            org.id,
+            run,
+            started.session.id,
+            org.member_id,
+            org.project_id,
+            goal,
+        )
+    flow.executions.run_rows[run] = RunFacts(run, org.member_id, org.project_id)
+    path = ClaimSpec(kind=ResourceKind.PATH, source_id=org.source_id, patterns=("src/api/**",))
+    held = (await flow.unit(org.member_id, lambda: flow.claims.request(ana, path))).claim
+    context_text = "Sources screened up to the Bundesbank's 2026 tables"
+    spec = HandoffSpec(
+        receiver=ReceiverSpec(ReceiverKind.MEMBER, member_id=flow.ben.member_id),
+        context={"next_steps": context_text},
+        claims=(HeldToken(held.id, held.fencing_token or 0),),
+        run_ids=(run,),
+    )
+    proposed = await flow.unit(org.member_id, lambda: flow.handoffs.propose(ana, spec))
+    await flow.unit(org.member_id, lambda: flow.sessions.end(ana, started.session.id, reason=EndReason.HOST_END))
+    raj = await second_member(baton, org)
+    rajs_session = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.sessions (org_id, id, member_id, agent_id, device_id, project_id, source_id, "
+            "host_kind, liveness, trust, lease_end) VALUES ($1, $2, $3, $4, $5, $6, $7, 'claude-code', 'heartbeat', "
+            "'device_hook', now() + interval '1 hour')",
+            org.id,
+            rajs_session,
+            raj.member_id,
+            raj.agent_id,
+            raj.device_id,
+            org.project_id,
+            org.source_id,
+        )
+    waits = dataclasses.replace(path, patterns=("src/api/users.py",), wait=True)
+    rajs = caller(org, raj.member_id, raj.device_id, rajs_session)
+    waiter = (await flow.unit(raj.member_id, lambda: flow.claims.request(rajs, waits))).claim
+    assert waiter.state is ClaimState.WAITING
+
+    fact = DeviceRevoked(org_id=org.id, device_id=org.device_id, lost=True)
+    await flow.unit(org.member_id, lambda: DeviceRevocations(flow.claims).on_device_revoked(fact))
+
+    rows = await claim_rows(baton, org, held.id, waiter.id)
+    assert (rows[held.id][:3], rows[waiter.id][0]) == (("released", "device_lost", None), "granted")
+    released = {subject: p for _, subject, p in await entries(baton, org, "claim.released")}
+    assert (released[str(held.id)]["reason"], released[str(held.id)]["device"]) == ("device_lost", str(org.device_id))
+    assert await stored_handoff(baton, org, proposed.id) == ("proposed", 2, [])
+    async with baton.transaction("baton_app", org.id) as connection:
+        context_body = await connection.fetchval(
+            "SELECT t.body FROM baton.handoffs h JOIN baton.texts t ON t.org_id = h.org_id "
+            "AND t.id = (h.context ->> 'next_steps')::uuid WHERE h.org_id = $1 AND h.id = $2",
+            org.id,
+            proposed.id,
+        )
+        runs = await connection.fetch(
+            "SELECT ref_id FROM baton.handoff_items WHERE org_id = $1 AND handoff_id = $2 AND kind = 'run'",
+            org.id,
+            proposed.id,
+        )
+    assert (context_body, [row["ref_id"] for row in runs]) == (context_text, [run])
+
+    accepted = await flow.accept(proposed.id)
+
+    assert (accepted.state, accepted.claims_parked_until) == (HandoffState.ACCEPTED, None)
+    (accept_entry,) = await entries(baton, org, "handoff.accepted")
+    assert accept_entry[2]["new_claims"] == []
+    assert await entries(baton, org, "claim.transferred") == []
+    async with baton.transaction("baton_app", org.id) as connection:
+        owner = await connection.fetchval(
+            "SELECT owner_member_id FROM baton.progress_runs WHERE org_id = $1 AND id = $2", org.id, run
+        )
+    assert owner == flow.ben.member_id

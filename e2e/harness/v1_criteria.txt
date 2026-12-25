@@ -383,7 +383,7 @@ AC-385	named	Every organization sign-in checks its token, and each refusal is jo
 AC-386	named	A test by a linked identity names its member and links nothing
 AC-387	named	[e2e] Requiring the provider moves no deadline, suspends nobody at once and revives nobody
 AC-388	named	A long session-start text is cut in the fixed order and keeps handoffs and overlapping claims
-AC-389	open	Revoking a device releases the claims a pending handoff carries
+AC-389	named	Revoking a device releases the claims a pending handoff carries
 AC-390	named	A replay reports every claim granted during the outage, and one granted just before it
 AC-391	named	A lost device's pending handoff tells its receiver once
 AC-392	named	One revoked token tells each member of a receiving team
@@ -516,5 +516,5 @@ AC-518	named	A resumed import maps the machine found since and imports its trail
 AC-519	named	An identity whose records the import applied keeps its member
 AC-520	named	Only the import's starter, or an admin with a recent sign-in, changes its map
 AC-521	named	A change names the version it read, and an ended import keeps its map
-AC-522	open	The estimates report takes one ended month, and no two of its numbers differ by one person's time
-AC-523	open	A time report's total is withheld when it covers a day of fewer than 3 people
+AC-522	named	The estimates report takes one ended month, and no two of its numbers differ by one person's time
+AC-523	named	A time report's total is withheld when it covers a day of fewer than 3 people

@@ -85,11 +85,12 @@ async def payments() -> Harness:
 
 
 async def test_dans_review_step_is_never_the_difference_of_two_estimates_reads(payments: Harness) -> None:
-    """AB-100: Ana, Ben and Cara finished 20 review steps in November (120 minutes, the kind's first block) and one
-    together on December 14; Dan finished one alone on December 15 (35 minutes), and one he began alone on November
-    30 that Ana, Ben and Cara finished on December 1. Lea reads December on December 16, then December and November
-    once both are final, with and without the review filter: the running month numbers nothing, the kind's row is the
-    same fixed block in both months, Dan's steps are withheld, and no number is 120 + 35 = 155 or differs by 35."""
+    """AC-522, AB-100: Ana, Ben and Cara finished 20 review steps in November (120 minutes, the kind's first block)
+    and one together on December 14; Dan finished one alone on December 15 (35 minutes), and one he began alone on
+    November 30 that Ana, Ben and Cara finished on December 1. Lea reads December on December 16, then December and
+    November once both are final, with and without the review filter: the running month numbers nothing, the kind's
+    row is the same fixed block in both months, Dan's steps are withheld, and no number is 120 + 35 = 155 or differs
+    by 35."""
     samples = [uuid.UUID(int=1000 + n) for n in range(20)]
     for n, (step, member) in enumerate(zip(samples, itertools.cycle((ANA, BEN, CARA)), strict=False)):
         await worked(payments, member, at(2, 8 + n // 4, (n % 4) * 10, month=11), 6, step=step)
@@ -151,7 +152,8 @@ async def test_dans_review_step_is_never_the_difference_of_two_estimates_reads(p
 
 
 async def test_a_readers_own_share_is_all_a_running_month_shows(payments: Harness) -> None:
-    """C-SN-07: before the month is final, each row shows the reader's own share, never another person's time."""
+    """AC-522, C-SN-07: before the month is final, each row shows the reader's own share, never another person's
+    time."""
     step = uuid.UUID(int=2101)
     for member, minutes in ((ANA, 30), (BEN, 20), (CARA, 10)):
         await worked(payments, member, at(14, 9), minutes, step=step)
@@ -177,9 +179,9 @@ async def ab101(payments: Harness) -> None:
 
 
 async def test_bens_fifty_minutes_are_never_a_time_reports_total_minus_its_days(payments: Harness) -> None:
-    """AB-101: on December 23, once the replay bound has passed after both days, Lea's December by day shows December
-    14's 105 minutes and withholds December 15 and the total, since the withheld day covers one person; by item and
-    without groups the total stays withheld, so no figure minus another gives Ben's 50 minutes."""
+    """AC-523, AB-101: on December 23, once the replay bound has passed after both days, Lea's December by day shows
+    December 14's 105 minutes and withholds December 15 and the total, since the withheld day covers one person; by item
+    and without groups the total stays withheld, so no figure minus another gives Ben's 50 minutes."""
     await ab101(payments)
     project = encode("prj", payments.project)
     payments.clock.current = at(23, 10)
@@ -214,6 +216,35 @@ async def test_two_reads_of_the_running_month_on_one_day_give_the_same_figures(p
 
     assert (before.total, before.groups, before.end) == (after.total, after.groups, after.end)
     assert (after.total.wall_minutes, after.end) == (105.0, at(22, 0))
+
+
+async def test_two_reads_on_december_22_around_bens_work_count_through_december_21_and_never_give_his_time(
+    payments: Harness,
+) -> None:
+    """AC-523: with Ben's lone 50 minutes of December 15 in, Lea reads December by day twice on December 22, before
+    and after Ben works that day: both count through December 21 and give the same figures, December 15
+    carries no number and the total counts December 14 alone, and no figure minus another gives Ben's 50 minutes."""
+    await ab101(payments)
+    project = encode("prj", payments.project)
+    read = AccountingTime(principal(LEA), "project", project, group_by="day", month="2026-12")
+    payments.clock.current = at(22, 8)
+    before = await payments.accounting.time(read)
+    await worked(payments, BEN, at(22, 9), 50)
+    payments.clock.current = at(22, 12)
+    after = await payments.accounting.time(read)
+
+    assert (before.total, before.groups, before.end) == (after.total, after.groups, after.end)
+    assert after.end == at(22, 0)
+    assert [(g.key, g.figure.wall_minutes) for g in after.groups] == [("2026-12-14", 105.0), ("2026-12-15", None)]
+    assert (after.total.wall_minutes, after.total.suppressed) == (105.0, None)  # final days only
+    shown = [
+        minutes
+        for view in (before, after)
+        for figure in (view.total, *(g.figure for g in view.groups))
+        for minutes in (figure.wall_minutes, figure.agent_minutes)
+        if minutes is not None
+    ]
+    assert all(round(abs(a - b), 2) != 50.0 for a, b in itertools.combinations(shown, 2))
 
 
 async def test_the_export_withholds_what_its_total_would_show_by_difference(payments: Harness) -> None:
