@@ -10038,8 +10038,9 @@ paths:
         of 20 steps and runs by first close at the month''s end, blocks fixed from the kind''s first close in the
         project, never a sliding last 20. A row carries numbers only once its month is final: the month has ended and
         the longest replay the server accepts for activity, 7 days (the outage buffer''s limit, R8.12, D643, OQ-172),
-        has passed after it, so the figures of a month never change between two reads. Before then every row has
-        actual_minutes and ratio null and suppressed "the month is not final", and final_from says when it will be. A
+        has passed after it, so the figures of a month never change between two reads. Before then every row has ratio
+        null and suppressed "the month is not final", with the reader''s own share in actual_minutes (null when the
+        reader has none), and final_from says when it will be. A
         row''s time counts from the first month the accounting reads answer, and a step, run or item row whose run
         started before that month (an item''s earliest run), or a kind of work''s row when the run of any sample of its
         block did, has actual_minutes and ratio null and suppressed "past retention", with no share of the reader''s,
