@@ -68,10 +68,13 @@ export type MoveRule = (card: WorkCard, to: CardPlace) => string | null;
 
 /**
  * The rules every board keeps: the item's state machine, and work someone is doing now never changes hands. A move
- * the state machine refuses names the columns of this board the card can go to instead.
+ * the state machine refuses names the columns of this board the card can go to instead. When lanes only group (by
+ * plan, milestone or priority, `laneMoves` false) a card keeps its lane, and a move that would change it is refused
+ * whole, its column too (R57.7): such a move would name a plan, a milestone or a priority, which a move never does.
  */
-export function defaultRefusal(columns: readonly WorkColumn[]): MoveRule {
+export function defaultRefusal(columns: readonly WorkColumn[], laneMoves = true): MoveRule {
   return (card, to) => {
+    if (to.lane !== card.lane && !laneMoves) return `${card.title} stays in its lane: lanes here only group the cards. Give to… changes who does it.`;
     if (to.lane !== card.lane && card.lockedBy) return `${card.lockedBy} is working on it: ask for a handoff instead.`;
     if (to.column !== card.column && card.moves && !card.moves.includes(to.column)) {
       const from = columns.find((one) => one.key === card.column)?.label ?? card.column;
@@ -126,11 +129,12 @@ export interface MoveMenu {
 
 /**
  * The "Move to…" menu of a card, the one-pointer alternative to every drag (WCAG 2.5.7): Column (the moves its
- * state machine allows), Give to (the people and team lanes, when lanes are assignments), Place (top of its column).
+ * state machine allows), Give to (Nobody yet, the team and the people lanes, in the board's order, when lanes are
+ * assignments), Place (top of its column).
  */
 export function moveMenu(card: WorkCard, columns: readonly WorkColumn[], lanes: readonly WorkLane[], laneMoves: boolean): MoveMenu {
   const allowed = columns.filter((one) => one.key !== card.column && (!card.moves || card.moves.includes(one.key)));
-  const others = laneMoves && !card.lockedBy ? lanes.filter((one) => one.key !== card.lane && one.mark.kind !== 'group' && one.mark.kind !== 'nobody') : [];
+  const others = laneMoves && !card.lockedBy ? lanes.filter((one) => one.key !== card.lane && one.mark.kind !== 'group') : [];
   return {columns: allowed, lanes: others, top: columns.find((one) => one.key === card.column) ?? null};
 }
 

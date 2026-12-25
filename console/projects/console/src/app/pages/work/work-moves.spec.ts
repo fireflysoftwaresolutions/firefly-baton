@@ -93,11 +93,28 @@ function boardOf(cards: BoardCard[]): Board {
   } as Board;
 }
 
+/** The same work grouped by plan: the cards in P-7's lane, nothing yet in P-9's. Lanes by plan only group (H5). */
+function byPlan(cards: BoardCard[]): Board {
+  const lane = (key: string, label: string, here: BoardCard[]) => ({
+    key,
+    kind: 'plan' as const,
+    label,
+    holder: null,
+    load: null,
+    cells: STATES.map((state) => {
+      const inCell = here.filter((one) => one.state === state);
+      return {state, count: inCell.length, over_limit: false, next_cursor: null, cards: inCell};
+    }),
+  });
+  return {...boardOf([]), by: 'plan', lane_moves: false, lanes: [lane('P-7', 'P-7 EU fee study', cards), lane('P-9', 'P-9 Pricing interviews', [])]} as Board;
+}
+
 @Component({
   imports: [WorkPage, ToastOutlet],
-  template: `<bt-work-page org="acme" project="eu-fee-launch" [responsible]="responsible()" [type]="type()" /><bt-toasts />`,
+  template: `<bt-work-page org="acme" project="eu-fee-launch" [by]="by()" [responsible]="responsible()" [type]="type()" /><bt-toasts />`,
 })
 class Host {
+  readonly by = signal<string | undefined>(undefined);
   readonly responsible = signal<string | undefined>(undefined);
   readonly type = signal<string | undefined>(undefined);
 }
@@ -123,7 +140,7 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, on
   }
 }
 
-async function render(board: Board, reader: typeof ben = lea, address: {responsible?: string; type?: string; as_of?: string} = {}, onBoard?: (request: TestRequest) => void) {
+async function render(board: Board, reader: typeof ben = lea, address: {by?: string; responsible?: string; type?: string; as_of?: string} = {}, onBoard?: (request: TestRequest) => void) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   if (address.as_of) await TestBed.inject(Router).navigateByUrl(`/?as_of=${address.as_of}`);
   const session = TestBed.inject(ConsoleSession);
@@ -137,6 +154,7 @@ async function render(board: Board, reader: typeof ben = lea, address: {responsi
   http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', your_role: 'maintainer'})], next_cursor: null});
   await loading;
   const fixture = TestBed.createComponent(Host);
+  fixture.componentInstance.by.set(address.by);
   fixture.componentInstance.responsible.set(address.responsible);
   fixture.componentInstance.type.set(address.type);
   await serve(fixture, board, undefined, onBoard);
@@ -165,8 +183,25 @@ async function render(board: Board, reader: typeof ben = lea, address: {responsi
     dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.click();
     await fixture.whenStable();
   };
-  return {fixture, element, cardEl, cell, placeOf, drag, giveReason};
+  /** Opens the Move to menu from the sheet of the card open in it, and returns the menu. */
+  const moveTo = async () => {
+    [...element.querySelectorAll<HTMLButtonElement>('bt-sheet button')].find((button) => button.textContent?.trim() === 'Move to…')!.click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    return element.querySelector<HTMLElement>('.pop.menu')!;
+  };
+  /** Opens a card's sheet with its title, then its Move to menu. */
+  const openMoveTo = async (id: string) => {
+    cardEl(id).querySelector<HTMLButtonElement>('.wlink')!.click();
+    await fixture.whenStable();
+    return moveTo();
+  };
+  return {fixture, element, cardEl, cell, placeOf, drag, giveReason, moveTo, openMoveTo};
 }
+
+/** A menu's groups and its choices, in order. */
+const groupsOf = (menu: HTMLElement) => [...menu.querySelectorAll('.pick-group')].map((group) => group.textContent?.trim());
+const choicesOf = (menu: HTMLElement) => [...menu.querySelectorAll('button')].map((button) => button.textContent?.trim());
 
 const moves = () => http().match((request) => request.url.endsWith(':move'));
 
@@ -244,6 +279,79 @@ describe('WorkPage moves', () => {
     expect(placeOf('DAT-5')).toBe('Ready, Cara Lind');
     expect(visibleText(cardEl('DAT-5'))).toContain('Ben asks to take');
     expect(visibleText(element.querySelector('bt-toasts [role=status] .msg'))).toBe('You asked to take “DE fee volumes”. Lea Park decides; until then it stays with Cara Lind.');
+  });
+});
+
+describe('WorkPage lanes', () => {
+  it('keeps a card dragged towards another plan in its plan’s lane, offers columns and its place in Move to, and by person the people and Nobody yet (AC-347)', async () => {
+    const {fixture, element, cardEl, cell, placeOf, moveTo, openMoveTo} = await render(byPlan([doc3]), lea, {by: 'plan'});
+    // Lanes by plan only group the cards: P-9's lane accepts no drop, nothing is sent, and DOC-3 stays in P-7's lane.
+    const transfer = new DataTransfer();
+    cardEl('DOC-3').dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    const p9 = cell('Ready, P-9 Pricing interviews');
+    p9.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    expect(p9.dataset['drop']).toBe('no');
+    p9.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    cardEl('DOC-3').dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer: transfer}));
+    await serve(fixture, byPlan([doc3]));
+    expect(moves()).toEqual([]);
+    expect(placeOf('DOC-3')).toBe('Ready, P-7 EU fee study');
+
+    // Its Move to menu offers the columns its state machine allows and the top of its column, and no lane.
+    const menu = await openMoveTo('DOC-3');
+    expect(groupsOf(menu)).toEqual(['Column', 'Place']);
+    expect(choicesOf(menu)).toEqual(['In progress', 'Blocked', 'Top of Ready']);
+    // Choosing the grouping elsewhere on the page closes the menu.
+    await userEvent.click(element.querySelector('h1')!);
+    await fixture.whenStable();
+    expect(menu.matches(':popover-open')).toBe(false);
+
+    // Grouped by person, the same menu, from the sheet still open, lists the lanes Lea may move DOC-3 to: Nobody yet and Cara.
+    fixture.componentInstance.by.set('person');
+    await serve(fixture, boardOf([doc3, dat5]));
+    expect(placeOf('DOC-3')).toBe('Ready, Ben Okafor');
+    await moveTo();
+    expect(groupsOf(menu)).toEqual(['Column', 'Give to', 'Place']);
+    expect(choicesOf(menu)).toEqual(['In progress', 'Blocked', 'Nobody yet', 'Cara Lind', 'Top of Ready']);
+  });
+
+  it('moves another person’s card to Nobody yet from Move to with the reason the API asks for', async () => {
+    const {fixture, element, placeOf, giveReason, openMoveTo} = await render(boardOf([doc3, dat5]), lea);
+    const menu = await openMoveTo('DOC-3');
+    [...menu.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Nobody yet')!.click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    const dialog = element.querySelector('bt-reason-dialog dialog[open]');
+    expect(visibleText(dialog?.querySelector('h1') ?? null)).toBe('Move “Fee table summary” to Nobody yet?');
+    expect(visibleText(dialog)).toContain('Ben Okafor is told, with your reason. Anyone in EU fee launch can then ask to take it.');
+    expect(moves()).toEqual([]);
+    await giveReason('Ben moved to the pricing study');
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...doc3, responsible: null, version: 4}, take_request: null, warnings: []});
+    });
+    expect(sent).toEqual({base_version: 3, responsible: null, assignment_reason: 'Ben moved to the pricing study'});
+    expect(placeOf('DOC-3')).toBe('Ready, Nobody yet');
+  });
+
+  it('hands back the mover’s own card dragged to Nobody yet, with a reason', async () => {
+    const {fixture, element, placeOf, drag, giveReason} = await render(boardOf([doc3, dat5]), ben);
+    await drag('DOC-3', 'Ready, Nobody yet');
+    const dialog = element.querySelector('bt-reason-dialog dialog[open]');
+    expect(visibleText(dialog?.querySelector('h1') ?? null)).toBe('Hand back “Fee table summary”?');
+    expect(visibleText(dialog)).toContain('It goes back to nobody, and anyone in EU fee launch can ask to take it.');
+    expect(moves()).toEqual([]);
+    await giveReason('I am on the pricing study now');
+    let sent: unknown = null;
+    await serve(fixture, boardOf([doc3, dat5]), (request) => {
+      sent = request.request.body;
+      request.flush({item: {}, card: {...doc3, responsible: null, version: 4}, take_request: null, warnings: []});
+    });
+    expect(sent).toEqual({base_version: 3, responsible: null, assignment_reason: 'I am on the pricing study now'});
+    expect(placeOf('DOC-3')).toBe('Ready, Nobody yet');
   });
 });
 

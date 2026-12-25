@@ -188,7 +188,11 @@ interface Held {
         @if (menu.lanes.length) {
           <p class="pick-group">Give to</p>
           @for (lane of menu.lanes; track lane.key) {
-            <button type="button" (click)="giveFromMenu(lane.key)">{{ lane.name }}</button>
+            @if (lane.mark.kind === 'nobody') {
+              <button type="button" (click)="fromMenu({column: menuCard()!.column, lane: lane.key})">{{ lane.name }}</button>
+            } @else {
+              <button type="button" (click)="giveFromMenu(lane.key)">{{ lane.name }}</button>
+            }
           }
         }
         @if (menu.top) {
@@ -254,7 +258,7 @@ export class WorkBoard {
 
   private readonly refusal = computed<MoveRule>(() => {
     const own = this.rule();
-    const base = defaultRefusal(this.columns());
+    const base = defaultRefusal(this.columns(), this.laneMoves());
     return (card, to) => base(card, to) ?? own?.(card, to) ?? null;
   });
   protected readonly menu = computed(() => {
@@ -395,7 +399,7 @@ export class WorkBoard {
     afterNextRender(() => (menu as HTMLElement & {showPopover(options?: {source?: HTMLElement}): void}).showPopover({source: trigger}), {injector: this.injector});
   }
 
-  /** The menu's Give to group opens Give to… with that person chosen. */
+  /** The menu's Give to group opens Give to… with that person or team chosen; its Nobody yet is a move to that lane. */
   protected giveFromMenu(lane: string): void {
     const card = this.menuCard();
     this.closeMenu();

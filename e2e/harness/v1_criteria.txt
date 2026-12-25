@@ -342,7 +342,7 @@ AC-343	named	Five pending at most, and the page shows baton's own words
 AC-344	named	A person's own actions renew their lock, with an hour's notice before it ends
 AC-345	named	A distribution by capability proposes a person
 AC-346	named	An agent never gets more than its person has free
-AC-347	open	Lanes by plan group the cards and offer no lane move
+AC-347	named	Lanes by plan group the cards and offer no lane move
 AC-348	open	The person answers from their own chat through the confirmed tools
 AC-349	open	The console creates a work item from its template
 AC-350	open	The console creates a project for a lead's team

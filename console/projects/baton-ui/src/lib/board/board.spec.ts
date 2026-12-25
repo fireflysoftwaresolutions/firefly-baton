@@ -4,7 +4,7 @@ import {page} from 'vitest/browser';
 import {expectNoAxeViolations, visibleText} from '../../../testing';
 import {Tips} from '../tooltip/tooltip';
 import {WorkBoard} from './board';
-import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad, moveMenu, moveMessage, stepFrom} from './board-model';
+import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad, defaultRefusal, moveMenu, moveMessage, stepFrom} from './board-model';
 
 const COLUMNS: WorkColumn[] = [
   {key: 'ready', label: 'Ready'},
@@ -16,6 +16,8 @@ const LANES: WorkLane[] = [
   {key: 'ana', name: 'Ana Ruiz', mark: {kind: 'person', name: 'Ana Ruiz'}},
   {key: 'ben', name: 'Ben Okafor', mark: {kind: 'person', name: 'Ben Okafor'}, note: {text: 'away until Jan 6', warn: true}},
 ];
+/** The Nobody yet lane, which a board by person shows first. */
+const NOBODY: WorkLane = {key: 'unassigned', name: 'Nobody yet', mark: {kind: 'nobody'}};
 const card = (id: string, title: string, column: string, lane: string, extra: Partial<WorkCard> = {}): WorkCard => ({
   id,
   title,
@@ -39,12 +41,13 @@ const CARDS: WorkCard[] = [
 
 @Component({
   imports: [WorkBoard],
-  template: `<bt-work-board [columns]="columns" [lanes]="lanes" [cards]="cards()" [readOnly]="readOnly()" (moved)="onMove($event)" (opened)="openedIds.push($event.id)" (give)="gives.push([$event.card.id, $event.to])" />`,
+  template: `<bt-work-board [columns]="columns" [lanes]="lanes()" [cards]="cards()" [laneMoves]="laneMoves()" [readOnly]="readOnly()" (moved)="onMove($event)" (opened)="openedIds.push($event.id)" (give)="gives.push([$event.card.id, $event.to])" />`,
 })
 class Host {
   readonly columns = COLUMNS;
-  readonly lanes = LANES;
+  readonly lanes = signal(LANES);
   readonly cards = signal(CARDS);
+  readonly laneMoves = signal(true);
   readonly readOnly = signal(false);
   readonly moves: WorkMove[] = [];
   readonly openedIds: string[] = [];
@@ -91,6 +94,20 @@ describe('board model', () => {
     expect(menu.top?.label).toBe('Ready');
     expect(moveMenu(CARDS[1], COLUMNS, LANES, true).lanes).toEqual([]);
     expect(moveMenu(CARDS[0], COLUMNS, LANES, false).lanes).toEqual([]);
+  });
+
+  it('offers Nobody yet in Move to beside the other people when lanes are people', () => {
+    expect(moveMenu(CARDS[0], COLUMNS, [NOBODY, ...LANES], true).lanes.map((one) => one.name)).toEqual(['Nobody yet', 'Ben Okafor']);
+    expect(moveMenu({...CARDS[0], lane: 'unassigned', responsible: null}, COLUMNS, [NOBODY, ...LANES], true).lanes.map((one) => one.name)).toEqual(['Ana Ruiz', 'Ben Okafor']);
+  });
+
+  it('refuses a card another lane when lanes only group, the column move with it, and lets it change columns in its lane', () => {
+    const refuse = defaultRefusal(COLUMNS, false);
+    const stays = 'Interview two DE acquirers stays in its lane: lanes here only group the cards. Give to… changes who does it.';
+    expect(refuse(CARDS[0], {column: 'ready', lane: 'ben'})).toBe(stays);
+    expect(refuse(CARDS[0], {column: 'in_progress', lane: 'ben'})).toBe(stays);
+    expect(refuse(CARDS[0], {column: 'in_progress', lane: 'ana'})).toBeNull();
+    expect(defaultRefusal(COLUMNS, true)(CARDS[0], {column: 'ready', lane: 'ben'})).toBeNull();
   });
 
   it('confirms a move with where it went and a column over its limit', () => {
@@ -262,6 +279,40 @@ describe('WorkBoard', () => {
     await fixture.whenStable();
     expect(host.moves.map((move) => [move.card.id, move.to.column, move.how])).toEqual([['T-2', 'in_review', 'drag']]);
     expect(anaReview.hasAttribute('data-drop')).toBe(false);
+  });
+
+  it('keeps a card dropped on a lane that only groups in its lane, and says why', async () => {
+    const {fixture, board, cardEl, columnOf, host} = await render();
+    host.laneMoves.set(false);
+    await fixture.whenStable();
+    const transfer = new DataTransfer();
+    cardEl('T-1').dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    const benReady = [...board.querySelectorAll<HTMLElement>('.wb-col')].find((cell) => cell.getAttribute('aria-label') === 'Ready, Ben Okafor')!;
+    benReady.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    expect(benReady.dataset['drop']).toBe('no');
+    benReady.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    expect(host.moves).toEqual([]);
+    expect(columnOf('T-1')).toBe('Ready, Ana Ruiz');
+    expect(cardEl('T-1').querySelector('.refused')?.textContent?.trim()).toBe('Interview two DE acquirers stays in its lane: lanes here only group the cards. Give to… changes who does it.');
+  });
+
+  it('moves a card to Nobody yet from Move to, where the other people open Give to…', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    host.lanes.set([NOBODY, ...LANES]);
+    await fixture.whenStable();
+    host.board().openMoveMenu(host.cards()[0], cardEl('T-1'));
+    await fixture.whenStable();
+    const menu = board.querySelector('.pop.menu') as HTMLElement;
+    const giveTo = [...menu.querySelectorAll('button')].map((button) => button.textContent);
+    expect(giveTo.slice(giveTo.indexOf('In progress') + 1, giveTo.indexOf('Top of Ready'))).toEqual(['Nobody yet', 'Ben Okafor']);
+    [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Nobody yet')!.click();
+    await fixture.whenStable();
+    expect(menu.matches(':popover-open')).toBe(false);
+    expect(host.moves.map((move) => [move.card.id, move.to.column, move.to.lane, move.how])).toEqual([['T-1', 'ready', 'unassigned', 'menu']]);
+    expect(host.gives).toEqual([]);
   });
 
   it('collapses a lane from its head', async () => {

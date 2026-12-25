@@ -396,8 +396,10 @@ export class WorkPage {
     if (card) afterNextRender(() => document.querySelector<HTMLElement>(`bt-work-board [id$="-t-${CSS.escape(card.id)}"]`)?.focus(), {injector: this.injector});
   }
 
+  /** The card as the board shows it now: the sheet stays open while the board reloads or changes its lanes. */
   protected moveFromSheet(trigger: HTMLElement): void {
-    const card = this.sheetCard();
+    const open = this.sheetCard();
+    const card = open ? (this.cards().find((one) => one.id === open.id) ?? open) : null;
     if (card) this.workBoard()?.openMoveMenu(card, trigger);
   }
 
@@ -463,12 +465,19 @@ export class WorkPage {
     if (move.to.lane !== move.from.lane) {
       const lane = this.board()?.lanes.find((one) => one.key === move.to.lane);
       request.responsible = this.assigneeOf(lane);
-      if (card.responsible && request.responsible !== null) {
+      const holder = card.responsible ? (card.responsible.member?.display_name ?? 'The team') : null;
+      if (holder && request.responsible !== null) {
         const name = lane?.label ?? 'them';
-        const holder = card.responsible.member?.display_name ?? 'The team';
         needsReason ??= this.isReaderLane(lane)
           ? {heading: `Take “${card.title}”?`, lead: `${holder} is told, with your reason. If you may not give it to yourself, it becomes your request to take it.`, label: 'Why, shown to the people it changes', action: 'Take it'}
           : {heading: `Give “${card.title}” to ${name}?`, lead: `${holder} is told, with your reason.`, label: 'Why, shown to the people it changes', action: `Give it to ${name}`};
+      } else if (holder) {
+        // To Nobody yet: the responsible's own hand back, or someone else's work taken from them; both need a reason (R54.11).
+        const scope = this.scopeName();
+        const own = !!card.responsible?.member && card.responsible.member.id === this.readerId();
+        needsReason ??= own
+          ? {heading: `Hand back “${card.title}”?`, lead: `It goes back to nobody, and anyone in ${scope} can ask to take it.`, label: 'Why, shown to the people it changes', action: 'Hand it back'}
+          : {heading: `Move “${card.title}” to ${lane?.label ?? 'Nobody yet'}?`, lead: `${holder} is told, with your reason. Anyone in ${scope} can then ask to take it.`, label: 'Why, shown to the people it changes', action: 'Move it'};
       }
     }
     if (needsReason) {
