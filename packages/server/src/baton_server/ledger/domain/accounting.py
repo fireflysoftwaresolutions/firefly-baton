@@ -36,6 +36,7 @@ ACTIVE_TAIL: Final = dt.timedelta(minutes=5)
 MINIMUM_PEOPLE: Final = 3
 SUPPRESSED: Final = "fewer than 3 people"
 NOT_FINAL: Final = "the month is not final"
+DAY_NOT_FINAL: Final = "the day is not final"
 REPLAY_BOUND: Final = dt.timedelta(days=7)
 """The oldest activity the server accepts, the outage buffer's limit (R8.12, D643): a month is final this long after it
 ends (OQ-172)."""
@@ -317,6 +318,11 @@ class CalendarMonth(ValueObject):
         today = _midnight(now.astimezone(self.zone).date(), self.zone)
         return min(self.end, max(self.start, today))
 
+    def final_through(self, now: dt.datetime) -> dt.datetime:
+        """The end of its last day whose end is at least the replay bound before ``now`` (D1019): no replayed event
+        can add time to a day before it any more."""
+        return self.ended_through(now - REPLAY_BOUND)
+
 
 def calendar_month(value: str | None, tz: ZoneInfo, now: dt.datetime) -> CalendarMonth:
     """``YYYY-MM`` in ``tz``; 422 at ``/month`` for none, another form, or a month that has not started (D986)."""
@@ -343,6 +349,18 @@ def month_parts(spans: Iterable[Span], tz: ZoneInfo) -> dict[str, list[Span]]:
             parts.setdefault(f"{local:%Y-%m}", []).append(replace(span, start=lower, end=upper))
             lower = upper
     return parts
+
+
+def settled(spans: Iterable[Span], final_end: dt.datetime, reader_member_id: uuid.UUID | None) -> list[Span]:
+    """The time a read may count (D1019): everyone's before ``final_end``, and after it only the reader's own, since a
+    replay can still add to those days and two reads would differ by one person's late time."""
+    found: list[Span] = []
+    for span in spans:
+        if span.start < final_end:
+            found.append(replace(span, end=min(span.end, final_end)))
+        if span.end > final_end and reader_member_id is not None and span.member_id == reader_member_id:
+            found.append(replace(span, start=max(span.start, final_end)))
+    return found
 
 
 def calendar_days(start: dt.datetime, end: dt.datetime, tz: ZoneInfo) -> list[tuple[str, dt.datetime, dt.datetime]]:

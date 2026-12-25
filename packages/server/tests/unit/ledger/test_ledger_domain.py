@@ -19,6 +19,7 @@ from baton_server.ledger.domain.accounting import (
     figure,
     numbered_rows,
     place_event,
+    settled,
     zone,
 )
 from baton_server.ledger.domain.approvals import (
@@ -659,6 +660,29 @@ def test_a_month_counts_through_its_last_ended_day_and_is_final_seven_days_after
     assert (december.is_final(final - dt.timedelta(seconds=1)), december.is_final(final)) == (False, True)
     with pytest.raises(ValidationFailed):
         zone("Mars/Olympus")
+
+
+def test_an_ended_day_counts_others_time_only_once_the_replay_bound_has_passed_after_it() -> None:
+    """D1019: an event replayed up to 7 days late could still add one person's time to a day already read, so a day
+    6 days past its end counts only the reader's own time, and 7 days past it counts everyone's."""
+    december = calendar_month("2026-12", zone("UTC"), NOW)
+    day = [
+        Span(
+            uuid.UUID(int=n),
+            member,
+            dt.datetime(2026, 12, 14, 9, tzinfo=dt.UTC),
+            dt.datetime(2026, 12, 14, 10, tzinfo=dt.UTC),
+        )
+        for n, member in enumerate((ANA, BEN, CARA))
+    ]
+    ended = dt.datetime(2026, 12, 15, tzinfo=dt.UTC)
+
+    six, seven = (december.final_through(ended + dt.timedelta(days=days)) for days in (6, 7))
+
+    assert (six, seven) == (dt.datetime(2026, 12, 14, tzinfo=dt.UTC), ended)
+    assert [span.member_id for span in settled(day, six, ANA)] == [ANA]
+    assert settled(day, six, LEA) == []
+    assert figure(settled(day, seven, LEA), LEA).wall_minutes == 60.0
 
 
 def test_an_estimate_shows_no_ratio_against_a_share_of_the_time() -> None:

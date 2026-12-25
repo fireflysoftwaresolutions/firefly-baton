@@ -23,6 +23,7 @@ from baton_server.ledger.application.ports import Directory, Execution, Interval
 from baton_server.ledger.application.views import EstimateRow, EstimatesView, ExportView, TimeView
 from baton_server.ledger.domain.accounting import (
     BLOCK,
+    DAY_NOT_FINAL,
     NOT_FINAL,
     SUPPRESSED,
     ActiveInterval,
@@ -44,6 +45,7 @@ from baton_server.ledger.domain.accounting import (
     numbered_rows,
     place_event,
     replayable,
+    settled,
     time_report,
     withheld,
     zone,
@@ -205,14 +207,24 @@ class AccountingService:
     async def _report(
         self, principal: Principal, scope: ScopeKind, scope_id: str, month_key: str | None
     ) -> tuple[CalendarMonth, dt.datetime, Figure, dict[GroupBy, list[Group]]]:
-        """The month through its last ended day (C-SN-08): its total and its groups under every partition."""
+        """The month through its last ended day (C-SN-08): its total and its groups under every partition. A day
+        counts others' time only once the replay bound has passed after it (D1019); a younger ended day is a group of
+        the reader's own time, "the day is not final"."""
         month, now = await self._month(principal, month_key)
         query = await self._query(principal, scope, scope_id)
         end = month.ended_through(now)
-        spans = await self._spans(principal, query, month.start, end, now) if end > month.start else []
+        final = min(end, month.final_through(now))
+        found = await self._spans(principal, query, month.start, end, now) if end > month.start else []
+        spans = settled(found, final, principal.member_id)
         days = calendar_days(month.start, end, month.zone)
-        running = [(lower, upper) for _, lower, upper in days] if end < month.end else None
+        running = [(lower, upper) for _, lower, upper in days] if final < month.end else None
         total, groups = time_report(spans, await self._partitions(principal, spans, days), running, principal.member_id)
+        young = day_parts(found, [day for day in days if day[1] >= final])
+        groups[GroupBy.DAY] = sorted(
+            [group for group in groups[GroupBy.DAY] if group.key not in {key for key, _ in young}]
+            + [Group(key, withheld(part, principal.member_id, DAY_NOT_FINAL)) for key, part in young],
+            key=lambda group: group.key,
+        )
         return month, end, total, groups
 
     async def time(self, query: AccountingTime) -> TimeView:

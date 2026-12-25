@@ -676,9 +676,8 @@ async def test_a_link_naming_a_result_by_its_id_takes_that_results_project_when_
 
 # -- accounting --------------------------------------------------------------------------------------------------
 
-
 CLOSED = dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.UTC)
-DECEMBER_22 = dt.datetime(2026, 12, 22, 10, 0, tzinfo=dt.UTC)  # December 21 has ended
+SETTLED = dt.datetime(2026, 12, 29, 10, 0, tzinfo=dt.UTC)  # December 21 ended 7 days ago: no replay can add to it
 DECEMBER_FINAL = dt.datetime(2027, 1, 8, tzinfo=dt.UTC)  # December's end plus the 7-day replay bound
 
 
@@ -709,7 +708,7 @@ def interval(
 async def test_parallel_sessions_are_one_hour_of_wall_time_and_three_of_agent_time_to_their_member(
     harness: Harness,
 ) -> None:
-    harness.clock.current = DECEMBER_22
+    harness.clock.current = SETTLED
     for n in range(3):
         await harness.intervals.add(interval(ANA, uuid.UUID(int=n + 1), 0, 60, project=harness.project))
     view = await harness.accounting.time(AccountingTime(principal(ANA), "member", "me", month="2026-12"))
@@ -730,7 +729,7 @@ async def test_the_minutes_spent_on_an_item_add_up_its_readers_activities(harnes
 async def test_an_items_time_over_two_people_shows_a_lead_no_figure_and_each_their_own(harness: Harness) -> None:
     await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 30, project=harness.project))
     await harness.intervals.add(interval(BEN, uuid.UUID(int=2), 10, 50, project=harness.project))
-    harness.clock.current = DECEMBER_22
+    harness.clock.current = SETTLED
     lea = await harness.accounting.time(
         AccountingTime(principal(LEA), "item", harness.item, group_by="day", month="2026-12")
     )
@@ -768,8 +767,6 @@ async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harn
     # blocks of 20 samples, so two samples make no kind row
     assert "kind_of_work:backend" not in rows
 
-    # frontend has one sample, no complete block of 20: no kind of work row yet
-
 
 async def test_estimates_meet_actuals_per_step_run_item_and_kind_of_work(harness: Harness) -> None:
     """AC-507 (R36.3): Estimates meet actuals per step, run, item and kind of work: Ana's run U-1 in T-1 had "api"
@@ -804,6 +801,7 @@ async def test_estimates_meet_actuals_per_step_run_item_and_kind_of_work(harness
 
     view = await harness.accounting.estimates(AccountingEstimates(principal(ANA), run_id=run, month="2026-12"))
 
+    # frontend has one sample, no complete block of 20: no kind of work row yet
     assert [(row.ref, row.estimate_minutes, row.actual_minutes, row.ratio) for row in view.rows] == [
         (f"step:{encode('stp', api)}", 60, 84.0, 1.4),
         (f"step:{encode('stp', ui)}", 60, 60.0, 1.0),
@@ -860,6 +858,7 @@ async def test_a_run_whose_steps_leave_one_persons_time_unnumbered_shows_no_numb
         Planned(NodeRef.of(NodeType.STEP, b), 30, "backend", frozenset({b}), closed_at=CLOSED),
         Planned(NodeRef.of(NodeType.RUN, run_b), 30, None, frozenset({b}), item_b.id, closed_at=CLOSED),
     ]
+    harness.clock.current = DECEMBER_FINAL
 
     view = await harness.accounting.estimates(
         AccountingEstimates(principal(LEA), project_id=harness.project, month="2026-12")

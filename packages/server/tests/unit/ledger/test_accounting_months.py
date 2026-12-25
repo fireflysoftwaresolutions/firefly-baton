@@ -34,6 +34,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
 DAN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000f0f0")
 KIND = "review"
 NOT_FINAL = "the month is not final"
+DAY_NOT_FINAL = "the day is not final"
 SUPPRESSED = "fewer than 3 people"
 
 
@@ -170,12 +171,12 @@ async def ab101(payments: Harness) -> None:
 
 
 async def test_bens_fifty_minutes_are_never_a_time_reports_total_minus_its_days(payments: Harness) -> None:
-    """AB-101: on December 16, Lea's December by day shows December 14's 105 minutes and withholds December 15 and the
-    total, since the withheld day covers one person; by item and without groups the total stays withheld, so no
-    figure minus another gives Ben's 50 minutes."""
+    """AB-101: on December 23, once the replay bound has passed after both days, Lea's December by day shows December
+    14's 105 minutes and withholds December 15 and the total, since the withheld day covers one person; by item and
+    without groups the total stays withheld, so no figure minus another gives Ben's 50 minutes."""
     await ab101(payments)
     project = encode("prj", payments.project)
-    payments.clock.current = at(16, 10)
+    payments.clock.current = at(23, 10)
 
     def read(group_by: str | None) -> AccountingTime:
         return AccountingTime(principal(LEA), "project", project, group_by=group_by, month="2026-12")
@@ -190,30 +191,30 @@ async def test_bens_fifty_minutes_are_never_a_time_reports_total_minus_its_days(
     ]
     assert {(v.total.wall_minutes, v.total.suppressed) for v in (by_day, by_item, total)} == {(None, SUPPRESSED)}
     assert [(g.figure.wall_minutes, g.figure.suppressed) for g in by_item.groups] == [(None, SUPPRESSED)]
-    assert (by_day.month, by_day.end) == ("2026-12", at(16, 0))
+    assert (by_day.month, by_day.end) == ("2026-12", at(23, 0))
 
 
 async def test_two_reads_of_the_running_month_on_one_day_give_the_same_figures(payments: Harness) -> None:
-    """AB-101: Lea reads December twice on December 15, before and after Ben works: both count through December 14."""
+    """AB-101: Lea reads December twice on December 22, before and after Ben works: both count through December 21."""
     for member, hour, minutes in ((ANA, 9, 45), (BEN, 10, 30), (CARA, 11, 30)):
         await worked(payments, member, at(14, hour), minutes)
     project = encode("prj", payments.project)
     read = AccountingTime(principal(LEA), "project", project, group_by="day", month="2026-12")
-    payments.clock.current = at(15, 8)
+    payments.clock.current = at(22, 8)
     before = await payments.accounting.time(read)
-    await worked(payments, BEN, at(15, 9), 50)
-    payments.clock.current = at(15, 12)
+    await worked(payments, BEN, at(22, 9), 50)
+    payments.clock.current = at(22, 12)
     after = await payments.accounting.time(read)
 
     assert (before.total, before.groups, before.end) == (after.total, after.groups, after.end)
-    assert (after.total.wall_minutes, after.end) == (105.0, at(15, 0))
+    assert (after.total.wall_minutes, after.end) == (105.0, at(22, 0))
 
 
 async def test_the_export_withholds_what_its_total_would_show_by_difference(payments: Harness) -> None:
     """C-SN-08: the export's day rows withhold December 15, and its item row, which would be the withheld total,
     is withheld too; December 14 keeps its number."""
     await ab101(payments)
-    payments.clock.current = at(16, 10)
+    payments.clock.current = at(23, 10)
 
     view = await payments.accounting.export(
         AccountingExport(principal(LEA), "project", encode("prj", payments.project), month="2026-12")
@@ -231,7 +232,7 @@ async def test_an_ended_months_total_minus_its_shown_days_is_never_one_persons_t
     item group, which would add up to that total, is withheld with it; December 14 keeps its number."""
     await ab101(payments)
     project = encode("prj", payments.project)
-    payments.clock.current = at(2, 10, month=1, year=2027)
+    payments.clock.current = at(9, 10, month=1, year=2027)  # its last day is 7 days past its end
 
     def read(group_by: str) -> AccountingTime:
         return AccountingTime(principal(LEA), "project", project, group_by=group_by, month="2026-12")
@@ -250,7 +251,7 @@ async def test_a_groups_day_by_day_growth_in_the_running_month_is_withheld(payme
     await ab101(payments)
     for member in (ANA, CARA, DAN):
         await harness_without_item(payments, member, at(15, 14), 10)
-    payments.clock.current = at(16, 10)
+    payments.clock.current = at(23, 10)
 
     view = await payments.accounting.time(
         AccountingTime(principal(LEA), "project", encode("prj", payments.project), group_by="item", month="2026-12")
@@ -278,6 +279,35 @@ async def harness_without_item(harness: Harness, member: uuid.UUID, start: dt.da
             start + dt.timedelta(minutes=minutes - 5),
         )
     )
+
+
+async def test_a_day_younger_than_the_replay_bound_shows_each_reader_only_their_own_time(payments: Harness) -> None:
+    """D1019: an activity event replayed up to 7 days late could still add one person's time to a day already read,
+    so six days after December 14 ends, Lea reads no number for it and Ana only her own 45 minutes; seven days after,
+    Lea reads its 105."""
+    for member, hour, minutes in ((ANA, 9, 45), (BEN, 10, 30), (CARA, 11, 30)):
+        await worked(payments, member, at(14, hour), minutes)
+    project = encode("prj", payments.project)
+
+    def read(reader: uuid.UUID) -> AccountingTime:
+        return AccountingTime(principal(reader), "project", project, group_by="day", month="2026-12")
+
+    payments.clock.current = at(21, 0)
+    lea, ana = await payments.accounting.time(read(LEA)), await payments.accounting.time(read(ANA))
+    payments.clock.current = at(22, 0)
+    settled = await payments.accounting.time(read(LEA))
+
+    assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in lea.groups] == [
+        ("2026-12-14", None, DAY_NOT_FINAL)
+    ]
+    assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in ana.groups] == [
+        ("2026-12-14", 45.0, DAY_NOT_FINAL)
+    ]
+    assert lea.total.wall_minutes is None
+    assert [(g.key, g.figure.wall_minutes, g.figure.suppressed) for g in settled.groups] == [
+        ("2026-12-14", 105.0, None)
+    ]
+    assert settled.total.wall_minutes == 105.0
 
 
 # -- the month partition -----------------------------------------------------------------------------------------
