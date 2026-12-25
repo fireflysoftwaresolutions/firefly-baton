@@ -130,6 +130,36 @@ describe('TeamPage', () => {
       expect(value.scrollWidth).toBeLessThanOrEqual(value.clientWidth);
       expect(value.getBoundingClientRect().height).toBeGreaterThan(30);
     });
+
+    it('labels Agents and Open in each row with a term the keyboard and a tap reach, described by the column’s words', async () => {
+      await page.viewport(390, 844);
+      await withProjects();
+      const fixture = TestBed.createComponent(TeamPage);
+      fixture.componentRef.setInput('team', 'team_payments');
+      await fixture.whenStable();
+      http().expectOne((request) => request.url === '/v1/reports/team').flush(view);
+      await new Promise((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+      const row = (fixture.nativeElement as HTMLElement).querySelector('.team-list .row-item')!;
+      const cells = ['Agents', 'Open'].map((label) => row.querySelector<HTMLElement>(`[data-label="${label}"]`)!);
+      const terms = cells.map((cell) => cell.querySelector<HTMLButtonElement>('bt-term button'));
+      expect(terms.map((term) => (term ? visibleText(term) : null))).toEqual(['Agents', 'Open']);
+      expect(cells.map((cell) => [getComputedStyle(cell, '::before').content, cell.hasAttribute('data-tip')])).toEqual([
+        ['none', false],
+        ['none', false],
+      ]);
+      const tips = TestBed.inject(Tips);
+      const shown: (string | null)[] = [];
+      for (const term of terms) {
+        term!.focus();
+        await new Promise((resolve) => setTimeout(resolve));
+        shown.push(tips.current());
+      }
+      tips.hide();
+      expect(shown).toEqual(['Agents that worked in, or have open work in, the team’s projects', 'Open items and steps of each person and their agents, of what they take on at once']);
+      expect(terms.map((term) => term!.getAttribute('aria-describedby'))).toEqual(['tm-d-agents', 'tm-d-open']);
+      await expectNoAxeViolations(fixture.nativeElement as HTMLElement);
+    });
   });
 
   it('says what the list is in one line and explains Agents and Open in their tips, never in a paragraph (D588)', async () => {
@@ -145,8 +175,7 @@ describe('TeamPage', () => {
     expect(visibleText(list.querySelector(':scope > header'))).toBe('People Who works in the team’s project');
     const agents = 'Agents that worked in, or have open work in, the team’s projects';
     const open = 'Open items and steps of each person and their agents, of what they take on at once';
-    // The column header at 1440 is a term the keyboard reaches, its tip shown on focus and its words its description;
-    // the row label on a phone carries the same tip.
+    // The column header at 1440 is a term the keyboard reaches, its tip shown on focus and its words its description.
     const terms = [...list.querySelectorAll<HTMLElement>('.row-head button')];
     expect(terms.map((term) => visibleText(term))).toEqual(['Agents', 'Open']);
     // A head cuts a long word with an ellipsis, but never the focus ring of its term.
@@ -161,8 +190,9 @@ describe('TeamPage', () => {
     tips.hide();
     expect(shown).toEqual([agents, open]);
     expect(terms.map((term) => document.getElementById(term.getAttribute('aria-describedby') ?? '')?.textContent)).toEqual([`Agents: ${agents}.`, `Open: ${open}.`]);
-    expect(list.querySelector('.row-item [data-label=Agents]')?.getAttribute('data-tip')).toBe(agents);
-    expect(list.querySelector('.row-item [data-label=Open]')?.getAttribute('data-tip')).toBe(open);
+    // Each row's own terms are for a phone, where the head is hidden: here they are not shown, and no cell has a tip.
+    expect([...list.querySelectorAll('.row-item bt-term')].every((term) => getComputedStyle(term).display === 'none')).toBe(true);
+    expect(list.querySelectorAll('.row-item [data-label][data-tip]').length).toBe(0);
     // A screen reader still hears what the columns count: the tip is visual only.
     const described = list.getAttribute('aria-describedby')!;
     expect(list.querySelector(`#${described}`)?.textContent).toBe(`Agents: ${agents}. Open: ${open}.`);

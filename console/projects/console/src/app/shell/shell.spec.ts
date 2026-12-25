@@ -333,6 +333,16 @@ describe('Shell', () => {
     await expect.element(switcher).toBeInTheDocument();
   });
 
+  it('says Paused at a past moment with no tip, since the as-of banner under the header says the moment in words', async () => {
+    const fixture = await renderShell();
+    await TestBed.inject(Router).navigateByUrl(`${LIVE}?as_of=2026-12-20T16:00:00Z`);
+    await fixture.whenStable();
+    const paused = fixture.nativeElement.querySelector('bt-live-status [data-live="paused"]') as HTMLElement;
+    expect(visibleText(paused)).toBe('Paused');
+    expect(paused.hasAttribute('data-tip')).toBe(false);
+    expect(visibleText(fixture.nativeElement.querySelector('section.asof'))).toContain('As of Dec 20, 17:00.');
+  });
+
   it('shows the past moment as a banner across the shell, and Back to now drops it', async () => {
     const fixture = await renderShell();
     await TestBed.inject(Router).navigateByUrl(`${LIVE}?as_of=2026-12-20T16:00:00Z`);

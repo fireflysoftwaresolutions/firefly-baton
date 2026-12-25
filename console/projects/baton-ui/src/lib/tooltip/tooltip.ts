@@ -82,8 +82,11 @@ export class Tips {
     );
   }
 
-  /** Shows a text beside an element: a cut value or the name of an icon-only control. */
-  show(anchor: Element, text: string, how: 'pointer' | 'focus' = 'pointer'): void {
+  /**
+   * Shows a text beside an element: a cut value or the name of an icon-only control, below it; a term's hint above it
+   * when the viewport has room (`prefer`), so the value under or beside the term stays in view.
+   */
+  show(anchor: Element, text: string, how: 'pointer' | 'focus' = 'pointer', prefer: 'below' | 'above' = 'below'): void {
     const value = text.replace(/\s+/g, ' ').trim();
     if (!value) return;
     const tip = this.element();
@@ -91,7 +94,7 @@ export class Tips {
     this.byFocus = how === 'focus' || (this.byFocus && this.owner === anchor && this.isOpen());
     this.owner = anchor;
     if (!this.isOpen()) tip.showPopover();
-    this.place(anchor, tip);
+    this.place(anchor, tip, prefer);
   }
 
   hide(): void {
@@ -111,7 +114,7 @@ export class Tips {
     const explicit = target.closest('[data-tip]');
     if (explicit) {
       if (opened(explicit)) this.hide();
-      else this.show(explicit, explicit.getAttribute('data-tip') ?? '', how);
+      else this.show(explicit, explicit.getAttribute('data-tip') ?? '', how, explicit.getAttribute('data-tip-place') === 'above' ? 'above' : 'below');
       return;
     }
     // On focus, a part's tip never opens over an alert the focused element shows, such as a card's refused move.
@@ -147,14 +150,16 @@ export class Tips {
     return tip;
   }
 
-  /** Below the element, or above it when the viewport has no room below; kept inside the viewport's width. */
-  private place(anchor: Element, tip: HTMLElement): void {
+  /** On the side asked for when it has room, else on the other; kept inside the viewport's width. */
+  private place(anchor: Element, tip: HTMLElement, prefer: 'below' | 'above'): void {
     const box = anchor.getBoundingClientRect();
     const view = this.document.documentElement;
     const width = tip.offsetWidth;
     const height = tip.offsetHeight;
-    const below = box.bottom + GAP + height <= view.clientHeight - EDGE;
-    const top = below ? box.bottom + GAP : Math.max(EDGE, box.top - GAP - height);
+    const roomBelow = box.bottom + GAP + height <= view.clientHeight - EDGE;
+    const roomAbove = box.top - GAP - height >= EDGE;
+    const above = prefer === 'above' ? roomAbove || !roomBelow : !roomBelow;
+    const top = above ? Math.max(EDGE, box.top - GAP - height) : box.bottom + GAP;
     const left = Math.min(Math.max(EDGE, box.left), Math.max(EDGE, view.clientWidth - EDGE - width));
     tip.style.top = `${Math.round(top)}px`;
     tip.style.left = `${Math.round(left)}px`;
@@ -197,7 +202,7 @@ let nextTerm = 0;
  */
 @Component({
   selector: 'bt-term',
-  template: `<button type="button" class="term" [attr.data-tip]="hint()" [attr.aria-describedby]="describedBy() ?? id" (click)="show($event)"><ng-content /></button>@if (!describedBy()) {<span class="vh" [id]="id">{{ hint() }}</span>}`,
+  template: `<button type="button" class="term" [attr.data-tip]="hint()" data-tip-place="above" [attr.aria-describedby]="describedBy() ?? id" (click)="show($event)"><ng-content /></button>@if (!describedBy()) {<span class="vh" [id]="id">{{ hint() }}</span>}`,
   styles: `
     /* Text where it stands, in the line's own type and color; the padding gives the press its 24 px target and the
        negative margin gives the line its height back, so a term never moves the rows around it. */
@@ -213,12 +218,19 @@ let nextTerm = 0;
       text-underline-offset: 3px;
       cursor: help;
     }
-    /* On a phone and a touch screen, the touch target (console.md, Responsive rules). */
+    /* On a phone and a touch screen, the touch target (console.md, Responsive rules) is a hit area around the word:
+       the button's own box and its focus ring hug the word, so they cover no value beside or under it. */
     @media (max-width: 759.98px), (pointer: coarse) {
       .term {
-        min-inline-size: var(--layout-target-touch);
-        padding-block: calc((var(--layout-target-touch) - 1lh) / 2);
-        margin-block: calc((1lh - var(--layout-target-touch)) / 2);
+        position: relative;
+        padding-block: 0;
+        margin-block: 0;
+      }
+      .term::before {
+        content: '';
+        position: absolute;
+        inset-block: calc((1lh - var(--layout-target-touch)) / 2);
+        inset-inline: min(0px, calc((100% - var(--layout-target-touch)) / 2));
       }
     }
   `,
@@ -237,6 +249,6 @@ export class Term {
   /** A press shows the hint too: Enter after Escape, or a tap that gives no focus. A focused term keeps it while focused. */
   protected show(event: MouseEvent): void {
     const term = event.currentTarget as Element;
-    this.tips.show(term, this.hint(), term.ownerDocument.activeElement === term ? 'focus' : 'pointer');
+    this.tips.show(term, this.hint(), term.ownerDocument.activeElement === term ? 'focus' : 'pointer', 'above');
   }
 }

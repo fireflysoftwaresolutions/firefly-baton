@@ -23,6 +23,10 @@
   .org-members .row-item > .cell.unseen{display:none}
 }
 .away-tag{display:inline-flex;align-items:center;gap:var(--space-1);flex:none;font:var(--type-caption);white-space:nowrap}
+/* A person's name with the away tag, which wraps under the name when the line is short, and the email under them. */
+.person-lines{display:grid;flex:1;min-width:0}
+.person-lines .name-line{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--space-2);min-width:0}
+.person-lines .email{font:var(--type-caption);color:var(--muted);user-select:text}
 .row-item .avatar.sm{flex:none}
 /* How to invite people while the console cannot: a caption under the list, on the reading width, with the commands. */
 .invite-how{display:grid;gap:var(--space-2);max-width:var(--layout-reading-max);margin-top:var(--space-6);font:var(--type-body);color:var(--muted)}

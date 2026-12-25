@@ -1,8 +1,8 @@
 import {Component, input, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
-import {userEvent} from 'vitest/browser';
-import {LiveAnnouncer, ToastOutlet, Tips, Toasts, type Comment, type WorkItem} from 'baton-ui';
+import {page, userEvent} from 'vitest/browser';
+import {LiveAnnouncer, ToastOutlet, Tips, Toasts, isCut, type Comment, type WorkItem} from 'baton-ui';
 import {expectNoAxeViolations, run, spokenText, visibleText} from 'baton-ui/testing';
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
@@ -164,6 +164,18 @@ describe('ItemPage', () => {
     const accountableRow = (fixture: {nativeElement: HTMLElement}) => [...fixture.nativeElement.querySelectorAll('.raci-row')].find((row) => row.querySelector('[data-role="A"]')) as HTMLElement;
     const fixture = await render(inPlan, {'/v1/plans/P-ii8w0launch01': {id: 'P-ii8w0launch01', settings: {open_to_take: false, default_accountable: lea, milestone: null, version: 1}}});
     expect(visibleText(accountableRow(fixture).querySelector('.name') as HTMLElement)).toBe('Lea Park, the plan’s default');
+  });
+
+  it('names everyone in Who does what whole, wrapped and never cut, since the item page is the record itself', async () => {
+    await page.viewport(1440, 900);
+    const person = (id: string, name: string) => ({member: {id, display_name: name}});
+    const asked = [person('mbr_lea', 'Lea Park'), person('mbr_ben', 'Ben Okafor'), person('mbr_cara', 'Cara Lind'), person('mbr_omar', 'Omar Haddad'), {member: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, agent: {id: 'agt_ana', host_kind: 'mcp:claude-ai', label: 'Claude Cowork'}}];
+    const fixture = await render({...refunds, consulted: asked} as WorkItem);
+    const askedRow = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.raci-row')].find((row) => row.querySelector('[data-role="C"]'))!;
+    const names = askedRow.querySelector('.name') as HTMLElement;
+    expect(visibleText(names)).toBe('Lea Park, Ben Okafor, Cara Lind, Omar Haddad and Ana Ruiz · Claude Cowork');
+    expect(isCut(names)).toBe(false);
+    expect(names.getBoundingClientRect().height).toBeGreaterThan(parseFloat(getComputedStyle(names).lineHeight));
   });
 
   it('opens with the title, its identity line and the lock in words, then who does what and its details beside the work', async () => {

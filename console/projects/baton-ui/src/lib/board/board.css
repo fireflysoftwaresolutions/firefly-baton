@@ -35,8 +35,8 @@
 
 /* ------------------------------------------------------------ work: the board page */
 .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),minmax(12rem,1fr))}
-/* A word longer than the card's line is cut with an ellipsis, whole in the tip, the accessible name and the sheet. */
-.wcard .wlink{max-inline-size:100%;padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+/* The title reads whole: it wraps between words, and only a word longer than a whole line breaks, at the line's end. */
+.wcard .wlink{max-inline-size:100%;padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow-wrap:break-word;cursor:pointer}
 .wcard .wlink:hover{text-decoration:underline;text-underline-offset:3px}
 /* On a phone or a touch screen, where Move to is the move and nothing drags, the title's button covers the card as a
    row's link covers its row, so a tap anywhere on it opens it (WCAG 2.5.8); Give to…, the chips and the people keep

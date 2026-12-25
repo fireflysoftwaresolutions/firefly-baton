@@ -271,7 +271,7 @@ describe('WorkBoard', () => {
     expect(Math.round(link.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(link).lineHeight))).toBe(2);
   });
 
-  it('cuts a word longer than a card’s line with an ellipsis and shows the title whole in its tip, the column unwidened', async () => {
+  it('breaks a word longer than a card’s line at the line’s end, so the title reads whole with no tip, the column unwidened', async () => {
     const {fixture, board, cardEl, host} = await render();
     board.style.width = '400px';
     const before = cardEl('T-1').getBoundingClientRect().width;
@@ -280,12 +280,11 @@ describe('WorkBoard', () => {
     host.cards.set(CARDS.map((one) => (one.id === 'T-1' ? {...one, title: `4 ${word} for DE`} : one)));
     await fixture.whenStable();
     expect(cardEl('T-1').getBoundingClientRect().width).toBe(before);
-    expect([linesOf(link, word), getComputedStyle(link).textOverflow]).toEqual([1, 'ellipsis']);
+    expect([linesOf(link, word), isCut(link), getComputedStyle(link).textOverflow]).toEqual([2, false, 'clip']);
     const tips = TestBed.inject(Tips);
     tips.watch();
     link.dispatchEvent(new PointerEvent('pointerover', {bubbles: true}));
-    expect(tips.current()).toBe(`4 ${word} for DE`);
-    tips.hide();
+    expect(tips.current()).toBeNull();
   });
 
   it('has Give to… on every card, always shown, named for its card', async () => {

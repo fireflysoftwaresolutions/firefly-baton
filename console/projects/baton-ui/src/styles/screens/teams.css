@@ -19,3 +19,10 @@
 /* On a phone, where nothing hovers, a person's agents and what they can do wrap: each value shows whole
    (console.md, a team). */
 @media (max-width:759px){.team-list .cell:is([data-label="Agents"],[data-label="Can do"]) > .trunc{white-space:normal;overflow-wrap:anywhere}}
+/* Agents and Open label their cells on a phone with a term, in the place and type of the other labels; above it the
+   column head's terms explain them. */
+.team-list .cell-term{display:none}
+@media (max-width:759px){
+  .team-list .row-item > .cell:is([data-label="Agents"],[data-label="Open"])::before{content:none}
+  .team-list .cell-term{display:flex;flex:none;align-self:flex-start;align-items:center;min-block-size:var(--layout-target-min);min-width:var(--label-width,6rem);font:var(--type-caption);color:var(--muted)}
+}

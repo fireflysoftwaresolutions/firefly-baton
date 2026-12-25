@@ -295,17 +295,41 @@ describe('Term', () => {
     expect(dt.getBoundingClientRect().height).toBe(Number.parseFloat(getComputedStyle(dt).lineHeight));
   });
 
-  it('gives its press a 44 px target on a phone, still without moving the line', async () => {
+  it('gives its press a 44 px target on a phone around a box that hugs the word, so its ring covers no value, without moving the line', async () => {
     await page.viewport(390, 844);
     try {
       const {element, spent} = await renderTerms();
-      const box = spent.getBoundingClientRect();
-      expect([box.width >= 44, box.height >= 44]).toEqual([true, true]);
+      // Away from the viewport's edge, so each point probed is inside it.
+      element.style.display = 'block';
+      element.style.padding = '40px';
       const dt = element.querySelector('dt') as HTMLElement;
-      expect(dt.getBoundingClientRect().height).toBe(Number.parseFloat(getComputedStyle(dt).lineHeight));
+      const line = Number.parseFloat(getComputedStyle(dt).lineHeight);
+      const box = spent.getBoundingClientRect();
+      expect(box.height).toBe(line);
+      const middle = {x: box.left + box.width / 2, y: box.top + box.height / 2};
+      // The press lands on the term 22 px out from its middle in every direction.
+      const hits = [
+        [middle.x, middle.y - 21],
+        [middle.x, middle.y + 21],
+        [middle.x - 21, middle.y],
+        [middle.x + 21, middle.y],
+      ].map(([x, y]) => document.elementFromPoint(x, y) === spent);
+      expect(hits).toEqual([true, true, true, true]);
+      expect(dt.getBoundingClientRect().height).toBe(line);
     } finally {
       await page.viewport(1440, 900);
     }
+  });
+
+  it('opens its hint above the term when the viewport has room, so the value under or beside it stays in view', async () => {
+    const {element, spent, tips} = await renderTerms();
+    element.style.display = 'block';
+    element.style.paddingTop = '320px';
+    spent.focus();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(tips.current()).toBe(SPENT_RULE);
+    const tip = document.querySelector('.tip') as HTMLElement;
+    expect(tip.getBoundingClientRect().bottom).toBeLessThanOrEqual(spent.getBoundingClientRect().top);
   });
 
   it('describes itself with its hint for a screen reader, keeps its own words as its name, and passes axe', async () => {

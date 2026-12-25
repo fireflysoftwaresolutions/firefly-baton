@@ -27,11 +27,19 @@
         <div class="row-item" [class.is-read]="member.status !== 'active'">
           <span class="cell">
             <bt-avatar size="sm" [name]="member.display_name" />
-            <!-- A person has no page yet: the name is plain, and each team in the Teams column links to its page. -->
-            <span class="trunc strong" [attr.data-tip]="member.email ?? null"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</span>
-            @if (awayUntil(member); as until) {
-              <span class="warn-text away-tag" [attr.data-tip]="'Away until ' + until"><bt-icon name="plane" [size]="14" class="inherit" />Away<span class="vh"> until {{ until }}</span></span>
-            }
+            <!-- A person has no page yet: the name is plain, and each team in the Teams column links to its page. The
+                 email is a line of its own to select and copy (baton invite revoke takes it), never a tip. -->
+            <span class="person-lines">
+              <span class="name-line">
+                <span class="trunc strong"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</span>
+                @if (awayUntil(member); as until) {
+                  <span class="warn-text away-tag"><bt-icon name="plane" [size]="14" class="inherit" />Away until {{ until }}</span>
+                }
+              </span>
+              @if (member.email) {
+                <span class="trunc email">{{ member.email }}</span>
+              }
+            </span>
           </span>
           <span class="cell" data-label="Role"><span class="trunc">{{ member.status === 'deactivated' ? 'Removed' : roleOf(member) }}</span></span>
           <span class="cell" data-label="Teams" [class.quiet]="!teamLinks(member).length">

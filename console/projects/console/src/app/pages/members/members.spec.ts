@@ -96,6 +96,18 @@ describe('MembersPage', () => {
     });
   });
 
+  it('shows an away person’s return on the tag and each person’s email as a line under the name, none of it in a tip', async () => {
+    const ben = {...person('mbr_ben', 'Ben Okafor', 'member'), email: 'ben.okafor@acme.example', availability: {away: true, until: '2027-01-06'}} as Member;
+    const element = await render('admin', [], [ben]);
+    const row = [...element.querySelectorAll('.org-members .row-item')].find((one) => one.querySelector('.cell bdi')?.textContent === 'Ben Okafor')!;
+    const away = row.querySelector('.away-tag') as HTMLElement;
+    expect(visibleText(away)).toBe('Away until Jan 6');
+    expect(away.hasAttribute('data-tip')).toBe(false);
+    expect(visibleText(row.querySelector('.email'))).toBe('ben.okafor@acme.example');
+    expect(row.querySelector('.cell:first-child [data-tip]')).toBeNull();
+    await expectNoAxeViolations(element);
+  });
+
   it('names each person in plain text and links each of their teams to its page', async () => {
     const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
     const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};

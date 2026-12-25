@@ -46,7 +46,9 @@ type Row = TeamView['rows'][number];
             <div class="row-item" [class.is-selected]="open()?.member?.id === row.member.id">
               <span class="cell"><bt-avatar size="sm" [name]="row.member.display_name" /><button class="row-link" type="button" (click)="openPerson(row)">{{ row.member.display_name }}@if (row.member.id === readerId()) {<span class="muted"> (you)</span>}</button></span>
               <span class="cell" data-label="Role"><span class="trunc">{{ row.role === 'lead' ? 'Lead' : 'Member' }}</span></span>
-              <span class="cell" data-label="Agents" [attr.data-tip]="agentsTip">
+              <!-- On a phone the head is hidden: Agents and Open label their cells as terms the keyboard and a tap reach. -->
+              <span class="cell" data-label="Agents">
+                <bt-term class="cell-term" [hint]="agentsTip" describedBy="tm-d-agents">Agents</bt-term>
                 @if (row.agents.length) {
                   <bt-agent-mark [person]="row.member.display_name" [agent]="agent(row)" />
                   <span class="trunc" [attr.data-tip]="agent(row)">{{ agent(row) }}</span>
@@ -55,7 +57,7 @@ type Row = TeamView['rows'][number];
                 }
               </span>
               <span class="cell" data-label="Can do"><span class="trunc">{{ canDo(row.capabilities) }}</span></span>
-              <span class="cell end" data-label="Open" [attr.data-tip]="openTip"><span class="capacity" [class.over]="room(row).over">{{ room(row).text }}</span></span>
+              <span class="cell end" data-label="Open"><bt-term class="cell-term" [hint]="openTip" describedBy="tm-d-open">Open</bt-term><span class="capacity" [class.over]="room(row).over">{{ room(row).text }}</span></span>
               <span class="cell" data-label="Availability" [class.warn-text]="away(row).away">
                 @if (away(row).away) {
                   <bt-icon name="plane" class="inherit" />

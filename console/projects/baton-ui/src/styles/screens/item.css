@@ -34,7 +34,8 @@
 .own{display:flex;gap:var(--space-1);margin-left:calc(-1 * var(--space-3))}
 .raci-list{display:grid;gap:var(--space-2)}
 .raci-row{display:grid;grid-template-columns:8.5rem minmax(0,1fr);align-items:center;gap:var(--space-3);min-height:var(--layout-row-default)}
-.raci-row .who .name{font:var(--type-body)}
+/* The item page is the record itself: its names read whole, wrapped, never cut. */
+.raci-row .who .name{font:var(--type-body);white-space:normal;overflow-wrap:break-word}
 .fact-line{display:block}
 .facts dd.chips{display:flex}
 .changelog{display:grid;gap:var(--space-4)}

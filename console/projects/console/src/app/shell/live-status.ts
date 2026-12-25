@@ -24,8 +24,8 @@ const SPOKEN: Partial<Record<LiveState, string>> = {
 @Component({
   selector: 'bt-live-status',
   template: `
-    @if (time.moment(); as moment) {
-      <span class="live" data-live="paused" [attr.data-tip]="'Showing ' + moment + ', not live'"><span class="pulse" aria-hidden="true"></span><span>Paused</span></span>
+    @if (time.moment()) {
+      <span class="live" data-live="paused"><span class="pulse" aria-hidden="true"></span><span>Paused</span></span>
     } @else {
       <span class="live" [attr.data-live]="look()"><span class="pulse" aria-hidden="true"></span><span>{{ shown().text }}</span></span>
     }
