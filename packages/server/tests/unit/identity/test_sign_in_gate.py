@@ -459,3 +459,28 @@ async def test_any_other_link_gets_no_session_while_required(link: IdentityLink)
 def test_consolelogin_link_takes_only_a_link_id() -> None:
     with pytest.raises(ValidationFailed):
         link_page("../admin")
+
+
+async def test_a_choice_opens_no_session_once_its_deployment_identity_links_another_member() -> None:
+    """After the chooser listed Acme, the deployment provider identity Ana signed in with came to link Ben, another
+    active member of Acme: the choice names Ana's member, which that identity no longer links, so it opens nothing
+    for either of them and records no sign-in."""
+    world = Gated(required=False)
+    ana = world.admin()
+    ben = dataclasses.replace(
+        ana, id=uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0"), display_name="Ben Okafor", email="ben@example.org"
+    )
+    world.state.members[ben.id] = ben
+    started = await world.service.start("/board")
+    attempt = await world.take(started.location.split("state=")[1].split("&")[0], started.browser)
+    pending = await world.service.hold(attempt, world.claims(attempt.nonce))
+    (identity,) = world.identities.rows
+    world.identities.rows[0] = dataclasses.replace(identity, member_id=ben.id)
+    choice = Choice(ORG, ANA, SignInOrganization("acme", "Acme"), ISSUER, "sub-ana")
+
+    with pytest.raises(Forbidden) as raised:
+        await world.service.open_chosen(pending.cookie, choice)
+
+    assert raised.value.slug is ProblemType.MEMBERSHIP_INACTIVE
+    assert world.state.console == {}
+    assert world.identities.signed_in == []
