@@ -25,6 +25,7 @@ from baton_server.knowledge.application.lessons import require_scope
 from baton_server.knowledge.application.ports import (
     Contribution,
     Directory,
+    JournalCoverage,
     OpenStep,
     PersonNow,
     TeamViewSources,
@@ -119,6 +120,8 @@ class ProjectReport:
     blockers: list[str]
     risks: list[Any]
     team: list[Person]
+    coverage: JournalCoverage
+    """The journal coverage of the window's commits (R13.7, R34.5, ADR 0057)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,6 +466,7 @@ class ReportService:
         )
         team_ids = {t.attribution.member_id for t in transitions if t.attribution.member_id is not None}
         people = await self._people(principal.org_id, team_ids)
+        coverage = await self._sources.journal_coverage(principal, since, projects, moment=moment)
         return ProjectReport(
             project_id,
             initiative_id,
@@ -476,6 +480,7 @@ class ReportService:
             blockers,
             [r for r in risks if r.status.value == "open"],
             sorted(people.values(), key=lambda p: p.display_name),
+            coverage,
         )
 
     async def team(self, principal: Principal, team_id: uuid.UUID) -> TeamReport:
@@ -660,6 +665,13 @@ def project_markdown(report: ProjectReport, title: str) -> str:
         "| " + " | ".join(str(report.progress[key]) for key in ("done", "open", "in_progress", "blocked")) + " |",
         "",
     ]
+    coverage = report.coverage
+    if coverage.share is not None:
+        lines += [
+            f"Journal coverage: {coverage.with_session} of {coverage.commits} commits had a session "
+            f"({round(coverage.share * 100)}%).",
+            "",
+        ]
     for label, values in (
         ("Done", report.done),
         ("In progress", report.in_progress),

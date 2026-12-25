@@ -81,6 +81,14 @@ class ResultRepository(Protocol):
         """Commit results whose SHA starts with the prefix, newest first."""
         ...
 
+    async def commit_coverage(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], since: dt.datetime, *, moment: AsOf | None = None
+    ) -> tuple[int, int]:
+        """The journal coverage metric (R13.7, R34.5): of the live commit results recorded since ``since`` in these
+        projects, how many there are and how many a session produced; as of ``moment``, those recorded by then as
+        they stood then."""
+        ...
+
     async def by_file(
         self, org_id: uuid.UUID, *, path: str | None, content_hash: str | None, limit: int
     ) -> Sequence[Result]:

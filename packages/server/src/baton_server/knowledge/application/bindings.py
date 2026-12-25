@@ -28,6 +28,7 @@ from baton_server.knowledge.application.ports import (
     ClaimsHere,
     Contribution,
     Directory,
+    JournalCoverage,
     Listing,
     OpenStep,
     PersonNow,
@@ -252,6 +253,17 @@ class ContextTeamViewSources(TeamViewSources):
             Contribution(result.id, result.member_id, result.project_id, kind=result.kind, title=result.title)
             for result in found
         ]
+
+    async def journal_coverage(
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        *,
+        moment: AsOf | None = None,
+    ) -> JournalCoverage:
+        commits, with_session = await self._ledger.get().commit_coverage(principal, since, project_ids, moment=moment)
+        return JournalCoverage(commits, with_session)
 
     async def handoffs_since(
         self,

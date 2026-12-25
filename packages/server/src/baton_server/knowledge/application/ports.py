@@ -14,6 +14,7 @@ import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Protocol
 
 from baton_server.identity.application.api import TeamRoster
@@ -322,6 +323,22 @@ class BriefingSources(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class JournalCoverage:
+    """The journal coverage metric (R13.7, R34.5): the live commits recorded in a window and those a session made."""
+
+    commits: int
+    with_session: int
+
+    @property
+    def share(self) -> float | None:
+        """``with_session`` over ``commits``, rounded half up to two decimals; None without a commit."""
+        if not self.commits:
+            return None
+        ratio = Decimal(self.with_session) / Decimal(self.commits)
+        return float(ratio.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+@dataclass(frozen=True, slots=True)
 class Contribution:
     """A result or handoff of a member in a project, for the standup (R31.2)."""
 
@@ -374,6 +391,18 @@ class TeamViewSources(Protocol):
         moment: AsOf | None = None,
     ) -> Sequence[Mapping[str, Any]]:
         """``SessionLogLine`` representations since a time, oldest first; as of ``moment``, those written by then."""
+        ...
+
+    async def journal_coverage(
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        *,
+        moment: AsOf | None = None,
+    ) -> JournalCoverage:
+        """The live commits recorded since a time in the projects the caller may see, and those a session made; as of
+        ``moment``, those recorded by then (R13.7, R34.5)."""
         ...
 
     async def results_since(

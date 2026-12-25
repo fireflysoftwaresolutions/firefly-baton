@@ -328,6 +328,33 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         return page_of(window, _result, sort_property="recorded_at")
 
+    async def commit_coverage(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], since: dt.datetime, *, moment: Moment | None = None
+    ) -> tuple[int, int]:
+        """The live commits recorded since ``since`` in the projects, and those with a session; as of ``moment``, the
+        rows valid then (``results_project_ix``)."""
+        if not project_ids:
+            return 0, 0
+        projects = sorted(project_ids)
+
+        def counted(t: Any) -> ColumnElement[bool]:  # a model's columns, or a table's
+            return and_(
+                t.org_id == org_id,
+                t.project_id.in_(projects),
+                t.kind == ResultKind.COMMIT.value,
+                t.state != SUPERSEDED,
+                t.recorded_at >= since,
+            )
+
+        session = self._require_session()
+        if moment is not None:
+            then = AsOfReader(session).union(ResultModel, moment, lambda t: counted(t.c)).subquery("results_then")
+            statement = select(func.count(), func.count(then.c.session_id)).select_from(then)
+        else:
+            statement = select(func.count(), func.count(ResultModel.session_id)).where(counted(ResultModel))
+        commits, with_session = (await session.execute(statement)).one()
+        return int(commits), int(with_session)
+
     async def _newest_live(
         self, org_id: uuid.UUID, key: Any, values_: Collection[str], moment: Moment | None = None
     ) -> dict[str, Result]:

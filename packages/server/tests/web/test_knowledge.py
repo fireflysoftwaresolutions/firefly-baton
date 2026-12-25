@@ -371,6 +371,17 @@ def test_the_team_views_answer_json_and_markdown(reports: Web) -> None:
     assert "acme/" in markdown.body.decode()
 
 
+def test_the_project_report_answers_its_journal_coverage_in_json_and_markdown(reports: Web) -> None:
+    """R13.7, R34.5 (ADR 0057): 18 of the 20 commits of the window had a session; the JSON answer carries the counts
+    and their share, the markdown one line."""
+    reports.harness.team_sources.coverage = (20, 18)
+    path = f"/v1/reports/project?project={encode('prj', reports.harness.project)}&days=30"
+    report = answer(reports.client.get(path, headers=bearer("ana")), "reportProject", 200)
+    assert report["journal_coverage"] == {"commits": 20, "with_session": 18, "share": 0.9}
+    markdown = reports.client.get(f"{path}&format=markdown", headers=bearer("ana")).body.decode()
+    assert "\nJournal coverage: 18 of 20 commits had a session (90%).\n" in markdown
+
+
 async def test_the_standup_answers_a_title_for_each_kind_of_id_it_lists(reports: Web) -> None:
     """The standup's titles name an item, a result whose details name nothing and a handoff to a team, each with
     only its own kind's facts, as StandupTitle declares them."""

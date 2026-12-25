@@ -19,8 +19,8 @@ from baton_server.knowledge.application.briefing import BriefingService
 from baton_server.knowledge.application.cache import ReplicaLessonCache
 from baton_server.knowledge.application.facts import ProjectNoteFacts
 from baton_server.knowledge.application.lessons import LessonDeps, LessonService, LessonText
-from baton_server.knowledge.application.ports import Contribution, SessionFacts, StepToResume
-from baton_server.knowledge.application.reports import Person, ReportService, StandupTitle
+from baton_server.knowledge.application.ports import Contribution, JournalCoverage, SessionFacts, StepToResume
+from baton_server.knowledge.application.reports import Person, ReportService, StandupTitle, project_markdown
 from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT
 from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery
@@ -937,6 +937,32 @@ async def test_the_note_facts_combine_items_sessions_claims_and_commits(harness:
         12,
         ("a" * 40,),
     )
+
+
+async def test_the_project_report_reads_the_journal_coverage_of_its_window_and_projects(harness: Harness) -> None:
+    """AC-124 (in part: the metric's figures; the commit a pre-push sees is not recorded): of the 20 commits recorded
+    in the study's last 30 days, 18 had a session, which the report shows as a share of 0.9 and the markdown in one
+    line (R13.7, R34.5)."""
+    harness.team_sources.coverage = (20, 18)
+    report = await harness.reports.project_report(
+        principal(BEN), project_id=harness.project, initiative_id=None, days=30
+    )
+    now = await harness.clock.now()
+    assert harness.team_sources.coverage_asked == [(now - dt.timedelta(days=30), [harness.project])]
+    assert (report.coverage, report.coverage.share) == (JournalCoverage(20, 18), 0.9)
+    assert "\nJournal coverage: 18 of 20 commits had a session (90%).\n" in project_markdown(report, "Payments")
+
+
+def test_a_coverage_share_rounds_half_up_and_without_a_commit_there_is_no_share() -> None:
+    assert [JournalCoverage(8, 1).share, JournalCoverage(3, 2).share, JournalCoverage(0, 0).share] == [0.13, 0.67, None]
+
+
+async def test_a_report_without_commits_has_no_coverage_line(harness: Harness) -> None:
+    report = await harness.reports.project_report(
+        principal(BEN), project_id=harness.project, initiative_id=None, days=7
+    )
+    assert report.coverage == JournalCoverage(0, 0)
+    assert "Journal coverage" not in project_markdown(report, "Payments")
 
 
 async def test_a_report_window_is_one_to_ninety_days(harness: Harness) -> None:

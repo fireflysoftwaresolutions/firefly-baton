@@ -14,6 +14,7 @@ from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.ports import (
     ClaimsHere,
     Contribution,
+    JournalCoverage,
     LessonQuery,
     Listing,
     OpenStep,
@@ -285,6 +286,8 @@ class FakeTeamSources:
         self.statuses: dict[uuid.UUID, Mapping[str, Any]] = {}
         self.counts: tuple[int, int] = (0, 0)
         self.commits: list[str] = []
+        self.coverage: tuple[int, int] = (0, 0)
+        self.coverage_asked: list[tuple[dt.datetime, list[uuid.UUID]]] = []
         self.places: list[Mapping[str, Any]] = []
         self.asked_projects: list[Collection[uuid.UUID]] = []
 
@@ -324,6 +327,12 @@ class FakeTeamSources:
         moment: Any = None,
     ) -> Sequence[Contribution]:
         return self.results
+
+    async def journal_coverage(
+        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], *, moment: Any = None
+    ) -> JournalCoverage:
+        self.coverage_asked.append((since, sorted(project_ids)))
+        return JournalCoverage(*self.coverage)
 
     async def handoffs_since(
         self,

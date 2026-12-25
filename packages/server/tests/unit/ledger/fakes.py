@@ -80,6 +80,21 @@ class MemoryResults:
             raise StaleVersion(stored.version)
         self.rows[result.id] = copy.deepcopy(result)
 
+    async def commit_coverage(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], since: dt.datetime, *, moment: AsOf | None = None
+    ) -> tuple[int, int]:
+        _present(moment)
+        commits = [
+            r
+            for r in self.rows.values()
+            if r.org_id == org_id
+            and r.project_id in project_ids
+            and r.kind is ResultKind.COMMIT
+            and r.state is not ResultState.SUPERSEDED
+            and r.recorded_at >= since
+        ]
+        return len(commits), sum(1 for r in commits if not r.unattributed)
+
     async def commit_shas_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> Sequence[str]:
         commits = [
             r

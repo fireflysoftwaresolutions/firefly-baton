@@ -121,6 +121,11 @@ class ReportBodies:
             "blockers": list(report.blockers),
             "risks": [risk_body(risk, book) for risk in report.risks],
             "team": [member for person in report.team if (member := _member(person)) is not None],
+            "journal_coverage": {
+                "commits": report.coverage.commits,
+                "with_session": report.coverage.with_session,
+                "share": report.coverage.share,
+            },
         }
 
     async def overview(self, principal: Principal, report: OverviewReport) -> Body:

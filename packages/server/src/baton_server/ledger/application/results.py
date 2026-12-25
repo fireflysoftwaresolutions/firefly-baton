@@ -1054,6 +1054,20 @@ class ResultService:
             for r in kept
         ]
 
+    async def commit_coverage(
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        *,
+        moment: AsOf | None = None,
+    ) -> tuple[int, int]:
+        """The journal coverage metric (R13.7, R34.5): the live commits recorded since a time in the projects the
+        caller may see, and those a session made; as of ``moment``, those recorded by then."""
+        roles = await self._access.roles(principal)
+        visible = [project_id for project_id in project_ids if project_id in roles]
+        return await self._results.commit_coverage(principal.org_id, visible, since, moment=moment)
+
     async def latest_commits(
         self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int, *, moment: AsOf | None = None
     ) -> list[str]:
