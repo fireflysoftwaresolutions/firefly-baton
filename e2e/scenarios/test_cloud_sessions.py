@@ -11,6 +11,8 @@ script installs the git hooks and starts the task's cloud session with the CLI, 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -18,7 +20,8 @@ import pytest
 from e2e.harness.cli import ClientMachine
 from e2e.harness.gitrepo import GitRepository
 from e2e.harness.hosts import SimulatedHost
-from e2e.harness.world import SCENARIO_FILES, Acme, Seat
+from e2e.harness.waiting import eventually
+from e2e.harness.world import REVOCATION_SECONDS, SCENARIO_FILES, Acme, Seat
 from e2e.scenarios.steps import claim, journal, names_the_holder, start_session
 from e2e.scenarios.test_document_handoff import claude_connectors  # noqa: F401 - Acme lets its people connect Claude
 
@@ -52,23 +55,73 @@ def cloud_checkout(
     return checkout
 
 
+@dataclass
+class BenCloud:
+    """Ben's cloud environments in one scenario: the connector tokens he made for them in his console, and the agents
+    that run there."""
+
+    ben: Seat
+    tokens: list[str] = field(default_factory=list[str])
+    hosts: list[SimulatedHost] = field(default_factory=list[SimulatedHost])
+    tasks: list[GitRepository] = field(default_factory=list[GitRepository])
+
+    def connector_token(self, name: str) -> str:
+        made = {"name": name, "scopes": SCOPES}
+        issued = self.ben.device.owner.api.call("createConnectorToken", body=made).expect(201).json()
+        self.tokens.append(str(issued["token_info"]["id"]))
+        return str(issued["token"])
+
+    def host(self, checkout: GitRepository) -> SimulatedHost:
+        agent = SimulatedHost("claude-code", checkout.machine, checkout.root)
+        self.hosts.append(agent)
+        return agent
+
+    def start_task(self, checkout: GitRepository) -> str:
+        """A Codex cloud task's setup script ends with the task's cloud session, started with the CLI after the git
+        hooks; the task ends it when it finishes."""
+        setup = checkout.machine.baton("session", "start", "--host", "codex", "--json", cwd=checkout.root)
+        assert setup.returncode == 0, setup.stdout_text + setup.stderr_text
+        self.tasks.append(checkout)
+        return str(json.loads(setup.stdout_text)["session"])
+
+    def leave(self) -> None:
+        """The cloud's agents quit, its tasks end their sessions, and Ben removes the tokens: no cloud session of his
+        is live for the next scenario of the shared world, where it would take a claim handed to Ben instead of
+        parking it."""
+        for agent in self.hosts:
+            agent.close()
+        for task in self.tasks:
+            finished = task.machine.baton("session", "end", cwd=task.root)
+            assert finished.returncode == 0, finished.stdout_text + finished.stderr_text
+        owner = self.ben.device.owner.api
+        for token in self.tokens:
+            owner.call("revokeToken", path={"tokenId": token}, body={"reason": "end of the scenario"}).expect(200)
+
+        def ended() -> bool | None:
+            live = owner.call("listSessions", query={"member": "me", "live": "true"}).expect(200).json()["items"]
+            return True if not [one for one in live if one["device"]["kind"] == "cloud"] else None
+
+        eventually(ended, timeout=REVOCATION_SECONDS, what="Ben's cloud sessions to end")
+
+
+@pytest.fixture
+def ben_cloud(ben: Seat, claude_connectors: None) -> Iterator[BenCloud]:  # noqa: F811 - the fixture imported above
+    cloud = BenCloud(ben)
+    yield cloud
+    cloud.leave()
+
+
 @pytest.mark.criteria("AC-163")
 def test_a_cloud_session_without_a_runner_token_warns_but_never_denies(
-    acme: Acme,
-    ana: Seat,
-    ben: Seat,
-    tmp_path: Path,
-    claude_connectors: None,  # noqa: F811 - the fixture imported above
+    acme: Acme, ana: Seat, ben: Seat, ben_cloud: BenCloud, tmp_path: Path
 ) -> None:
     """AC-163: Payments enforces and Ana holds ``src/api/**``; Ben's Claude Code on the web session runs with his
     connector token. Its edit of ``src/api/users.py`` proceeds with the conflict as a warning, its records carry the
     device "cloud · Claude Code on the web" and are reported, and ``pre-commit`` stops its commit naming Ana's claim."""
     claim(ana.api, acme.project(), ["src/api/**"], session=start_session(ana), reason="refund refactor")
-    made = {"name": "Claude Code on the web", "scopes": SCOPES}
-    issued = ben.device.owner.api.call("createConnectorToken", body=made).expect(201).json()
-    checkout = cloud_checkout(acme, tmp_path / "ben-cloud", str(issued["token"]), "ben")
-    web = SimulatedHost("claude-code", checkout.machine, checkout.root)
-    acme.hosts.append(web)
+    token = ben_cloud.connector_token("Claude Code on the web")
+    checkout = cloud_checkout(acme, tmp_path / "ben-cloud", token, "ben")
+    web = ben_cloud.host(checkout)
     web.start()
 
     edit = web.edit("src/api/users.py", "return 0", "return 1")
@@ -95,25 +148,17 @@ def test_a_cloud_session_without_a_runner_token_warns_but_never_denies(
 
 @pytest.mark.criteria("AC-267")
 def test_a_codex_cloud_task_checks_from_the_cli_and_its_commit_is_stopped(
-    acme: Acme,
-    ana: Seat,
-    ben: Seat,
-    tmp_path: Path,
-    claude_connectors: None,  # noqa: F811 - the fixture imported above
+    acme: Acme, ana: Seat, ben: Seat, ben_cloud: BenCloud, tmp_path: Path
 ) -> None:
     """AC-267: Payments enforces and Ana holds ``src/api/**``; Ben's Codex cloud task runs with his connector token and
     the git hooks its setup script installed, and the setup script started the task's cloud session. The agent's
     ``baton check`` of ``src/api/users.py`` answers Ana's claim as a warning, the records carry the device "cloud ·
     Codex cloud" and are reported, and ``pre-commit`` stops the task's commit naming Ana's claim."""
     held = claim(ana.api, acme.project(), ["src/api/**"], session=start_session(ana), reason="refund refactor")
-    made = {"name": "Codex cloud", "scopes": SCOPES}
-    issued = ben.device.owner.api.call("createConnectorToken", body=made).expect(201).json()
-    checkout = cloud_checkout(acme, tmp_path / "ben-codex-cloud", str(issued["token"]), "ben", cloud={})
+    token = ben_cloud.connector_token("Codex cloud")
+    checkout = cloud_checkout(acme, tmp_path / "ben-codex-cloud", token, "ben", cloud={})
     machine = checkout.machine
-    # The setup script's last step, after the git hooks: the task's cloud session.
-    setup = machine.baton("session", "start", "--host", "codex", "--json", cwd=checkout.root)
-    assert setup.returncode == 0, setup.stdout_text + setup.stderr_text
-    session = json.loads(setup.stdout_text)["session"]
+    session = ben_cloud.start_task(checkout)
 
     checked = machine.baton("check", "src/api/users.py", "--json", cwd=checkout.root)
 

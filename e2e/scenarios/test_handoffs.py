@@ -89,6 +89,8 @@ def test_handing_off_to_ones_own_next_session(acme: Acme, ana: Seat) -> None:
     assert shown["state"] == "acknowledged"
     ana.api.call("acceptHandoff", path={"handoffId": shown["id"]}, body={"session": morning_session}).expect(200)
     live = ana.api.call("listClaims", query={"project": acme.project().id, "live": "true"}).json()["items"]
-    mine = only([c for c in live if c["holder"]["session"]["id"] == morning_session], "claim of the next session")
+    mine = only(
+        [c for c in live if (c["holder"]["session"] or {}).get("id") == morning_session], "claim of the next session"
+    )
     assert mine["fencing_token"] > held["fencing_token"]
     assert ana.api.call("getRun", path={"runId": run["id"]}).expect(200).json()["session"] == morning_session
