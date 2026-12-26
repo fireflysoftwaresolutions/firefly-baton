@@ -59,18 +59,22 @@ def test_handing_off_to_ones_own_next_session(acme: Acme, ana: Seat) -> None:
     ).expect(201)
     run = ana.api.call("startRun", body={"session": evening_session, "goal": "refund rounding"}).expect(201).json()
     held = claim(ana.api, acme.project(), ["src/api/**"], session=evening_session)["claim"]
-    ana.api.call(
-        "createHandoff",
-        body={
-            "receiver": {"kind": "next_session"},
-            "project": acme.project().id,
-            "claims": [{"claim": held["id"], "fencing_token": held["fencing_token"]}],
-            "items": [item.json()["id"]],
-            "runs": [run["id"]],
-            "context": {"next_steps": "finish the rounding tests, then open the pull request"},
-            "session": evening_session,
-        },
-    ).expect(201)
+    handoff = (
+        ana.api.call(
+            "createHandoff",
+            body={
+                "receiver": {"kind": "next_session"},
+                "project": acme.project().id,
+                "claims": [{"claim": held["id"], "fencing_token": held["fencing_token"]}],
+                "items": [item.json()["id"]],
+                "runs": [run["id"]],
+                "context": {"next_steps": "finish the rounding tests, then open the pull request"},
+                "session": evening_session,
+            },
+        )
+        .expect(201)
+        .json()
+    )
     evening.end()
 
     morning = ana.host("claude-code")
@@ -79,10 +83,11 @@ def test_handing_off_to_ones_own_next_session(acme: Acme, ana: Seat) -> None:
     morning_session = session_handle(started)
     assert "finish the rounding tests" in briefing
 
-    pending = only(
-        ana.api.call("listHandoffs", query={"state": "proposed"}).expect(200).json()["items"], "pending handoff"
-    )
-    ana.api.call("acceptHandoff", path={"handoffId": pending["id"]}, body={"session": morning_session}).expect(200)
+    # The start acknowledged the handoff its briefing showed.
+    acknowledged = ana.api.call("listHandoffs", query={"state": "acknowledged"}).expect(200).json()["items"]
+    shown = only([one for one in acknowledged if one["id"] == handoff["id"]], "handoff shown in the briefing")
+    assert shown["state"] == "acknowledged"
+    ana.api.call("acceptHandoff", path={"handoffId": shown["id"]}, body={"session": morning_session}).expect(200)
     live = ana.api.call("listClaims", query={"project": acme.project().id, "live": "true"}).json()["items"]
     mine = only([c for c in live if c["holder"]["session"]["id"] == morning_session], "claim of the next session")
     assert mine["fencing_token"] > held["fencing_token"]

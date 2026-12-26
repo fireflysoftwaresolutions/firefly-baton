@@ -4,7 +4,9 @@ code, and renewed by the work itself when it is not."""
 # ruff: noqa: F811 (the scenarios take the fixtures they import from test_document_handoff)
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -21,6 +23,9 @@ from e2e.scenarios.test_work_without_git import WITH_LEDGER
 
 BRANCH = "fix/refund-rounding"
 LOCK_HOURS = 8
+BEAT_EVERY_SECONDS = 15.0
+"""A call renews its session, and the item locks the session works on, at most once in this time per replica (the
+server's ``BEAT_EVERY_SECONDS``, shared/web/beats.py)."""
 
 
 def _time(value: str) -> datetime:
@@ -88,7 +93,11 @@ async def test_the_lock_of_a_research_item_with_no_branch_is_renewed_by_the_acti
         activity = ok(
             await claude.call("baton_activity_start", {"session": session, "item": item, "title": "Collect sources"})
         )
+        last_call = time.monotonic()
         await ends_in(baton_database, ids.decode(taken["claim"], "clm"), timedelta(hours=LOCK_HOURS - 1))
+        # Nothing observable says when the throttle lets the session beat again: the calls so far fell in one window,
+        # so the renewing call waits it out from the last of them, as Ana's hour of collecting would.
+        await asyncio.sleep(max(0.0, last_call + BEAT_EVERY_SECONDS - time.monotonic()))
         ok(
             await claude.call(
                 "baton_activity_record",

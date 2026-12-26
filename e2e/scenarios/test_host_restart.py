@@ -25,7 +25,12 @@ RESTART_SECONDS = 40
 
 def held_by(acme: Acme, seat: Seat, session: str, path: str) -> list[dict[str, object]]:
     live = seat.api.call("listClaims", query={"project": acme.project().id, "live": "true"}).expect(200).json()
-    return [one for one in live["items"] if one["holder"]["session"]["id"] == session and path in one["resource_key"]]
+    # An item lock is held by its member with no session, so it is never this session's claim.
+    return [
+        one
+        for one in live["items"]
+        if (one["holder"]["session"] or {}).get("id") == session and path in one["resource_key"]
+    ]
 
 
 def server_now(acme: Acme) -> datetime:

@@ -38,7 +38,10 @@ def test_a_revoked_session_token_fails_on_every_replica(acme: Acme, ana: Seat, s
     replicas = [Api(acme.server_url, token=secret["token"]), Api(second_replica.url, token=secret["token"])]
     assert [replica.call("getMe").status for replica in replicas] == [200, 200]  # both know the token first
 
-    ana.api.call("revokeToken", path={"tokenId": secret["token_info"]["id"]}, body={"reason": "copied by mistake"})
+    # Only the person revokes a token: Ana does it in her console, and a refusal fails here, not as a timeout.
+    ana.device.owner.api.call(
+        "revokeToken", path={"tokenId": secret["token_info"]["id"]}, body={"reason": "copied by mistake"}
+    ).expect(200)
     deadline = time.monotonic() + BOUND_SECONDS
     for replica in replicas:
         eventually(
