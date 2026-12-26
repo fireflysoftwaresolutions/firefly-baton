@@ -36,7 +36,7 @@ test.describe('Journeys', () => {
   });
 
   test('a lead gives a step to someone else: Inbox, Work, Give to…', async ({page, world, isMobile}) => {
-    await world('full', 'lea');
+    await world('full', 'lea', ['F-ii8w0fqy8nb2']);
     await signIn(page, '/inbox');
     await expect(page.getByRole('heading', {level: 1, name: 'Inbox'})).toBeVisible();
     await expect(page).toHaveTitle('Inbox · baton');
@@ -60,7 +60,7 @@ test.describe('Journeys', () => {
   });
 
   test('a person hands work over from the Inbox: Inbox, the request, Hand it over…', async ({page, world}) => {
-    await world('full', 'lea');
+    await world('full', 'lea', ['inb_request']);
     await signIn(page, '/inbox');
     const waiting = page.getByRole('region', {name: 'Waiting for you'});
     await waiting.getByRole('link', {name: /Cara waits for src\/ledger\/export\.py/}).click();

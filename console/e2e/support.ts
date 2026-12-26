@@ -396,12 +396,48 @@ function seededClaimRequest(receiver: Person, sender: Person, fixtureProject: st
   };
 }
 
+/**
+ * A step of the demo world that a flow gives to someone else, by the reader who gives it, its project, its title and
+ * the name an error gives. Its undo gives it back to the member who held it when the test began, as the Work page's
+ * Give to… sends it, so the next flow finds it with them as seeded.
+ */
+function seededResponsible(giver: Person, fixtureProject: string, title: string, name: string) {
+  return async (browser: Browser): Promise<Lookup> => {
+    const api = await apiAs(browser, giver);
+    const list = `/v1/items?project=${await idAs(api, fixtureProject)}&limit=200`;
+    const seeded = (await rowsOf(await api.get(list), 'GET /v1/items')).find((item) => item['title'] === title);
+    if (!seeded) throw new Error(`the real server holds no ${name}`);
+    const id = String(seeded['id']);
+    const holderOf = (item: Row) => ((item['assignee'] as Row | null)?.['member'] as Row | null | undefined)?.['id'];
+    const holder = holderOf(seeded);
+    if (!holder) throw new Error(`no member holds the ${name} on the real server`);
+    const now = async () => {
+      const answer = await api.get(`/v1/items/${id}`);
+      expect(answer.ok(), `GET /v1/items/${id}: ${await answer.text()}`).toBe(true);
+      return (await answer.json()) as Row;
+    };
+    return {
+      list,
+      name,
+      match: (item) => item['id'] === id,
+      undo: async () => {
+        const item = await now();
+        if (holderOf(item) === holder) return;
+        const back = await api.post(`/v1/items/${id}:move`, {base_version: item['version'], responsible: {member: holder}, assignment_reason: 'The flow that gave it away has ended.'});
+        expect(back.ok(), `${giver} gives the ${name} back: ${await back.text()}`).toBe(true);
+        expect(holderOf(await now()), `the ${name} is with its member again`).toBe(holder);
+      },
+    };
+  };
+}
+
 /** The records a test that changes them creates for itself on the real server, by the fixture world's id. */
 const OWN: Record<string, (browser: Browser) => Promise<Lookup>> = {
   inb_handoff: seededHandoff('lea', 'ana', 'prj_payments', 'ana-refunds', 'Ana Ruiz’s handoff of Refunds API in Lea’s inbox'),
   inb_study: seededHandoff('ben', 'lea', 'prj_fee_study', 'lea-study', 'Lea Park’s handoff of the study in Ben’s inbox'),
   inb_request: seededClaimRequest('lea', 'cara', 'prj_payments', 'Could you hand src/ledger/export.py to me when you reach a stopping point?', 'Cara Lind’s request for src/ledger/export.py in Lea’s inbox'),
   inb_decision: decision('ben', 'prj_payments', 'Round JPY refunds up or down?', ['Round half up', 'Round half to even'], 'B', tomorrowAt(16), 'Ben Okafor’s decision on JPY refunds'),
+  'F-ii8w0fqy8nb2': seededResponsible('lea', 'prj_eu_fee_launch', 'Fee cap tests for DE and NL', 'step Fee cap tests for DE and NL of EU fee launch'),
   inb_eu_decision: decision('ana', 'prj_eu_fee_launch', 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', ['Include NL with a note on the source', 'Leave NL out until the 2026 source is in'], 'A', null, 'Ana Ruiz’s decision on NL'),
 };
 
