@@ -1,0 +1,56 @@
+# The restore drill, a release check: it proves the recovery point (at most 5 minutes of data lost) and the recovery
+# time (service back within 1 hour) on a real PostgreSQL 17, as tools/restore_drill.py describes: WAL archiving, a
+# base backup, a crash, a restore with WAL replay, and the verification of the journal and of the state.
+#
+# It needs Docker, about 3 GB of disk at scale 0.1 and several minutes, so pull requests never run it. It runs on
+# every push to main, and dev release relies on it: a release tags main's head, and dev release refuses that commit
+# until its drill has passed (a job that no pull request run passed holds the release, and a failed run refuses it).
+# Run it by hand on a release or integration branch before the merge (Actions › restore drill › Run workflow), or
+# locally:
+#
+#   uv run python tools/restore_drill.py --scale 0.1
+#
+# No cache: what a release relies on is installed from uv.lock alone.
+name: restore drill
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: restore-drill-${{ github.ref }}
+  cancel-in-progress: false # every drill on main finishes; a newer push waits for it
+
+jobs:
+  restore-drill:
+    name: restore drill (recovery point and time on PostgreSQL 17)
+    # Always true on GitHub, where only these events start the workflow. It keeps the drill out of `dev ci --run`,
+    # which runs locally what a pull request runs.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: false
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Restore drill at scale 0.1 (exit 1 a target missed or the verification failed, 2 it could not run)
+        run: uv run --frozen python tools/restore_drill.py --scale 0.1 --evidence "${RUNNER_TEMP}/restore-drill.json"
+      - name: Upload the drill's measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: restore-drill
+          path: ${{ runner.temp }}/restore-drill.json
+          if-no-files-found: ignore
+          retention-days: 90

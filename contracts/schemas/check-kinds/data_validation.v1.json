@@ -1,0 +1,65 @@
+{
+  "ref": "baton:check-kind/data_validation@1",
+  "kind": "check-kind",
+  "name": "data_validation",
+  "version": 1,
+  "meta": "baton:meta/check-kind@1",
+  "title": "Data validation",
+  "description": "Rules run against a dataset version or an analysis's inputs, with their outcomes.",
+  "key": "data_validation",
+  "independent": true,
+  "applies_to": [
+    "dataset_version",
+    "analysis"
+  ],
+  "evidence_schema": {
+    "type": "object",
+    "properties": {
+      "validator": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "validator_version": {
+        "type": "string",
+        "maxLength": 50
+      },
+      "rules": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 200,
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "outcome": {
+              "enum": [
+                "passed",
+                "failed",
+                "skipped"
+              ]
+            },
+            "failed_rows": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "name",
+            "outcome"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "validator",
+      "rules"
+    ],
+    "additionalProperties": false
+  }
+}

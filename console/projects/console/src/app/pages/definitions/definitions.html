@@ -1,0 +1,146 @@
+<header bt-page-header heading="Work types" [trail]="orgTrail()" [context]="context()" [busy]="!loaded() && !failure()"></header>
+<bt-definition-tabs [current]="tab()" [types]="types()?.length ?? null" [playbooks]="playbooks()?.length ?? null" />
+
+@if (tab() === 'registry' ? !!registryFailure() && !registry() : failure() && !loaded()) {
+  <bt-banner tone="danger" live="alert" [heading]="tab() === 'registry' ? 'baton could not load the registry' : 'baton could not load types and playbooks'">
+    Types and playbooks in use keep working. Try again in a moment.
+    <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="tab() === 'registry' ? registryFailure() : failure()" />
+  </bt-banner>
+} @else if (!loaded()) {
+  <section class="card list" [class.defs]="tab() === 'types'" [class.defs-pb]="tab() === 'playbooks'" [class.defs-reg]="tab() === 'registry'" btSkeleton>
+    <div class="row-list lined">
+      <!-- Each placeholder row has the cells of its tab's loaded row, so no column moves when the list arrives. -->
+      @for (row of [1, 2, 3, 4]; track row) {
+        @if (tab() === 'types') {
+          <div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">Version 1</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
+        } @else if (tab() === 'playbooks') {
+          <div class="row-item"><span class="cell"><span class="trunc">A way of working</span></span><span class="cell"><span class="trunc">Research</span></span><span class="cell"><span class="trunc">3 steps</span></span><span class="cell"><span class="trunc">Built in</span></span></div>
+        } @else {
+          <div class="row-item"><span class="cell"><span class="trunc">baton:item-type/research@1</span></span><span class="cell"><span class="trunc">Item type</span></span><span class="cell"><span class="trunc">Built in</span></span><span class="cell"><span class="trunc">Version 1</span></span><span class="cell end"></span></div>
+        }
+      }
+    </div>
+  </section>
+} @else {
+  @if (!session.isAdmin()) {
+    <bt-banner class="region" tone="info" live="none" heading="You can read every type and playbook">
+      Only {{ organization() }} admins add types and publish templates and kinds. Maintainers publish playbooks for their projects.
+    </bt-banner>
+  }
+  @if (session.isAdmin() ? tab() === 'types' : maintained().length) {
+    <div class="toolbar defs-actions">
+      @if (session.isAdmin()) {
+        <button type="button" class="btn" (click)="openAddType()">Add a type…</button>
+      } @else {
+        @for (one of maintained(); track one.id) {
+          <a class="btn" routerLink="/org/work-types/playbooks/new" [queryParams]="{project: one.id}">Publish a playbook for {{ one.name }}…</a>
+        }
+      }
+    </div>
+  }
+  @if (tab() === 'types') {
+    <section class="card list defs" aria-label="Work item types">
+      <div class="row-head" aria-hidden="true"><span>Type</span><span>Prefix</span><span>Template</span><span>Done needs</span><span>From</span></div>
+      <div class="row-list lined" btRows>
+        @for (type of types(); track type.key) {
+          <div class="row-item" [class.is-read]="type.hidden">
+            <span class="cell"><bt-icon [name]="typeIcon(type)" /><a class="row-link" [routerLink]="['/org/work-types', type.key]">{{ type.name }}</a></span>
+            <span class="cell key" data-label="Prefix">{{ type.prefix }}</span>
+            <span class="cell" data-label="Template"><span class="trunc">Version {{ type.version }}</span></span>
+            <span class="cell" data-label="Done needs"><span class="trunc">{{ doneNeeds(type) }}</span></span>
+            <span class="cell" [class.quiet]="type.built_in" data-label="From"><span class="trunc">{{ from(type) }}</span></span>
+          </div>
+        }
+      </div>
+    </section>
+  } @else if (tab() === 'playbooks') {
+    <section class="card list defs-pb" aria-label="Playbooks">
+      <div class="row-head" aria-hidden="true"><span>Playbook</span><span>Serves</span><span>Steps</span><span>From</span></div>
+      <div class="row-list lined" btRows>
+        @for (playbook of playbooks(); track playbook.ref) {
+          <div class="row-item">
+            <span class="cell"><bt-icon name="route" /><a class="row-link" [routerLink]="['/org/work-types/playbooks', playbook.namespace, playbook.name]">{{ playbook.title }}</a></span>
+            <span class="cell" data-label="Serves"><span class="trunc">{{ serves(playbook) }}</span></span>
+            <span class="cell" data-label="Steps"><span class="trunc">{{ playbook.steps }} {{ playbook.steps === 1 ? 'step' : 'steps' }}</span></span>
+            <span class="cell" [class.quiet]="playbook.namespace === 'baton'" data-label="From"><span class="trunc">{{ playbookFrom(playbook) }}</span></span>
+          </div>
+        }
+      </div>
+      <footer><span class="meta">Start one from your agent, or with <span class="key">baton playbook start</span> and its name.</span></footer>
+    </section>
+  } @else {
+    <!-- The Registry: every document of every kind, by the reference agents and the CLI name it with (console.md). -->
+    <div class="toolbar reg-tools">
+      <label class="field" for="reg-kind">Kind
+        <select id="reg-kind" [value]="kindFilter() ?? ''" (change)="kindFilter.set($any($event.target).value || null)">
+          <option value="">All kinds</option>
+          @for (kind of registryKinds(); track kind) {
+            <option [value]="kind">{{ kindWords(kind) }}</option>
+          }
+        </select>
+      </label>
+      <label class="field" for="reg-from">From
+        <select id="reg-from" [value]="fromFilter() ?? ''" (change)="fromFilter.set($any($event.target).value || null)">
+          <option value="">Anywhere</option>
+          <option value="baton">Built in</option>
+          <option value="org">{{ organization() }}</option>
+        </select>
+      </label>
+      <label class="check"><input #latestBox type="checkbox" [checked]="latestOnly()" (change)="toggleLatest($any($event.target).checked)" />Only the latest version</label>
+    </div>
+    @if (registryNotice(); as notice) {
+      <bt-banner class="reg-failed" tone="danger" live="alert" [heading]="notice">The list shows what it showed before. Try again in a moment.</bt-banner>
+    }
+    <section class="card list defs-reg" aria-label="Registry" [attr.aria-busy]="registryBusy() ? 'true' : null">
+      <div class="row-head" aria-hidden="true"><span>Definition</span><span>Kind</span><span>From</span><span>Version</span><span></span></div>
+      <div class="row-list lined" btRows>
+        @for (version of registryRows(); track version.ref) {
+          <div class="row-item">
+            <span class="cell"><span class="trunc key">{{ version.ref }}</span></span>
+            <span class="cell" data-label="Kind"><span class="trunc">{{ kindWords(version.kind) }}</span></span>
+            <span class="cell" [class.quiet]="version.namespace === 'baton' && !version.project" data-label="From"><span class="trunc">{{ registryFrom(version) }}</span></span>
+            <span class="cell" data-label="Version"><span class="trunc">{{ versionWords(version) }}</span></span>
+            <span class="cell end"><button type="button" class="btn quiet icon reveal" [attr.aria-label]="'Copy the reference ' + version.ref" btTip="Copy the reference" (click)="copyRef(version.ref)"><bt-icon name="copy" /></button></span>
+          </div>
+        } @empty {
+          <div class="row-item"><span class="cell quiet empty-line"><span class="trunc">{{ registryEmpty() }}</span></span></div>
+        }
+      </div>
+      @if (payloadsShown()) {
+        <footer><span class="meta">Payload schemas are built by baton from its contracts; they change only with a release.</span></footer>
+      }
+    </section>
+  }
+}
+
+@if (session.isAdmin()) {
+  <dialog #addTypeDialog class="add-type" aria-labelledby="add-type-t">
+    <form class="dlg" novalidate (submit)="continueAdd($event)">
+      <h1 id="add-type-t">Add a type</h1>
+      <p class="lead">Name the kind of work and pick its prefix; then write what its items need.</p>
+      <div class="field">
+        <label for="type-name">Name</label>
+        <input id="type-name" type="text" autocomplete="off" maxlength="80" [value]="newName()" (input)="nameTyped($any($event.target).value)" />
+      </div>
+      <div class="field">
+        <label for="type-key">Key</label>
+        <span class="hint" id="type-key-hint">Lowercase letters, digits and hyphens; agents and the CLI name the type with it.</span>
+        <input id="type-key" type="text" class="key" autocomplete="off" spellcheck="false" maxlength="40" [value]="newKey()" [attr.aria-invalid]="!!newKey() && !!keyProblem()" [attr.aria-describedby]="'type-key-hint' + (keyProblem() ? ' type-key-check' : '')" (input)="keyTyped($any($event.target).value)" />
+        @if (keyProblem(); as problem) {
+          <span class="error" id="type-key-check"><bt-icon name="circle-x" /> {{ problem }}</span>
+        }
+      </div>
+      <div class="field">
+        <label for="type-prefix">Prefix</label>
+        <span class="hint" id="type-prefix-hint">1 to 3 capital letters, the start of every item id. Once items exist, the prefix never changes.</span>
+        <input id="type-prefix" type="text" class="key" autocomplete="off" spellcheck="false" maxlength="3" [value]="newPrefix()" [attr.aria-invalid]="!!newPrefix() && !prefixState().ok" aria-describedby="type-prefix-hint type-prefix-check" (input)="newPrefix.set($any($event.target).value)" />
+        <span id="type-prefix-check" class="check-line" [class.error]="!prefixState().ok" [class.ok]="prefixState().ok" aria-live="polite"><bt-icon [name]="prefixState().ok ? 'circle-check' : 'circle-x'" /> {{ prefixState().text }}</span>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" (click)="addTypeDialog.close()">Cancel</button>
+        <button type="submit" class="btn primary" [disabled]="!canAdd()">Write its template</button>
+      </div>
+    </form>
+  </dialog>
+}

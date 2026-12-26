@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1128" height="792" viewBox="0 0 1128 792" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">What a restore applies again before writes open</title>
+<desc id="dk-desc">From a database that still holds the journal past the restored moment, three lists of ids go to three commands on the server host, in order: the revocations with sign-in and hold changes, then the erasures, then the open data requests, which come back with their first asked time and are never approved. Writes open once each command exits 0.</desc>
+<rect width="1128" height="792" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">WHAT A RESTORE APPLIES AGAIN BEFORE WRITES OPEN</text>
+<g transform="translate(64.0,152.0)">
+<rect x="368.0" y="-48.0" width="248.0" height="472.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="384.0" y="-24.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">IDS ONLY, UMASK 077</text>
+<rect x="712.0" y="-48.0" width="288.0" height="472.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1"/>
+<text x="728.0" y="-24.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">SERVER HOST, AS SYSTEM</text>
+<path d="M240.0,192.0 L360.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="368.0,192.0 360.0,196.0 360.0,188.0" fill="#62645B"/>
+<rect x="283.5" y="180.0" width="40.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="304.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">psql</text>
+<path d="M588.0,40.0 L728.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="736.0,40.0 728.0,44.0 728.0,36.0" fill="#62645B"/>
+<rect x="637.0" y="28.0" width="50.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="662.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">reads</text>
+<path d="M588.0,192.0 L728.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="736.0,192.0 728.0,196.0 728.0,188.0" fill="#62645B"/>
+<rect x="637.0" y="180.0" width="50.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="662.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">reads</text>
+<path d="M588.0,352.0 L728.5,352.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="736.0,352.0 728.0,356.0 728.0,348.0" fill="#62645B"/>
+<rect x="637.0" y="340.0" width="50.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="662.0" y="356.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">reads</text>
+<path d="M856.0,80.0 L856.0,144.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="856.0,152.0 852.0,144.0 860.0,144.0" fill="#62645B"/>
+<rect x="834.8" y="104.0" width="42.5" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="856.0" y="120.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">then</text>
+<path d="M856.0,232.0 L856.0,304.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="856.0,312.0 852.0,304.0 860.0,304.0" fill="#62645B"/>
+<rect x="834.8" y="260.0" width="42.5" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="856.0" y="276.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">then</text>
+<path d="M856.0,392.0 L856.0,508.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="856.0,516.0 852.0,508.0 860.0,508.0" fill="#62645B"/>
+<rect x="831.7" y="442.0" width="48.5" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="856.0" y="458.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">exit 0</text>
+<path d="M0.0,156.0 A120.0,8 0 0 1 240.0,156.0 L240.0,228.0 A120.0,8 0 0 1 0.0,228.0 Z" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/><path d="M0.0,156.0 A120.0,8 0 0 0 240.0,156.0" fill="none" stroke="#6B8795" stroke-width="1.5"/>
+<text x="120.0" y="194.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Replaced database</text>
+<text x="120.0" y="216.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">journal past the restored moment</text>
+<rect x="388.0" y="0.0" width="200.0" height="80.0" rx="6.0" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/>
+<text x="488.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">revocations.jsonl</text>
+<text x="488.0" y="56.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">revocations, sign-in, holds</text>
+<rect x="388.0" y="152.0" width="200.0" height="80.0" rx="6.0" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/>
+<text x="488.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">erasures.jsonl</text>
+<text x="488.0" y="208.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">member.erased</text>
+<rect x="388.0" y="312.0" width="200.0" height="80.0" rx="6.0" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/>
+<text x="488.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">data-requests.jsonl</text>
+<text x="488.0" y="368.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">requests still open</text>
+<rect x="736.0" y="0.0" width="240.0" height="80.0" rx="6.0" fill="#FFF0D8" stroke="#F0A33C" stroke-width="1.5"/>
+<text x="856.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">revocations reapply</text>
+<text x="856.0" y="56.0" font-size="13" font-weight="400" fill="#855414" text-anchor="middle">never turns anything on</text>
+<rect x="736.0" y="152.0" width="240.0" height="80.0" rx="6.0" fill="#FFF0D8" stroke="#F0A33C" stroke-width="1.5"/>
+<text x="856.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">erasures reapply</text>
+<text x="856.0" y="208.0" font-size="13" font-weight="400" fill="#855414" text-anchor="middle">a held request approved</text>
+<rect x="736.0" y="312.0" width="240.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="856.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">data-requests reapply</text>
+<text x="856.0" y="368.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">first asked time, never approved</text>
+<rect x="736.0" y="516.0" width="240.0" height="56.0" rx="28.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="856.0" y="549.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Writes open</text>
+</g>
+</g>
+</svg>

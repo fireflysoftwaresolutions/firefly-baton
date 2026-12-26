@@ -1,0 +1,12 @@
+/* The shell's own parts beyond the design system's shell (system.css: .app, .top, .side, main, .asof, .drawer). */
+:host {
+  display: block;
+}
+.drawer .sheet-head {
+  background: transparent;
+  border-bottom-color: var(--line);
+}
+main > bt-banner {
+  display: block;
+  margin-bottom: var(--space-6);
+}

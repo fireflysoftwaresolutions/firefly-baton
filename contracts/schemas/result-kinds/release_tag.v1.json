@@ -1,0 +1,36 @@
+{
+  "ref": "baton:result-kind/release_tag@1",
+  "kind": "result-kind",
+  "name": "release_tag",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Release tag",
+  "description": "A release tag (R33.1).",
+  "key": "release_tag",
+  "natural_key": "tag:{repository}:{tag}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "tag": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "tag_target": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+        "description": "git object id (SHA-1 or SHA-256)"
+      }
+    },
+    "required": [
+      "repository",
+      "tag"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,38 @@
+# Text files are stored with LF; git picks the working-tree ending for each platform.
+* text=auto
+
+# Scripts and hooks run under sh, bash or Python on every platform, Windows included; a CRLF breaks a shebang
+# line and a here-document, so they keep LF in every checkout.
+*.sh text eol=lf
+*.bash text eol=lf
+*.py text eol=lf
+*.pyi text eol=lf
+**/hooks/** text eol=lf
+**/git-hooks/** text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+# Windows command scripts need CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Recorded host payloads are replayed byte for byte (CRLF included): never normalized.
+packages/cli/tests/fixtures/** -text
+
+# The lockfiles are generated: collapsed in GitHub's diff view, still shown by git diff for review.
+uv.lock text eol=lf linguist-generated=true
+package-lock.json text eol=lf linguist-generated=true
+
+# Binary assets: never converted or diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.gz binary

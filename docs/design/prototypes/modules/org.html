@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>People · Acme · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="org" data-mod="people">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|People, as an admin"></span><span data-state-label="member|People, as a member"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- Organization, People. The question: who is in Acme, in which team, with which role, and how do I add or
+       offboard someone without losing their work? The organization is its own place: the sidebar's block shows Acme,
+       and the foot leads back to the project. -->
+  <header class="page-head">
+    <div class="titles">
+      <p class="trail"><svg class="i" aria-hidden="true"><use href="#i-building-2"/></svg><span>Acme organization</span></p>
+      <h1>People</h1>
+      <p class="context" data-state="full member">9 people in 2 teams; 1 placeholder from an import to match</p>
+      <p class="context" data-state="loading" role="status">Loading the people of Acme…</p>
+      <p class="context" data-state="error">The people of Acme could not load</p>
+    </div>
+    <div class="page-actions"><button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg><span class="btn-text">Filter</span></button></div>
+  </header>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the people of Acme</b><span>Nothing changed. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+  <div class="banner info" role="status" data-state="member"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>You can read this page</b><span>Omar Haddad and the other admins add and remove people.</span></div></div>
+
+  <section class="card list org-people region" aria-labelledby="pp-t" data-state="full member">
+    <header><div class="t"><h2 class="title" id="pp-t">People</h2><p class="meta">In name order</p></div></header>
+    <div class="row-head" style="--cols:minmax(12rem,1.4fr) minmax(8rem,1fr) minmax(10rem,1fr) 7rem"><span>Person</span><span class="hide-phone">Team</span><span class="hide-phone">Role</span><span>Agents</span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">AR</span><button class="row-link" type="button">Ana Ruiz</button></span><span class="cell quiet hide-phone"><span class="trunc">Payments</span></span><span class="cell quiet hide-phone"><span class="trunc">Member</span></span><span class="cell"><span class="trunc">2</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">BO</span><button class="row-link" type="button">Ben Okafor</button></span><span class="cell quiet hide-phone"><span class="trunc">Payments</span></span><span class="cell quiet hide-phone"><span class="trunc">Member</span></span><span class="cell"><span class="trunc">1</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">CL</span><button class="row-link" type="button">Cara Lind</button></span><span class="cell quiet hide-phone"><span class="trunc">Ledger</span></span><span class="cell quiet hide-phone"><span class="trunc">Lead of Ledger</span></span><span class="cell"><span class="trunc">1</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">IN</span><button class="row-link" type="button">Ida Novak</button></span><span class="cell quiet hide-phone"><span class="trunc">—</span></span><span class="cell quiet hide-phone"><span class="trunc">Auditor</span></span><span class="cell"><span class="trunc">0</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">LP</span><button class="row-link" type="button">Lea Park (you)</button></span><span class="cell quiet hide-phone"><span class="trunc">Payments</span></span><span class="cell quiet hide-phone"><span class="trunc">Lead of Payments, admin</span></span><span class="cell"><span class="trunc">3</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">OH</span><button class="row-link" type="button">Omar Haddad</button></span><span class="cell quiet hide-phone"><span class="trunc">—</span></span><span class="cell quiet hide-phone"><span class="trunc">Admin</span></span><span class="cell"><span class="trunc">0</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">RM</span><button class="row-link" type="button">Raj Mehta</button></span><span class="cell quiet hide-phone"><span class="trunc">Ledger</span></span><span class="cell warn-text hide-phone"><span class="trunc">Member, away until Jan 6</span></span><span class="cell"><span class="trunc">1</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">TN</span><button class="row-link" type="button">Tom Nguyen</button></span><span class="cell quiet hide-phone"><span class="trunc">Payments</span></span><span class="cell quiet hide-phone"><span class="trunc">Member</span></span><span class="cell"><span class="trunc">0</span></span></div>
+      <div class="row-item"><span class="cell"><span class="nobody" aria-hidden="true"></span><button class="row-link key" type="button">ana@old-mac</button></span><span class="cell quiet hide-phone"><span class="trunc">From an import</span></span><span class="cell hide-phone"><span class="chip warn"><svg class="i" aria-hidden="true"><use href="#i-user-x"/></svg><span>Match to a person</span></span></span><span class="cell"><span class="trunc">—</span></span></div>
+    </div>
+  </section>
+
+  <section class="card list org-people region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <header><div class="t"><p class="title">People</p><p class="meta">In name order</p></div></header>
+    <div class="row-list lined"><div class="row-item"><span class="row-link">Ana Ruiz</span><span class="trunc">Payments</span><span class="trunc">Member</span><span class="trunc">2</span></div><div class="row-item"><span class="row-link">Ben Okafor</span><span class="trunc">Payments</span><span class="trunc">Member</span><span class="trunc">1</span></div></div>
+  </section>
+</main>
+</div>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+acme/market-study: Ready 1 · In progress 4 of 3 (over its limit)
+In progress  Ben Ortiz  DOC-4d2kq8m1x0ab  Collect 2026 subsidy tables

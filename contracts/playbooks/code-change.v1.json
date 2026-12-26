@@ -1,0 +1,224 @@
+{
+  "ref": "baton:playbook/code-change@1",
+  "kind": "playbook",
+  "name": "code-change",
+  "version": 1,
+  "meta": "baton:meta/playbook@1",
+  "title": "Code change",
+  "description": "Plan, implement under path claims, tests and CI, code review, merge and release: the flow devkit runs today (R45.3).",
+  "item_type": null,
+  "inputs": [
+    {
+      "name": "plan",
+      "label": "Plan or spec",
+      "value_kind": "uri",
+      "required": false
+    }
+  ],
+  "start": "plan",
+  "steps": [
+    {
+      "key": "plan",
+      "name": "Plan",
+      "kind_of_work": "architecture",
+      "performer": {
+        "capability": "code"
+      },
+      "entry_criteria": [],
+      "inputs": [
+        "plan"
+      ],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "The plan names the files, the steps and how the change is verified."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "implement"
+        }
+      ]
+    },
+    {
+      "key": "implement",
+      "name": "Implement",
+      "kind_of_work": "backend",
+      "performer": {
+        "capability": "code"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "plan"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "commit",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "tests-and-ci"
+        }
+      ]
+    },
+    {
+      "key": "tests-and-ci",
+      "name": "Tests and CI",
+      "kind_of_work": "testing",
+      "performer": {
+        "capability": "code"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "implement"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "tests",
+          "on": "commit",
+          "min": 1
+        },
+        {
+          "kind": "ci",
+          "on": "commit",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "done",
+        "failed"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "code-review"
+        },
+        {
+          "on": "failed",
+          "to": "implement"
+        }
+      ]
+    },
+    {
+      "key": "code-review",
+      "name": "Code review",
+      "kind_of_work": "review",
+      "performer": {
+        "capability": "review"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "tests-and-ci",
+          "outcome": "done"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "peer_review",
+          "on": "commit",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "merge-and-release"
+        },
+        {
+          "on": "changes_requested",
+          "to": "implement"
+        }
+      ]
+    },
+    {
+      "key": "merge-and-release",
+      "name": "Merge and release",
+      "kind_of_work": "release",
+      "performer": {
+        "capability": "code"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "code-review",
+          "outcome": "approved"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "pull_request",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "no_open_claims",
+          "resource_kinds": [
+            "path"
+          ]
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "end"
+        }
+      ]
+    }
+  ]
+}

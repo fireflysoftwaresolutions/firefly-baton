@@ -1,0 +1,6 @@
+# Production: HTTPS origin and the identity provider come from the environment; JSON logs.
+pyfly:
+  logging:
+    format: "json"
+baton:
+  profile: "prod"

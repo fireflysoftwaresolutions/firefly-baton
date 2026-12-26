@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plans · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="plans" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Plans"></span><span data-state-label="none|No plans"></span><span data-state-label="loading|Loading"></span><span data-state-label="pay|Payments (software)"></span>
+
+  <!-- The question: which plans does this project follow, and is each one covered? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Plans</h1>
+      <p class="context" data-state="full">3 plans in EU fee launch; 1 has work with nobody on it</p>
+      <p class="context" data-state="pay">4 plans in Payments; Refunds redesign is a draft again</p>
+      <p class="context" data-state="none">EU fee launch has no plans yet</p>
+      <p class="context" data-state="loading" role="status">Loading the plans…</p>
+    </div>
+  </header>
+
+  <section class="card list plans" aria-label="Plans" data-state="full">
+    <div class="row-head" aria-hidden="true"><span>Plan</span><span>State</span><span>Owner</span><span>Who does what</span><span class="end">Changed</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">EU fee launch plan</a></span><span class="cell" data-label="State"><span class="chip p-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell" data-label="Who does what"><span class="trunc warn-text">3 of 15 with nobody</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-21T09:40:00+01:00">09:40</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">Market and desk research, EU</a></span><span class="cell" data-label="State"><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg><span>Draft</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="Who does what"><span class="trunc">Everyone has their part</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-20T16:00:00+01:00">Dec 20</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html?state=text">Launch notes</a></span><span class="cell" data-label="State"><span class="chip p-doc"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span>Document</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell quiet" data-label="Who does what"><span class="trunc">A document holds no work</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-18T12:00:00+01:00">Dec 18</time></span></div>
+    </div>
+  </section>
+
+  <section class="card list plans" aria-label="Plans in Payments" data-state="pay">
+    <div class="row-head" aria-hidden="true"><span>Plan</span><span>State</span><span>Owner</span><span>Who does what</span><span class="end">Changed</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">Refunds redesign</a></span><span class="cell" data-label="State"><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg><span>Draft</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="Who does what"><span class="trunc">Everyone has their part</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-21T09:12:00+01:00">09:12</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">Fee rounding for JPY</a></span><span class="cell" data-label="State"><span class="chip p-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">BO</span><span class="trunc">Ben Okafor</span></span><span class="cell" data-label="Who does what"><span class="trunc">Everyone has their part</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-19T10:00:00+01:00">Dec 19</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html?state=text">Payments migration notes</a></span><span class="cell" data-label="State"><span class="chip p-doc"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span>Document</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell quiet" data-label="Who does what"><span class="trunc">A document holds no work</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-17T10:00:00+01:00">Dec 17</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html?state=superseded">Webhooks v1</a></span><span class="cell" data-label="State"><span class="chip p-superseded"><svg class="i" aria-hidden="true"><use href="#i-replace"/></svg><span>Superseded</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">CL</span><span class="trunc">Cara Lind</span></span><span class="cell quiet" data-label="Who does what"><span class="trunc">Moved to Refunds redesign</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-12T10:00:00+01:00">Dec 12</time></span></div>
+    </div>
+  </section>
+
+  <section class="card list plans skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading"><div class="row-list lined">
+    <div class="row-item"><span class="cell"><span class="trunc">A plan’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Who does what</span></span><span class="cell"><span class="trunc">Dec 20</span></span></div>
+    <div class="row-item"><span class="cell"><span class="trunc">A plan’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Who does what</span></span><span class="cell"><span class="trunc">Dec 20</span></span></div>
+  </div></section>
+
+  <!-- No New plan here (D186): a plan is written with an agent and saved in baton; the console reads it, distributes
+       its work and shows who does what. -->
+  <section class="empty" data-state="none" aria-labelledby="none-t">
+    <h2 id="none-t">Write the first plan with your agent</h2>
+    <p>A plan says what EU fee launch will do and holds its work: each item and step with who does it and who answers for it. Write it with your agent, and it saves the plan in baton as a draft you own. Ask it: “Write a plan for EU fee launch with me and save it in baton.”</p>
+    <p>Already wrote one? Save it from your terminal:</p>
+    <div class="cmd"><code>baton plan new "EU fee launch plan" --kind plan --file plan.md --project acme/eu-fee-launch</code><button class="btn quiet" type="button" data-copy="baton plan new &quot;EU fee launch plan&quot; --kind plan --file plan.md --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    <p class="muted">Plans kept in devkit come over with its import, <span class="key">baton import devkit</span>.</p>
+  </section>
+</main>
+</div>
+<script src="proto.js"></script>
+</body>
+</html>

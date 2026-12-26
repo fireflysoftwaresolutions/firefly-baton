@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1648" height="1064" viewBox="0 0 1648 1064" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">firefly baton · system context</title>
+<desc id="dk-desc">People use the console and the CLI; local agent hosts, chat surfaces, cloud agents, git clones and integrating systems reach baton through hooks, MCP and the REST API; baton relies on Keycloak and an external checkpoint sink.</desc>
+<rect width="1648" height="1064" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">FIREFLY BATON · SYSTEM CONTEXT</text>
+<g transform="translate(96.0,184.0)">
+<rect x="320.0" y="-80.0" width="840.0" height="192.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1"/>
+<text x="336.0" y="-56.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">PEOPLE</text>
+<path d="M744.0,112.0 L744.0,416.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="744.0,424.0 740.0,416.0 748.0,416.0" fill="#62645B"/>
+<rect x="698.2" y="256.0" width="91.6" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="744.0" y="272.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">console, CLI</text>
+<path d="M224.0,168.0 L420.0,168.0 Q432.0,168.0 432.0,180.0 L432.0,431.2 Q432.0,443.2 444.0,443.2 L632.5,443.2" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="640.0,443.2 632.0,447.2 632.0,439.2" fill="#62645B"/>
+<rect x="283.0" y="156.0" width="90.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="328.0" y="172.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">hooks, MCP</text>
+<path d="M224.0,320.0 L420.0,320.0 Q432.0,320.0 432.0,332.0 L432.0,445.6 Q432.0,457.6 444.0,457.6 L632.5,457.6" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="640.0,457.6 632.0,461.6 632.0,453.6" fill="#62645B"/>
+<rect x="281.9" y="308.0" width="92.3" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="328.0" y="324.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">MCP, OAuth</text>
+<path d="M224.0,472.0 L632.5,472.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="640.0,472.0 632.0,476.0 632.0,468.0" fill="#62645B"/>
+<rect x="390.4" y="460.0" width="83.3" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="432.0" y="476.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">repo hooks</text>
+<path d="M224.0,624.0 L420.0,624.0 Q432.0,624.0 432.0,612.0 L432.0,498.4 Q432.0,486.4 444.0,486.4 L632.5,486.4" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="640.0,486.4 632.0,490.4 632.0,482.4" fill="#62645B"/>
+<rect x="292.8" y="612.0" width="70.4" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="328.0" y="628.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">git hooks</text>
+<path d="M224.0,776.0 L420.0,776.0 Q432.0,776.0 432.0,764.0 L432.0,512.8 Q432.0,500.8 444.0,500.8 L632.5,500.8" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="640.0,500.8 632.0,504.8 632.0,496.8" fill="#62645B"/>
+<rect x="284.1" y="764.0" width="87.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="328.0" y="780.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">REST, SDK</text>
+<path d="M848.0,460.0 L1036.0,460.0 Q1048.0,460.0 1048.0,448.0 L1048.0,332.0 Q1048.0,320.0 1060.0,320.0 L1240.5,320.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1248.0,320.0 1240.0,324.0 1240.0,316.0" fill="#62645B"/>
+<rect x="1113.2" y="308.0" width="69.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1148.0" y="324.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">validates</text>
+<path d="M848.0,484.0 L1036.0,484.0 Q1048.0,484.0 1048.0,496.0 L1048.0,612.0 Q1048.0,624.0 1060.0,624.0 L1240.5,624.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1248.0,624.0 1240.0,628.0 1240.0,620.0" fill="#62645B"/>
+<rect x="1104.1" y="612.0" width="87.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1148.0" y="628.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">checkpoints</text>
+<circle cx="416.0" cy="-12.0" r="9" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/><path d="M399.0,16.0 Q399.0,0.0 416.0,0.0 Q433.0,0.0 433.0,16.0 Z" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/>
+<text x="416.0" y="43.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Member</text>
+<text x="416.0" y="65.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">[Person]</text>
+<circle cx="744.0" cy="-12.0" r="9" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/><path d="M727.0,16.0 Q727.0,0.0 744.0,0.0 Q761.0,0.0 761.0,16.0 Z" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/>
+<text x="744.0" y="43.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Lead or admin</text>
+<text x="744.0" y="65.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">[Person]</text>
+<circle cx="1072.0" cy="-12.0" r="9" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/><path d="M1055.0,16.0 Q1055.0,0.0 1072.0,0.0 Q1089.0,0.0 1089.0,16.0 Z" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/>
+<text x="1072.0" y="43.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Auditor</text>
+<text x="1072.0" y="65.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">[Person]</text>
+<rect x="-32.0" y="120.0" width="256.0" height="96.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="153.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Local agent host</text>
+<text x="96.0" y="175.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · Claude Code,</text>
+<text x="96.0" y="193.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Codex</text>
+<rect x="-32.0" y="272.0" width="256.0" height="96.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="305.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Chat surface</text>
+<text x="96.0" y="327.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · claude.ai,</text>
+<text x="96.0" y="345.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">ChatGPT</text>
+<rect x="-32.0" y="424.0" width="256.0" height="96.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="457.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Cloud agent</text>
+<text x="96.0" y="479.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · Claude web,</text>
+<text x="96.0" y="497.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Codex cloud</text>
+<rect x="-32.0" y="584.0" width="256.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="618.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Git clone</text>
+<text x="96.0" y="640.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · any editor</text>
+<rect x="-32.0" y="736.0" width="256.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="770.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Integrating system</text>
+<text x="96.0" y="792.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · devkit, forge, CI</text>
+<rect x="640.0" y="424.0" width="208.0" height="96.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="744.0" y="457.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">firefly baton</text>
+<text x="744.0" y="479.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">[Software system] · claims,</text>
+<text x="744.0" y="497.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">sessions, work, journal</text>
+<rect x="1248.0" y="272.0" width="240.0" height="96.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="1368.0" y="305.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Keycloak</text>
+<text x="1368.0" y="327.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · OIDC, OAuth</text>
+<text x="1368.0" y="345.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">2.1</text>
+<rect x="1248.0" y="584.0" width="240.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="1368.0" y="618.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Checkpoint sink</text>
+<text x="1368.0" y="640.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">[External system] · object lock</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,23 @@
+{
+ "kind": "flow",
+ "name": "project-roles",
+ "title": "Projects · where a member's role comes from, and what a revoke moves",
+ "desc": "A member's role in a project is the highest that the owning team, their project grant and the project's visibility give; a viewer only reads. Revoking a grant, or lowering it to viewer, leaves a member who can no longer work in the project, so their open work moves as one handoff to the person named in work_to.",
+ "nodes": [
+  {"id": "team", "label": "Owning team role", "sub": "lead, member, viewer", "col": 0, "row": 0},
+  {"id": "grant", "label": "Project grant", "sub": "maintainer, contributor, viewer", "col": 0, "row": 1},
+  {"id": "vis", "label": "Organization visibility", "sub": "everyone else views", "col": 0, "row": 2},
+  {"id": "role", "label": "Role in the project", "sub": "the highest one wins", "col": 1, "row": 1, "family": "firefly"},
+  {"id": "works", "label": "Contributor or maintainer", "sub": "claims, writes, comments", "col": 2, "row": 0},
+  {"id": "viewer", "label": "Viewer", "sub": "reads; writes answer 403", "col": 2, "row": 2},
+  {"id": "handoff", "label": "One handoff to work_to", "sub": "items, locks, claims, runs", "col": 3, "row": 2, "family": "olive"}
+ ],
+ "edges": [
+  {"from": "team", "to": "role", "label": "lead = maintainer"},
+  {"from": "grant", "to": "role", "label": "never lowers"},
+  {"from": "vis", "to": "role", "label": "viewer"},
+  {"from": "role", "to": "works", "label": "may work"},
+  {"from": "role", "to": "viewer", "label": "reads only"},
+  {"from": "viewer", "to": "handoff", "label": "revoke moves open work", "style": "primary"}
+ ]
+}

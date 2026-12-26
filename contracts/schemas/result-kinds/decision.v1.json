@@ -1,0 +1,47 @@
+{
+  "ref": "baton:result-kind/decision@1",
+  "kind": "result-kind",
+  "name": "decision",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Decision",
+  "description": "A decision taken, with its options and the choice (R44.1).",
+  "key": "decision",
+  "natural_key": null,
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "question": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "options": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 4,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "choice": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "decision": {
+        "type": "string",
+        "pattern": "^dec_[0-9a-hjkmnp-tv-z]{26}$"
+      }
+    },
+    "required": [
+      "question",
+      "options",
+      "choice"
+    ],
+    "additionalProperties": false
+  }
+}

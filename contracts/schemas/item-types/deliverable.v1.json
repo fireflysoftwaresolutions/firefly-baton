@@ -1,0 +1,60 @@
+{
+  "ref": "baton:item-type/deliverable@1",
+  "kind": "item-type",
+  "name": "deliverable",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Deliverable",
+  "description": "A result handed to someone outside the work: a report, a deck, a dataset or a release (R41.3).",
+  "key": "deliverable",
+  "prefix": "DLV",
+  "built_in": true,
+  "fields": [
+    {
+      "name": "recipient",
+      "label": "Recipient",
+      "value_kind": "text",
+      "required": true,
+      "max_length": 200
+    },
+    {
+      "name": "format",
+      "label": "Format",
+      "value_kind": "choice",
+      "required": true,
+      "choices": [
+        "report",
+        "deck",
+        "dataset",
+        "release",
+        "document",
+        "other"
+      ]
+    },
+    {
+      "name": "due",
+      "label": "Due",
+      "value_kind": "date",
+      "required": true
+    }
+  ],
+  "sections": [
+    {
+      "name": "contents",
+      "label": "Contents",
+      "required": false
+    }
+  ],
+  "done_when": [
+    "The recipient has the approved version."
+  ],
+  "required_checks": [],
+  "required_approvals": [
+    {
+      "count": 1,
+      "role": "maintainer"
+    }
+  ],
+  "result_kinds": [],
+  "procedure": "baton:playbook/single-step@1"
+}

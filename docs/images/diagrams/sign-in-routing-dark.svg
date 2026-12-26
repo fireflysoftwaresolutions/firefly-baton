@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="888" viewBox="0 0 1160 888" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Who signs a person in</title>
+<desc id="dk-desc">The sign-in page sends the email a person types, the organization in the address, or a link to /auth/login, which picks one provider: the organization's own provider when its domain is verified or the address names it and the provider is on, otherwise the deployment's provider. Both come back to /auth/callback, which checks the ID token and opens a console session in one organization.</desc>
+<rect width="1160" height="888" fill="#10110F"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">WHO SIGNS A PERSON IN</text>
+<g transform="translate(68.0,104.0)">
+<path d="M560.0,112.0 L560.0,176.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="560.0,184.0 556.0,176.0 564.0,176.0" fill="#BFB8AB"/>
+<rect x="500.2" y="136.0" width="119.6" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="560.0" y="152.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">email, org, or link</text>
+<path d="M472.0,224.0 L124.0,224.0 Q112.0,224.0 112.0,236.0 L112.0,328.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="112.0,336.0 108.0,328.0 116.0,328.0" fill="#BFB8AB"/>
+<rect x="201.6" y="212.0" width="180.9" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="292.0" y="228.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">domain or slug, provider on</text>
+<path d="M648.0,224.0 L900.0,224.0 Q912.0,224.0 912.0,236.0 L912.0,328.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="912.0,336.0 908.0,328.0 916.0,328.0" fill="#BFB8AB"/>
+<rect x="731.9" y="212.0" width="96.2" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="780.0" y="228.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">anything else</text>
+<path d="M112.0,416.0 L112.0,516.0 Q112.0,528.0 124.0,528.0 L464.5,528.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="472.0,528.0 464.0,532.0 464.0,524.0" fill="#BFB8AB"/>
+<rect x="269.3" y="516.0" width="45.5" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="292.0" y="532.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">code</text>
+<path d="M912.0,416.0 L912.0,516.0 Q912.0,528.0 900.0,528.0 L655.5,528.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="648.0,528.0 656.0,524.0 656.0,532.0" fill="#BFB8AB"/>
+<rect x="757.3" y="516.0" width="45.5" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="780.0" y="532.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">code</text>
+<path d="M560.0,568.0 L560.0,632.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="560.0,640.0 556.0,632.0 564.0,632.0" fill="#BFB8AB"/>
+<rect x="524.4" y="592.0" width="71.2" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="560.0" y="608.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">accepted</text>
+<circle cx="560.0" cy="12.0" r="9" fill="#1F201C" stroke="#BFB8AB" stroke-width="1.5"/><path d="M543.0,40.0 Q543.0,24.0 560.0,24.0 Q577.0,24.0 577.0,40.0 Z" fill="#1F201C" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="560.0" y="67.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Person</text>
+<text x="560.0" y="89.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">the sign-in page</text>
+<rect x="472.0" y="184.0" width="176.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#FFB34A" stroke-width="2"/>
+<text x="560.0" y="218.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">/auth/login</text>
+<text x="560.0" y="240.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">picks one provider</text>
+<rect x="-4.0" y="336.0" width="232.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
+<text x="112.0" y="370.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Organization's provider</text>
+<text x="112.0" y="392.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">Entra ID, Google, OIDC</text>
+<rect x="800.0" y="336.0" width="224.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
+<text x="912.0" y="370.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Deployment's provider</text>
+<text x="912.0" y="392.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">run by the operator</text>
+<rect x="472.0" y="488.0" width="176.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="560.0" y="522.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">/auth/callback</text>
+<text x="560.0" y="544.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">checks the ID token</text>
+<rect x="472.0" y="640.0" width="176.0" height="80.0" rx="6.0" fill="#293235" stroke="#8EA3AB" stroke-width="1.5"/>
+<text x="560.0" y="674.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Console session</text>
+<text x="560.0" y="696.0" font-size="13" font-weight="400" fill="#A4B4B9" text-anchor="middle">in one organization</text>
+</g>
+</g>
+</svg>

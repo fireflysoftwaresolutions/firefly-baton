@@ -1,0 +1,117 @@
+<div class="md">
+  <ng-container *ngTemplateOutlet="blockList; context: {$implicit: blocks()}" />
+</div>
+
+<ng-template #blockList let-blocks>
+  @for (block of blocks; track $index) {
+    @switch (block.kind) {
+      @case ('heading') {
+        @switch (block.level) {
+          @case (2) { <h2 [id]="block.id"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: block.children}" /></h2> }
+          @case (3) { <h3 [id]="block.id"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: block.children}" /></h3> }
+          @case (4) { <h4 [id]="block.id"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: block.children}" /></h4> }
+          @case (5) { <h5 [id]="block.id"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: block.children}" /></h5> }
+          @default { <h6 [id]="block.id"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: block.children}" /></h6> }
+        }
+        @if (block.anchor) {
+          <ng-container *ngTemplateOutlet="trace; context: {$implicit: block.anchor}" />
+        }
+      }
+      @case ('paragraph') {
+        <p [attr.id]="block.anchor">
+          <ng-container *ngTemplateOutlet="inlines; context: {$implicit: block.children}" />
+          @if (block.anchor) {
+            <ng-container *ngTemplateOutlet="trace; context: {$implicit: block.anchor}" />
+          }
+        </p>
+      }
+      @case ('list') {
+        @if (block.ordered) {
+          <ol [start]="block.start"><ng-container *ngTemplateOutlet="items; context: {$implicit: block.items}" /></ol>
+        } @else {
+          <ul><ng-container *ngTemplateOutlet="items; context: {$implicit: block.items}" /></ul>
+        }
+      }
+      @case ('quote') {
+        <blockquote><ng-container *ngTemplateOutlet="blockList; context: {$implicit: block.blocks}" /></blockquote>
+      }
+      @case ('code') {
+        <div class="wide" tabindex="0" role="region" [attr.aria-label]="block.lang ? 'Code block, ' + block.lang : 'Code block'">
+          <pre><code>{{ block.text }}</code></pre>
+        </div>
+      }
+      @case ('table') {
+        <div class="wide" tabindex="0" role="region" [attr.aria-label]="block.label">
+          <table>
+            <caption class="vh">{{ block.label }}</caption>
+            <thead>
+              <tr>
+                @for (cell of block.header; track $index) {
+                  <th scope="col" [style.text-align]="cell.align"><div class="cell"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: cell.children}" /></div></th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of block.rows; track $index) {
+                <tr [attr.id]="row.anchor">
+                  @for (cell of row.cells; track $index; let first = $first) {
+                    <td [style.text-align]="cell.align">
+                      <div class="cell">
+                        <ng-container *ngTemplateOutlet="inlines; context: {$implicit: cell.children}" />
+                        @if (first && row.anchor) {
+                          <ng-container *ngTemplateOutlet="trace; context: {$implicit: row.anchor}" />
+                        }
+                      </div>
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+      @case ('rule') {
+        <hr />
+      }
+    }
+  }
+</ng-template>
+
+<ng-template #items let-items>
+  @for (item of items; track $index) {
+    <li [attr.id]="item.anchor" [class.task]="item.task">
+      @if (item.task) {
+        <span class="box" [class.met]="item.checked">
+          <bt-icon [name]="item.checked ? 'circle-check' : 'circle'" />
+          <span class="vh">{{ item.checked ? 'Done:' : 'Not done:' }}</span>
+        </span>
+      }
+      <div class="item-body">
+        <ng-container *ngTemplateOutlet="blockList; context: {$implicit: item.blocks}" />
+        @if (item.anchor) {
+          <ng-container *ngTemplateOutlet="trace; context: {$implicit: item.anchor}" />
+        }
+      </div>
+    </li>
+  }
+</ng-template>
+
+<ng-template #inlines let-nodes>
+  @for (node of nodes; track $index) {
+    @switch (node.kind) {
+      @case ('text') {<ng-container>{{ node.text }}</ng-container>}
+      @case ('strong') {<strong><ng-container *ngTemplateOutlet="inlines; context: {$implicit: node.children}" /></strong>}
+      @case ('em') {<em><ng-container *ngTemplateOutlet="inlines; context: {$implicit: node.children}" /></em>}
+      @case ('del') {<del><ng-container *ngTemplateOutlet="inlines; context: {$implicit: node.children}" /></del>}
+      @case ('code') {<code>{{ node.text }}</code>}
+      @case ('br') {<br />}
+      @case ('link') {<a [href]="node.href" rel="noopener noreferrer" target="_blank"><ng-container *ngTemplateOutlet="inlines; context: {$implicit: node.children}" /><span class="target"> ({{ node.href }})</span></a>}
+    }
+  }
+</ng-template>
+
+<ng-template #trace let-anchor>
+  @if (traceHref(); as href) {
+    <a class="trace" [href]="href(anchor)">Trace {{ anchor }}</a>
+  }
+</ng-template>

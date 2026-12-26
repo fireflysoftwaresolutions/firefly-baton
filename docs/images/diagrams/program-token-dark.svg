@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1088" height="720" viewBox="0 0 1088 720" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">A program's delegated token</title>
+<desc id="dk-desc">An admin creates a service account, issues its token, and gives it to the program. The member the job is for grants the service account a delegation. With its own token, the program obtains a delegated token, and with that token it starts a session and claims, so baton records the work for the member through the service account.</desc>
+<rect width="1088" height="720" fill="#10110F"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">A PROGRAM'S DELEGATED TOKEN</text>
+<g transform="translate(144.0,104.0)">
+<line x1="0.0" y1="80.0" x2="0.0" y2="584.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="192.0" y1="80.0" x2="192.0" y2="584.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="504.0" y1="80.0" x2="504.0" y2="584.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="784.0" y1="80.0" x2="784.0" y2="584.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M0.0,136.0 L496.5,136.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="504.0,136.0 496.0,140.0 496.0,132.0" fill="#BFB8AB"/>
+<rect x="117.8" y="106.0" width="268.4" height="22.0" rx="9" fill="#10110F"/>
+<text x="252.0" y="121.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">create the service account, issue its token</text>
+<path d="M504.0,192.0 L0.0,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="8.0,188.0 0.0,192.0 8.0,196.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="163.9" y="162.0" width="176.1" height="22.0" rx="9" fill="#10110F"/>
+<text x="252.0" y="177.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">service token, shown once</text>
+<path d="M0.0,248.0 L776.5,248.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="784.0,248.0 776.0,252.0 776.0,244.0" fill="#BFB8AB"/>
+<rect x="283.1" y="218.0" width="217.7" height="22.0" rx="9" fill="#10110F"/>
+<text x="392.0" y="233.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">service token, into its secret store</text>
+<path d="M192.0,304.0 L496.5,304.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="504.0,304.0 496.0,308.0 496.0,300.0" fill="#BFB8AB"/>
+<rect x="214.5" y="274.0" width="267.0" height="22.0" rx="9" fill="#10110F"/>
+<text x="348.0" y="289.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">grant a delegation: scopes, projects, days</text>
+<path d="M784.0,360.0 L511.5,360.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="504.0,360.0 512.0,356.0 512.0,364.0" fill="#BFB8AB"/>
+<rect x="524.1" y="330.0" width="239.8" height="22.0" rx="9" fill="#10110F"/>
+<text x="644.0" y="345.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">obtain a token, with the service token</text>
+<path d="M504.0,416.0 L784.0,416.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="776.0,420.0 784.0,416.0 776.0,412.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="547.5" y="386.0" width="193.0" height="22.0" rx="9" fill="#10110F"/>
+<text x="644.0" y="401.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">delegated token, shown once</text>
+<path d="M784.0,472.0 L513.5,472.0" fill="none" stroke="#FFB34A" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="504.0,472.0 514.0,467.0 514.0,477.0" fill="#FFB34A"/>
+<rect x="546.5" y="442.0" width="195.1" height="22.0" rx="9" fill="#10110F"/>
+<text x="644.0" y="457.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">start a session, claim, change</text>
+<rect x="-80.0" y="0.0" width="160.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="0.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Admin</text>
+<text x="0.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">baton login --admin</text>
+<rect x="124.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="192.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Member</text>
+<text x="192.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">Ana</text>
+<rect x="436.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#2C2416" stroke="#FFB34A" stroke-width="1.5"/>
+<text x="504.0" y="45.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">baton</text>
+<rect x="692.0" y="0.0" width="184.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
+<text x="784.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Program</text>
+<text x="784.0" y="56.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">Weekly research digest</text>
+<path d="M132.0,518.0 Q132.0,512.0 138.0,512.0 L550.0,512.0 L564.0,526.0 L564.0,546.0 Q564.0,552.0 558.0,552.0 L138.0,552.0 Q132.0,552.0 132.0,546.0 Z" fill="#1A1B17" stroke="#383A33" stroke-width="1"/><path d="M550.0,512.0 L550.0,526.0 L564.0,526.0" fill="none" stroke="#383A33" stroke-width="1"/>
+<text x="348.0" y="534.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">recorded for Ana, through the service account</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,76 @@
+{
+  "ref": "baton:result-kind/commit@2",
+  "kind": "result-kind",
+  "name": "commit",
+  "version": 2,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Commit",
+  "description": "A git commit (R33.1).",
+  "key": "commit",
+  "natural_key": "commit:{repository}:{sha}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "sha": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+        "description": "git object id (SHA-1 or SHA-256)"
+      },
+      "branch": {
+        "type": "string",
+        "maxLength": 255
+      },
+      "parents": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "description": "git object id (SHA-1 or SHA-256)"
+        }
+      },
+      "paths_changed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "author": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "session_resolution": {
+        "type": "string",
+        "enum": [
+          "named",
+          "only_live",
+          "ambiguous",
+          "none",
+          "pushed"
+        ],
+        "description": "How baton resolved the committing session (R13.4): named, only_live, ambiguous or none when the post-commit hook recorded the commit, pushed when only a push brought it to baton (no session, no author); set by baton only"
+      },
+      "session_candidates": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 20,
+        "items": {
+          "type": "string",
+          "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$"
+        },
+        "description": "The live sessions that could have made the commit, present exactly when session_resolution is ambiguous; set by baton only"
+      }
+    },
+    "required": [
+      "repository",
+      "sha"
+    ],
+    "additionalProperties": false
+  }
+}

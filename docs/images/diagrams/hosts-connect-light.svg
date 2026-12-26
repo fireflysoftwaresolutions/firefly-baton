@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1144" height="696" viewBox="0 0 1144 696" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">How hosts connect</title>
+<desc id="dk-desc">Chat apps reach baton's MCP endpoint from their vendors' servers with an OAuth grant or a connector token; Claude Code and Codex run baton's hooks and the baton command on the person's computer, which call the REST API with a device token; people use the console with a cookie session. Every path ends at the same server, which acts with no more rights than the person.</desc>
+<rect width="1144" height="696" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">HOW HOSTS CONNECT</text>
+<g transform="translate(88.0,104.0)">
+<rect x="-24.0" y="160.0" width="632.0" height="160.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="-8.0" y="184.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">THE PERSON'S COMPUTER</text>
+<path d="M208.0,40.0 L900.0,40.0 Q912.0,40.0 912.0,52.0 L912.0,200.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="912.0,208.0 908.0,200.0 916.0,200.0" fill="#62645B"/>
+<rect x="487.4" y="28.0" width="145.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="560.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">MCP, OAuth or token</text>
+<path d="M208.0,248.0 L400.5,248.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="408.0,248.0 400.0,252.0 400.0,244.0" fill="#62645B"/>
+<rect x="266.8" y="236.0" width="82.5" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="308.0" y="252.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">runs hooks</text>
+<path d="M584.0,248.0 L828.5,248.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="836.0,248.0 828.0,252.0 828.0,244.0" fill="#62645B"/>
+<rect x="641.9" y="236.0" width="136.1" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="710.0" y="252.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">REST, device token</text>
+<path d="M200.0,472.0 L900.0,472.0 Q912.0,472.0 912.0,460.0 L912.0,295.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="912.0,288.0 916.0,296.0 908.0,296.0" fill="#62645B"/>
+<rect x="501.2" y="460.0" width="109.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="556.0" y="476.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">console, cookie</text>
+<rect x="0.0" y="0.0" width="208.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="104.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Chat apps</text>
+<text x="104.0" y="56.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Claude, Cowork, ChatGPT</text>
+<rect x="0.0" y="208.0" width="208.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="104.0" y="242.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Coding agents</text>
+<text x="104.0" y="264.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Claude Code, Codex</text>
+<circle cx="104.0" cy="428.0" r="9" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/><path d="M87.0,456.0 Q87.0,440.0 104.0,440.0 Q121.0,440.0 121.0,456.0 Z" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/>
+<text x="104.0" y="483.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">People</text>
+<text x="104.0" y="505.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">the console in a browser</text>
+<rect x="408.0" y="208.0" width="176.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="496.0" y="242.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">baton command</text>
+<text x="496.0" y="264.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">hooks, outage buffer</text>
+<rect x="836.0" y="208.0" width="152.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="912.0" y="242.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">baton server</text>
+<text x="912.0" y="264.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">the person's rights</text>
+</g>
+</g>
+</svg>

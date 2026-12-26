@@ -1,0 +1,254 @@
+/* History, Standup (console.md, History: Standup): the day control, one card per person, and inside each card one
+   list on one column template, What, Work and Detail. Entries of a group sit --space-1 apart, groups --space-3 apart. */
+
+.day-control,
+.standup-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.day-button {
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.day-pop form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.day-pop .quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.standup-cards {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.standup-person > header {
+  margin-block-end: var(--space-3);
+}
+
+.standup-groups {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) 16rem;
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+  margin: 0;
+}
+
+.standup-word {
+  grid-column: 1;
+  color: var(--muted);
+  font: var(--type-label);
+  line-height: var(--layout-row-dense);
+}
+
+/* A group's first entry shares its word's row; the gap before a group is wider than the gap inside it. */
+.standup-word:not(:first-child),
+.standup-word:not(:first-child) + .standup-entry {
+  margin-block-start: var(--space-3);
+}
+
+.standup-entry,
+.standup-more {
+  grid-column: 2 / 4;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.standup-more {
+  display: block;
+}
+
+.standup-work {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  line-height: var(--layout-row-dense);
+}
+
+.standup-work > bt-icon {
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+}
+
+.standup-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.standup-work code {
+  font: var(--type-code-sm);
+  overflow-wrap: anywhere;
+}
+
+.standup-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-inline-size: 0;
+  color: var(--muted);
+  font: var(--type-caption);
+  overflow-wrap: anywhere;
+}
+
+.standup-imported {
+  display: block;
+}
+
+.detail-skel {
+  display: block;
+  inline-size: 6rem;
+  block-size: 12px;
+  margin-block: 4px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklab, var(--canvas), var(--text) 9%);
+}
+
+/* A note: the session's own words in quotes, its place and commits under it in caption type. */
+.standup-note .standup-work {
+  display: block;
+}
+
+.standup-note-text {
+  /* ch is the width of a zero, wider than this face's average letter: 60ch holds about 75 characters a line. */
+  max-inline-size: 60ch;
+  margin: 0;
+  font: var(--type-body);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.standup-note-text.folded {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.standup-place {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font: var(--type-caption);
+}
+
+.standup-place .mono {
+  font: var(--type-code-sm);
+}
+
+.standup-markdown {
+  inline-size: min(40rem, calc(100vw - 2 * var(--space-4)));
+}
+
+.standup-markdown textarea {
+  display: block;
+  inline-size: 100%;
+  margin-block: var(--space-3);
+  font: var(--type-code-sm);
+}
+
+.standup-markdown footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Phone: the day control fills the first row of page actions, Filter and Copy the second as icon buttons; each
+   card's groups stack, the group word a 12 px label closer to its entries than to the group before. */
+@media (max-width: 759px) {
+  .day-control {
+    flex: 1 0 100%;
+  }
+
+  .day-control .btn {
+    min-block-size: var(--layout-target-touch);
+  }
+
+  .day-control .day-step {
+    min-inline-size: var(--layout-target-touch);
+  }
+
+  .day-button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .standup-tools .btn {
+    min-block-size: var(--layout-target-touch);
+    min-inline-size: var(--layout-target-touch);
+  }
+
+  .standup-tools .tool-name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .standup-groups {
+    display: block;
+  }
+
+  .standup-word {
+    display: block;
+    margin-block: var(--space-4) var(--space-1);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .standup-word:first-child {
+    margin-block-start: 0;
+  }
+
+  .standup-word:not(:first-child) + .standup-entry {
+    margin-block-start: 0;
+  }
+
+  .standup-entry {
+    display: block;
+    margin-block-end: var(--space-2);
+  }
+
+  .standup-work {
+    font: var(--type-body);
+  }
+
+  .standup-work > bt-icon {
+    align-self: flex-start;
+    margin-block-start: 0.15lh;
+  }
+
+  .standup-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  .standup-detail {
+    padding-inline-start: calc(16px + var(--space-2));
+  }
+
+  .standup-note .standup-detail {
+    padding-inline-start: 0;
+    margin-block-start: var(--space-1);
+  }
+}

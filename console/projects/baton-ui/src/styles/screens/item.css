@@ -1,0 +1,70 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for a work item, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ a work item */
+/* The identity line under the title: one line from 760 px, who and the due date cut first; below, they take the
+   second line (D399). */
+.item-idline{flex-wrap:nowrap;min-width:0}
+.item-idline .id-what{display:inline-flex;align-items:center;gap:var(--space-2);flex:none}
+.item-idline .id-who{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item-grid{align-items:start}
+.aside-stack{display:grid;gap:var(--space-6);align-content:start;min-width:0}
+.description{display:grid;gap:var(--space-6)}
+.description p{white-space:pre-wrap;overflow-wrap:anywhere}
+.reading.description h3{margin:0 0 var(--space-2)}
+.criteria{display:grid;gap:var(--space-2);padding:0;list-style:none}
+.reading .criteria{padding-left:0;list-style:none}
+.criteria li{display:flex;align-items:flex-start;gap:var(--space-2)}
+.criteria bt-icon{margin-top:var(--space-1);color:var(--muted)}
+.criteria .met bt-icon{color:var(--success-ink)}
+.criteria-done{margin-top:var(--space-2);font:var(--type-caption);color:var(--muted)}
+.reading .criteria-done{font:var(--type-caption)}
+.anchor{font:var(--type-code)}
+.results{--cols:minmax(0,1.8fr) minmax(0,12rem) 6rem;--cols-phone:minmax(0,1fr) auto}
+.results .row-item.result{padding-left:var(--space-8)}
+.results .cell{flex-wrap:wrap}
+/* An activity's cut title holds a visually hidden "by …", positioned absolutely: without its own containing block it
+   escapes the cut and, after a long title, sits past the screen's edge on a phone. */
+.results .cell > .trunc{position:relative}
+.nothing{padding:0 var(--space-4) var(--space-2);color:var(--muted)}
+.comments{display:grid;gap:var(--space-4)}
+.comment-list{display:grid;gap:var(--space-4)}
+.comment-list > li + li{padding-top:var(--space-4);border-top:1px solid var(--line)}
+.comment{display:grid;gap:var(--space-2)}
+.own{display:flex;gap:var(--space-1);margin-left:calc(-1 * var(--space-3))}
+.raci-list{display:grid;gap:var(--space-2)}
+.raci-row{display:grid;grid-template-columns:8.5rem minmax(0,1fr);align-items:center;gap:var(--space-3);min-height:var(--layout-row-default)}
+/* The item page is the record itself: its names read whole, wrapped, never cut. */
+.raci-row .who .name{font:var(--type-body);white-space:normal;overflow-wrap:break-word}
+.fact-line{display:block}
+.facts dd.chips{display:flex}
+.changelog{display:grid;gap:var(--space-4)}
+.changelog li{display:grid;gap:var(--space-1);padding-bottom:var(--space-4);border-bottom:1px solid var(--line)}
+.changelog li:last-child{padding-bottom:0;border-bottom:0}
+.change-line b{font:var(--type-strong)}
+.quiet-text bt-attribution{color:inherit}
+.finding .fhead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+.steps-list{--cols:minmax(0,1.3fr) 7.5rem minmax(0,1.2fr);--cols-phone:minmax(0,1fr) auto}
+.steps-list .n,.units .n{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:var(--radius-xs);background:var(--sunken);font:var(--type-label);color:var(--muted)}
+@media (max-width:759px){
+  .item-idline{flex-wrap:wrap;row-gap:var(--space-1)}
+  .item-idline .id-what{flex-wrap:wrap}
+  .item-idline .id-who{flex-basis:100%;white-space:normal}
+  .item-idline .sep{display:none}
+  .raci-row{grid-template-columns:minmax(0,1fr)}
+  .raci-row .raci{justify-self:start}
+  .results .row-item.result{padding-left:var(--space-4)}
+  /* A result's name takes the row's first line, its icon beside it; its chips and Trace share the line under it. */
+  .results .row-item.result > .cell:first-child{grid-column:1/-1;flex-wrap:nowrap}
+  .results .row-item.result > .cell.end{grid-column:auto}
+  .own .btn{min-height:var(--layout-target-touch)}
+}
+/* ------------------------------------------------------------ the item's Changes tab */
+.changes{max-width:calc(var(--layout-reading-max) + 2 * var(--space-4))}
+.changes .changelog{margin:0;padding:0;list-style:none}
+.changes .changelog p{margin:0;overflow-wrap:anywhere}
+/* On a phone the columns stack: who does what and the details, with what the item waits on and its parts, come before
+   what it is, its work and its comments, so they are not a long scroll away (D782). */
+@media (max-width:759px){
+  .item-grid > aside.aside-stack{order:-1}
+}

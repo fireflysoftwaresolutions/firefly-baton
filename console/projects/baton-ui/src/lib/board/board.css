@@ -1,0 +1,78 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the work board: columns, swimlanes and the cards you move, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ the work board: columns, swimlanes, cards you move */
+.wb{--wb-cols:repeat(4,minmax(15rem,1fr));display:grid;gap:var(--space-4);min-width:0;overflow-x:auto;padding-bottom:var(--space-2);contain:inline-size;position:relative}
+.wb-heads,.wb-lane-cols{display:grid;grid-template-columns:var(--wb-cols);gap:var(--space-4);min-width:min-content}
+.wb-head{display:flex;align-items:center;gap:var(--space-2);min-height:var(--layout-row-default);padding:0 var(--space-3);border-bottom:2px solid var(--line)}
+.wb-head h3{font:var(--type-strong)}
+.wb-head:has(.lane-limit){flex-wrap:wrap;align-content:center;row-gap:0;padding-block:var(--space-1)}
+.wb-head .lane-limit{flex-basis:100%;font:var(--type-caption);color:var(--muted)}
+.wip{margin-left:auto;display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-label);color:var(--muted)}
+.wip.over{color:var(--warning-ink)}
+.wb-lane{display:grid;gap:var(--space-2);min-width:min-content}
+.wb-lane-head{display:flex;align-items:center;gap:var(--space-2);min-height:var(--layout-row-default);padding:0 var(--space-1);border:0;background:transparent;color:var(--text);font:var(--type-strong);cursor:pointer;text-align:left}
+.wb-lane-head bt-icon.tw{transition:transform var(--motion-fast) var(--motion-easing)}
+.wb-lane-head[aria-expanded="false"] bt-icon.tw{transform:rotate(-90deg)}
+.wb-lane-head .muted{font:var(--type-body)}
+.wb-col{display:grid;align-content:start;gap:var(--space-2);min-height:var(--space-16);padding:var(--space-2);border-radius:var(--radius-md);background:var(--sunken);transition:outline-color var(--motion-fast) var(--motion-easing)}
+.wb-col[data-drop="ok"]{outline:2px dashed var(--focus);outline-offset:-2px}
+.wb-col[data-drop="no"]{outline:2px dashed var(--danger-ink);outline-offset:-2px}
+.wcard{position:relative;display:grid;gap:var(--space-2);padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface);cursor:grab}
+.wcard:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.wcard[data-held],.wcard.is-dragging{box-shadow:var(--shadow-1);border-color:var(--field-border);cursor:grabbing}
+/* A title wraps between words; its own width never widens its column (a word longer than the line is cut instead). */
+.wcard .wtitle{font:var(--type-strong);contain:inline-size}
+.wcard .meta{display:flex;align-items:center;gap:var(--space-1);font:var(--type-caption);color:var(--muted);min-width:0}
+.wcard .meta .trunc{flex:1}
+/* The footer wraps: a long due line (after its milestone) takes its own line inside the card, never past its edge. */
+.wcard > footer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+.wcard > footer .chips{flex:1;justify-content:flex-end}
+.wcard .grab{position:absolute;top:var(--space-2);right:var(--space-2)}
+.wcard .refused{font:var(--type-caption);color:var(--danger-ink);display:flex;gap:var(--space-1);align-items:flex-start}
+.wcard .refused bt-failure-line{flex:1}
+@media (prefers-reduced-motion:no-preference){.wcard.settled{animation:settle var(--motion-slow) var(--motion-easing)}@keyframes settle{from{transform:translateY(calc(-1 * var(--space-1)));box-shadow:var(--shadow-1)}}}
+
+
+/* ------------------------------------------------------------ work: the board page */
+.wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),minmax(12rem,1fr))}
+/* The title reads whole: it wraps between words, and only a word longer than a whole line breaks, at the line's end. */
+.wcard .wlink{max-inline-size:100%;padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow-wrap:break-word;cursor:pointer}
+.wcard .wlink:hover{text-decoration:underline;text-underline-offset:3px}
+/* On a phone or a touch screen, where Move to is the move and nothing drags, the title's button covers the card as a
+   row's link covers its row, so a tap anywhere on it opens it (WCAG 2.5.8); Give to…, the chips and the people keep
+   their own taps above it. With a mouse the card body stays the drag handle. */
+@media (max-width:759px),(pointer:coarse){
+  .wcard .wlink::after{content:"";position:absolute;inset:0;border-radius:inherit}
+  .wcard .wlink:focus-visible{outline:none}
+  .wcard:has(.wlink:focus-visible){outline:3px solid var(--focus);outline-offset:2px}
+  .wcard .grab{z-index:1}
+  .wcard :is(.chips,footer) > *{position:relative;z-index:1}
+}
+/* Give to… sits in the card's top corner, and every line of the title ends where it begins: the title's button never
+   shares a box with it, so a press on Give to… always reaches it. The room is Give to…'s size (an icon button's: 44 px on
+   a phone) and inset past the card's padding. */
+.wcard{--give-size:var(--layout-control)}
+.wcard:has(> .grab) .wtitle{padding-inline-end:calc(var(--give-size) + var(--space-2) - var(--space-3))}
+.wcard .note{display:flex;align-items:flex-start;gap:var(--space-1);min-width:0;font:var(--type-caption)}
+.wcard .note bt-icon{margin-top:1px}
+.wcard > footer .due{min-width:0;font:var(--type-caption);color:var(--muted)}
+.wcard > footer .due.warn-text{color:var(--warning-ink)}
+.wb-lane-head .lane-note{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-caption)}
+/* Where every column fits, the board does not scroll sideways (clip makes no scroll container), so its heads stay
+   under the page header while the lanes scroll beneath them. */
+.wb[data-fits]{overflow-x:clip}
+.wb[data-fits] > .wb-heads{position:sticky;top:calc(var(--layout-header) + var(--layout-as-of,0px));z-index:2;background:var(--canvas)}
+@media (max-width:759px){
+  .wcard{--give-size:var(--layout-target-touch)}
+  .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),calc(100vw - 2 * var(--margin) - var(--space-8)));scroll-snap-type:x mandatory;scroll-padding-inline:0}
+  .wb-head,.wb-col{scroll-snap-align:start}
+  /* One column on screen at a time: each cell names its column (its group's label already says it to a screen
+     reader), and the lane's name stays at the left edge as the lanes scroll sideways. */
+  .wb[data-workboard] .wb-col::before{content:attr(data-column) / "";font:var(--type-label);color:var(--muted)}
+  .wb-lane-head{position:sticky;left:0;justify-self:start;max-width:calc(100vw - 2 * var(--margin))}
+  .toolbar-note{margin-top:calc(-1 * var(--space-2))}
+}
+.wcard > footer{justify-content:space-between}
+.wcard > footer .due{display:inline-flex;align-items:center;gap:var(--space-1)}
+

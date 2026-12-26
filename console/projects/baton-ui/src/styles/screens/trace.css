@@ -1,0 +1,37 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the trace, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ trace: a result and its links, one line each */
+.trace > bt-part-tree{margin-top:var(--space-1)}
+.wide-search{flex:1 1 24rem;max-width:32rem}
+.field.inline{display:flex;align-items:center;gap:var(--space-2);font:var(--type-body);color:var(--muted)}
+.field.inline select{width:auto}
+.trace .stepup .reason{display:grid;gap:var(--space-3);max-width:40rem}
+.trace .error-line{padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:var(--danger-bg);color:var(--danger-ink)}
+.trace > footer .beyond{color:var(--muted)}
+@media (max-width:759px){.trace .end:empty{display:none}}
+.devices-list{--cols:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) 6rem;--cols-phone:minmax(0,1fr)}
+.steps-ol{display:grid;gap:var(--space-3);padding-left:var(--space-6);list-style:decimal}
+.steps-ol .cmd{margin-top:var(--space-2)}
+.data-list{--cols:minmax(0,1.6fr) 7rem 8rem 9rem 8rem;--cols-phone:minmax(0,1fr) auto}
+
+
+/* History's home: results newest first (console.md, History); across projects a Project column. */
+.results-list .row-head,.results-list .row-item{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
+.results-list .across .row-item,.results-list:has(.across) .row-head{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
+.results-list .row-list{margin:0;padding:0;list-style:none}
+/* A result recorded in a run's step says where, above its trace, with the link that opens the run there. */
+.run-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-2);margin:0 0 var(--space-4);font:var(--type-body);color:var(--text)}
+/* On a phone a result takes two lines: the result and when, then who made it, person first, and its kind after it.
+   The row wraps as a line of parts instead of a grid, so the kind sits right after the person, whatever their length. */
+@media (max-width:759px){
+  .results-list .row-item{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--space-2);row-gap:var(--space-1)}
+  .results-list .row-item > .cell{min-width:0}
+  .results-list .row-item > .cell:first-child{order:1;flex:1 1 calc(100% - 6rem)}
+  .results-list .row-item > .cell[data-label="When"]{order:2;flex:none;margin-left:auto}
+  .results-list .row-item > .cell[data-label="Made by"]{order:3;flex:0 1 auto}
+  .results-list .row-item > .cell[data-label="Kind"]{order:4;flex:0 1 auto;color:var(--muted)}
+  .results-list .row-item > .cell[data-label]::before{content:none}
+  .results-list .row-item > .cell[data-label="Kind"]::before{content:"·";min-width:0;margin-right:var(--space-1);font:inherit}
+  .results-list .hide-phone{display:none}
+}

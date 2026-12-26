@@ -1,0 +1,27 @@
+{
+  "ref": "baton:evidence-kind/result@1",
+  "kind": "evidence-kind",
+  "name": "result",
+  "version": 1,
+  "meta": "baton:meta/evidence-kind@1",
+  "title": "Result",
+  "description": "A recorded result the step produced or used.",
+  "key": "result",
+  "entry_schema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "kind": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": false
+  }
+}

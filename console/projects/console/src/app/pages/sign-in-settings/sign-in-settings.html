@@ -1,0 +1,331 @@
+<header bt-page-header heading="Sign-in" [trail]="orgTrail()" [context]="context()" [busy]="!settings() && !failure()">
+  @if (next(); as step) {
+    <button type="button" class="btn primary" [btBusy]="step.kind === 'test' && testBusy()" (click)="act(step)">{{ step.kind === 'test' && testBusy() ? 'Starting the test…' : step.label }}</button>
+  }
+</header>
+
+@if (failure() && !settings()) {
+  @if (denied()) {
+    <bt-empty [heading]="'Only ' + organization() + ' admins set up sign-in'">
+      <p>Ask an admin of {{ organization() }} to change how people sign in. Your own sign-in keeps working as it does.</p>
+    </bt-empty>
+  } @else {
+    <bt-banner tone="danger" live="alert" heading="baton could not load the sign-in settings">
+      Everyone keeps signing in as before.
+      <button actions type="button" class="btn" (click)="load()">Try again</button>
+      <bt-copy-details actions [failure]="failure()" />
+    </bt-banner>
+  }
+} @else if (!settings()) {
+  <div class="signin" btSkeleton>
+    <section class="signin-part">
+      <h2 class="part-title">Provider</h2>
+      <div class="card"><header><span class="kind"></span><div class="t"><span class="title">Acme Entra ID</span><span class="meta">Microsoft Entra ID</span></div></header><dl class="facts"><dt>Directory id</dt><dd>0f6a3c52-4b1d-4e8e-9a35-6a1c2b3d4e5f</dd><dt>Client id</dt><dd>8c1e2f40-7d3b-4a5e-9f60-1b2c3d4e5f60</dd><dt>Client secret</dt><dd>Ends in Q7x2</dd></dl></div>
+    </section>
+  </div>
+} @else {
+  @for (notice of notices(); track notice.kind + notice.at) {
+    <bt-banner [tone]="notice.tone" [live]="notice.tone === 'danger' ? 'alert' : 'status'">{{ notice.text }}</bt-banner>
+  }
+
+  <div class="signin">
+    <section class="signin-part" aria-labelledby="sp-provider-title">
+      <h2 class="part-title" id="sp-provider-title" tabindex="-1">Provider</h2>
+
+      @if (formMode(); as mode) {
+        <form class="form provider-form" novalidate (submit)="submitForm($event)" aria-labelledby="sp-form-title">
+          <h3 class="form-title" id="sp-form-title" tabindex="-1">{{ mode === 'create' ? 'Add a provider' : 'Change ' + provider()?.name }}</h3>
+          @if (mode === 'create') {
+            <fieldset class="choice">
+              <legend>Kind</legend>
+              @for (one of kinds; track one.kind) {
+                <label class="opt"><input type="radio" name="sp-kind" [value]="one.kind" [checked]="form().kind === one.kind" (change)="set('kind', one.kind)" /><span>{{ one.label }}</span><span class="explain">{{ one.explain }}</span></label>
+              }
+            </fieldset>
+          }
+          <fieldset>
+            <legend class="vh">Settings</legend>
+            <div class="field">
+              <label for="sp-name">Name on the sign-in button</label>
+              <input id="sp-name" type="text" autocomplete="off" [value]="form().name" [attr.aria-invalid]="!!fieldError('name')" [attr.aria-describedby]="fieldError('name') ? 'sp-name-hint sp-name-error' : 'sp-name-hint'" (input)="set('name', $any($event.target).value)" />
+              <span class="hint" id="sp-name-hint">People see “Sign in with {{ form().name || 'this name' }}”.</span>
+              @if (fieldError('name'); as error) {<span class="error" id="sp-name-error"><bt-icon name="circle-x" />{{ error }}</span>}
+            </div>
+            @switch (form().kind) {
+              @case ('entra_id') {
+                <div class="field">
+                  <label for="sp-tenant_id">Directory (tenant) id</label>
+                  <input id="sp-tenant_id" type="text" autocomplete="off" spellcheck="false" [value]="form().tenant_id" [attr.aria-invalid]="!!fieldError('tenant_id')" [attr.aria-describedby]="fieldError('tenant_id') ? 'sp-tenant-hint sp-tenant-error' : 'sp-tenant-hint'" (input)="set('tenant_id', $any($event.target).value)" />
+                  <span class="hint" id="sp-tenant-hint">In the Microsoft Entra admin center, Overview. baton signs in only this directory’s members, never guests.</span>
+                  @if (fieldError('tenant_id'); as error) {<span class="error" id="sp-tenant-error"><bt-icon name="circle-x" />{{ error }}</span>}
+                </div>
+              }
+              @case ('google_workspace') {
+                <div class="field">
+                  <label for="sp-workspace_domain">Workspace domain</label>
+                  <input id="sp-workspace_domain" type="text" autocomplete="off" spellcheck="false" [value]="form().workspace_domain" [attr.aria-invalid]="!!fieldError('workspace_domain')" [attr.aria-describedby]="fieldError('workspace_domain') ? 'sp-domain-hint sp-domain-error' : 'sp-domain-hint'" (input)="set('workspace_domain', $any($event.target).value)" />
+                  <span class="hint" id="sp-domain-hint">The domain your Workspace accounts use. baton refuses Google accounts outside it.</span>
+                  @if (fieldError('workspace_domain'); as error) {<span class="error" id="sp-domain-error"><bt-icon name="circle-x" />{{ error }}</span>}
+                </div>
+              }
+              @case ('oidc') {
+                <div class="field">
+                  <label for="sp-issuer">Issuer address</label>
+                  <input id="sp-issuer" type="url" autocomplete="off" spellcheck="false" [value]="form().issuer" [attr.aria-invalid]="!!fieldError('issuer')" [attr.aria-describedby]="fieldError('issuer') ? 'sp-issuer-hint sp-issuer-error' : 'sp-issuer-hint'" (input)="set('issuer', $any($event.target).value)" />
+                  <span class="hint" id="sp-issuer-hint">baton reads its settings from this address plus /.well-known/openid-configuration.</span>
+                  @if (fieldError('issuer'); as error) {<span class="error" id="sp-issuer-error"><bt-icon name="circle-x" />{{ error }}</span>}
+                </div>
+              }
+            }
+            <div class="field">
+              <label for="sp-client_id">{{ form().kind === 'entra_id' ? 'Application (client) id' : 'Client id' }}</label>
+              <input id="sp-client_id" type="text" autocomplete="off" spellcheck="false" [value]="form().client_id" [attr.aria-invalid]="!!fieldError('client_id')" [attr.aria-describedby]="fieldError('client_id') ? 'sp-client-error' : null" (input)="set('client_id', $any($event.target).value)" />
+              @if (fieldError('client_id'); as error) {<span class="error" id="sp-client-error"><bt-icon name="circle-x" />{{ error }}</span>}
+            </div>
+            <div class="row2">
+              <div class="field">
+                <label for="sp-client_secret">{{ mode === 'create' ? 'Client secret' : 'New client secret' }}</label>
+                <input id="sp-client_secret" type="password" autocomplete="new-password" spellcheck="false" [value]="form().client_secret" [attr.aria-invalid]="!!fieldError('client_secret')" [attr.aria-describedby]="fieldError('client_secret') ? 'sp-secret-hint sp-secret-error' : 'sp-secret-hint'" (input)="set('client_secret', $any($event.target).value)" />
+                <span class="hint" id="sp-secret-hint">{{ mode === 'create' ? 'baton encrypts it and never shows it again.' : 'Leave it empty to keep the secret that ends in ' + provider()?.settings?.client_secret?.last4 + '.' }}</span>
+                @if (fieldError('client_secret'); as error) {<span class="error" id="sp-secret-error"><bt-icon name="circle-x" />{{ error }}</span>}
+              </div>
+              <div class="field">
+                <label for="sp-client_secret_ends_on">The secret expires on</label>
+                <input id="sp-client_secret_ends_on" type="date" [value]="form().client_secret_ends_on" aria-describedby="sp-ends-hint" (input)="set('client_secret_ends_on', $any($event.target).value)" />
+                <span class="hint" id="sp-ends-hint">Every admin is told 30 days before.</span>
+              </div>
+            </div>
+          </fieldset>
+          @switch (form().kind) {
+            @case ('entra_id') {
+              <fieldset class="choice">
+                <legend>Groups for teams</legend>
+                <label class="opt"><input type="radio" name="sp-groups" [checked]="form().groups_from !== 'roles'" (change)="set('groups_from', 'groups')" /><span>Security groups</span><span class="explain">The groups claim: each group’s object id</span></label>
+                <label class="opt"><input type="radio" name="sp-groups" [checked]="form().groups_from === 'roles'" (change)="set('groups_from', 'roles')" /><span>App roles</span><span class="explain">The roles claim: the values of the roles your app registration assigns</span></label>
+              </fieldset>
+            }
+            @case ('oidc') {
+              <fieldset class="choice">
+                <legend>Groups for teams</legend>
+                <label class="opt"><input type="radio" name="sp-groups" [checked]="form().groups_from !== 'none'" (change)="set('groups_from', 'claim')" /><span>A claim that lists groups</span><span class="explain">A list of group names in the ID token</span></label>
+                <label class="opt"><input type="radio" name="sp-groups" [checked]="form().groups_from === 'none'" (change)="set('groups_from', 'none')" /><span>No groups</span><span class="explain">Teams are set in baton only</span></label>
+              </fieldset>
+              @if (form().groups_from !== 'none') {
+                <div class="field">
+                  <label for="sp-groups_claim">Name of the claim</label>
+                  <input id="sp-groups_claim" type="text" autocomplete="off" spellcheck="false" [value]="form().groups_claim" [attr.aria-invalid]="!!fieldError('groups_claim')" [attr.aria-describedby]="fieldError('groups_claim') ? 'sp-claim-error' : null" (input)="set('groups_claim', $any($event.target).value)" />
+                  @if (fieldError('groups_claim'); as error) {<span class="error" id="sp-claim-error"><bt-icon name="circle-x" />{{ error }}</span>}
+                </div>
+              }
+            }
+            @case ('google_workspace') {
+              <p class="muted">Google Workspace sends no groups at sign-in, so teams are set in baton.</p>
+            }
+          }
+          <div class="field">
+            <span id="sp-callback-label">Redirect address to register at the provider</span>
+            <bt-copy-value [value]="settings()!.callback_uri" what="the redirect address" aria-labelledby="sp-callback-label" />
+            <span class="hint">The same address for every provider. Register it before you test.</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" (click)="closeForm()">Cancel</button>
+            <button type="submit" class="btn primary">{{ mode === 'create' ? 'Add the provider' : 'Save the changes' }}</button>
+          </div>
+        </form>
+      } @else if (provider(); as provider) {
+        <section class="card" aria-labelledby="sp-card-title">
+          <header>
+            <span class="kind" aria-hidden="true"><bt-icon name="key-round" /></span>
+            <div class="t">
+              <h3 class="title" id="sp-card-title">{{ provider.name }}</h3>
+              <span class="meta">{{ kindWords(provider.kind) }}</span>
+            </div>
+            @if (provider.status === 'on') {
+              <bt-state-chip group="steps" state="done" label="On" />
+            } @else {
+              <bt-state-chip group="steps" state="pending" label="Off" />
+            }
+          </header>
+          <div class="card-body">
+            @if (stagedLine(); as line) {
+              <p class="staged"><bt-icon name="hourglass" class="inherit" /><span>{{ line }}</span></p>
+            }
+            @if (provider.status === 'on' && settings()?.policy?.required) {
+              <p class="required-note muted">{{ organization() }} requires {{ provider.name }}, so it cannot be turned off. Stop requiring it in the sign-in rules first.</p>
+            }
+            <dl class="facts">
+              @switch (provider.kind) {
+                @case ('entra_id') {
+                  <dt>Directory id</dt>
+                  <dd class="mono">{{ provider.settings.tenant_id }}</dd>
+                }
+                @case ('google_workspace') {
+                  <dt>Workspace domain</dt>
+                  <dd>{{ provider.settings.workspace_domain }}</dd>
+                }
+              }
+              <dt>Issuer</dt>
+              <dd class="mono">{{ provider.settings.issuer }}</dd>
+              <dt>Client id</dt>
+              <dd class="mono">{{ provider.settings.client_id }}</dd>
+              <dt>Client secret</dt>
+              <dd [class.warn-text]="provider.settings.client_secret.ending">{{ secret() }}</dd>
+              <dt>Groups</dt>
+              <dd>{{ groupsWords() }}</dd>
+              <dt>Last test</dt>
+              <dd>{{ lastTestLine() }}</dd>
+              <dt>Redirect address</dt>
+              <dd><bt-copy-value [value]="provider.callback_uri" what="the redirect address" /></dd>
+            </dl>
+          </div>
+          <footer>
+            @if (next()?.kind !== 'test') {
+              <button type="button" class="btn" [btBusy]="testBusy()" (click)="startTest()">{{ testBusy() ? 'Starting the test…' : provider.staged ? 'Test the changes' : 'Test sign-in' }}</button>
+            }
+            <button type="button" class="btn" (click)="openForm('change')">Change settings</button>
+            @if (provider.status === 'on') {
+              @if (!settings()?.policy?.required) {
+                <button type="button" class="btn" (click)="askTurnOff()">Turn off…</button>
+              }
+            } @else {
+              <button type="button" class="btn" (click)="askRemove()">Remove…</button>
+            }
+          </footer>
+        </section>
+      } @else {
+        <bt-empty [heading]="'Sign ' + organization() + '’s people in through your own provider'">
+          <p>Until you add one, {{ deploymentName() }} signs everyone in. Add Microsoft Entra ID, Google Workspace or another OpenID Connect provider, test it, then turn it on.</p>
+        </bt-empty>
+      }
+      @if (testNotice(); as notice) {
+        <p class="error-line" role="alert"><bt-icon name="circle-alert" class="inherit" /><span>{{ notice }}</span></p>
+      }
+    </section>
+
+    @if (test(); as test) {
+      <section class="signin-part" aria-labelledby="sp-test-title">
+        <h2 class="part-title" id="sp-test-title" tabindex="-1">Test sign-in</h2>
+        <div class="card test-card">
+          <header>
+            <div class="t">
+              <h3 class="title">{{ test.of === 'staged' ? 'Test of the saved changes' : 'Test of the live settings' }}</h3>
+              <span class="meta">Started at {{ time(test.started_at) }} by {{ test.started_by.id === session.me()?.member?.id ? 'you' : test.started_by.display_name }}</span>
+            </div>
+            <bt-state-chip [group]="testChipOf(test.state).group" [state]="testChipOf(test.state).state" [label]="testChipOf(test.state).label" />
+          </header>
+          <div class="card-body">
+            @if (test.state === 'waiting_for_sign_in') {
+              <p role="status">Sign in at {{ provider()?.name }} in the window that opened. This page shows the result as soon as you finish.</p>
+              @if (test.authorization_url) {
+                <p><button type="button" class="btn" (click)="openTestSignIn(test.authorization_url)">Open the sign-in window again</button></p>
+              }
+            } @else if (test.state === 'expired') {
+              <p>No sign-in came back within 10 minutes, so the test ended. Start a new one when you are ready.</p>
+            }
+            @if (test.state === 'passed') {
+              <p class="done-line"><bt-icon name="circle-check" class="inherit" /><span>All {{ test.steps.length }} steps passed, from reading the discovery document to checking what {{ provider()?.name }} sent.</span></p>
+            } @else if (test.steps.length) {
+              <ol class="steps">
+                @for (step of test.steps; track step.step) {
+                  <li>
+                    <span class="step-head"><bt-state-chip [group]="stepChipOf(step.outcome).group" [state]="stepChipOf(step.outcome).state" [label]="stepChipOf(step.outcome).label" /><span class="strong">{{ stepWordsOf(step.step) }}</span></span>
+                    @if (step.message) {
+                      <span class="step-why">{{ step.message }}</span>
+                    }
+                    @if (step.provider_code) {
+                      <span class="step-code muted">The provider’s code: <code>{{ step.provider_code }}</code></span>
+                    }
+                  </li>
+                }
+              </ol>
+            }
+            @if (test.applied) {
+              <p class="done-line"><bt-icon name="circle-check" class="inherit" /><span>The saved changes passed and now apply.</span></p>
+            }
+            @if (test.arrived; as arrived) {
+              <h4 class="sub-title">What {{ provider()?.name }} sent</h4>
+              <dl class="facts">
+                <dt>Issuer</dt>
+                <dd class="mono">{{ arrived.issuer }}</dd>
+                <dt>{{ subjectLabel() }}</dt>
+                <dd class="mono">{{ arrived.subject }}</dd>
+                <dt>Email</dt>
+                <dd>{{ arrived.email ?? 'None sent' }}{{ arrived.email ? (arrived.email_verified ? ', verified' : ', not verified: invitations and domains do not let this account join') : '' }}</dd>
+                @if (arrived.name) {
+                  <dt>Name</dt>
+                  <dd>{{ arrived.name }}</dd>
+                }
+                @if (arrived.hosted_domain) {
+                  <dt>Workspace domain</dt>
+                  <dd>{{ arrived.hosted_domain }}</dd>
+                }
+                @if (provider()?.kind !== 'google_workspace') {
+                  <dt>Groups</dt>
+                  <dd>
+                    @if (arrived.groups_overage) {
+                      Too many to send (an overage), so nobody’s teams change at sign-in
+                    } @else if (arrived.groups === null || arrived.groups === undefined) {
+                      None sent
+                    } @else if (!arrived.groups.length) {
+                      None
+                    } @else {
+                      {{ arrived.groups.length }}: <span class="mono">{{ arrived.groups.join(', ') }}</span>
+                    }
+                  </dd>
+                }
+              </dl>
+            }
+            @if (would().length) {
+              <h4 class="sub-title">What a sign-in with this account would do</h4>
+              <ul class="said-list">
+                @for (line of would(); track line) {
+                  <li>{{ line }}</li>
+                }
+              </ul>
+            }
+          </div>
+          @if (test.state !== 'waiting_for_sign_in') {
+            <footer>
+              <button type="button" class="btn" [btBusy]="testBusy()" (click)="startTest()">{{ testBusy() ? 'Starting the test…' : 'Test again' }}</button>
+            </footer>
+          }
+        </div>
+      </section>
+    }
+
+    @if (provider(); as provider) {
+      <bt-sign-in-domains [settings]="settings()!" />
+      <bt-sign-in-groups [provider]="provider" />
+      <bt-sign-in-links [provider]="provider" [members]="members()" [deployment]="deploymentName()" />
+      <bt-sign-in-rules [settings]="settings()!" [members]="members()" />
+    }
+  </div>
+}
+
+@if (asked(); as change) {
+  <bt-reason-dialog
+    #changeDialog
+    [heading]="change.heading"
+    [reasonLabel]="change.reason ? 'Why' : undefined"
+    [reasonMin]="change.reason ? 10 : 0"
+    [safeLabel]="change.safeLabel"
+    [actionLabel]="change.actionLabel"
+    [busyLabel]="change.busyLabel"
+    [tone]="change.tone"
+    [busy]="dialogBusy()"
+    [error]="dialogError()"
+    [notice]="dialogNotice()"
+    [needsStepUp]="change.fresh && !session.freshForAdmin()"
+    [lastSignIn]="lastSignIn()"
+    [provider]="signInName()"
+    (confirmed)="confirm($event.reason)"
+    (stepUp)="signInAgain()"
+    (closed)="closed()"
+  >
+    <ul class="consequences">
+      @for (line of change.consequences; track line) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}

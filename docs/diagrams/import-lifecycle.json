@@ -1,0 +1,85 @@
+{
+  "kind": "state",
+  "name": "import-lifecycle",
+  "title": "The life of one import",
+  "desc": "baton import devkit opens an import, one per organization. A run that stops leaves it open with what it applied, and the same command resumes it. It ends completed when every batch is sent, or abandoned when its starter or an admin runs baton import abandon.",
+  "nodes": [
+    {
+      "id": "start",
+      "initial": true,
+      "col": 0,
+      "row": 0
+    },
+    {
+      "id": "open",
+      "label": "Open",
+      "sub": "one per organization",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "done",
+      "label": "Completed",
+      "sub": "the report is kept",
+      "col": 2,
+      "row": 0
+    },
+    {
+      "id": "stopped",
+      "label": "Stopped",
+      "sub": "still open; what it applied stays",
+      "emphasis": true,
+      "col": 1,
+      "row": 1
+    },
+    {
+      "id": "abandoned",
+      "label": "Abandoned",
+      "sub": "a new import can open",
+      "col": 2,
+      "row": 1
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "open",
+      "label": "baton import devkit"
+    },
+    {
+      "from": "open",
+      "to": "done",
+      "label": "every batch sent"
+    },
+    {
+      "from": "open",
+      "to": "stopped",
+      "label": "the run stops",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "stopped",
+      "to": "open",
+      "label": "the same command resumes",
+      "style": "dashed",
+      "from_side": "left",
+      "to_side": "left",
+      "via": [
+        [
+          0.4,
+          1
+        ],
+        [
+          0.4,
+          0.35
+        ]
+      ]
+    },
+    {
+      "from": "stopped",
+      "to": "abandoned",
+      "label": "baton import abandon"
+    }
+  ]
+}

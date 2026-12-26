@@ -1,0 +1,28 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for teams and their people, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ teams: people, their agents, their room */
+.team-list{--cols:minmax(0,1.1fr) 5rem minmax(0,1.2fr) minmax(0,1.1fr) 4.5rem minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
+.team-projects{--cols:minmax(0,1fr) minmax(0,1.4fr) 8rem}
+.teams-list{--cols:minmax(0,1fr) minmax(0,1fr) 6rem 6rem minmax(0,1.2fr);--cols-phone:minmax(0,1fr)}
+/* On a phone the lead is the first of a team's details, with its label like the others: "Led by Nobody yet". */
+@media (max-width:759px){
+  .teams-list .row-item > .cell:nth-child(2){grid-column:1/-1}
+  .teams-list .row-item > .cell:nth-child(2)[data-label]::before{content:attr(data-label)}
+}
+.away-list{--cols:minmax(0,0.9fr) minmax(0,1.4fr) var(--layout-control)}
+.limits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-3);margin-top:var(--space-2)}
+.limits label{display:grid;gap:var(--space-1);font:var(--type-caption);color:var(--muted)}
+@media (max-width:759px){.limits{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.org-members{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto}
+
+/* On a phone, where nothing hovers, a person's agents and what they can do wrap: each value shows whole
+   (console.md, a team). */
+@media (max-width:759px){.team-list .cell:is([data-label="Agents"],[data-label="Can do"]) > .trunc{white-space:normal;overflow-wrap:anywhere}}
+/* Agents and Open label their cells on a phone with a term, in the place and type of the other labels; above it the
+   column head's terms explain them. */
+.team-list .cell-term{display:none}
+@media (max-width:759px){
+  .team-list .row-item > .cell:is([data-label="Agents"],[data-label="Open"])::before{content:none}
+  .team-list .cell-term{display:flex;flex:none;align-self:flex-start;align-items:center;min-block-size:var(--layout-target-min);min-width:var(--label-width,6rem);font:var(--type-caption);color:var(--muted)}
+}

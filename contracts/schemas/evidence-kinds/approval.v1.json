@@ -1,0 +1,23 @@
+{
+  "ref": "baton:evidence-kind/approval@1",
+  "kind": "evidence-kind",
+  "name": "approval",
+  "version": 1,
+  "meta": "baton:meta/evidence-kind@1",
+  "title": "Approval",
+  "description": "An approval the step needed.",
+  "key": "approval",
+  "entry_schema": {
+    "type": "object",
+    "properties": {
+      "approval": {
+        "type": "string",
+        "pattern": "^apr_[0-9a-hjkmnp-tv-z]{26}$"
+      }
+    },
+    "required": [
+      "approval"
+    ],
+    "additionalProperties": false
+  }
+}

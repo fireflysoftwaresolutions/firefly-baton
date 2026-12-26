@@ -1,0 +1,70 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Surfaces and Whom to ask (docs/design/console.md, D567, D571): the three surfaces as read-only rows with the
+   commands that switch them, the option cards on the reading width, the preview of what a refused agent says, and
+   Surfaces in Acme on My agents. Role tokens and the --space-* scale only. */
+:host{display:block}
+.surfaces{display:grid;gap:var(--space-4);margin-top:var(--space-8);scroll-margin-top:calc(var(--layout-header) + var(--space-4))}
+.surfaces h2{font:var(--type-title)}
+.surfaces h2:focus{outline:none}
+.lead,.when-off,.explain-lead{color:var(--muted)}
+.lead{margin-top:calc(-1 * var(--space-3))}
+
+/* The rows: one column template, name, state, what it is, how to switch it (Three Cues: label, icon, border). */
+.surface-rows{display:grid;margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface)}
+.surface-row{display:grid;grid-template-columns:minmax(9rem,12rem) 4.5rem minmax(0,1fr) auto;gap:var(--space-2) var(--space-4);align-items:center;min-height:var(--layout-row-default);padding:var(--space-2) var(--space-4)}
+.surface-row + .surface-row{border-top:1px solid var(--line)}
+.surface-rows:not(.manage) .surface-row{grid-template-columns:minmax(9rem,12rem) auto}
+.surface-name{font:var(--type-strong)}
+.surface-caption{font:var(--type-caption);color:var(--muted);min-width:0}
+.surface-switch{justify-self:end}
+/* A chip keeps its own width in its track; it never stretches to the column's. */
+.surface-row > .chip{justify-self:start}
+.chip.on{border-style:solid}
+.chip.off{color:var(--muted);background:var(--sunken);border-style:dashed;border-color:var(--field-border)}
+.pop bt-command{display:block}
+.pop .meta{font:var(--type-caption);color:var(--muted)}
+
+/* Whom to ask: the option cards on the reading width; what leaves baton shows under the chosen card only. */
+.whom{max-width:var(--layout-reading-max);gap:var(--space-2)}
+.whom-title{max-width:var(--layout-reading-max);margin:0;font:var(--type-title)}
+.explain-lead{margin-bottom:var(--space-2);text-wrap:pretty}
+.whom .opt{cursor:default}
+.whom .opt-name{cursor:pointer}
+.whom .opt b{font:var(--type-strong)}
+.default{font:var(--type-caption);color:var(--muted)}
+.whom .opt > .explain,.whom .opt > .warn-line,.whom .opt > .contact{grid-column:2}
+.warn-line{display:flex;gap:var(--space-2);align-items:flex-start;padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:var(--warning-bg);color:var(--warning-ink);font:var(--type-caption);text-wrap:pretty}
+.warn-line > bt-icon{margin-top:1px}
+.contact{display:grid;gap:var(--space-2);margin-top:var(--space-1)}
+.contact-meta{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-3);font:var(--type-caption);color:var(--muted)}
+.contact-count{display:inline-flex;gap:var(--space-1);align-items:center;font-variant-numeric:tabular-nums}
+.contact-count.over{color:var(--danger-ink)}
+.error-line{display:flex;gap:var(--space-2);align-items:flex-start;font:var(--type-caption);color:var(--danger-ink)}
+
+/* The preview: one quoted block in reading type, a rule on its start edge; not a live region. */
+.preview{display:grid;gap:var(--space-2);max-width:var(--layout-reading-max)}
+.preview-title{font:var(--type-label);color:var(--muted)}
+blockquote{margin:0;padding:var(--space-1) 0 var(--space-1) var(--space-4);border-inline-start:3px solid var(--line);font:var(--type-reading);text-wrap:pretty;overflow-wrap:anywhere}
+blockquote.waiting{color:var(--muted)}
+.meta{font:var(--type-caption);color:var(--muted)}
+.saved-now{margin-top:var(--space-1);font:var(--type-strong)}
+
+/* The reason dialog's refusal of a contact, in place, with the way back to the field. */
+.refused{display:grid;gap:var(--space-2);justify-items:start;padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:var(--danger-bg);color:var(--danger-ink)}
+.refused p{display:flex;gap:var(--space-2);align-items:flex-start}
+
+/* Surfaces in Acme, read-only at the foot of My agents (D571). */
+.read{max-width:var(--layout-reading-max)}
+.read .lead{margin-top:calc(-1 * var(--space-3))}
+.admins{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-3);align-items:center}
+
+@media (max-width:759px){
+  /* Name and chip on one line, the caption under them, the button on its own line at the touch size. */
+  .surface-row{grid-template-columns:minmax(0,1fr) auto;padding:var(--space-3) var(--space-4)}
+  /* A read-only row too: the name takes the width and its state ends the row, not a 12rem column and empty space. */
+  .surface-rows:not(.manage) .surface-row{grid-template-columns:minmax(0,1fr) auto}
+  .surface-rows:not(.manage) .surface-row > .chip{justify-self:end}
+  .surface-caption{grid-column:1 / -1}
+  .surface-switch{grid-column:1 / -1;justify-self:stretch}
+  .surface-switch > .btn{width:100%;min-height:var(--layout-target-touch);justify-content:center}
+}

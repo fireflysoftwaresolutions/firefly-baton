@@ -1,0 +1,92 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for types and playbooks, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ types and playbooks */
+/* Done needs gets the room the longest built-in rule takes at 1440 px; type names are short. */
+.defs{--cols:minmax(0,1fr) 5rem 6.5rem minmax(0,1.8fr) minmax(0,.8fr);--cols-phone:minmax(0,1fr) auto}
+.defs-pb{--cols:minmax(0,1.6fr) minmax(0,1fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
+/* The Registry: a document's reference, kind, where it comes from and its version, then its reference to copy. */
+.defs-reg{--cols:minmax(0,2fr) 9rem 7rem minmax(0,1.2fr) var(--layout-control);--cols-phone:minmax(0,1fr) var(--layout-control)}
+/* On a phone a row's reference to copy sits beside the reference, on the first line, and every value under it reads
+   with its caption: Kind too, which the lists' phone rule leaves bare beside a title. */
+@media (max-width:759px){
+  .defs-reg .row-item > .cell.end{grid-row:1;grid-column:2}
+  .defs-reg .row-item > .cell:nth-child(2)[data-label]::before{content:attr(data-label)}
+  /* A phone has no hover to read a cut reference, so a reference wider than the row wraps onto a second line. */
+  .defs-reg .row-item > .cell:first-child > .trunc{white-space:normal;overflow-wrap:anywhere}
+  /* Nor can it read a cut rule: a type's Done needs wraps under its caption. */
+  .defs .cell[data-label="Done needs"] > .trunc{white-space:normal;text-wrap:pretty}
+}
+/* A withdrawn version says when and by which version it was fixed: its words wrap rather than being cut. */
+.defs-reg .cell[data-label="Version"] > .trunc{white-space:normal;text-wrap:pretty}
+.defs-reg .empty-line{grid-column:1/-1}
+/* The Registry's filters on one line above its list, each label beside its control. */
+.reg-tools .field{display:flex;align-items:center;gap:var(--space-2)}
+.versions{--cols:minmax(0,1fr) auto}
+.versions .row-item{row-gap:0}
+.versions .under-line{grid-column:1/-1}
+.steps-list .under-line{min-width:0}
+.code-doc{font:var(--type-code);min-height:24rem}
+.danger-text{color:var(--danger-ink)}
+.danger-text bt-icon{color:inherit}
+
+.tree{--cols:minmax(0,1fr) minmax(0,20rem) minmax(0,11rem)}
+.tree .node > *{min-width:0;overflow:hidden}
+.tree .node .end{display:flex;align-items:center}
+.tree .name > .trunc.key{font:var(--type-code)}
+.raci-row .raci{justify-self:start}
+.byline > .agent-mark{margin-right:var(--space-2)}
+.reading .criteria{padding-left:0;list-style:none}
+
+/* The page tabs sit close under the header, as on every page with tabs. */
+.page-head:has(+ bt-definition-tabs){margin-bottom:var(--space-4)}
+.item-grid{align-items:start}
+ol.row-list,ul.row-list{margin:0;padding:0;list-style:none}
+.steps-list{--cols:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.2fr);--cols-phone:minmax(0,1fr)}
+.steps-list .n{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:var(--radius-xs);background:var(--sunken);font:var(--type-label);color:var(--muted)}
+.steps-list .under-line{grid-column:1/-1}
+.card > bt-command{display:block}
+.pad{padding:0 var(--space-4) var(--space-4)}
+/* A card's reference is a key whose end, the version, matters: it wraps rather than being cut (DESIGN.md, Rows). */
+.card > header .meta.key{font:var(--type-code);overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:anywhere}
+.card.list > .lead{padding:0 var(--space-4) var(--space-3);color:var(--muted)}
+
+/* ------------------------------------------------------------ the definition editor */
+/* The page's actions under the tabs: Add a type, Publish a playbook for a project, Publish a new version. */
+.defs-actions,.def-actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-bottom:var(--space-4)}
+.start-from{display:flex;align-items:center;gap:var(--space-2)}
+/* The document beside its check; on a phone the check comes first, so its problems are read before the document. */
+.editor{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:var(--space-4);align-items:start}
+.editor-doc .doc-area{display:grid;grid-template-columns:auto minmax(0,1fr);border-top:1px solid var(--line);height:min(36rem,65vh)}
+.editor-doc .gutter{margin:0;padding:var(--space-3) var(--space-2);overflow:hidden;font:var(--type-code);color:var(--muted);text-align:right;background:var(--sunken);user-select:none}
+.editor-doc textarea{margin:0;padding:var(--space-3);border:0;border-radius:0 0 var(--radius-md) 0;resize:none;font:var(--type-code);background:var(--surface);color:var(--text);white-space:pre;overflow:auto;height:100%;min-height:0}
+.editor-doc textarea:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+@media (max-width:759px){
+  .editor{grid-template-columns:minmax(0,1fr)}
+  .editor-doc .doc-area{height:28rem}
+}
+/* Add a type's fields, each with its line under it, and the prefix's check as it is typed. */
+.add-type{width:min(32rem,calc(100vw - 2 * var(--space-4)))}
+.add-type .field{display:grid;gap:var(--space-1)}
+.add-type .key{font:var(--type-code)}
+.check-line{display:flex;gap:var(--space-2);align-items:center}
+.check-line.ok{color:var(--success-ink)}
+.check-line.error{color:var(--danger-ink)}
+/* The check: its state, the problems (each moves the caret to its place), What changes and Who it affects. */
+/* Its contents sit on the card's own padding, on one left edge with the heading and the actions; the space under
+   them keeps the actions a group of their own (the gap inside a group is smaller than the gap between groups). */
+.editor-check .check-body{display:grid;gap:var(--space-3);padding-bottom:var(--space-4)}
+.editor-check .sub{font:var(--type-label);color:var(--muted)}
+.editor-check .problems,.editor-check .changes{margin:0;padding:0;list-style:none;display:grid;gap:var(--space-2)}
+.editor-check .problems:empty{display:none}
+.editor-check .changes li{padding-left:var(--space-4);text-indent:calc(-1 * var(--space-4))}
+.editor-check .changes li::before{content:"•";display:inline-block;width:var(--space-4);text-indent:0;color:var(--muted)}
+.editor-check .changes li.quiet{padding-left:0;text-indent:0}
+.editor-check .changes li.quiet::before{content:none}
+.editor-check .problem{all:unset;display:block;cursor:pointer;color:var(--danger-ink);font:var(--type-code);overflow-wrap:anywhere;border-radius:var(--radius-sm)}
+.editor-check .problem:hover{text-decoration:underline}
+.editor-check .problem:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.editor-check footer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+@media (max-width:759px){
+  .editor > .editor-check{order:-1}
+}

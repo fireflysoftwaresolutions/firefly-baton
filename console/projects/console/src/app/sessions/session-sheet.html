@@ -1,0 +1,140 @@
+<bt-sheet [open]="open()" [actionsOff]="actionsOff()" (closed)="closed.emit()" (backToNow)="time.backToNow()">
+  @if (direct()) {
+    <bt-avatar sheet-mark [name]="session()?.member?.display_name ?? 'A service account'" />
+  } @else if (loaded(); as loaded) {
+    <bt-agent-mark sheet-mark size="md" [person]="loaded.session.member?.display_name ?? 'A service account'" [agent]="agentLabel()" />
+  }
+  <span sheet-title>{{ title() }}</span>
+  @if (loaded(); as loaded) {
+    <p sheet-context class="context">{{ loaded.session.member?.display_name ?? loaded.session.service_account ?? 'A service account' }}</p>
+  }
+
+  @if (failure()) {
+    <bt-banner tone="danger" live="alert">{{ failureText() }}</bt-banner>
+  } @else if (loaded(); as loaded) {
+    @if (alreadyEnded(); as text) {
+      <bt-banner tone="info">{{ text }}</bt-banner>
+    }
+    <section aria-labelledby="now-title">
+      <h3 id="now-title">Now</h3>
+      <dl class="facts">
+        <dt>State</dt>
+        <dd>
+          @if (stateChip(); as chip) {
+            <bt-state-chip [group]="chip.group" [state]="chip.state" [label]="chip.label" />
+          }
+        </dd>
+        <dt>Working in</dt>
+        <dd>{{ placeWords() }}</dd>
+        <dt>Doing</dt>
+        <dd>{{ loaded.session.current_activity?.title ?? 'Nothing it reported' }}</dd>
+        @if (loaded.session.run; as run) {
+          <dt>Run</dt>
+          <dd>{{ run.headline }}</dd>
+        }
+      </dl>
+    </section>
+    @if (subAgents(); as subs) {
+      @if (subs.live.length || subs.ended.length) {
+        <section aria-labelledby="sub-agents-title">
+          <h3 id="sub-agents-title" tabindex="-1">Sub-agents</h3>
+          <ul class="lanes">
+            @for (lane of subs.live; track lane.id) {
+              <li [attr.data-lane]="lane.id" tabindex="-1">
+                <span class="label">{{ lane.label }}</span>
+                <span>{{ lane.doing }}@if (lane.scope; as scope) { · works in <code>{{ scope }}</code>}</span>
+                <span class="muted">{{ lane.since }}</span>
+              </li>
+            }
+            @for (lane of subs.ended; track lane.id) {
+              <li class="ended" [attr.data-lane]="lane.id" tabindex="-1">
+                <span class="label">{{ lane.label }}</span>
+                <span>{{ lane.ended }}</span>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    }
+    <section aria-labelledby="status-title">
+      <h3 id="status-title">Latest status</h3>
+      @if (loaded.session.latest_status; as status) {
+        <bt-authored-text [text]="status.text" [at]="status.posted_at" />
+      } @else {
+        <p class="muted">No status posted in this session yet.</p>
+      }
+    </section>
+    <section aria-labelledby="claims-title">
+      <h3 id="claims-title">Holds</h3>
+      @if (loaded.claims.length) {
+        <div class="chips">
+          @for (claim of loaded.claims; track claim.id) {
+            <bt-claim-pill [claim]="claim" [reader]="readerId()">
+              <button pill-action type="button" class="btn" (click)="openClaim.emit(claim)">Open the claim</button>
+            </bt-claim-pill>
+          }
+        </div>
+      } @else {
+        <p class="muted">Holds nothing</p>
+      }
+    </section>
+    <section aria-labelledby="times-title">
+      <h3 id="times-title">Lease and trust</h3>
+      <dl class="facts">
+        <dt>Started</dt>
+        <dd><bt-time [at]="loaded.session.started_at" [relative]="true" /></dd>
+        <dt>Last seen</dt>
+        <dd>{{ lastSeen() }}</dd>
+        @if (loaded.session.state !== 'ended') {
+          <dt>Lease</dt>
+          <dd>
+            until <bt-time [at]="loaded.session.lease_end.at" />, renews with {{ loaded.session.liveness === 'calls' ? 'calls' : 'heartbeats' }}@if (handoffUntil(); as until) {; claims in a handoff follow the handoff instead, until <bt-time [at]="until" />}
+          </dd>
+        } @else if (loaded.session.ended_at; as endedAt) {
+          <dt>Ended</dt>
+          <dd><bt-time [at]="endedAt" [relative]="true" /></dd>
+        }
+        <dt>Trust</dt>
+        <dd>
+          @if (trust(); as trust) {
+            <bt-state-chip [group]="trust.group" [state]="trust.state" [label]="trust.label" />
+          } @else {
+            In the console
+          }
+        </dd>
+      </dl>
+    </section>
+  }
+
+  @if (loaded(); as loaded) {
+    <div sheet-actions class="actions flow">
+      <a class="btn quiet" [routerLink]="historyOf(loaded.session.project?.key ?? null)" [queryParams]="{from: 'session:' + loaded.session.id}">Trace this session</a>
+      @if (canEnd()) {
+        <button type="button" class="btn" (click)="openEnd()">End session…</button>
+      }
+    </div>
+  }
+</bt-sheet>
+
+@if (loaded()) {
+  <bt-reason-dialog
+    #endDialog
+    [heading]="heading()"
+    [lead]="lead()"
+    [reasonLabel]="own() ? 'Note (optional)' : 'Reason (shown to ' + memberName() + ')'"
+    [reasonMin]="own() ? 0 : 10"
+    [shortMessage]="'Write at least 10 characters, so ' + memberName() + ' knows why.'"
+    safeLabel="Keep session"
+    actionLabel="End session"
+    busyLabel="Ending…"
+    [busy]="busy()"
+    [error]="endError()"
+    (confirmed)="confirmEnd($event)"
+  >
+    <ul class="consequences">
+      @for (line of consequences(); track $index) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}

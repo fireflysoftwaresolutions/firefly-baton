@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1008" height="400" viewBox="0 0 1008 400" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">The life of one import</title>
+<desc id="dk-desc">baton import devkit opens an import, one per organization. A run that stops leaves it open with what it applied, and the same command resumes it. It ends completed when every batch is sent, or abandoned when its starter or an admin runs baton import abandon.</desc>
+<rect width="1008" height="400" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">THE LIFE OF ONE IMPORT</text>
+<g transform="translate(12.0,104.0)">
+<path d="M76.0,40.0 L312.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,40.0 312.0,44.0 312.0,36.0" fill="#62645B"/>
+<rect x="132.5" y="28.0" width="130.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="198.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">baton import devkit</text>
+<path d="M544.0,40.0 L740.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="748.0,40.0 740.0,44.0 740.0,36.0" fill="#62645B"/>
+<rect x="588.1" y="28.0" width="115.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="646.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">every batch sent</text>
+<path d="M432.0,80.0 L432.0,144.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="432.0,152.0 428.0,144.0 436.0,144.0" fill="#62645B"/>
+<rect x="384.7" y="104.0" width="94.6" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="432.0" y="120.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">the run stops</text>
+<path d="M320.0,192.0 L271.2,192.0 Q259.2,192.0 259.2,180.0 L259.2,64.0 Q259.2,52.0 271.2,52.0 L312.5,52.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="320.0,52.0 312.0,56.0 312.0,48.0" fill="#62645B"/>
+<rect x="163.6" y="110.0" width="191.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="259.2" y="126.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">the same command resumes</text>
+<path d="M544.0,192.0 L740.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="748.0,192.0 740.0,196.0 740.0,188.0" fill="#62645B"/>
+<rect x="571.8" y="180.0" width="148.4" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="646.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">baton import abandon</text>
+<circle cx="64.0" cy="40.0" r="10" fill="#272820"/>
+<rect x="320.0" y="0.0" width="224.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="432.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Open</text>
+<text x="432.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">one per organization</text>
+<rect x="748.0" y="0.0" width="184.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="840.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Completed</text>
+<text x="840.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">the report is kept</text>
+<rect x="320.0" y="152.0" width="224.0" height="80.0" rx="40.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="432.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Stopped</text>
+<text x="432.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">still open; what it applied stays</text>
+<rect x="748.0" y="152.0" width="184.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="840.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Abandoned</text>
+<text x="840.0" y="208.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">a new import can open</text>
+</g>
+</g>
+</svg>

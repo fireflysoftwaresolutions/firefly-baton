@@ -1,0 +1,42 @@
+{
+  "ref": "baton:check-kind/ci@1",
+  "kind": "check-kind",
+  "name": "ci",
+  "version": 1,
+  "meta": "baton:meta/check-kind@1",
+  "title": "CI",
+  "description": "A pipeline that ran on the result.",
+  "key": "ci",
+  "independent": false,
+  "applies_to": [
+    "commit",
+    "pull_request",
+    "release_tag"
+  ],
+  "evidence_schema": {
+    "type": "object",
+    "properties": {
+      "system": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "run_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 3,
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "system",
+      "run_id"
+    ],
+    "additionalProperties": false
+  }
+}

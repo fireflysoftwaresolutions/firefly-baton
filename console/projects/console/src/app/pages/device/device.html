@@ -1,0 +1,171 @@
+<main class="gate" id="main">
+<div class="gate-card">
+  <span class="lockup">
+    <img class="light" src="/brand/logos/firefly-baton-compact-color.svg" alt="firefly baton" width="206" height="36" />
+    <img class="dark" src="/brand/logos/firefly-baton-compact-reversed.svg" alt="firefly baton" width="206" height="36" />
+  </span>
+  @switch (stage().kind) {
+    @case ('entry') {
+      <div class="stack">
+        <h1 class="page">Sign in a device</h1>
+        <form class="stack" (submit)="continue($event)">
+          <label class="field" for="code-entry">
+            The code your terminal shows
+            <input id="code-entry" type="text" class="code-input" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" [value]="entry()" [attr.aria-invalid]="!!entryError() || stillWrong()" [attr.aria-describedby]="entryError() ? 'code-error' : stillWrong() ? 'code-wrong' : 'code-hint'" (input)="entry.set($any($event.target).value)" />
+            @if (entryError(); as error) {
+              <span class="error" id="code-error"><bt-icon name="circle-x" class="inherit" />{{ error }}</span>
+            } @else if (stillWrong()) {
+              <span class="error" id="code-wrong" role="alert"><bt-icon name="circle-x" class="inherit" />No sign-in waits for {{ stageWrong() }}. Check the code in your terminal.</span>
+            } @else {
+              <span class="hint" id="code-hint">8 letters; the hyphen and letter case do not matter</span>
+            }
+          </label>
+          <div class="actions"><button type="submit" class="btn primary">Continue</button></div>
+        </form>
+      </div>
+    }
+    @case ('loading') {
+      <!-- The ready page's parts at their real size, so nothing in the centered column moves when the sign-in arrives. -->
+      <p class="vh" role="status">Reading the sign-in…</p>
+      <div class="stack skeleton" aria-busy="true" aria-hidden="true" inert>
+        <h1 class="page">Sign in a device?</h1>
+        <p>Approve only if you just ran baton login and your terminal shows this code:</p>
+        <p class="code"><span>XXXX-XXXX</span></p>
+        <div class="field"><span>Device name</span><span class="input"></span><span class="hint">Others see it next to your sessions. You can change it.</span></div>
+        <dl class="facts"><dt>Platform</dt><dd>A platform</dd><dt>Asked</dt><dd>A time, from a place</dd><dt>Ends</dt><dd>A time</dd><dt>Account</dt><dd>A person, in an organization</dd></dl>
+        <div class="actions"><span class="btn">Deny</span><span class="btn">Approve the device</span></div>
+      </div>
+    }
+    @case ('ready') {
+      @if (view(); as view) {
+        @if (blocked() === 'not-admin') {
+          <div class="stack">
+            <h1 class="page">Only {{ organization() }} admins can approve this</h1>
+            <p>This terminal asks for admin rights, and you are signed in as {{ session.me()?.member?.display_name }}, who is not an admin. Nothing was approved.</p>
+            <p class="muted">If you did not run <code>baton login --admin</code>, tell {{ adminNames() }}.</p>
+            <div class="actions"><button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button></div>
+          </div>
+        } @else if (blocked() === 'no-device') {
+          <div class="stack">
+            <h1 class="page">Sign this device in first</h1>
+            <p>Admin rights go only to a device that is signed in. Run <code>baton login</code> on it, approve it, then run <code>baton login --admin</code>.</p>
+            <div class="actions"><button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button></div>
+          </div>
+        } @else {
+          <div class="stack">
+            <h1 class="page">{{ admin() ? 'Give this terminal admin rights?' : 'Sign in a device?' }}</h1>
+            @if (admin()) {
+              <p>It asks for admin rights for one hour. Approve only if you just ran <code>baton login --admin</code> and your terminal shows this code:</p>
+            } @else {
+              <p>Approve only if you just ran <code>baton login</code> and your terminal shows this code:</p>
+            }
+            <p class="code"><span aria-hidden="true">{{ view.user_code }}</span><span class="vh">Code {{ spoken() }}</span></p>
+            @if (!admin()) {
+              <label class="field" for="device-name">
+                Device name
+                <input id="device-name" type="text" maxlength="100" [value]="deviceName()" [readonly]="busy() === 'approve'" aria-describedby="device-name-hint" (input)="deviceName.set($any($event.target).value)" />
+                <span class="hint" id="device-name-hint">Others see it next to your sessions. You can change it.</span>
+              </label>
+            }
+            <dl class="facts">
+              @if (admin()) {
+                <dt>Device</dt>
+                <dd>{{ deviceSince(view) || view.device_name }}</dd>
+                <dt>Rights</dt>
+                <dd>Admin and read, until {{ rightsUntil() }}. Not accepted from chats or agents’ tokens.</dd>
+              } @else {
+                <dt>Platform</dt>
+                <dd>{{ platform() }}</dd>
+              }
+              <dt>Asked</dt>
+              <dd>{{ asked() }}</dd>
+              @if (!admin()) {
+                <dt>Ends</dt>
+                <dd>{{ ends() }}</dd>
+              }
+              <dt>Account</dt>
+              <dd><bdi>{{ account() }}</bdi></dd>
+            </dl>
+            @if (!admin() && view.reuses_device; as device) {
+              <p class="muted">You signed in {{ device.name }} before{{ device.created_at ? ', on ' + day(device.created_at) : '' }}. Approving gives it a new token, and the old one stops working.</p>
+            }
+            @if (notice(); as notice) {
+              <p class="restored" role="status"><bt-icon name="circle-check" class="inherit" />{{ notice }}</p>
+            }
+            @if (actionError(); as error) {
+              <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
+            }
+            @if (stepUpShown()) {
+              <section class="stepup" aria-labelledby="device-step-up">
+                <h2 id="device-step-up"><bt-icon name="log-in" [size]="20" />Sign in again to confirm it is you</h2>
+                <p>
+                  @if (lastSignIn(); as last) {
+                    Admin rights need a sign-in from the last 15 minutes; yours was at {{ last }}.
+                  } @else {
+                    Admin rights need a sign-in from the last 15 minutes.
+                  }
+                  You come back here with the same code.
+                </p>
+                <div class="actions">
+                  <button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button>
+                  <button type="button" class="btn primary" [disabled]="!!busy()" (click)="signInAgain()">{{ provider() ? 'Sign in with ' + provider() : 'Sign in again' }}</button>
+                </div>
+              </section>
+            } @else {
+              <div class="actions">
+                <button type="button" class="btn" [btBusy]="busy() === 'deny'" [disabled]="busy() === 'approve'" btWorking="Denying…" (click)="answer(false)">{{ busy() === 'deny' ? 'Denying…' : 'Deny' }}</button>
+                <button type="button" class="btn primary" [disabled]="(!admin() && !deviceName().trim()) || busy() === 'deny'" [btBusy]="busy() === 'approve'" btWorking="Approving…" (click)="answer(true)">
+                  {{ busy() === 'approve' ? 'Approving…' : admin() ? 'Approve admin rights' : 'Approve ' + (deviceName().trim() || view.device_name) }}
+                </button>
+              </div>
+            }
+          </div>
+        }
+      }
+    }
+    @case ('approved') {
+      @if (approved(); as done) {
+        <div class="stack">
+          <h1 class="done-mark" tabindex="-1"><bt-icon name="circle-check" [size]="28" class="inherit" /><span>{{ done.until ? done.name + ' has admin rights until ' + done.until : done.name + ' is signed in' }}</span></h1>
+          @if (done.until) {
+            <p>Go back to your terminal. Run <code>baton login --admin</code> again when you need them after that.</p>
+          } @else {
+            <p>Go back to your terminal; you can close this tab.</p>
+          }
+        </div>
+      }
+    }
+    @case ('denied') {
+      <div class="stack">
+        <h1 class="page">Sign-in denied</h1>
+        <p>Nothing was signed in. If you did not run <code>baton login</code>, tell your admin.</p>
+      </div>
+    }
+    @case ('expired') {
+      <div class="stack">
+        <h1 class="page">This code ran out</h1>
+        <p>{{ expiredAt() ? 'It ended at ' + expiredAt() + '.' : 'Its time ended.' }} Run <code>baton login</code> again for a new one.</p>
+      </div>
+    }
+    @case ('locked') {
+      <div class="stack">
+        <h1 class="page">This code is locked</h1>
+        <p>It was tried 5 times without a match. Run <code>baton login</code> again for a new one.</p>
+      </div>
+    }
+    @case ('used') {
+      <div class="stack">
+        <h1 class="page">This code was already used</h1>
+        <p>{{ usedAt() ? 'It signed in a device at ' + usedAt() + '.' : 'It already signed in a device.' }} If that was not you, revoke the device now.</p>
+        <div><a class="btn" routerLink="/my-agents">Open My agents</a></div>
+      </div>
+    }
+    @case ('error') {
+      <div class="stack">
+        <h1 class="page">Sign in a device</h1>
+        <bt-banner tone="danger" live="alert">{{ errorText() }}</bt-banner>
+      </div>
+    }
+  }
+</div>
+</main>

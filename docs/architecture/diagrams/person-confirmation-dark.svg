@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="640" viewBox="0 0 840 640" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Device CLI · a person-only write waits for its person</title>
+<desc id="dk-desc">A write that an agent's token could not make, sent by the CLI with the device token, changes nothing at first: baton answers person-confirmation-required and records a pending confirmation of that exact request. The CLI opens the console page, the person approves there, and the CLI sends the same request again with X-Baton-Confirmation, which baton uses once.</desc>
+<rect width="840" height="640" fill="#10110F"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">DEVICE CLI · A PERSON-ONLY WRITE WAITS FOR ITS PERSON</text>
+<g transform="translate(132.0,104.0)">
+<line x1="0.0" y1="80.0" x2="0.0" y2="520.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="304.0" y1="80.0" x2="304.0" y2="520.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="536.0" y1="80.0" x2="536.0" y2="520.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M0.0,136.0 L296.5,136.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="304.0,136.0 296.0,140.0 296.0,132.0" fill="#BFB8AB"/>
+<rect x="57.2" y="106.0" width="189.6" height="22.0" rx="9" fill="#10110F"/>
+<text x="152.0" y="121.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">setMemberWork (capacity 8)</text>
+<path d="M304.0,192.0 L0.0,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="8.0,188.0 0.0,192.0 8.0,196.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="20.0" y="162.0" width="264.0" height="22.0" rx="9" fill="#10110F"/>
+<text x="152.0" y="177.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">403 person-confirmation-required, pcf_…</text>
+<path d="M0.0,248.0 L528.5,248.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="536.0,248.0 528.0,252.0 528.0,244.0" fill="#BFB8AB"/>
+<rect x="193.9" y="218.0" width="148.2" height="22.0" rx="9" fill="#10110F"/>
+<text x="268.0" y="233.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">opens /confirm/pcf_…</text>
+<path d="M536.0,304.0 L313.5,304.0" fill="none" stroke="#FFB34A" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="304.0,304.0 314.0,299.0 314.0,309.0" fill="#FFB34A"/>
+<rect x="327.3" y="274.0" width="185.3" height="22.0" rx="9" fill="#10110F"/>
+<text x="420.0" y="289.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">approvePersonConfirmation</text>
+<path d="M0.0,360.0 L296.5,360.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="304.0,360.0 296.0,364.0 296.0,356.0" fill="#BFB8AB"/>
+<rect x="42.3" y="330.0" width="219.4" height="22.0" rx="9" fill="#10110F"/>
+<text x="152.0" y="345.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">getPersonConfirmation: approved</text>
+<path d="M0.0,416.0 L296.5,416.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="304.0,416.0 296.0,420.0 296.0,412.0" fill="#BFB8AB"/>
+<rect x="29.7" y="386.0" width="244.6" height="22.0" rx="9" fill="#10110F"/>
+<text x="152.0" y="401.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">same request + X-Baton-Confirmation</text>
+<path d="M304.0,472.0 L0.0,472.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="8.0,468.0 0.0,472.0 8.0,476.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="75.2" y="442.0" width="153.6" height="22.0" rx="9" fill="#10110F"/>
+<text x="152.0" y="457.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">200, confirmation used</text>
+<rect x="-68.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="0.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">baton CLI</text>
+<text x="0.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">device token</text>
+<rect x="236.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#2C2416" stroke="#FFB34A" stroke-width="1.5"/>
+<text x="304.0" y="45.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">baton</text>
+<rect x="428.0" y="0.0" width="216.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="536.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Person in the console</text>
+<text x="536.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">console session</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,62 @@
+/* The side sheet on the design system (system.css: dialog.sheet, .sheet-head, .sheet-body, .sheet-foot): it opens as
+   a flex column so its foot stays at the bottom, and slides in from the side it opens on. */
+dialog.sheet {
+  display: none;
+  flex-direction: column;
+  padding: 0;
+}
+dialog.sheet[open] {
+  display: flex;
+}
+dialog.sheet:modal {
+  inset: 0 0 0 auto;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+.sheet-head .t {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.sheet-head h2 {
+  overflow-wrap: anywhere;
+}
+.close {
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0;
+}
+.sheet-body {
+  flex: 1;
+  align-content: start;
+}
+.sheet-body.fill {
+  align-content: stretch;
+}
+.sheet-foot:empty {
+  display: none;
+}
+.sheet-foot {
+  margin-top: auto;
+}
+.sheet-foot.off {
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  color: var(--info-ink);
+  background: var(--info-bg);
+}
+.sheet-foot.off p {
+  flex: 1;
+  min-width: 12rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sheet[open] {
+    animation: bt-sheet-in var(--motion-base) var(--motion-easing);
+  }
+}
+@keyframes bt-sheet-in {
+  from {
+    transform: translateX(var(--space-6));
+    opacity: 0;
+  }
+}

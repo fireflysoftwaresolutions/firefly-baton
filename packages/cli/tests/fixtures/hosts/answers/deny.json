@@ -1,0 +1,17 @@
+{
+  "conflicts": [],
+  "options": [
+    "wait",
+    "request_handoff",
+    "pick_other_work"
+  ],
+  "granted": [],
+  "lost": [],
+  "notices": [],
+  "lessons": [],
+  "session": null,
+  "policy": null,
+  "coordinated": true,
+  "decision": "deny",
+  "text": "baton: notes.txt is held by Ana (Claude Code on ana-mbp) since 10:02; options: wait, request a handoff, pick other work."
+}

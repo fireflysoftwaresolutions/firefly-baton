@@ -1,0 +1,116 @@
+/* The Run view (docs/design/run-view.md): the status line, the step list on one column template, the open step's
+   parts on a two-column definition grid, and what the run produced. Role tokens and the spacing scale only. */
+.run-view{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-4);min-width:0}
+
+.run-view .run-status{display:grid;gap:var(--space-1);min-width:0}
+.run-view .status-line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);margin:0;font:var(--type-body)}
+.run-view .status-line .meter{flex:0 1 10rem;min-width:6rem}
+.run-view .status-line .now{font:var(--type-strong)}
+.run-view .run-facts{margin:0;font:var(--type-caption);color:var(--muted);text-wrap:pretty}
+.run-view .run-facts a{color:var(--link)}
+.run-view .run-ended{margin:var(--space-1) 0 0;font:var(--type-body);max-width:var(--layout-reading-max);text-wrap:pretty}
+/* A withdrawn pinned version (D114): an info line under the status line, no warning color, since the run is safe. */
+.run-view .run-withdrawn{display:flex;gap:var(--space-2);align-items:flex-start;margin:var(--space-2) 0 0;max-width:var(--layout-reading-max);font:var(--type-body);color:var(--text)}
+.run-view .run-withdrawn > bt-icon{flex:none;display:flex;align-items:center;line-height:inherit;block-size:1lh;color:var(--info-ink)}
+.run-view .run-withdrawn .grow{display:grid;gap:var(--space-2);min-width:0}
+.run-view .run-withdrawn .what{margin:0;font:var(--type-body);text-wrap:pretty}
+
+/* The step list: an ordered list whose rows share one column template (number, step, state, who, one fact). */
+.run-view .run-steps{container:run-steps / inline-size}
+.run-view .steps{display:grid;margin:0;padding:0;list-style:none;min-width:0}
+.run-view .steps > li + li{border-top:1px solid var(--line)}
+.run-view .steps.inner{margin:0;border-top:1px solid var(--line)}
+.run-view .step,.run-view .fold{min-width:0}
+.run-view .step > details > :not(summary),.run-view .fold > details > :not(summary){margin-top:0}
+.run-view .step-row{
+  --step-cols:1rem 2rem minmax(10rem,1.3fr) 15rem minmax(12rem,1.2fr) minmax(0,1fr);
+  display:grid;grid-template-columns:var(--step-cols);column-gap:var(--space-3);row-gap:var(--space-1);align-items:center;
+  min-height:var(--layout-target-touch);padding:var(--space-2) var(--space-4);font:var(--type-body);cursor:pointer
+}
+.run-view .step-row:hover{background:var(--hover)}
+.run-view .step-row:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+.run-view .step-row .caret,.run-view .step-row .fact{color:var(--muted)}
+/* Only the caret turns when a step opens; the icons of its chips stay as they are. */
+.run-view details > summary bt-icon:not(.caret),.run-view details[open] > summary bt-icon:not(.caret){transform:none}
+.run-view .step-row .n{font:var(--type-strong);font-variant-numeric:tabular-nums;color:var(--muted)}
+.run-view .step-row .name,.run-view .produced .name{font:var(--type-strong);min-width:0;overflow-wrap:anywhere}
+.run-view .step-row .state{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1)}
+.run-view .step-row .recheck{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-label);color:var(--warning-ink)}
+.run-view .step-row .more{font:var(--type-label);color:var(--muted)}
+.run-view .step-row .who,.run-view .step-row .fact{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.run-view .fold-row{grid-template-columns:1rem minmax(0,1fr) auto}
+.run-view .fold-row .fold-label{font:var(--type-strong);color:var(--muted)}
+.run-view .fold-row .show{font:var(--type-strong);color:var(--link);text-decoration:underline;text-underline-offset:3px}
+
+/* An open step: the waits-for line first, then its parts, each a label and its value. */
+/* The body sits on the row's own first columns (caret, number), so its parts start under the step's name. */
+.run-view .step-body{display:grid;grid-template-columns:1rem 2rem minmax(0,1fr);column-gap:var(--space-3);row-gap:var(--space-3);padding:0 var(--space-4) var(--space-4);min-width:0}
+.run-view .step-body > *{grid-column:3;min-width:0}
+.run-view .step-body > p{margin:0;max-width:var(--layout-reading-max);text-wrap:pretty}
+.run-view .waits{font:var(--type-title)}
+.run-view .step-body .act{justify-self:start;max-width:100%}
+.run-view .parts{display:grid;grid-template-columns:9rem minmax(0,72ch);gap:var(--space-2) var(--space-4);margin:0}
+.run-view .parts dt{font:var(--type-body);color:var(--muted)}
+.run-view .parts dd{margin:0;min-width:0;display:grid;gap:var(--space-1);overflow-wrap:anywhere}
+.run-view .parts dd > p{margin:0}
+.run-view .needs,.run-view .marks,.run-view .produced-list{display:grid;gap:var(--space-1);margin:0;padding:0;list-style:none}
+.run-view .needs li{display:grid;grid-template-columns:16px minmax(0,1fr);gap:var(--space-2);align-items:start}
+.run-view .needs li bt-icon{margin-top:2px;color:var(--danger-ink)}
+.run-view .needs li.met bt-icon{color:var(--item-done-ink)}
+.run-view .marks li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.run-view .note{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;margin:0;max-width:var(--layout-reading-max)}
+.run-view .note.whole{display:block;-webkit-line-clamp:none;line-clamp:none}
+.run-view .whole-note{justify-self:start;margin-left:calc(-1 * var(--space-3))}
+
+/* What it produced: a row list on its own template (name, kind, marks, step and who, Trace). */
+.run-view .run-produced .produced{--cols:minmax(8rem,1.2fr) 8rem minmax(0,1fr) minmax(10rem,1.4fr) auto;margin:0;padding:0;list-style:none}
+.run-view .produced .result-kind,.run-view .produced .by{color:var(--muted);min-width:0}
+.run-view .produced .marks-cell{display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.run-view .produced .end{justify-self:end}
+.run-view .status-line:focus{outline:none}
+.run-view .status-line:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:var(--radius-sm)}
+.run-view .run-carry{display:flex;gap:var(--space-3);align-items:flex-start;padding:var(--space-3) var(--space-4);border:1px solid var(--claim-shared-edge);border-radius:var(--radius-md);background:var(--info-bg);color:var(--info-ink)}
+.run-view .run-carry > bt-icon,.run-view .step-body .refusal bt-icon{margin-top:2px;flex:none}
+.run-view .run-carry .grow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-2) var(--space-4);align-items:center;min-width:0}
+.run-view .run-carry .what{margin:0;color:var(--text);text-wrap:pretty}
+.run-view .run-carry .act{grid-column:2;grid-row:1}
+.run-view .run-carry .or{margin:0;grid-column:1 / -1;font:var(--type-caption);color:var(--muted)}
+.run-view .run-carry bt-command{grid-column:1 / -1;min-width:0}
+.run-view .controls{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-2) 0 var(--space-3)}
+.run-view .controls .btn[aria-disabled="true"]{cursor:progress}
+.run-view .controls .menu{min-width:14rem}
+.run-view .step-body .slow{margin:0 0 var(--space-3);font:var(--type-caption);color:var(--muted)}
+.run-view .step-body .refusal{display:flex;gap:var(--space-2);align-items:flex-start;margin:0 0 var(--space-3);padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);color:var(--danger-ink);background:var(--danger-bg)}
+.run-view .step-body .refusal bt-failure-line{flex:1}
+@media (max-width:759px){
+  .run-view .controls{display:grid;grid-template-columns:minmax(0,1fr)}
+  .run-view .controls > .btn{width:100%;min-height:var(--layout-target-touch);justify-content:center}
+  .run-view .controls .menu button{min-height:var(--layout-target-touch)}
+  .run-view .run-carry .grow{grid-template-columns:minmax(0,1fr)}
+  .run-view .run-carry .act{grid-column:1;grid-row:auto;width:100%;min-height:var(--layout-target-touch);justify-content:center}
+  /* A command wraps on a phone, inside an id too, so it never runs past its box (docs/design/run-view.md, Phone layout). */
+  .run-view bt-command .word{white-space:normal;overflow-wrap:anywhere}
+}
+
+/* A narrow card (the phone, 400% zoom): a row takes three lines, number, name and state; who; the one fact. Labels
+   sit over their values; nothing scrolls sideways. */
+@container run-steps (max-width: 44rem){
+  .run-view .step-row{grid-template-columns:1rem 2rem minmax(0,1fr);row-gap:var(--space-1)}
+  .run-view .step-row .state{grid-column:3}
+  .run-view .step-row .who,.run-view .step-row .fact{grid-column:3;white-space:normal}
+  .run-view .fold-row{grid-template-columns:1rem minmax(0,1fr) auto}
+  .run-view .step-body{grid-template-columns:minmax(0,1fr)}
+  .run-view .step-body > *{grid-column:1}
+  .run-view .parts{grid-template-columns:minmax(0,1fr);gap:var(--space-1)}
+  .run-view .parts dt{font:var(--type-caption)}
+  .run-view .parts dd + dt{margin-top:var(--space-2)}
+  .run-view .step-body .act.btn{justify-self:stretch}
+}
+@media (max-width: 759px){
+  .run-view .run-produced .produced{--cols:minmax(0,1fr) auto}
+  .run-view .produced .result-kind,.run-view .produced .marks-cell,.run-view .produced .by{grid-column:1}
+  .run-view .produced .end{grid-column:2;grid-row:1}
+}
+/* The skeleton's stand-in words keep to the width they have, as the real values do. */
+bt-run-view-skeleton{display:block;min-width:0}
+.run-view.skeleton .trunc{display:inline-block;max-width:100%;vertical-align:middle;white-space:normal}

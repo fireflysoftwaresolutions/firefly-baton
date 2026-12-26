@@ -1,0 +1,42 @@
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[project]
+name = "firefly-baton-devkit-import"
+version = "26.12.0.dev0"
+description = "Reads a devkit handoff repository and turns it into firefly baton import records."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+authors = [{ name = "Firefly Software Foundation" }]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = [
+    # The other baton distributions at exactly this release's version, so an install never mixes two releases.
+    "firefly-baton-sdk==26.12.0.dev0",
+    "firefly-baton-protocol==26.12.0.dev0",
+]
+
+[project.urls]
+Repository = "https://github.com/fireflysoftwaresolutions/firefly-baton"
+Issues = "https://github.com/fireflysoftwaresolutions/firefly-baton/issues"
+
+[tool.uv.sources]
+firefly-baton-sdk = { workspace = true }
+firefly-baton-protocol = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = "baton_import"

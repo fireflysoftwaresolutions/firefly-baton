@@ -1,0 +1,5 @@
+acme/market-study: Ready 2 · In progress 2
+Ready        Payments team       RS-4d2kq8m1x0ac   Recommendation
+Ready        Nobody yet          T-4d2kq8m1x0ad    Bank refunds
+In progress  Ben Ortiz           DOC-4d2kq8m1x0ab  Collect 2026 subsidy tables
+In progress  Ben Ortiz · Claude  AN-4d2kq8m1x0ae   Fee volumes by country

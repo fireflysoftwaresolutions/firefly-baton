@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Payments team · Acme · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="teams" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Lea, the lead"></span><span data-state-label="member|Ben, a member"></span><span data-state-label="loading|Loading"></span>
+
+  <!-- The question: who is in this team, with which agents, what can each do, and how much room do they have? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Payments team</h1>
+      <p class="context">Led by Lea Park; 5 people and 6 agents, working in 3 projects</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-open="dlg-add" data-state="full"><svg class="i" aria-hidden="true"><use href="#i-user-plus"/></svg>Add a member</button></div>
+  </header>
+
+  <section class="card list team-list region" aria-labelledby="tm-t" data-state="full member">
+    <header><div class="t"><h2 class="title" id="tm-t">People</h2><p class="meta">In name order. Open counts each person’s and their agents’ open items and steps, of what they take on at once.</p></div></header>
+    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Agents</span><span>Can do</span><span>Open</span><span>Availability</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">AR</span><button class="row-link" type="button" data-open="sheet-person" data-person="ana">Ana Ruiz</button></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Agents"><span class="marks"><span class="agent-mark" role="img" aria-label="Claude, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span></span><span class="trunc">Claude, Claude Code</span></span><span class="cell" data-label="Can do"><span class="trunc">Research, writing</span></span><span class="cell" data-label="Open"><span class="trunc">4 of 5</span></span><span class="cell quiet" data-label="Availability"><span class="trunc">Here</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">BO</span><button class="row-link" type="button" data-open="sheet-person" data-person="ben">Ben Okafor<span class="muted" data-state="member"> (you)</span></button></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Agents"><span class="agent-mark" role="img" aria-label="Codex, working for Ben Okafor"><span class="avatar sm" aria-hidden="true">BO</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="trunc">Codex</span></span><span class="cell" data-label="Can do"><span class="trunc">Data analysis, software</span></span><span class="cell" data-label="Open"><span class="trunc">3 of 5</span></span><span class="cell quiet" data-label="Availability"><span class="trunc">Here</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">LP</span><button class="row-link" type="button" data-open="sheet-person" data-person="lea">Lea Park<span class="muted" data-state="full"> (you)</span></button></span><span class="cell" data-label="Role"><span class="trunc">Lead</span></span><span class="cell" data-label="Agents"><span class="agent-mark" role="img" aria-label="Claude Cowork, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="trunc">Claude Cowork</span></span><span class="cell" data-label="Can do"><span class="trunc">Writing, review</span></span><span class="cell" data-label="Open"><span class="trunc">4 of 5</span></span><span class="cell" data-label="Availability"><span class="trunc">Away Jan 2 to Jan 3</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">RM</span><button class="row-link" type="button" data-open="sheet-person" data-person="raj">Raj Mehta</button></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Agents"><span class="agent-mark" role="img" aria-label="Claude Code, working for Raj Mehta"><span class="avatar sm" aria-hidden="true">RM</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="trunc">Claude Code</span></span><span class="cell" data-label="Can do"><span class="trunc">Software, review</span></span><span class="cell" data-label="Open"><span class="trunc">1 of 5</span></span><span class="cell warn-text" data-label="Availability"><svg class="i" aria-hidden="true" style="color:inherit"><use href="#i-plane"/></svg><span class="trunc">Away until Jan 6</span></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">TN</span><button class="row-link" type="button" data-open="sheet-person" data-person="tom">Tom Nguyen</button></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell quiet" data-label="Agents"><span class="trunc">No agents</span></span><span class="cell" data-label="Can do"><span class="trunc">Review</span></span><span class="cell" data-label="Open"><span class="trunc">0 of 5</span></span><span class="cell quiet" data-label="Availability"><span class="trunc">Here</span></span></div>
+    </div>
+  </section>
+
+  <section class="card list region team-projects" aria-labelledby="tp-t" data-state="full member">
+    <header><div class="t"><h2 class="title" id="tp-t">Projects</h2><p class="meta">Members are contributors in these, and leads are maintainers</p></div></header>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html">EU fee launch</a></span><span class="cell quiet"><span class="trunc">Active, next milestone Jan 15</span></span><span class="cell end"><span class="trunc">11 open items</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html?state=pay">Payments</a></span><span class="cell quiet"><span class="trunc">Active, next milestone Jan 30</span></span><span class="cell end"><span class="trunc">17 open items</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html?state=archived">Fee pricing study 2025</a></span><span class="cell quiet"><span class="trunc">Archived</span></span><span class="cell end"><span class="trunc">Read-only</span></span></div>
+    </div>
+    <footer data-state="full"><button class="btn" type="button" data-open="dlg-project"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg>New project</button></footer>
+  </section>
+
+  <section class="card list team-list skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading">
+    <header><div class="t"><h3>People</h3><p class="meta">Loading the team</p></div></header>
+    <div class="row-list lined"><div class="row-item"><span class="cell"><span class="avatar sm"></span><span class="trunc">A person’s name</span></span><span class="cell"><span class="trunc">Role</span></span><span class="cell"><span class="trunc">Agents</span></span><span class="cell"><span class="trunc">Can do</span></span><span class="cell"><span class="trunc">3 of 5</span></span><span class="cell"><span class="trunc">Here</span></span></div><div class="row-item"><span class="cell"><span class="avatar sm"></span><span class="trunc">A person’s name</span></span><span class="cell"><span class="trunc">Role</span></span><span class="cell"><span class="trunc">Agents</span></span><span class="cell"><span class="trunc">Can do</span></span><span class="cell"><span class="trunc">3 of 5</span></span><span class="cell"><span class="trunc">Here</span></span></div></div>
+  </section>
+</main>
+</div>
+
+<!-- A person's sheet: their agents and what each can do, their room, and when they are away. On your own sheet you
+     change your capacity, what you can do and your away dates; a lead changes only your capacity, and you are told. -->
+<dialog class="sheet" id="sheet-person" aria-labelledby="sp-t">
+  <div class="sheet-head"><span class="avatar" aria-hidden="true">AR</span><div style="flex:1;min-width:0"><h2 id="sp-t">Ana Ruiz</h2><p class="context">Member of the Payments team, research and writing</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>Working on now</h3>
+      <dl class="facts"><dt>In progress</dt><dd>EU fee benchmarks, with Claude</dd><dt>Holds</dt><dd>2 claims: <span class="key">question:eu-fees-de</span>, <span class="key">topic:interchange-caps</span></dd></dl>
+    </section>
+    <section><h3>Her agents</h3>
+      <div class="agent-rows">
+        <div class="agent-row"><span class="agent-mark" role="img" aria-label="Claude, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><div class="t"><p class="strong">Claude <span class="muted">connector</span></p><p class="meta">In claude.ai and Claude Desktop. Can do research, writing and review. 1 of 3 open.</p><p class="meta"><span class="mark active" role="img" aria-label="Active"></span> Live in claude.ai since 09:58</p></div></div>
+        <div class="agent-row"><span class="agent-mark" role="img" aria-label="Claude Code, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><div class="t"><p class="strong">Claude Code <span class="muted">on ana-mbp</span></p><p class="meta">In the terminal. Can do code, writing and review. 0 of 3 open.</p><p class="meta"><span class="mark idle" role="img" aria-label="Idle"></span> Idle for 18 min</p></div></div>
+      </div>
+      <p class="meta" style="margin-top:var(--space-2)">Ana names her agents and sets what each can do; you can read them.</p>
+    </section>
+    <section><h3>Room</h3>
+      <dl class="facts"><dt>Takes on</dt><dd>5 at once, with her agents; 4 open now <button class="btn quiet" type="button" popovertarget="pop-cap" data-state="full">Change…</button></dd><dt>Can do</dt><dd>Research, writing</dd></dl>
+    </section>
+    <section><h3>Away</h3>
+      <dl class="facts"><dt>Next</dt><dd>Not away in the next year</dd></dl>
+    </section>
+  </div>
+  <div class="sheet-foot" data-state="full"><a class="btn quiet" href="work.html">Her work on the board</a><button class="btn" type="button" data-open="dlg-remove">Remove from the team…</button></div>
+  <div class="sheet-foot" data-state="member"><a class="btn quiet" href="work.html">Her work on the board</a></div>
+</dialog>
+
+<div id="pop-cap" class="pop" popover role="dialog" aria-labelledby="pc-t">
+  <header><div class="t"><h3 id="pc-t">How much Ana takes on at once</h3><p class="meta">She is told when you change it</p></div></header>
+  <label class="field">Open items and steps, with her agents<input type="number" min="1" max="50" value="5"></label>
+  <p class="meta">Distributions propose work only while she has room. Giving her more by hand still works, with a warning.</p>
+  <footer><button class="btn" type="button" popovertarget="pop-cap" popovertargetaction="hide" data-toast="Saved. Ana Ruiz takes on 5 at once; she is told.">Save</button></footer>
+</div>
+
+<!-- Your own sheet (Lea): capacity, what you can do, your agents' capacity and your away dates, all yours to change. -->
+<dialog class="sheet" id="sheet-me" aria-labelledby="sme-t">
+  <div class="sheet-head"><span class="avatar" aria-hidden="true">LP</span><div style="flex:1;min-width:0"><h2 id="sme-t">Lea Park (you)</h2><p class="context">Lead of the Payments team</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>What you take on</h3>
+      <div class="form-sm">
+        <label class="field">Open items and steps at once, with your agents<input type="number" min="1" max="50" value="5"><span class="hint">4 open now. Your leads can change it too, and you are told.</span></label>
+        <label class="field">What you can do<input type="text" value="Writing, review"><span class="hint">The same words agents use; distributions by capability read them</span></label>
+        <label class="field">Claude Cowork takes on<input type="number" min="1" max="20" value="3"><span class="hint">Never more than you have room for: it counts in your 5</span></label>
+      </div>
+    </section>
+    <section><h3>When you are away</h3>
+      <div class="row-list lined away-list">
+        <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg><span class="trunc">Jan 2 to Jan 3</span></span><span class="cell quiet"><span class="trunc">“Family visit”, seen by you and your leads</span></span><span class="cell end"><button class="btn quiet icon" type="button" aria-label="Remove Jan 2 to Jan 3" data-tip="Remove" data-toast="Removed your away dates Jan 2 to Jan 3."><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span></div>
+      </div>
+      <div class="form-sm" style="margin-top:var(--space-4)">
+        <div class="row2"><label class="field">From<input type="date" value="2027-02-10"></label><label class="field">To<input type="date" value="2027-02-14"></label></div>
+        <label class="field">Note, optional<input type="text" placeholder="Seen only by you and your leads"><span class="hint">People who share a team or project see only the dates</span></label>
+        <div><button class="btn" type="button" data-toast="Added Feb 10 to Feb 14. Distributions skip you and your agents then.">Add these dates</button></div>
+      </div>
+    </section>
+  </div>
+  <div class="sheet-foot"><button class="btn" type="button" data-close data-toast="Saved. You take on 5 at once.">Save</button></div>
+</dialog>
+
+<!-- New project (D186): a team's leads and the admins. The work's sources come next, on the project's Sources page,
+     so the form asks nothing about repositories. -->
+<dialog id="dlg-project" aria-labelledby="np-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="np-t">New project for the Payments team</h1>
+    <label class="field">Name<input type="text" id="np-name" data-min="1" data-max="200" value="Fee pricing study 2026"></label>
+    <label class="field">Key<input type="text" id="np-key" data-min="5" data-max="200" value="acme/fee-pricing-study-2026" spellcheck="false" autocapitalize="off"><span class="hint">In its links and commands, such as <span class="key">baton board --project acme/fee-pricing-study-2026</span>. It cannot change later.</span></label>
+    <fieldset class="choice"><legend>Who sees it</legend>
+      <label class="opt"><input type="radio" name="np-vis" checked><span>Everyone in Acme</span><span class="explain">Anyone in the organization reads it; the Payments team works in it</span></label>
+      <label class="opt"><input type="radio" name="np-vis"><span>Only the Payments team</span><span class="explain">Nobody else sees its board, its work or its claims</span></label>
+    </fieldset>
+    <div class="ai-row">
+      <label class="field">Time zone<select><option>Europe/Madrid (Acme’s)</option><option>Europe/Berlin</option><option>America/New_York</option><option>UTC</option></select></label>
+      <label class="field">New work items are<select><option>Task</option><option>Research</option><option>Document</option><option>Analysis</option><option>Data</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox">New plans start open to take: anyone here takes their unassigned work at once</label>
+    <p class="hint">You and the other leads of the Payments team are its maintainers, and its members are contributors. Add its sources next: a document library, a dataset, a folder or a repository.</p>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go" data-requires="np-name np-key" data-toast="Created Fee pricing study 2026. Add its sources next, on its Sources page.">Create project</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-add" aria-labelledby="ad-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="ad-t">Add a member to the Payments team</h1>
+    <label class="field">Person<select id="ad-who"><option>Cara Lind</option><option>Omar Haddad</option><option>Ida Novak</option></select></label>
+    <fieldset class="choice"><legend>Role in the team</legend>
+      <label class="opt"><input type="radio" name="tr" checked><span>Member</span><span class="explain">A contributor in the team’s 3 projects</span></label>
+      <label class="opt"><input type="radio" name="tr"><span>Lead</span><span class="explain">A maintainer in them, and manages the team</span></label>
+    </fieldset>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your choices are kept; add when ready.</span></p>
+    <div class="stepup" data-stepup-panel hidden>
+      <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+      <p>Changing who is in a team needs a sign-in from the last 15 minutes; yours was at 08:10. Your choices are kept, and you come back here.</p>
+      <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
+    </div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" data-stepup data-toast="Added Cara Lind as a member. She is a contributor in the team’s 3 projects now, and she is told.">Add Cara Lind</button></div>
+  </form>
+</dialog>
+
+<!-- Removing a member: their open work in the team's projects goes, as one handoff, to who you name (D146). -->
+<dialog id="dlg-remove" aria-labelledby="rm-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rm-t">Remove Ana Ruiz from the Payments team?</h1>
+    <p class="lead">She loses her role in EU fee launch and Payments. Her open work there moves, as one handoff, to who you choose.</p>
+    <ul class="consequences"><li>3 items, among them EU fee benchmarks with its lock and its run at step 6 of 8</li><li>2 claims: <span class="key">question:eu-fees-de</span> and <span class="key">topic:interchange-caps</span></li><li>1 take request, which is withdrawn</li></ul>
+    <label class="field">Who takes her work<select><option>Lea Park (you)</option><option>Ben Okafor, 3 of 5 open</option><option>Tom Nguyen, 0 of 5 open</option></select></label>
+    <label class="field">Why, shown to Ana and in the journal<textarea id="rm-reason" data-min="10" data-max="500" aria-describedby="rm-count"></textarea><span class="counter" id="rm-count" data-counter-for="rm-reason">10 more characters</span></label>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept.</span></p>
+    <div class="stepup" data-stepup-panel hidden>
+      <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+      <p>Changing who is in a team needs a sign-in from the last 15 minutes; yours was at 08:10. Your reason is kept, and you come back here.</p>
+      <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
+    </div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep Ana in the team</button><button class="btn danger" type="button" data-requires="rm-reason" data-stepup data-toast="Removed Ana Ruiz from the Payments team. Lea Park holds her work and claims as one handoff.">Remove Ana Ruiz</button></div>
+  </form>
+</dialog>
+<script>
+// Your own row opens your own sheet, where everything is yours to change (prototype only).
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-person="lea"]');
+  if (!b || document.body.dataset.current !== 'full') return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  const d = document.getElementById('sheet-me'); d.returnFocusTo = b;
+  if (matchMedia('(max-width: 1099px)').matches) d.showModal(); else { d.show(); document.body.classList.add('sheet-open'); d.addEventListener('close', () => document.body.classList.remove('sheet-open'), {once: true}); }
+}, true);
+</script>
+<script>
+// The key follows the name until the lead edits the key.
+(() => {
+  const name = document.getElementById('np-name'), key = document.getElementById('np-key');
+  let edited = false;
+  key.addEventListener('input', () => { edited = true; });
+  name.addEventListener('input', () => { if (!edited) key.value = 'acme/' + name.value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); });
+})();
+</script>
+<script src="proto.js"></script>
+</body>
+</html>

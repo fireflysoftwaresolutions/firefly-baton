@@ -1,0 +1,418 @@
+{
+  "ref": "baton:playbook/document-generation@1",
+  "kind": "playbook",
+  "name": "document-generation",
+  "version": 1,
+  "meta": "baton:meta/playbook@1",
+  "title": "Document generation with review",
+  "description": "Outline with an owner per section, draft each section under a part claim, developmental review, revise, fact check, copyedit, proof, approve and publish a version (R45.3).",
+  "item_type": "document",
+  "inputs": [
+    {
+      "name": "document",
+      "label": "Document",
+      "value_kind": "document",
+      "required": true
+    },
+    {
+      "name": "audience",
+      "label": "Audience",
+      "value_kind": "text",
+      "required": true
+    },
+    {
+      "name": "purpose",
+      "label": "Purpose",
+      "value_kind": "long_text",
+      "required": true
+    }
+  ],
+  "start": "outline",
+  "steps": [
+    {
+      "key": "outline",
+      "name": "Outline and owners",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "entry_criteria": [
+        {
+          "type": "input_present",
+          "input": "document"
+        }
+      ],
+      "inputs": [
+        "document",
+        "audience",
+        "purpose"
+      ],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "The outline lists the sections and an owner for each."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "draft"
+        }
+      ]
+    },
+    {
+      "key": "draft",
+      "name": "Draft a section",
+      "description": "One instance per section, each under a doc_part claim on its heading.",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "instances": "many",
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "outline"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "document_version",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "no_open_claims",
+          "resource_kinds": [
+            "doc_part"
+          ]
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "developmental-review"
+        }
+      ]
+    },
+    {
+      "key": "developmental-review",
+      "name": "Developmental review",
+      "kind_of_work": "review",
+      "performer": {
+        "capability": "review"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "draft"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "peer_review",
+          "on": "document_version",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "fact-check"
+        },
+        {
+          "on": "changes_requested",
+          "to": "revise"
+        }
+      ]
+    },
+    {
+      "key": "revise",
+      "name": "Revise",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "developmental-review",
+          "outcome": "changes_requested"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "document_version",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "developmental-review"
+        }
+      ]
+    },
+    {
+      "key": "fact-check",
+      "name": "Fact check",
+      "kind_of_work": "review",
+      "performer": {
+        "capability": "review"
+      },
+      "optional": true,
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "developmental-review",
+          "outcome": "approved"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "fact_check",
+          "on": "document_version",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "done",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "copyedit"
+        },
+        {
+          "on": "changes_requested",
+          "to": "revise"
+        }
+      ]
+    },
+    {
+      "key": "copyedit",
+      "name": "Copyedit",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "optional": true,
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "developmental-review",
+          "outcome": "approved"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "document_version",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "proof"
+        }
+      ]
+    },
+    {
+      "key": "proof",
+      "name": "Proof the final format",
+      "kind_of_work": "review",
+      "performer": {
+        "capability": "review"
+      },
+      "optional": true,
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "developmental-review",
+          "outcome": "approved"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "peer_review",
+          "on": "document_version",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "approve"
+        }
+      ]
+    },
+    {
+      "key": "approve",
+      "name": "Approve a version",
+      "performer": {
+        "role": "maintainer"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "developmental-review",
+          "outcome": "approved"
+        },
+        {
+          "type": "step_closed",
+          "step": "fact-check"
+        },
+        {
+          "type": "step_closed",
+          "step": "copyedit"
+        },
+        {
+          "type": "step_closed",
+          "step": "proof"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [
+        {
+          "count": 1,
+          "role": "maintainer"
+        }
+      ],
+      "exit_criteria": [
+        {
+          "type": "approvals_given"
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "publish"
+        },
+        {
+          "on": "changes_requested",
+          "to": "revise"
+        }
+      ]
+    },
+    {
+      "key": "publish",
+      "name": "Publish",
+      "performer": {
+        "role": "contributor"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "approve",
+          "outcome": "approved"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "document_version",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "no_open_claims",
+          "resource_kinds": [
+            "doc",
+            "doc_part"
+          ]
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "end"
+        }
+      ]
+    }
+  ]
+}

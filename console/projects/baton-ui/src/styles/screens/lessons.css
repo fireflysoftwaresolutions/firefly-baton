@@ -1,0 +1,24 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for lessons to confirm, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ lessons: what waits, when its agents get it, Confirm */
+.lessons{--cols:minmax(0,2fr) minmax(0,1fr) minmax(0,12rem);--cols-phone:minmax(0,1fr)}
+/* Between the waiting lessons and what the agents follow: the space between groups (--space-6). */
+.lessons-followed{margin-top:var(--space-6)}
+.lessons .cell.said{display:grid;gap:var(--space-1);white-space:normal}
+.lessons .said .text{font:var(--type-body);white-space:normal}
+.lessons .row-item{align-items:start;padding-block:var(--space-3)}
+.lessons .cell.when .trunc{white-space:normal}
+.lessons .cell.actions{flex-wrap:wrap;gap:var(--space-2)}
+.lessons > .setbar{padding-bottom:var(--space-2)}
+.lessons > footer{padding-top:var(--space-2)}
+/* The one line above the list while the import's placeholder holds its lessons back: the sentence, then its two ways out. */
+.import-line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1) var(--space-2);margin-bottom:var(--space-4)}
+.import-line p{font:var(--type-body);color:var(--text);margin-right:var(--space-2);text-wrap:pretty}
+.row-error{margin-top:var(--space-1);padding:var(--space-1) var(--space-2);border-radius:var(--radius-xs);background:var(--danger-bg);color:var(--danger-ink);font:var(--type-caption)}
+.author-filter select{max-width:18rem}
+.toolbar .note{font:var(--type-caption);color:var(--muted);max-width:32rem}
+@media (max-width:759px){
+  .toolbar .note{margin-left:0;flex-basis:100%}
+  .lessons .cell.actions{justify-content:flex-start}
+}

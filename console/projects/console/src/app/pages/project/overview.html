@@ -1,0 +1,112 @@
+<header bt-page-header [heading]="name()" [trail]="scopeTrail" [context]="identity() ? null : context()" [busy]="!loaded() && !failure()">
+  @if (identity(); as identity) {
+    <p identity class="idline">
+      @if (chip(); as state) {
+        <bt-state-chip [group]="state.group" [state]="state.state" />
+      }
+      <span>{{ identity }}</span>
+    </p>
+  }
+</header>
+
+@if (record()?.archived; as archived) {
+  <bt-banner tone="info" icon="archive" [heading]="'Archived on ' + archivedOn(archived.at) + ' by ' + (archived.by.member?.display_name ?? 'someone')">
+    “{{ archived.reason.text }}” Its work, claims and history stay as they were, and nothing new starts here.
+    @if (maintainer()) {
+      <a actions class="btn" [routerLink]="link('settings')">Unarchive…</a>
+    }
+  </bt-banner>
+}
+
+@if (missing()) {
+  <section class="empty" aria-labelledby="ov-missing">
+    <h2 id="ov-missing">This project is not one you can see</h2>
+    <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the place menu at the top of the sidebar.</p>
+  </section>
+} @else if (denied()) {
+  <section class="empty" aria-labelledby="ov-denied">
+    <h2 id="ov-denied">{{ name() }} is visible to its team only</h2>
+    <p>Ask its lead, or an admin, to give you access. Projects you can see are in the place menu at the top of the sidebar.</p>
+  </section>
+} @else if (failure() && !loaded()) {
+  <bt-banner tone="danger" live="alert" [heading]="'baton could not load ' + name()">
+    Your agents keep working; the page retries in 10 seconds.
+    <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
+  </bt-banner>
+} @else if (loaded(); as loaded) {
+  @if (isNew()) {
+    <section class="empty" aria-labelledby="ov-new">
+      <h2 id="ov-new">{{ name() }} has no work yet</h2>
+      <p>Add the first piece of work, then connect where it lives: a document library, a dataset, a research corpus or a repository.</p>
+      <div class="page-actions">
+        <a class="btn primary" [routerLink]="link('work')">Add work item</a>
+        <a class="btn" [routerLink]="link('settings', 'sources')">Connect a source</a>
+      </div>
+    </section>
+  } @else {
+    <div class="ov">
+      <section class="card" aria-labelledby="ov-stands">
+        <header><div class="t"><h2 class="title" id="ov-stands">Where it stands</h2><p class="meta">{{ stands().meta }}</p></div></header>
+        @if (stands().milestone; as milestone) {
+          <p class="big">{{ milestone.items_done }} of {{ milestone.items_total }} done</p>
+          <bt-meter [done]="milestone.items_done" [total]="milestone.items_total" [showWords]="false" />
+          @if (stands().overdue; as overdue) {
+            <p class="warn-text">{{ overdue }}</p>
+          }
+        } @else {
+          <p class="muted">No open milestone. Milestones are a view of Work.</p>
+        }
+        <footer><a class="btn" [routerLink]="link('work')">Open Work</a></footer>
+      </section>
+      <section class="card" aria-labelledby="ov-now">
+        <header><div class="t"><h2 class="title" id="ov-now">Right now</h2><p class="meta">People and their agents in this project</p></div></header>
+        @if (rightNow(); as now) {
+          <p class="big">{{ now.working ?? 'Nobody works here now' }}</p>
+          @if (now.wait) {
+            <p class="muted">{{ now.wait }}.</p>
+          }
+        } @else {
+          <p class="muted">Who works here now could not load.</p>
+        }
+        <footer><a class="btn" [routerLink]="link('live')">Open Live</a></footer>
+      </section>
+      <section class="card" aria-labelledby="ov-way">
+        <header><div class="t"><h2 class="title" id="ov-way">In the way</h2><p class="meta">Blocked, overdue or over a limit</p></div></header>
+        @if (risks().length) {
+          <ul class="said-list">
+            @for (risk of risks(); track $index) {
+              <li>{{ risk.item }}{{ risk.rest }}</li>
+            }
+          </ul>
+        } @else {
+          <p class="muted">Nothing is blocked or overdue, and no column is over its limit.</p>
+        }
+        <footer><a class="btn" [routerLink]="link('work')" [queryParams]="inTheWay()" aria-label="Open Work, showing what is in the way">Open Work</a></footer>
+      </section>
+    </div>
+
+    <section class="card ov-note" aria-labelledby="ov-note">
+      <header><div class="t"><h2 class="title" id="ov-note">Handoff note</h2><p class="meta">{{ noteMeta() }}</p></div></header>
+      @if (sections().length) {
+        <div class="reading note">
+          @for (entry of sections(); track entry.meta.key) {
+            @if (sections().length > 1) {
+              <h3 [id]="entry.meta.anchor">{{ entry.meta.heading }}</h3>
+            }
+            <p dir="auto" class="note-text">{{ entry.section!.text.text }}</p>
+          }
+        </div>
+        <footer><span class="meta">To change a section, ask your agent to update the handoff note.</span></footer>
+      } @else {
+        <p class="muted">{{ name() }} has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit with <code>baton import devkit</code>.</p>
+      }
+    </section>
+  }
+} @else {
+  <div class="ov" btSkeleton aria-label="Loading the overview">
+    <section class="card"><header><div class="t"><p class="title">Where it stands</p><p class="meta">Loading</p></div></header></section>
+    <section class="card"><header><div class="t"><p class="title">Right now</p><p class="meta">Loading</p></div></header></section>
+    <section class="card"><header><div class="t"><p class="title">In the way</p><p class="meta">Loading</p></div></header></section>
+  </div>
+}

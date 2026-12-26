@@ -1,0 +1,10 @@
+{
+  "ref": "baton:capability/writing@1",
+  "kind": "capability",
+  "name": "writing",
+  "version": 1,
+  "meta": "baton:meta/capability@1",
+  "title": "Writing",
+  "description": "Outline, draft, revise and edit documents, reports and decks.",
+  "key": "writing"
+}

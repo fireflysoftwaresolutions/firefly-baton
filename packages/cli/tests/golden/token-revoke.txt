@@ -1,0 +1,1 @@
+Revoked the delegated token tok_01jfb0q4z6x8n2m4k6h8g0f2d4: it stops working within 5 seconds, and the sessions that use it end.

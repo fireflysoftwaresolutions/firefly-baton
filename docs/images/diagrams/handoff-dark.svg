@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="808" height="776" viewBox="0 0 808 776" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">A handoff</title>
+<desc id="dk-desc">The sender's session hands a claim and its context to a receiver. baton keeps the claim with the sender until the receiver accepts, then moves it to the receiver's session with a new fencing token, so the sender's old token no longer works; a decline returns the claim to the sender.</desc>
+<rect width="808" height="776" fill="#10110F"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">A HANDOFF</text>
+<g transform="translate(152.0,104.0)">
+<line x1="0.0" y1="80.0" x2="0.0" y2="656.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="288.0" y1="80.0" x2="288.0" y2="656.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="496.0" y1="80.0" x2="496.0" y2="656.0" stroke="#383A33" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="-88.0" y1="488.0" x2="592.0" y2="488.0" stroke="#383A33" stroke-width="1"/>
+<path d="M0.0,136.0 L280.5,136.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="288.0,136.0 280.0,140.0 280.0,132.0" fill="#BFB8AB"/>
+<rect x="23.8" y="106.0" width="240.4" height="22.0" rx="9" fill="#10110F"/>
+<text x="144.0" y="121.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">hand over 2 Market size, with context</text>
+<path d="M288.0,272.0 L488.5,272.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="496.0,272.0 488.0,276.0 488.0,268.0" fill="#BFB8AB"/>
+<rect x="315.5" y="242.0" width="153.0" height="22.0" rx="9" fill="#10110F"/>
+<text x="392.0" y="257.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">inbox and next briefing</text>
+<path d="M496.0,328.0 L297.5,328.0" fill="none" stroke="#FFB34A" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="288.0,328.0 298.0,323.0 298.0,333.0" fill="#FFB34A"/>
+<rect x="313.7" y="298.0" width="156.5" height="22.0" rx="9" fill="#10110F"/>
+<text x="392.0" y="313.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">accept into this session</text>
+<path d="M288.0,384.0 L496.0,384.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="488.0,388.0 496.0,384.0 488.0,380.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="315.6" y="354.0" width="152.8" height="22.0" rx="9" fill="#10110F"/>
+<text x="392.0" y="369.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">claim with a new token</text>
+<path d="M288.0,440.0 L7.5,440.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="0.0,440.0 8.0,436.0 8.0,444.0" fill="#BFB8AB"/>
+<rect x="44.5" y="410.0" width="199.0" height="22.0" rx="9" fill="#10110F"/>
+<text x="144.0" y="425.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">old token refused from now on</text>
+<rect x="-88.0" y="477.0" width="39.7" height="22.0" rx="11" fill="#1A1B17"/>
+<text x="-78.0" y="492.5" font-size="12" font-weight="600" fill="#BFB8AB" text-anchor="start" letter-spacing="0.48">OR</text>
+<path d="M496.0,552.0 L295.5,552.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="288.0,552.0 296.0,548.0 296.0,556.0" fill="#BFB8AB"/>
+<rect x="318.2" y="522.0" width="147.6" height="22.0" rx="9" fill="#10110F"/>
+<text x="392.0" y="537.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">decline, with a reason</text>
+<path d="M288.0,608.0 L0.0,608.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="8.0,604.0 0.0,608.0 8.0,612.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="56.3" y="578.0" width="175.5" height="22.0" rx="9" fill="#10110F"/>
+<text x="144.0" y="593.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">claim back, reason to read</text>
+<rect x="-88.0" y="0.0" width="176.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="0.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Sender's session</text>
+<text x="0.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">Claude, Ana</text>
+<rect x="220.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#2C2416" stroke="#FFB34A" stroke-width="1.5"/>
+<text x="288.0" y="45.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">baton</text>
+<rect x="400.0" y="0.0" width="192.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="496.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Receiver's session</text>
+<text x="496.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">ChatGPT, Lea</text>
+<path d="M-60.0,182.0 Q-60.0,176.0 -54.0,176.0 L334.0,176.0 L348.0,190.0 L348.0,226.0 Q348.0,232.0 342.0,232.0 L-54.0,232.0 Q-60.0,232.0 -60.0,226.0 Z" fill="#1A1B17" stroke="#383A33" stroke-width="1"/><path d="M334.0,176.0 L334.0,190.0 L348.0,190.0" fill="none" stroke="#383A33" stroke-width="1"/>
+<text x="144.0" y="198.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">the claim stays the sender's while the handoff is</text>
+<text x="144.0" y="216.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">open</text>
+</g>
+</g>
+</svg>

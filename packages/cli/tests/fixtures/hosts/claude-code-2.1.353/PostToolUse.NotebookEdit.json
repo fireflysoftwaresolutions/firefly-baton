@@ -1,0 +1,36 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/Users/dev/.claude/projects/-Users-dev-src-demo/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/Users/dev/src/demo",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "NotebookEdit",
+  "tool_input": {
+    "notebook_path": "/Users/dev/src/demo/nb.ipynb",
+    "cell_id": "c1",
+    "new_source": "print(2)"
+  },
+  "tool_response": {
+    "new_source": "print(2)",
+    "old_source": "print(1)",
+    "old_cell_type": "code",
+    "cell_type": "code",
+    "language": "python",
+    "edit_mode": "replace",
+    "cell_id": "c1",
+    "error": "",
+    "notebook_path": "/Users/dev/src/demo/nb.ipynb",
+    "original_file": "{\"cells\":[{\"cell_type\":\"code\",\"execution_count\":null,\"id\":\"c1\",\"metadata\":{},\"outputs\":[],\"source\":[\"print(1)\"]}],\"metadata\":{},\"nbformat\":4,\"nbformat_minor\":5}\n",
+    "updated_file": "{\n \"cells\": [\n  {\n   \"cell_type\": \"code\",\n   \"execution_count\": null,\n   \"id\": \"c1\",\n   \"metadata\": {},\n   \"outputs\": [],\n   \"source\": \"print(2)\"\n  }\n ],\n \"metadata\": {},\n \"nbformat\": 4,\n \"nbformat_minor\": 5\n}\n"
+  },
+  "tool_use_id": "toolu_01Fixture0000000000000004",
+  "duration_ms": 2
+}

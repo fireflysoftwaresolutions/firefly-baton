@@ -1,0 +1,10 @@
+{
+  "ref": "baton:capability/research@1",
+  "kind": "capability",
+  "name": "research",
+  "version": 1,
+  "meta": "baton:meta/capability@1",
+  "title": "Research",
+  "description": "Find, screen and read sources; record findings with citations.",
+  "key": "research"
+}

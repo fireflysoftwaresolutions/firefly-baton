@@ -1,0 +1,30 @@
+{
+  "ref": "baton:evidence-kind/check@1",
+  "kind": "evidence-kind",
+  "name": "check",
+  "version": 1,
+  "meta": "baton:meta/evidence-kind@1",
+  "title": "Check",
+  "description": "A check that ran on a result, with its outcome.",
+  "key": "check",
+  "entry_schema": {
+    "type": "object",
+    "properties": {
+      "check": {
+        "type": "string",
+        "pattern": "^chk_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "outcome": {
+        "enum": [
+          "passed",
+          "partial",
+          "failed"
+        ]
+      }
+    },
+    "required": [
+      "check"
+    ],
+    "additionalProperties": false
+  }
+}

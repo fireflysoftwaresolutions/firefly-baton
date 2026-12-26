@@ -1,0 +1,32 @@
+{
+  "ref": "baton:item-type/spike@1",
+  "kind": "item-type",
+  "name": "spike",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Spike",
+  "description": "A timeboxed question to answer before a decision (R23.1).",
+  "key": "spike",
+  "prefix": "S",
+  "built_in": true,
+  "fields": [
+    {
+      "name": "timebox",
+      "label": "Timebox",
+      "value_kind": "text",
+      "required": false
+    }
+  ],
+  "sections": [
+    {
+      "name": "question",
+      "label": "Question",
+      "required": true
+    }
+  ],
+  "done_when": [],
+  "required_checks": [],
+  "required_approvals": [],
+  "result_kinds": [],
+  "procedure": "baton:playbook/single-step@1"
+}

@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Types and playbooks · Acme · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="definitions" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="types|Work item types"></span><span data-state-label="readonly|Not an admin (Ben)"></span><span data-state-label="empty|No types of Acme’s own"></span><span data-state-label="playbooks|Playbooks"></span><span data-state-label="registry|Registry"></span><span data-state-label="type|A type: Research"></span><span data-state-label="type-org|Acme’s type with a withdrawn version"></span><span data-state-label="playbook|A playbook: Market and desk research"></span><span data-state-label="playbook-org|Acme’s playbook: withdraw version 2"></span><span data-state-label="publish|Publish: valid, with its changes"></span><span data-state-label="publish-invalid|Publish: 2 problems"></span><span data-state-label="publish-stale|Publish: someone published meanwhile"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- The question: which kinds of work and which steps does Acme define, and what does each need before done? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1 data-state="types readonly empty playbooks registry loading error">Types and playbooks</h1>
+      <h1 data-state="type">Research</h1><h1 data-state="type-org">Market brief</h1><h1 data-state="playbook">Market and desk research</h1><h1 data-state="playbook-org">Vendor due diligence</h1>
+      <h1 data-state="publish publish-invalid publish-stale">Publish version 2 of Research</h1>
+      <p class="context" data-state="types readonly">12 kinds of work: 11 built in and 1 of Acme’s</p>
+      <p class="context" data-state="empty">Acme uses the 11 built-in kinds of work</p>
+      <p class="context" data-state="playbooks">7 playbooks: 6 built in and 1 of Acme’s</p>
+      <p class="context" data-state="registry">56 definitions: 53 built in and 3 of Acme’s</p>
+      <p class="context" data-state="type">A built-in type, prefix RS; done needs every finding fact checked</p>
+      <p class="context" data-state="type-org">Acme’s type, prefix MB; version 2 is withdrawn, new briefs use version 3</p>
+      <p class="context" data-state="playbook">8 steps, 2 of them optional, for research items</p>
+      <p class="context" data-state="playbook-org">6 steps for research items; 2 runs still follow version 2</p>
+      <p class="context" data-state="publish">Valid: new research items would need Countries and 1 approval</p>
+      <p class="context" data-state="publish-invalid">2 problems to fix before it can be published</p>
+      <p class="context" data-state="publish-stale">Omar Haddad published version 2 at 10:31; yours would be version 3</p>
+      <p class="context" data-state="loading" role="status">Loading types and playbooks…</p>
+      <p class="context" data-state="error">Types and playbooks could not load</p>
+    </div>
+    <div class="page-actions">
+      <button class="btn primary" type="button" data-open="dlg-newtype" data-state="types empty">Add a type…</button>
+      <a class="btn primary" href="definitions.html?state=publish" data-state="type type-org"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Publish a new version…</a>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Types and playbooks" data-state="types readonly empty playbooks registry type type-org playbook playbook-org">
+    <a href="definitions.html" data-current-in="types readonly empty type type-org">Work item types</a><a href="definitions.html?state=playbooks" data-current-in="playbooks playbook playbook-org">Playbooks</a><a href="definitions.html?state=registry" data-current-in="registry">Registry</a>
+  </nav>
+
+  <div class="banner info" role="status" data-state="readonly"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>You can read every type and playbook</b><span>Acme’s admins add types and publish templates; maintainers publish playbooks for their projects.</span></div></div>
+  <div class="banner warning" role="alert" data-state="publish-stale"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Omar Haddad published version 2 while you edited</b><span>Your edits are kept below. Compare them with his version 2, then publish them as version 3.</span></div><a class="btn" href="#">Compare with version 2</a></div>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load types and playbooks</b><span>Those in use keep working. Try again in a moment.</span></div><button class="btn" type="button">Retry</button></div>
+
+  <section class="card list defs" aria-label="Work item types" data-state="types readonly">
+    <div class="row-head" aria-hidden="true"><span>Type</span><span>Prefix</span><span>Done needs</span><span>From</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><a class="row-link" href="definitions.html?state=type">Research</a></span><span class="cell key" data-label="Prefix">RS</span><span class="cell" data-label="Done needs"><span class="trunc">Every finding fact checked</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg><a class="row-link" href="definitions.html?state=type">Document section</a></span><span class="cell key" data-label="Prefix">DOC</span><span class="cell" data-label="Done needs"><span class="trunc">A peer review</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-chart-column"/></svg><a class="row-link" href="definitions.html?state=type">Analysis</a></span><span class="cell key" data-label="Prefix">DAT</span><span class="cell" data-label="Done needs"><span class="trunc">The dataset version it read</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg><a class="row-link" href="definitions.html?state=type">Deliverable</a></span><span class="cell key" data-label="Prefix">DLV</span><span class="cell" data-label="Done needs"><span class="trunc">1 approval</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><a class="row-link" href="definitions.html?state=type">Feature</a></span><span class="cell key" data-label="Prefix">F</span><span class="cell" data-label="Done needs"><span class="trunc">Its done-when criteria</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-presentation"/></svg><a class="row-link" href="definitions.html?state=type-org">Market brief</a></span><span class="cell key" data-label="Prefix">MB</span><span class="cell" data-label="Done needs"><span class="trunc">A peer review</span></span><span class="cell" data-label="From"><span class="trunc">Acme, version 3</span></span></div>
+    </div>
+    <footer><span class="meta">and 6 more built in: task, bug, spike, review, decision, plan</span><button class="btn quiet" type="button">Show all</button></footer>
+  </section>
+
+  <section class="empty" data-state="empty" aria-labelledby="em-t">
+    <h2 id="em-t">When to add a type</h2>
+    <p>Add one when your work needs other fields or other checks before done, such as a vendor review with its contract date. Built-in types can be renamed or hidden; their prefixes never change.</p>
+    <div class="page-actions"><button class="btn" type="button" data-open="dlg-newtype">Add a type…</button></div>
+  </section>
+
+  <section class="card list defs-pb" aria-label="Playbooks" data-state="playbooks">
+    <div class="row-head" aria-hidden="true"><span>Playbook</span><span>Serves</span><span>Steps</span><span>From</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><a class="row-link" href="definitions.html?state=playbook">Market and desk research</a></span><span class="cell" data-label="Serves"><span class="trunc">Research</span></span><span class="cell" data-label="Steps"><span class="trunc">8, 2 optional</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><a class="row-link" href="definitions.html?state=playbook">Write and review a document</a></span><span class="cell" data-label="Serves"><span class="trunc">Document sections</span></span><span class="cell" data-label="Steps"><span class="trunc">4</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><a class="row-link" href="definitions.html?state=playbook">Analysis with a validation check</a></span><span class="cell" data-label="Serves"><span class="trunc">Analysis</span></span><span class="cell" data-label="Steps"><span class="trunc">5</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><a class="row-link" href="definitions.html?state=playbook">Feature with review</a></span><span class="cell" data-label="Serves"><span class="trunc">Feature, bug</span></span><span class="cell" data-label="Steps"><span class="trunc">6</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><a class="row-link" href="definitions.html?state=playbook-org">Vendor due diligence</a></span><span class="cell" data-label="Serves"><span class="trunc">Research</span></span><span class="cell" data-label="Steps"><span class="trunc">6</span></span><span class="cell" data-label="From"><span class="trunc">Acme, version 3</span></span></div>
+    </div>
+    <footer><span class="meta">and 2 more built in</span></footer>
+  </section>
+
+  <div class="toolbar" data-state="registry"><label class="field inline">Kind<select><option>All kinds</option><option>Item types</option><option>Playbooks</option><option>Result kinds</option></select></label></div>
+  <section class="card list defs-reg" aria-label="Registry" data-state="registry">
+    <div class="row-head" aria-hidden="true"><span>Definition</span><span>Kind</span><span>From</span><span>Latest</span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="trunc key">baton:item-type/research@1</span></span><span class="cell" data-label="Kind"><span class="trunc">Item type</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span><span class="cell" data-label="Latest"><span class="trunc">Version 1, Dec 21</span></span></div>
+      <div class="row-item"><span class="cell"><span class="trunc key">baton:playbook/market-research@1</span></span><span class="cell" data-label="Kind"><span class="trunc">Playbook</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span><span class="cell" data-label="Latest"><span class="trunc">Version 1, Dec 21</span></span></div>
+      <div class="row-item"><span class="cell"><span class="trunc key">baton:result-kind/finding@1</span></span><span class="cell" data-label="Kind"><span class="trunc">Result kind</span></span><span class="cell quiet" data-label="From"><span class="trunc">Built in</span></span><span class="cell" data-label="Latest"><span class="trunc">Version 1, Dec 21</span></span></div>
+      <div class="row-item"><span class="cell"><span class="trunc key">org:item-type/market-brief@3</span></span><span class="cell" data-label="Kind"><span class="trunc">Item type</span></span><span class="cell" data-label="From"><span class="trunc">Acme</span></span><span class="cell" data-label="Latest"><span class="trunc">Version 3, Dec 20</span></span></div>
+    </div>
+    <footer><span class="meta">4 of 56</span><button class="btn quiet" type="button">Show 50 more</button></footer>
+  </section>
+
+  <!-- One type or playbook: what it asks for, and its versions. -->
+  <div class="grid item-grid" data-state="type type-org playbook playbook-org">
+    <section class="card span-8" aria-labelledby="def-t">
+      <header><div class="t"><h2 class="title" id="def-t">What it asks for</h2><p class="meta key" data-state="type">baton:item-type/research@1</p><p class="meta key" data-state="type-org">org:item-type/market-brief@3</p><p class="meta key" data-state="playbook">baton:playbook/market-research@1</p><p class="meta key" data-state="playbook-org">org:playbook/vendor-due-diligence@3</p></div></header>
+      <dl class="facts" data-state="type"><dt>For</dt><dd>Answering a question from sources, with findings that cite them</dd><dt>Done needs</dt><dd>A passed fact check of every finding</dd><dt>Fields</dt><dd>Due, a date</dd><dt>Sections</dt><dd>Question (required), Scope, Sources to use</dd><dt>Results</dt><dd>Findings and a report</dd><dt>Steps</dt><dd>One step, or a playbook for research: <a href="definitions.html?state=playbook">Market and desk research</a></dd></dl>
+      <dl class="facts" data-state="type-org"><dt>For</dt><dd>A one-page brief on one market for the sales team</dd><dt>Done needs</dt><dd>A peer review</dd><dt>Fields</dt><dd>Region (required), Due</dd><dt>Sections</dt><dd>Market, Competitors, Recommendation</dd><dt>Results</dt><dd>A report</dd></dl>
+      <div class="row-list lined steps-list" data-state="playbook playbook-org">
+        <div class="row-item"><span class="cell"><span class="n">1</span><span class="trunc">Frame the question</span></span><span class="cell quiet"><span class="trunc">The requester</span></span><span class="cell quiet"><span class="trunc">Needs research</span></span></div>
+        <div class="row-item"><span class="cell"><span class="n">2</span><span class="trunc">Plan the sources</span></span><span class="cell quiet"><span class="trunc">Optional</span></span><span class="cell quiet"><span class="trunc">Needs research</span></span></div>
+        <div class="row-item"><span class="cell"><span class="n">3</span><span class="trunc">Collect and screen sources</span></span><span class="cell quiet"><span class="trunc">Anyone in the project</span></span><span class="cell quiet"><span class="trunc">Needs research</span></span></div>
+        <div class="row-item"><span class="cell"><span class="n">4</span><span class="trunc">Extract findings with citations</span></span><span class="cell quiet"><span class="trunc">Anyone in the project</span></span><span class="cell quiet"><span class="trunc">Needs research</span></span></div>
+        <div class="row-item"><span class="cell"><span class="n">5</span><span class="trunc">Fact check</span></span><span class="cell quiet"><span class="trunc">Not a finding’s author</span></span><span class="cell quiet"><span class="trunc">Needs review</span></span></div>
+        <div class="row-item"><span class="cell"><span class="n">6</span><span class="trunc">Write and approve the report</span></span><span class="cell quiet"><span class="trunc">A maintainer approves</span></span><span class="cell quiet"><span class="trunc">Needs writing</span></span></div>
+      </div>
+      <footer data-state="playbook playbook-org"><div class="cmd"><code>baton playbook start market-research</code><button class="btn quiet" type="button" data-copy="baton playbook start market-research"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></footer>
+      <footer data-state="type"><span class="meta">The prefix RS is fixed: item ids keep it forever.</span></footer>
+    </section>
+    <section class="card list span-4" aria-labelledby="ver-t">
+      <header><div class="t"><h2 class="title" id="ver-t">Versions</h2></div></header>
+      <div class="row-list lined versions">
+        <div class="row-item" data-state="type playbook"><span class="cell"><span class="trunc strong">Version 1</span></span><span class="cell"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Current</span></span></span><span class="cell under-line quiet"><span class="trunc">baton, Dec 21</span></span></div>
+        <div class="row-item" data-state="type-org playbook-org"><span class="cell"><span class="trunc strong">Version 3</span></span><span class="cell"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Current</span></span></span><span class="cell under-line quiet"><span class="trunc">Omar Haddad, Dec 20</span></span></div>
+        <div class="row-item" data-state="type-org"><span class="cell"><span class="trunc strong">Version 2</span></span><span class="cell"><span class="chip p-superseded"><svg class="i" aria-hidden="true"><use href="#i-replace"/></svg><span>Withdrawn</span></span></span><span class="cell under-line quiet"><span class="trunc">Fixed by 3; 2 briefs stay on it</span></span></div>
+        <div class="row-item" data-state="playbook-org"><span class="cell"><span class="trunc strong">Version 2</span></span><span class="cell"><button class="btn quiet" type="button" data-open="dlg-withdraw-pb">Withdraw…</button></span><span class="cell under-line quiet"><span class="trunc">2 runs follow it</span></span></div>
+        <div class="row-item" data-state="type-org playbook-org"><span class="cell"><span class="trunc strong">Version 1</span></span><span class="cell"><button class="btn quiet" type="button" data-open="dlg-withdraw" data-state="type-org">Withdraw…</button></span><span class="cell under-line quiet"><span class="trunc">Omar Haddad, Dec 12</span></span></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Publish: the document, the check as it runs, and what changes for whom. -->
+  <div class="grid item-grid" data-state="publish publish-invalid publish-stale">
+    <section class="card span-8" aria-labelledby="ed-t">
+      <header><div class="t"><h2 class="title" id="ed-t">The template</h2><p class="meta">Starts from version 1; the check runs as you type</p></div></header>
+      <label class="field"><span class="vh">The template document, JSON</span><textarea class="code-doc" rows="20" spellcheck="false" aria-describedby="check-t">{
+  "ref": "baton:item-type/research@2",
+  "kind": "item-type",
+  "title": "Research",
+  "prefix": "RS",
+  "fields": [
+    {"name": "due", "label": "Due", "value_kind": "date"},
+    {"name": "countries", "label": "Countries", "value_kind": "choice",
+     "choices": ["DE", "FR", "NL", "ES"], "required": true}
+  ],
+  "required_checks": [{"kind": "fact_check", "on": "finding", "min": 1}],
+  "required_approvals": [{"count": 1, "role": "maintainer"}],
+  "result_kinds": ["finding", "report"]
+}</textarea></label>
+      <label class="field">Why, kept with the version<textarea id="pub-reason" data-min="10" data-max="500" aria-describedby="pub-count">Leads asked to see the countries a study covers</textarea><span class="counter" id="pub-count" data-counter-for="pub-reason">453 left</span></label>
+      <footer><a class="btn" href="definitions.html?state=type">Discard</a><button class="btn primary" type="button" data-open="dlg-publish" data-state="publish publish-stale">Review version 2…</button><button class="btn primary" type="button" disabled data-state="publish-invalid">Review version 2…</button></footer>
+    </section>
+    <aside class="card span-4" aria-labelledby="check-t" aria-live="polite">
+      <header><div class="t"><h2 class="title" id="check-t">Check</h2></div></header>
+      <p class="restored" data-state="publish publish-stale"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Valid against <span class="key">baton:meta/item-type@1</span></span></p>
+      <ul class="criteria" data-state="publish-invalid"><li class="danger-text"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg><span>Line 8, value_kind: use one of text, number, date, choice, member or uri</span></li><li class="danger-text"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg><span>Line 11, min: use 1 or more</span></li></ul>
+      <section data-state="publish publish-stale"><h3 class="strong">What changes</h3><ul class="said-list"><li>New research items must fill Countries.</li><li>Done also needs 1 approval by a maintainer.</li><li>The 2 research items in Acme stay on version 1 until someone moves them with a reason.</li></ul></section>
+    </aside>
+  </div>
+
+  <section class="card list defs skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading"><div class="row-list lined"><div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div><div class="row-item"><span class="cell"><span class="trunc">A kind of work</span></span><span class="cell"><span class="trunc">RS</span></span><span class="cell"><span class="trunc">What done needs</span></span><span class="cell"><span class="trunc">Built in</span></span></div></div></section>
+</main>
+</div>
+
+<dialog id="dlg-publish" aria-labelledby="pub-t">
+  <form class="dlg" method="dialog">
+    <h1 id="pub-t">Publish version 2 of Research?</h1>
+    <ul class="consequences"><li>New research items use it from now on: they need Countries, and done needs 1 approval by a maintainer.</li><li>The 2 research items in Acme stay on version 1 until someone moves them with a reason.</li><li>Version 1 never changes. A published version cannot be edited; a wrong one is withdrawn by a fixed one.</li></ul>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your document and reason are kept; publish when ready.</span></p>
+    <div class="stepup" data-stepup-panel hidden>
+      <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+      <p>Changes to Acme’s definitions need a sign-in from the last 15 minutes; yours was at 08:10. Your document and reason are kept, and you come back here.</p>
+      <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
+    </div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close autofocus>Keep editing</button><button class="btn primary" type="button" data-stepup data-toast="Published version 2 of Research. New research items use it.">Publish version 2</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-withdraw" aria-labelledby="wd-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="wd-t">Withdraw version 1 of Market brief?</h1>
+    <label class="field">Fixed by<select><option>Version 3</option></select><span class="hint">Only newer versions that are not withdrawn</span></label>
+    <ul class="consequences"><li>New briefs and writes that name version 1 are refused and told to use version 3.</li><li>The 3 briefs written under version 1 stay valid and readable.</li><li>Nothing is deleted, and a withdrawal cannot be undone.</li></ul>
+    <label class="field">Why, kept with the version<textarea id="wd-reason" data-min="10" data-max="500" aria-describedby="wd-count"></textarea><span class="counter" id="wd-count" data-counter-for="wd-reason">10 more characters</span></label>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept.</span></p>
+    <div class="stepup" data-stepup-panel hidden><h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2><p>Changes to Acme’s definitions need a sign-in from the last 15 minutes; yours was at 08:10.</p><div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div></div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep version 1</button><button class="btn danger" type="button" data-requires="wd-reason" data-stepup data-toast="Withdrew version 1 of Market brief.">Withdraw version 1</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-withdraw-pb" aria-labelledby="wdp-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="wdp-t">Withdraw version 2 of Vendor due diligence?</h1>
+    <label class="field">Fixed by<select><option>Version 3</option></select><span class="hint">Only newer versions that are not withdrawn</span></label>
+    <ul class="consequences"><li>The 2 runs that follow version 2 keep running on it; new runs start on version 3.</li><li>Starts that name version 2 are refused and told to use version 3.</li><li>Nothing is deleted, and a withdrawal cannot be undone.</li></ul>
+    <label class="field">Why, kept with the version<textarea id="wdp-reason" data-min="10" data-max="500" aria-describedby="wdp-count"></textarea><span class="counter" id="wdp-count" data-counter-for="wdp-reason">10 more characters</span></label>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept.</span></p>
+    <div class="stepup" data-stepup-panel hidden><h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2><p>Changes to Acme’s definitions need a sign-in from the last 15 minutes; yours was at 08:10.</p><div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div></div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep version 2</button><button class="btn danger" type="button" data-requires="wdp-reason" data-stepup data-toast="Withdrew version 2 of Vendor due diligence.">Withdraw version 2</button></div>
+  </form>
+</dialog>
+<dialog id="dlg-newtype" aria-labelledby="nt-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="nt-t">Add a work item type</h1>
+    <label class="field">Name<input type="text" id="nt-name" value="Vendor review" data-min="1"></label>
+    <label class="field">Prefix<input type="text" value="VR" maxlength="3" aria-describedby="nt-ok"><span class="hint">1 to 3 capital letters; item ids start with it, and it never changes once items exist</span></label>
+    <p class="restored" id="nt-ok"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>VR is free: items get ids like VR-ii8w2k4m9pqa</span></p>
+    <label class="field">Start from<select><option>Review, version 1</option><option>Research, version 1</option><option>Task, version 1</option></select></label>
+    <label class="field">Why, kept with the type<textarea id="nt-reason" data-min="10" data-max="500">Procurement reviews vendors before each contract</textarea></label>
+    <div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" data-requires="nt-reason" data-toast="Next: edit the template, then add Vendor review.">Continue to the template</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

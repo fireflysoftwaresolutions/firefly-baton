@@ -1,0 +1,42 @@
+# The build context is the repository root; the image needs only the Python workspace files, the console sources it
+# builds, and baton's license and notice.
+*
+!LICENSE
+!NOTICE
+!pyproject.toml
+!uv.lock
+!packages/*/pyproject.toml
+!packages/protocol/
+!packages/server/
+!contracts/openapi.yaml
+!contracts/mcp-tools.json
+!contracts/events.md
+!contracts/schemas/
+!contracts/playbooks/
+# The console's workspace, the brand files scripts/sync-brand.mjs copies into it, and the font license the live board
+# carries (projects/live-board/build/inline.mjs; the Lucide license is brand/icons/LICENSE).
+!console/package.json
+!console/package-lock.json
+!console/angular.json
+!console/tsconfig.json
+!console/scripts/sync-brand.mjs
+!console/projects/
+!brand/tokens.css
+!brand/tokens.json
+!brand/fonts/
+!brand/logos/
+!brand/favicon/
+!brand/icons/
+!brand/OFL.txt
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+packages/server/tests
+# Never secrets or repository data, even inside the folders allowed above.
+**/.env
+**/.env.*
+**/.runtime
+**/*.pem
+**/*.key
+**/.git

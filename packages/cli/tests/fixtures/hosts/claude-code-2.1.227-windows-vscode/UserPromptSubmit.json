@@ -1,0 +1,8 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "C:\\Users\\dev\\.claude\\projects\\...\\00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "n:\\src\\api",
+  "permission_mode": "acceptEdits",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "hello"
+}

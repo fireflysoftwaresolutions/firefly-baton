@@ -1,0 +1,154 @@
+{
+ "kind": "c4",
+ "name": "system-context",
+ "title": "firefly baton \u00b7 system context",
+ "desc": "People use the console and the CLI; local agent hosts, chat surfaces, cloud agents, git clones and integrating systems reach baton through hooks, MCP and the REST API; baton relies on Keycloak and an external checkpoint sink.",
+ "nodes": [
+  {
+   "id": "member",
+   "type": "person",
+   "label": "Member",
+   "col": 1,
+   "row": 0
+  },
+  {
+   "id": "lead",
+   "type": "person",
+   "label": "Lead or admin",
+   "col": 2,
+   "row": 0
+  },
+  {
+   "id": "auditor",
+   "type": "person",
+   "label": "Auditor",
+   "col": 3,
+   "row": 0
+  },
+  {
+   "id": "local",
+   "type": "external",
+   "label": "Local agent host",
+   "sub": "Claude Code, Codex",
+   "col": 0,
+   "row": 1
+  },
+  {
+   "id": "chat",
+   "type": "external",
+   "label": "Chat surface",
+   "sub": "claude.ai, ChatGPT",
+   "col": 0,
+   "row": 2
+  },
+  {
+   "id": "cloud",
+   "type": "external",
+   "label": "Cloud agent",
+   "sub": "Claude web, Codex cloud",
+   "col": 0,
+   "row": 3
+  },
+  {
+   "id": "git",
+   "type": "external",
+   "label": "Git clone",
+   "sub": "any editor",
+   "col": 0,
+   "row": 4
+  },
+  {
+   "id": "integ",
+   "type": "external",
+   "label": "Integrating system",
+   "sub": "devkit, forge, CI",
+   "col": 0,
+   "row": 5
+  },
+  {
+   "id": "baton",
+   "type": "system",
+   "label": "firefly baton",
+   "sub": "claims, sessions, work, journal",
+   "col": 2,
+   "row": 3,
+   "emphasis": true
+  },
+  {
+   "id": "idp",
+   "type": "external",
+   "label": "Keycloak",
+   "sub": "OIDC, OAuth 2.1",
+   "col": 4,
+   "row": 2
+  },
+  {
+   "id": "sink",
+   "type": "external",
+   "label": "Checkpoint sink",
+   "sub": "object lock",
+   "col": 4,
+   "row": 4
+  }
+ ],
+ "edges": [
+  {
+   "from": "people",
+   "to": "baton",
+   "label": "console, CLI",
+   "from_side": "bottom",
+   "to_side": "top"
+  },
+  {
+   "from": "local",
+   "to": "baton",
+   "label": "hooks, MCP",
+   "label_at": "source"
+  },
+  {
+   "from": "chat",
+   "to": "baton",
+   "label": "MCP, OAuth",
+   "label_at": "source"
+  },
+  {
+   "from": "cloud",
+   "to": "baton",
+   "label": "repo hooks",
+   "label_at": "source"
+  },
+  {
+   "from": "git",
+   "to": "baton",
+   "label": "git hooks",
+   "label_at": "source"
+  },
+  {
+   "from": "integ",
+   "to": "baton",
+   "label": "REST, SDK",
+   "label_at": "source"
+  },
+  {
+   "from": "baton",
+   "to": "idp",
+   "label": "validates"
+  },
+  {
+   "from": "baton",
+   "to": "sink",
+   "label": "checkpoints"
+  }
+ ],
+ "groups": [
+  {
+   "id": "people",
+   "title": "People",
+   "nodes": [
+    "member",
+    "lead",
+    "auditor"
+   ]
+  }
+ ]
+}

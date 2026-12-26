@@ -1,0 +1,116 @@
+<header bt-page-header [heading]="heading()" [trail]="trail()" [context]="context()" [busy]="!base() && !failure()"></header>
+
+@if (failure()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not open the editor">
+    Types and playbooks in use keep working. Try again in a moment.
+    <a actions class="btn" [routerLink]="back()">Back</a>
+  </bt-banner>
+} @else if (!base()) {
+  <section class="card editor-doc" btSkeleton><p>{{ '{' }} "title": "A kind of work", "fields": [] {{ '}' }}</p></section>
+} @else {
+  @if (stale(); as stale) {
+    <bt-banner class="stale region" tone="warning" live="alert" heading="A newer version was published">
+      {{ stale.words }}
+      @if (stale.ref) {
+        <button actions type="button" class="btn" (click)="compare()">Compare with version {{ stale.version }}</button>
+      }
+    </bt-banner>
+  }
+  @if (isNew()) {
+    <div class="toolbar">
+      <label class="field start-from" for="start-from">Start from
+        <select id="start-from" (change)="pickStart($any($event.target).value)">
+          @for (one of starts(); track one.value) {
+            <option [value]="one.value" [selected]="one.value === startFrom()">{{ one.label }}</option>
+          }
+        </select>
+      </label>
+    </div>
+  }
+  <div class="editor">
+    <section class="card editor-doc" aria-labelledby="doc-label">
+      <header><div class="t"><h2 class="title" id="doc-label">Document</h2><p class="meta">JSON, checked as you type</p></div></header>
+      <div class="doc-area">
+        <pre class="gutter" aria-hidden="true" #gutter>{{ numbers() }}</pre>
+        <textarea
+          #docField
+          id="doc"
+          aria-labelledby="doc-label"
+          aria-describedby="check-state doc-problems"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          wrap="off"
+          [value]="text()"
+          (input)="edit($any($event.target).value)"
+          (scroll)="gutter.scrollTop = $any($event.target).scrollTop"
+        ></textarea>
+      </div>
+    </section>
+    <section class="card editor-check" aria-labelledby="check-t">
+      <header><div class="t"><h2 class="title" id="check-t">Check</h2></div></header>
+      <div class="check-body">
+        <p id="check-state" class="check-line" [class.ok]="checkState() === 'valid'" [class.error]="checkState() === 'invalid'">
+          @if (checkState() === 'valid') {
+            <bt-icon name="circle-check" />
+          } @else if (checkState() === 'invalid') {
+            <bt-icon name="circle-x" />
+          }
+          {{ checkLine() }}
+        </p>
+        <ul id="doc-problems" class="problems" aria-label="Problems">
+          @for (problem of problems(); track problem.offset + problem.text) {
+            <li><button type="button" class="problem" (click)="goTo(problem)">{{ problem.text }}</button></li>
+          }
+        </ul>
+        @if (base()!.version) {
+          <h3 class="sub">What changes from version {{ base()!.version }}</h3>
+          <ul id="changes" class="changes">
+            @for (change of changes(); track change) {
+              <li>{{ change }}</li>
+            } @empty {
+              <li class="quiet">{{ document() ? 'This document is the same as version ' + base()!.version + '. Change something to publish a new version.' : 'What changes shows once the document reads as JSON.' }}</li>
+            }
+          </ul>
+          <h3 class="sub">Who it affects</h3>
+          <p id="who">{{ affects() }}</p>
+        }
+        <p class="vh" aria-live="polite">{{ announcement() }}</p>
+      </div>
+      <footer>
+        <button type="button" class="btn primary" [disabled]="!canReview()" [attr.aria-describedby]="blocked() ? 'review-blocked' : null" (click)="review()">{{ reviewLabel() }}</button>
+        @if (blocked(); as why) {
+          <span class="meta" id="review-blocked">{{ why }}</span>
+        }
+        <a class="btn quiet" [routerLink]="back()">Discard</a>
+      </footer>
+    </section>
+  </div>
+  <bt-reason-dialog
+    [heading]="reviewHeading()"
+    reasonLabel="Reason (kept with the version)"
+    [reasonMin]="10"
+    [reasonMax]="500"
+    shortMessage="Write at least 10 characters; the reason is kept with the version."
+    safeLabel="Keep editing"
+    [actionLabel]="actionLabel()"
+    tone="primary"
+    busyLabel="Publishing…"
+    [busy]="publishing()"
+    [error]="publishError()"
+    [notice]="notice()"
+    [needsStepUp]="needsStepUp()"
+    [lastSignIn]="lastSignIn()"
+    [provider]="provider()"
+    [stepUpWhy]="stepUpWhy()"
+    stepUpKept="Your document and reason are kept"
+    (stepUp)="signInAgain()"
+    (confirmed)="publish($event.reason)"
+  >
+    <ul class="consequences">
+      @for (line of reviewLines(); track line) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}

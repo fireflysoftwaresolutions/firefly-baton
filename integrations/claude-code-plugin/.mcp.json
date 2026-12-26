@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "baton": {
+      "type": "http",
+      "url": "${BATON_URL}/mcp",
+      "headersHelper": "baton mcp-headers"
+    }
+  }
+}

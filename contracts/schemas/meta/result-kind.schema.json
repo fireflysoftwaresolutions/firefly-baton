@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baton.firefly.dev/schemas/meta/result-kind/1",
+  "title": "Result kind",
+  "description": "A kind of result (R33.1, R44.1): its wire key, how its natural key is formed, and the JSON Schema of its details.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/envelope"
+    }
+  ],
+  "properties": {
+    "ref": true,
+    "kind": {
+      "const": "result-kind"
+    },
+    "name": true,
+    "version": true,
+    "meta": {
+      "const": "baton:meta/result-kind@1"
+    },
+    "title": true,
+    "description": true,
+    "key": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+    },
+    "natural_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z]+:.*\\{[a-z_.]+\\}.*$",
+      "description": "Template with {field} or {field.sub} placeholders over details; null when the result's id is its key"
+    },
+    "document_like": {
+      "type": "boolean",
+      "description": "A version of a document with its hash (document_version, report, deck)"
+    },
+    "details_schema": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/json_schema"
+    }
+  },
+  "required": [
+    "ref",
+    "kind",
+    "name",
+    "version",
+    "meta",
+    "title",
+    "description",
+    "key",
+    "natural_key",
+    "document_like",
+    "details_schema"
+  ],
+  "unevaluatedProperties": false
+}

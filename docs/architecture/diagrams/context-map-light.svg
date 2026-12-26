@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1424" height="640" viewBox="0 0 1424 640" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">firefly baton · context map</title>
+<desc id="dk-desc">Host payloads, MCP clients and devkit files enter through anticorruption layers and an open host service; contexts call each other only through their published interfaces or in-transaction events, and every context appends to the journal.</desc>
+<rect width="1424" height="640" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">FIREFLY BATON · CONTEXT MAP</text>
+<text x="1241.3" y="78.5" font-size="13" font-weight="400" fill="#62645B">in-transaction event</text>
+<g transform="translate(1209.3,74)"><line x1="0" y1="0" x2="24" y2="0" stroke="#62645B" stroke-width="1.5" stroke-dasharray="6 5"/></g>
+<text x="1089.2" y="78.5" font-size="13" font-weight="400" fill="#62645B">translation layer</text>
+<g transform="translate(1057.2,74)"><rect x="0" y="-7" width="24" height="14" rx="3" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/></g>
+<text x="942.5" y="78.5" font-size="13" font-weight="400" fill="#62645B">external format</text>
+<g transform="translate(910.5,74)"><rect x="0" y="-7" width="24" height="14" rx="3" fill="#E6E8E6" stroke="#596060" stroke-width="1.5"/></g>
+<g transform="translate(68.0,152.0)">
+<rect x="600.0" y="-48.0" width="368.0" height="472.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1"/>
+<text x="616.0" y="-24.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">CONTEXTS (SHARED KERNEL: IDS, ATTRIBUTION)</text>
+<path d="M196.0,40.0 L328.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="336.0,40.0 328.0,44.0 328.0,36.0" fill="#62645B"/>
+<rect x="227.1" y="28.0" width="77.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="266.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">raw JSON</text>
+<path d="M196.0,192.0 L328.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="336.0,192.0 328.0,196.0 328.0,188.0" fill="#62645B"/>
+<rect x="231.5" y="180.0" width="68.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="266.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">tool calls</text>
+<path d="M196.0,352.0 L328.5,352.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="336.0,352.0 328.0,356.0 328.0,348.0" fill="#62645B"/>
+<rect x="245.9" y="340.0" width="40.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="266.0" y="356.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">files</text>
+<path d="M496.0,40.0 L704.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="712.0,40.0 704.0,44.0 704.0,36.0" fill="#62645B"/>
+<rect x="545.4" y="28.0" width="117.3" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="604.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">canonical events</text>
+<path d="M496.0,192.0 L704.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="712.0,192.0 704.0,196.0 704.0,188.0" fill="#62645B"/>
+<rect x="577.8" y="180.0" width="52.3" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="604.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">api.py</text>
+<path d="M496.0,352.0 L704.5,352.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="712.0,352.0 704.0,356.0 704.0,348.0" fill="#62645B"/>
+<rect x="552.6" y="340.0" width="102.9" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="604.0" y="356.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">import records</text>
+<path d="M784.0,80.0 L784.0,144.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="784.0,152.0 780.0,144.0 788.0,144.0" fill="#62645B"/>
+<rect x="732.2" y="104.0" width="103.7" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="784.0" y="120.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">session ended</text>
+<path d="M784.0,312.0 L784.0,239.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="784.0,232.0 788.0,240.0 780.0,240.0" fill="#62645B"/>
+<rect x="745.8" y="260.0" width="76.4" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="784.0" y="276.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">item locks</text>
+<path d="M968.0,192.0 L1120.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1128.0,192.0 1120.0,196.0 1120.0,188.0" fill="#62645B"/>
+<rect x="1017.3" y="180.0" width="61.4" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1048.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">append</text>
+<rect x="-4.0" y="0.0" width="200.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Host hook payloads</text>
+<text x="96.0" y="56.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Claude Code, Codex, git</text>
+<rect x="-4.0" y="152.0" width="200.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">MCP clients</text>
+<text x="96.0" y="208.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">two protocol versions</text>
+<rect x="-4.0" y="312.0" width="200.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">devkit handoff files</text>
+<text x="96.0" y="368.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">items, plans, audit</text>
+<rect x="336.0" y="0.0" width="160.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="416.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Hook parsers</text>
+<text x="416.0" y="56.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">anticorruption layer</text>
+<rect x="336.0" y="152.0" width="160.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="416.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">MCP adapter</text>
+<text x="416.0" y="208.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">open host service</text>
+<rect x="336.0" y="312.0" width="160.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="416.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">devkit importer</text>
+<text x="416.0" y="368.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">anticorruption layer</text>
+<rect x="712.0" y="0.0" width="144.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="784.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Execution</text>
+<text x="784.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">sessions, runs</text>
+<rect x="712.0" y="152.0" width="144.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="784.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Coordination</text>
+<text x="784.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">claims</text>
+<rect x="712.0" y="312.0" width="144.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="784.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Work</text>
+<text x="784.0" y="368.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">items, plans</text>
+<path d="M1128.0,156.0 A80.0,8 0 0 1 1288.0,156.0 L1288.0,228.0 A80.0,8 0 0 1 1128.0,228.0 Z" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/><path d="M1128.0,156.0 A80.0,8 0 0 0 1288.0,156.0" fill="none" stroke="#6B8795" stroke-width="1.5"/>
+<text x="1208.0" y="194.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Journal</text>
+<text x="1208.0" y="216.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">published interface</text>
+</g>
+</g>
+</svg>

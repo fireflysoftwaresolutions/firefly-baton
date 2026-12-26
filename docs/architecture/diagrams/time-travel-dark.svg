@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1144" height="400" viewBox="0 0 1144 400" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Time travel · history rows and journal positions</title>
+<desc id="dk-desc">A command changes state rows; triggers copy each old version into its history table; the journal entry is appended; at the end, under the live lock, the transaction gets the next journal position. An as_of read resolves a time to a position and reads current and history rows valid at that position.</desc>
+<rect width="1144" height="400" fill="#10110F"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">TIME TRAVEL · HISTORY ROWS AND JOURNAL POSITIONS</text>
+<g transform="translate(68.0,104.0)">
+<path d="M132.0,40.0 L256.5,40.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="264.0,40.0 256.0,44.0 256.0,36.0" fill="#BFB8AB"/>
+<rect x="172.3" y="28.0" width="51.5" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="198.0" y="44.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">writes</text>
+<path d="M424.0,40.0 L568.5,40.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="576.0,40.0 568.0,44.0 568.0,36.0" fill="#BFB8AB"/>
+<rect x="451.2" y="28.0" width="97.7" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="500.0" y="44.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">trigger copies</text>
+<path d="M132.0,52.0 L188.0,52.0 Q200.0,52.0 200.0,64.0 L200.0,180.0 Q200.0,192.0 212.0,192.0 L256.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="264.0,192.0 256.0,196.0 256.0,188.0" fill="#BFB8AB"/>
+<rect x="165.9" y="110.0" width="68.2" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="200.0" y="126.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">appends</text>
+<path d="M424.0,192.0 L568.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="576.0,192.0 568.0,196.0 568.0,188.0" fill="#BFB8AB"/>
+<rect x="466.7" y="180.0" width="66.6" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="500.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">last step</text>
+<path d="M752.0,28.0 L868.5,28.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="876.0,28.0 868.0,32.0 868.0,24.0" fill="#BFB8AB"/>
+<rect x="778.0" y="16.0" width="72.0" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="814.0" y="32.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">valid at P</text>
+<path d="M752.0,192.0 L804.0,192.0 Q816.0,192.0 816.0,180.0 L816.0,64.0 Q816.0,52.0 828.0,52.0 L868.5,52.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="876.0,52.0 868.0,56.0 868.0,48.0" fill="#BFB8AB"/>
+<rect x="782.7" y="110.0" width="66.6" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="816.0" y="126.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">resolves</text>
+<rect x="-4.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="64.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Command</text>
+<text x="64.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">one transaction</text>
+<rect x="264.0" y="0.0" width="160.0" height="80.0" rx="6.0" fill="#293235" stroke="#8EA3AB" stroke-width="1.5"/>
+<text x="344.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">State tables</text>
+<text x="344.0" y="56.0" font-size="13" font-weight="400" fill="#A4B4B9" text-anchor="middle">current rows</text>
+<rect x="576.0" y="0.0" width="176.0" height="80.0" rx="6.0" fill="#293235" stroke="#8EA3AB" stroke-width="1.5"/>
+<text x="664.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">History tables</text>
+<text x="664.0" y="56.0" font-size="13" font-weight="400" fill="#A4B4B9" text-anchor="middle">past versions</text>
+<rect x="264.0" y="152.0" width="160.0" height="80.0" rx="6.0" fill="#293235" stroke="#8EA3AB" stroke-width="1.5"/>
+<text x="344.0" y="186.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Journal entries</text>
+<text x="344.0" y="208.0" font-size="13" font-weight="400" fill="#A4B4B9" text-anchor="middle">hash chain, after</text>
+<rect x="576.0" y="152.0" width="176.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#FFB34A" stroke-width="2"/>
+<text x="664.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Journal position</text>
+<text x="664.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">live lock, commit order</text>
+<rect x="876.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="944.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">as_of read</text>
+<text x="944.0" y="56.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">time to position</text>
+</g>
+</g>
+</svg>

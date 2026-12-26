@@ -1,0 +1,365 @@
+{
+  "ref": "baton:playbook/data-analysis@1",
+  "kind": "playbook",
+  "name": "data-analysis",
+  "version": 1,
+  "meta": "baton:meta/playbook@1",
+  "title": "Data analysis",
+  "description": "CRISP-DM, analysis only: business understanding, data understanding with dataset versions, validation, preparation, analysis, evaluation, report and approval (R45.3).",
+  "item_type": "analysis",
+  "inputs": [
+    {
+      "name": "question",
+      "label": "Business question",
+      "value_kind": "long_text",
+      "required": true
+    },
+    {
+      "name": "success_criterion",
+      "label": "Success criterion",
+      "value_kind": "long_text",
+      "required": true
+    },
+    {
+      "name": "datasets",
+      "label": "Datasets",
+      "value_kind": "dataset",
+      "required": false
+    }
+  ],
+  "start": "business-understanding",
+  "steps": [
+    {
+      "key": "business-understanding",
+      "name": "Business understanding",
+      "performer": {
+        "role": "requester"
+      },
+      "entry_criteria": [
+        {
+          "type": "input_present",
+          "input": "question"
+        },
+        {
+          "type": "input_present",
+          "input": "success_criterion"
+        }
+      ],
+      "inputs": [
+        "question",
+        "success_criterion"
+      ],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "The question and the success criterion are written in the item."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "data-understanding"
+        }
+      ]
+    },
+    {
+      "key": "data-understanding",
+      "name": "Data understanding",
+      "kind_of_work": "data",
+      "performer": {
+        "capability": "data"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "business-understanding"
+        }
+      ],
+      "inputs": [
+        "datasets"
+      ],
+      "results": [
+        {
+          "kind": "dataset_version",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "validate"
+        }
+      ]
+    },
+    {
+      "key": "validate",
+      "name": "Validate the data",
+      "kind_of_work": "data",
+      "performer": {
+        "capability": "review"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "data-understanding"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "data_validation",
+          "on": "dataset_version",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "done",
+        "failed"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "preparation"
+        },
+        {
+          "on": "failed",
+          "to": "data-understanding"
+        }
+      ]
+    },
+    {
+      "key": "preparation",
+      "name": "Prepare the data",
+      "kind_of_work": "data",
+      "performer": {
+        "capability": "data"
+      },
+      "optional": true,
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "validate",
+          "outcome": "done"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "analysis",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "analysis"
+        }
+      ]
+    },
+    {
+      "key": "analysis",
+      "name": "Analyze",
+      "kind_of_work": "data",
+      "performer": {
+        "capability": "data"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "validate",
+          "outcome": "done"
+        },
+        {
+          "type": "step_closed",
+          "step": "preparation"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "analysis",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "evaluation"
+        }
+      ]
+    },
+    {
+      "key": "evaluation",
+      "name": "Evaluate",
+      "kind_of_work": "review",
+      "performer": {
+        "capability": "review"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "analysis"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "peer_review",
+          "on": "analysis",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        },
+        {
+          "type": "criterion",
+          "text": "The result is checked against the success criterion."
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "report"
+        },
+        {
+          "on": "changes_requested",
+          "to": "analysis"
+        }
+      ]
+    },
+    {
+      "key": "report",
+      "name": "Report",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "evaluation",
+          "outcome": "approved"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "report",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "criterion",
+          "text": "Every chart or number in the report links to an analysis result with its dataset versions."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "approve"
+        }
+      ]
+    },
+    {
+      "key": "approve",
+      "name": "Approve",
+      "performer": {
+        "role": "requester"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "report"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [
+        {
+          "count": 1,
+          "role": "requester"
+        }
+      ],
+      "exit_criteria": [
+        {
+          "type": "approvals_given"
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "end"
+        },
+        {
+          "on": "changes_requested",
+          "to": "report"
+        }
+      ]
+    }
+  ]
+}

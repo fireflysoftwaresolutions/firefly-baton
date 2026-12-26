@@ -1,0 +1,428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baton.firefly.dev/schemas/meta/playbook/1",
+  "title": "Playbook",
+  "description": "A versioned procedure (R45, R49): steps with entry criteria, inputs, the role or capability that does each, required results, checks and approvals, exit criteria, outcomes and transitions. A run pins one version.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/envelope"
+    }
+  ],
+  "properties": {
+    "ref": true,
+    "kind": {
+      "const": "playbook"
+    },
+    "name": true,
+    "version": true,
+    "meta": {
+      "const": "baton:meta/playbook@1"
+    },
+    "title": true,
+    "description": true,
+    "item_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "inputs": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+          },
+          "label": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/title"
+          },
+          "value_kind": {
+            "enum": [
+              "text",
+              "long_text",
+              "uri",
+              "source",
+              "dataset",
+              "document",
+              "item",
+              "member",
+              "date",
+              "number"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "value_kind",
+          "required"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "start": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/step_key"
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    }
+  },
+  "required": [
+    "ref",
+    "kind",
+    "name",
+    "version",
+    "meta",
+    "title",
+    "description",
+    "item_type",
+    "inputs",
+    "start",
+    "steps"
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "criterion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "step_closed"
+            },
+            "step": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/step_key"
+            },
+            "outcome": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+            }
+          },
+          "required": [
+            "type",
+            "step"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "input_present"
+            },
+            "input": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+            }
+          },
+          "required": [
+            "type",
+            "input"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "results_present"
+            },
+            "kind": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/result_kind"
+            },
+            "min": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "from_step": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/step_key"
+            }
+          },
+          "required": [
+            "type",
+            "kind",
+            "min"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "results_valid"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "checks_passed"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "approvals_given"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "no_open_claims"
+            },
+            "resource_kinds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "path",
+                  "doc",
+                  "doc_part",
+                  "dataset",
+                  "named",
+                  "item",
+                  "activity"
+                ]
+              }
+            }
+          },
+          "required": [
+            "type",
+            "resource_kinds"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "findings_cited"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "criterion"
+            },
+            "text": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/text"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "A predicate decided from stored data only (ADR 0034): no expressions, no scripts"
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/step_key"
+        },
+        "name": {
+          "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/title"
+        },
+        "description": {
+          "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/text"
+        },
+        "kind_of_work": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,59}$"
+        },
+        "performer": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/role"
+                }
+              },
+              "required": [
+                "role"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "capability": {
+                  "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/capability"
+                }
+              },
+              "required": [
+                "capability"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false
+        },
+        "instances": {
+          "enum": [
+            "one",
+            "many"
+          ],
+          "default": "one"
+        },
+        "from_template": {
+          "type": "boolean",
+          "default": false,
+          "description": "Results, checks, approvals and criteria come from the item's template (the single-step procedure)"
+        },
+        "entry_criteria": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/criterion"
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+          }
+        },
+        "results": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/result_kind"
+              },
+              "min": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "kind",
+              "min"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checks": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/required_check"
+          }
+        },
+        "approvals": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/required_approval"
+          }
+        },
+        "exit_criteria": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/criterion"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "on": {
+                "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/step_key"
+                  },
+                  {
+                    "const": "end"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "on",
+              "to"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "performer",
+        "entry_criteria",
+        "results",
+        "checks",
+        "approvals",
+        "exit_criteria",
+        "outcomes",
+        "transitions"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

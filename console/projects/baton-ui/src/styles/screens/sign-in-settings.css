@@ -1,0 +1,77 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Organization › Sign-in (ADR 0049): one column on the reading width, its parts in the order an admin sets sign-in
+   up (provider, test, domains, teams from groups, moving people, rules), 32 px between parts and 16 px inside them
+   (DESIGN.md, Spacing). Role tokens and the --space-* scale only. */
+:host{display:block}
+.signin{display:grid;gap:var(--space-8);max-width:var(--layout-reading-max)}
+.signin-part{display:grid;gap:var(--space-4);min-width:0}
+.signin-part > *{margin:0;min-width:0}
+.part-title{font:var(--type-title)}
+.part-title:focus{outline:none}
+.part-lead{max-width:62ch;color:var(--muted);text-wrap:pretty}
+.sub-title{font:var(--type-strong);margin-top:var(--space-2)}
+.card-body{display:grid;gap:var(--space-4);min-width:0}
+.card .facts dd.mono{font:var(--type-code);overflow-wrap:anywhere}
+.staged{display:flex;gap:var(--space-2);align-items:flex-start;color:var(--warning-ink)}
+.error-line{display:flex;gap:var(--space-2);align-items:flex-start;color:var(--danger-ink)}
+.done-line{display:flex;gap:var(--space-2);align-items:center;color:var(--success-ink)}
+.muted{color:var(--muted)}
+
+/* The provider form: a form on the reading width (DESIGN.md, Forms and gates); its title one step under the part's. */
+.provider-form{gap:var(--space-6)}
+.provider-form .form-title{font:var(--type-strong)}
+.provider-form .form-title:focus{outline:none}
+.provider-form .actions{display:flex;gap:var(--space-3);justify-content:flex-end;flex-wrap:wrap}
+
+/* The test: its steps in the order baton ran them, each a chip, its name, and baton's words under it. */
+.steps{display:grid;gap:var(--space-3);margin:0;padding:0;list-style:none}
+.steps li{display:grid;gap:var(--space-1)}
+.step-head{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
+.step-why,.step-code{display:block;padding-left:var(--space-2);text-wrap:pretty}
+.step-code{font:var(--type-caption)}
+.said-list{display:grid;gap:var(--space-2);margin:0;padding-left:var(--space-6);list-style:disc}
+
+/* Lists of the parts: a row per domain, mapping or link; on a phone each row stacks. */
+.domain-list,.mapping-list,.link-list{margin:0;padding:var(--space-2) 0;list-style:none}
+.domain,.mapping,.link-row{display:grid;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-top:1px solid var(--line)}
+.domain:first-child,.mapping:first-child,.link-row:first-child{border-top:0}
+.domain-head{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-3);align-items:center}
+.domain-name{overflow-wrap:anywhere}
+.domain-actions{display:flex;gap:var(--space-2);flex-wrap:wrap}
+.domain-actions .btn.quiet:first-child{margin-left:calc(-1 * var(--space-3))}
+.domain-why{color:var(--muted);text-wrap:pretty}
+.record{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--space-2) var(--space-3);align-items:center;margin:0}
+.record dt{font:var(--type-caption);color:var(--muted)}
+.record dd{margin:0;min-width:0}
+.add-domain,.add-mapping{display:grid;gap:var(--space-3)}
+.add-mapping .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3)}
+.mapping{grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+.mapping-group{display:grid;gap:var(--space-1);min-width:0}
+.group-value{font:var(--type-code);color:var(--muted);overflow-wrap:anywhere}
+.group-save{display:flex;gap:var(--space-3);align-items:center;flex-wrap:wrap}
+.group-save .unsaved{flex:1;color:var(--warning-ink)}
+.link-actions{display:flex;gap:var(--space-3);align-items:center;flex-wrap:wrap}
+.link-row{grid-template-columns:minmax(0,1fr) 6.5rem minmax(0,1.2fr) 11.5rem;align-items:center}
+.link-row-actions{display:flex;gap:var(--space-1);justify-content:flex-end}
+
+/* The rules: Require's reasons when it cannot be chosen, the break-glass admins, the window and its line. */
+.rules{max-width:none}
+.why-not{display:grid;gap:var(--space-1);margin:0;padding-left:var(--space-6);color:var(--muted);font:var(--type-caption)}
+.break-glass{gap:var(--space-3)}
+.window-line{display:flex;gap:var(--space-3);align-items:center;flex-wrap:wrap;margin:0;min-height:var(--layout-control);text-wrap:pretty}
+.window-line:empty{display:none}
+
+@media (max-width:759px){
+  .mapping,.link-row{grid-template-columns:minmax(0,1fr) auto}
+  .link-row > .muted{grid-column:1/-1}
+  .link-row-actions{grid-column:1/-1;justify-content:flex-start}
+  .add-mapping .row2{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Inside a part, a fieldset's legend sits one step under the part's title, so the two never compete. */
+.provider-form legend,.rules legend{font:var(--type-strong);margin-bottom:var(--space-2)}
+/* A field that is not a label (its label, its control, its hint and its error) stacks like label.field. */
+div.field{display:grid;gap:var(--space-1);font:var(--type-label);min-width:0}
+/* While the settings load, the provider card's parts at their real size in the skeleton tone (DESIGN.md, States). */
+.signin.skeleton[aria-busy="true"] :is(.title,dt,dd,.part-title){color:transparent;background:var(--skeleton-tone);border-radius:var(--radius-xs);width:fit-content;max-width:100%}
+.signin.skeleton[aria-busy="true"] .kind{background:var(--skeleton-tone)}

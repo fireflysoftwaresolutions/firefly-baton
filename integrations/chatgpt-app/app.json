@@ -1,0 +1,66 @@
+{
+  "$comment": "The ChatGPT app definition of firefly baton (contracts/packaging.md). app.py checks it against contracts/mcp.md and contracts/mcp-tools.json, and builds the plugin package for one deployment.",
+  "name": "firefly-baton",
+  "displayName": "firefly baton",
+  "shortDescription": "Claim work. Pass it on.",
+  "longDescription": "firefly baton keeps the live ledger of a team's shared work: research, documents, data and code. From ChatGPT you see the board and who works on what, read your inbox and answer it, claim a section, a sheet range or a dataset before you change it, hand work over or take it, approve a step, record findings with their quoted passage, and search the team's records. Your rights in baton are always your own, and a change to another person's work needs that person.",
+  "developerName": "Firefly Software Foundation",
+  "category": "Productivity",
+  "capabilities": ["Read", "Write"],
+  "defaultPrompt": [
+    "What is on the baton board?",
+    "Claim the pricing section of the market report before I edit it.",
+    "Hand the survey analysis over to Ben with my notes."
+  ],
+  "brandColor": "#ffb34a",
+  "icons": {
+    "logo": "brand/exports/baton-symbol-color-512.png",
+    "logoDark": "brand/exports/baton-symbol-reversed-512.png",
+    "composerIcon": "brand/exports/baton-symbol-color-64.png",
+    "composerIconDark": "brand/exports/baton-symbol-reversed-64.png"
+  },
+  "mcp": {
+    "server": "baton",
+    "transport": "streamable-http",
+    "path": "/mcp",
+    "fullPath": "/mcp/all"
+  },
+  "auth": {
+    "type": "oauth",
+    "client": "dcr",
+    "scopes": [
+      "baton.read",
+      "baton.claims",
+      "baton.work",
+      "baton.ledger",
+      "baton.handoffs",
+      "baton.inbox",
+      "offline_access"
+    ],
+    "redirectHosts": ["chatgpt.com", "chat.openai.com"]
+  },
+  "tools": [
+    "baton_session",
+    "baton_status",
+    "baton_board",
+    "baton_claim",
+    "baton_release",
+    "baton_who",
+    "baton_handoff",
+    "baton_handoff_respond",
+    "baton_request_handoff",
+    "baton_answer",
+    "baton_step_approve",
+    "baton_inbox",
+    "baton_plan_new",
+    "baton_search",
+    "baton_finding_record",
+    "baton_citation_check",
+    "search",
+    "fetch",
+    "baton_take",
+    "baton_take_answer",
+    "baton_work_board",
+    "baton_standup"
+  ]
+}

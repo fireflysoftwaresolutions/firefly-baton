@@ -1,0 +1,652 @@
+# CI for pull requests and main. Each job checks one thing, so a red job says what broke:
+#
+#   lint          ruff, pyright (with the pyfly stubs in typings/), the import rules, unfinished work, the generated
+#                 CLI, configuration and MCP tool references, the runbooks of the failure catalog, the agent host
+#                 integrations, the tests of the tools and of the packaging
+#   contracts     the OpenAPI lint, the MCP tool schemas and the registry documents
+#   security      secrets, vulnerable dependencies, configuration, static analysis and the workflows themselves
+#   installers    the release's install scripts, written for a local copy of a release built from this commit,
+#                 install, run, upgrade, refuse and uninstall the CLI on Linux, macOS and Windows, so a release is
+#                 never their first run
+#   unit          the client suites and the server's unit, web and property suites on Linux, macOS and Windows
+#   floor         the client suites on Python 3.11, their floor
+#   integration   the server against PostgreSQL 17 (Testcontainers)
+#   query-plans   the plan check: each hot query's plan on the NFR-6 data set is one a reviewer accepted in
+#                 packages/server/tests/integration/query_plans.json (ADR 0038, R53.3)
+#   mcp           the whole server on PostgreSQL 17 behind /mcp, and its start with the test profile
+#   oauth         the server with Keycloak 26.8 (Testcontainers)
+#   e2e           the end-to-end suite: Testcontainers on Linux; native PostgreSQL 17 and Keycloak on macOS and Windows
+#   console       the Angular console: lint, unit tests, the build and its budgets, generated files, Playwright flows
+#   brand         the committed brand files are what brand/tools/build.mjs builds
+#   image         the server image: its contracts, console and live board, licenses and notices, migrations, health
+#                 check, a start on PostgreSQL with a claim through it, and a vulnerability scan
+#   ci-passed     the one check to require on main
+#
+# The restore drill and the performance check are release checks, not pull request checks: restore-drill.yml and
+# performance.yml run them on every push to main, and dev release tags a commit only after both passed on it.
+#
+# Run the same commands locally first (`dev ci --run`), then push once. Draft pull requests run nothing: mark the
+# pull request ready when the local run is green. A failed test job writes the failed tests, and the command that
+# re-runs only them, to its summary; the JUnit reports are kept as artifacts.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint, types and dependency rules
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: pyfly comes from its git tag, never from PyPI
+        run: uv run --frozen python tools/check_pyfly_source.py --installed
+      - name: ruff check
+        run: uv run --frozen ruff check --output-format=github .
+      - name: ruff format
+        run: uv run --frozen ruff format --check .
+      - name: pyright (pyfly's stubs from typings/)
+        run: uv run --frozen pyright
+      - name: import-linter
+        run: uv run --frozen lint-imports
+      - name: No unfinished work outside tests and docs (the rules of dev stubs)
+        run: uv run --frozen python tools/ci_unfinished_work.py
+      - name: docs/cli.md is what the CLI prints (tools/cli_reference.py)
+        run: uv run --frozen python tools/cli_reference.py --check
+      - name: docs/reference/configuration.md lists the server's configuration (tools/docs_configuration.py)
+        run: uv run --frozen python tools/docs_configuration.py --check
+      - name: docs/reference/mcp-tools.md lists the MCP tools of contracts/mcp-tools.json (tools/docs_mcp_tools.py)
+        run: uv run --frozen python tools/docs_mcp_tools.py --check
+      - name: Every failure of the catalog has a complete runbook (tools/check_runbooks.py)
+        run: uv run --frozen python tools/check_runbooks.py
+      - name: The agent host integrations match contracts/packaging.md (tools/check_integrations.py)
+        run: uv run --frozen python tools/check_integrations.py
+      - name: The install, cloud setup and release scripts (shellcheck)
+        run: shellcheck --shell=sh packaging/installers/install.sh.in && shellcheck integrations/*/setup.sh tools/ci/*.sh
+      - name: Tests of the repository tools, the packaging and the dependency rules (the installers job runs the installers')
+        run: >-
+          uv run --frozen pytest tools packaging --ignore tools/tests/test_release_installers.py
+          --junitxml=reports/junit-tools.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-tools
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  contracts:
+    name: contract lint
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: OpenAPI (Redocly 2.97.0)
+        working-directory: contracts
+        run: npx --yes @redocly/cli@2.97.0 lint openapi.yaml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: MCP tool schemas (JSON Schema 2020-12, type object at the top)
+        run: uv run --frozen --only-group contracts python tools/check_mcp_tools.py
+      - name: Registry documents (meta-schemas, definitions and their references)
+        run: uv run --frozen --only-group contracts python tools/check_contract_documents.py
+      - name: OpenAPI as YAML (every mapping key once, no unquoted colon)
+        run: uv run --frozen --only-group contracts python tools/check_openapi_yaml.py
+
+  security:
+    name: secrets, dependencies, configuration and static analysis
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Secrets in the committed tree (gitleaks)
+        run: >-
+          docker run --rm --volume "${PWD}:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact --no-banner /repo
+      # trivy.yaml leaves out the files of a local run (reports/, .pytest_cache/), as dev sec scan does with it.
+      - name: Vulnerable dependencies and Dockerfile configuration (trivy)
+        run: >-
+          docker run --rm --volume "${PWD}:/repo:ro"
+          ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+          fs --quiet --config /repo/trivy.yaml --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1
+          --skip-dirs /repo/.venv,/repo/.venv-floor,/repo/brand/tools/node_modules,/repo/console/node_modules,/repo/console/dist
+          /repo
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      # p/default, as `dev sec scan` runs it, so the SQL rules (formatted-sql-query, sqlalchemy-execute-raw-query) run on
+      # every file .semgrepignore does not list. --timeout 0: no per-rule time limit, so a slow rule never drops out
+      # of the scan with only a warning; --jobs 1: serial, as the qualification gate runs it.
+      - name: Static analysis (semgrep)
+        run: >-
+          uvx --from semgrep==1.183.0 semgrep scan --config p/default --metrics off --error --disable-version-check
+          --timeout 0 --jobs 1
+      # .semgrepignore lists the revisions whose findings of two rules were reviewed (docs/security/threat-model.md).
+      # This step scans every revision with every other rule: --project-root reads no ignore file above the folder,
+      # and, with no .gitignore read either, --exclude keeps the bytecode out.
+      - name: Semgrep of the reviewed revisions
+        run: >-
+          uvx --from semgrep==1.183.0 semgrep scan --config p/default --metrics off --error --disable-version-check
+          --timeout 0 --jobs 1
+          --exclude-rule python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+          --exclude-rule python.lang.security.audit.formatted-sql-query.formatted-sql-query
+          --exclude __pycache__ --project-root packages/server/migrations/versions packages/server/migrations/versions
+      - name: Workflow security (zizmor)
+        run: uvx zizmor==1.32.0 --offline .github
+
+  installers:
+    name: install scripts (${{ matrix.os }})
+    needs: lint
+    strategy:
+      fail-fast: false # each system tells something different
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: install.ps1 parses in Windows PowerShell 5.1, which runs irm | iex on Windows 11
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tools/ci/parse_install_ps1.ps1
+      - name: >-
+          The install scripts install, run, upgrade, refuse and uninstall the CLI from a local copy of a release built
+          from this commit (tools/tests/test_release_installers.py)
+        run: >-
+          uv run --frozen pytest tools/tests/test_release_installers.py --junitxml=reports/junit-installers.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        shell: bash
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-installers-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  unit:
+    name: unit suites (${{ matrix.os }})
+    needs: lint
+    strategy:
+      fail-fast: false # each platform tells something different
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Client suites (protocol, SDK, CLI with the hook start time, devkit importer)
+        run: >-
+          uv run --frozen python tools/pytest_suites.py packages/protocol packages/sdk packages/cli packages/devkit-import
+          -- --junitxml=reports/junit-clients.xml
+      - name: Server unit, web and property suites
+        run: >-
+          uv run --frozen python tools/pytest_suites.py
+          packages/server/tests/unit packages/server/tests/web packages/server/tests/property
+          -- --junitxml=reports/junit-server.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        shell: bash
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-unit-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  floor:
+    name: client suites (Python 3.11)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Client suites on Python 3.11 with the locked versions
+        run: >-
+          uv run --no-project python tools/client_floor.py --python 3.11
+          packages/protocol packages/sdk packages/cli packages/devkit-import
+          -- --junitxml=reports/junit-clients-3.11.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --no-project python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-clients-3.11
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  integration:
+    name: integration suite (PostgreSQL 17)
+    needs: lint
+    runs-on: ubuntu-latest
+    # 1.5 times the suite's measured 54 minutes (1229 tests on PostgreSQL 17), rounded up to 5 minutes.
+    timeout-minutes: 85
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Integration suite on PostgreSQL 17 in Testcontainers, with row-level security on
+        run: uv run --frozen pytest packages/server/tests/integration --junitxml=reports/junit-integration.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-integration
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  query-plans:
+    name: query plans of the hot queries (NFR-6 data set, PostgreSQL 17)
+    needs: lint
+    runs-on: ubuntu-latest
+    # The data set's load is most of it: 8 minutes on a developer's machine, 17 GB of disk. The limit leaves a hosted
+    # runner room to be several times slower until its own runs measure it.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Room for the NFR-6 database, from SDKs this job does not use
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+          free_gb=$(df -Pk / | awk 'NR == 2 { print int($4 / 1048576) }')
+          if [ "$free_gb" -lt 25 ]; then
+            echo "::error::the NFR-6 data set needs about 25 GB free and this runner has ${free_gb} GB"
+            exit 1
+          fi
+      # A changed plan fails, naming the query with a diff from the accepted one. A reviewer accepts it on their own
+      # machine (docs/development.md, "Accept a changed query plan") and commits query_plans.json in the same pull
+      # request; this job never accepts one.
+      - name: Each hot query's plan on the NFR-6 data set is one a reviewer accepted (query_plans.json)
+        env:
+          BATON_NFR6: "1"
+        run: >-
+          uv run --frozen pytest packages/server/tests/integration/test_query_plans.py
+          --junitxml=reports/junit-query-plans.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-query-plans
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  mcp:
+    name: MCP suite and the application start (PostgreSQL 17)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: The whole application starts on PostgreSQL 17 with the test profile
+        run: uv run --frozen pytest packages/server/tests/mcp/test_application.py --junitxml=reports/junit-application.xml
+      - name: MCP suite on the whole server
+        run: >-
+          uv run --frozen pytest packages/server/tests/mcp --deselect packages/server/tests/mcp/test_application.py
+          --junitxml=reports/junit-mcp.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-mcp
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  oauth:
+    name: OAuth suite (Keycloak 26.8)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: OAuth suite with Keycloak and PostgreSQL 17 in Testcontainers
+        run: uv run --frozen pytest packages/server/tests/oauth --junitxml=reports/junit-oauth.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-oauth
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  e2e:
+    name: end-to-end suite (${{ matrix.os }})
+    needs: lint
+    strategy:
+      fail-fast: false # each platform tells something different
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      # macOS and Windows runners have no Linux containers (ADR 0022): PostgreSQL 17 runs natively, in a cluster of
+      # its own, and Keycloak from its distribution on Java 21 (D64). Linux starts both as Testcontainers.
+      - name: PostgreSQL 17 (macOS and Windows)
+        if: runner.os != 'Linux'
+        uses: ikalnytskyi/action-setup-postgres@325155bfd7807b2a21ac9c2c7bb9b9a6eacc44df # v9
+        with:
+          postgres-version: "17"
+      - name: Java 21 for Keycloak (macOS and Windows)
+        if: runner.os != 'Linux'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Keycloak from its distribution, and the native services' settings for the suite (macOS and Windows)
+        run: uv run --frozen python tools/ci_native_services.py --env-file "$GITHUB_ENV"
+      - name: End-to-end suite (AC-81)
+        run: uv run --frozen pytest e2e --junitxml=reports/junit-e2e.xml
+      - name: Failed tests and the command that re-runs only them
+        if: failure()
+        run: uv run --frozen python tools/ci_test_report.py reports >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-e2e-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the Keycloak log (macOS and Windows)
+        if: failure() && runner.os != 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: keycloak-log-${{ matrix.os }}
+          path: ${{ runner.temp }}/keycloak/keycloak.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  console:
+    name: console (lint, tests, build, generated files, Playwright)
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - name: Install the console from package-lock.json
+        run: npm ci
+      - name: Playwright's browser cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('console/package-lock.json') }}
+      - name: Chromium for the unit tests and the Playwright flows
+        run: npx --no playwright install --with-deps chromium # the playwright of package-lock.json, never a download
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests (baton-ui and the console)
+        run: npm test
+      - name: Production build within its budgets
+        run: npm run build
+      - name: Generated files match their sources (brand icons, API types)
+        run: npm run check:generated
+      - name: Type-check the Playwright flows
+        run: npm run typecheck:e2e
+      - name: Playwright flows against the fixture server
+        run: npm run test:e2e
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        working-directory: .
+        run: uv sync --locked
+      # The same flows against the real server on PostgreSQL 17 and Keycloak (Testcontainers), serving the production
+      # build above, with the fixture world's moment seeded through the public API (e2e/harness/console_flows.py).
+      - name: Playwright flows against a real server with the demo world
+        working-directory: .
+        env:
+          BATON_E2E_KEEP_LOGS: ${{ runner.temp }}/console-real-server
+        run: uv run --frozen python -m e2e.harness.console_flows
+      - name: The live board's flows in a mock MCP Apps host, on a fresh build of the board
+        run: npm run build:board && npx --no playwright test -c e2e/live-board.config.ts # the playwright of package-lock.json
+      - name: Upload the Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-results
+          path: |
+            console/test-results/
+            ${{ runner.temp }}/console-real-server/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  brand:
+    name: brand build is up to date
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: brand/tools/package-lock.json
+      - name: Install the brand tools from package-lock.json
+        working-directory: brand/tools
+        run: npm ci
+      - name: The committed brand files are what the build makes
+        run: python3 tools/ci_brand_check.py
+
+  image:
+    name: server image (contracts, health check, start on PostgreSQL, scan)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock (it prepares the database)
+        run: uv sync --locked
+      - name: Build the server image
+        run: docker build --file deploy/docker/Dockerfile --tag firefly-baton-server:ci .
+      - name: >-
+          Contracts, console, live board, licenses and notices, migrations and health check of the image, a start
+          on PostgreSQL 17 with the test profile, and a claim through it (tools/ci_image.py)
+        run: uv run --frozen python -m tools.ci_image firefly-baton-server:ci
+      - name: Vulnerabilities and secrets in the image (trivy, fixable HIGH and CRITICAL)
+        run: >-
+          docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock:ro
+          ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+          image --quiet --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          firefly-baton-server:ci
+
+  ci-passed:
+    name: ci passed
+    # The one check to require on main: it fails when any job above failed, was cancelled or was skipped.
+    # A job added to `needs` goes into RESULTS too.
+    if: always() && github.event.pull_request.draft == false
+    needs: [lint, contracts, security, installers, unit, floor, integration, query-plans, mcp, oauth, e2e, console, brand, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ needs.lint.result }} ${{ needs.contracts.result }} ${{ needs.security.result }} ${{ needs.installers.result }} ${{ needs.unit.result }} ${{ needs.floor.result }} ${{ needs.integration.result }} ${{ needs.query-plans.result }} ${{ needs.mcp.result }} ${{ needs.oauth.result }} ${{ needs.e2e.result }} ${{ needs.console.result }} ${{ needs.brand.result }} ${{ needs.image.result }}
+        run: |
+          echo "job results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [ "${result}" != "success" ]; then exit 1; fi
+          done

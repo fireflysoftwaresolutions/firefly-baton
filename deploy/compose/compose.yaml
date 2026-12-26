@@ -1,0 +1,78 @@
+# Local development stack: PostgreSQL 17 for the server and Keycloak 26.8 for sign-in.
+#
+# Generate the secrets once (they go to .runtime/, which git ignores), then start the stack:
+#   uv run python tools/compose_secrets.py
+#   docker compose -f deploy/compose/compose.yaml up --detach --wait
+# The baton server runs outside the stack, with the settings tools/compose_secrets.py wrote to .runtime/server.env,
+# and serves the built console (cd console && npx ng build console) at http://127.0.0.1:8000/. Keycloak calls its
+# broker back on the host as host.docker.internal.
+# Both services listen on 127.0.0.1 only. Images are pinned by digest; Dependabot proposes updates.
+
+name: firefly-baton
+
+services:
+  postgres:
+    image: postgres:17.12-trixie@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    env_file: .runtime/postgres.env
+    environment:
+      POSTGRES_DB: baton
+      POSTGRES_USER: baton
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+    ports:
+      - "127.0.0.1:${BATON_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=baton", "--dbname=baton", "--host=127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504
+    # Development mode keeps its own database in the keycloak-data volume. At its first start it imports the baton
+    # realm, filling the realm's placeholders (BATON_PUBLIC_URL, BATON_BACK_CHANNEL_URL, the broker's and the admin
+    # client's secrets) from .runtime/keycloak.env; a realm that exists already is left as it is.
+    command: ["start-dev", "--import-realm"]
+    env_file: .runtime/keycloak.env
+    environment:
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${BATON_KEYCLOAK_PORT:-8080}:8080"
+    # The baton realm sends every chat connector sign-in to baton's broker (ADR 0049 decision 13), and Keycloak calls
+    # the broker's token and key endpoints itself, at BATON_BACK_CHANNEL_URL: the server on the host, which this name
+    # reaches. Colima and Docker Desktop forward it to the host's 127.0.0.1; on Linux it is Docker's host-gateway
+    # address (the default bridge's, docker0), not this stack network's gateway, and the browser still uses 127.0.0.1,
+    # so the server listens on both: PYFLY_SERVER_HOST=0.0.0.0 with chat connectors on and port 8000 closed to other
+    # machines, as tools/compose_secrets.py says.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ../keycloak/realm-baton.json:/opt/keycloak/data/import/realm-baton.json:ro
+      # The emulation realms stand in for each organization's identity provider (ADR 0049): the operator, two
+      # Entra ID tenants, Google Workspace and a generic OIDC provider. Development only.
+      - ../keycloak/realm-operator.json:/opt/keycloak/data/import/realm-operator.json:ro
+      - ../keycloak/realm-entra-0f6a3c52-4b1d-4e8e-9a35-6a1c2b3d4e5f.json:/opt/keycloak/data/import/realm-entra-0f6a3c52-4b1d-4e8e-9a35-6a1c2b3d4e5f.json:ro
+      - ../keycloak/realm-entra-7d2e9b40-1c55-4f0a-8b6e-2f9d1e3c4a7b.json:/opt/keycloak/data/import/realm-entra-7d2e9b40-1c55-4f0a-8b6e-2f9d1e3c4a7b.json:ro
+      - ../keycloak/realm-google.json:/opt/keycloak/data/import/realm-google.json:ro
+      - ../keycloak/realm-acme-oidc.json:/opt/keycloak/data/import/realm-acme-oidc.json:ro
+    healthcheck:
+      # The image has no curl or wget: ask the management port's readiness endpoint over bash's /dev/tcp.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+volumes:
+  postgres-data:
+  keycloak-data:

@@ -1,0 +1,34 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's session rows of the board, loaded with the board (DESIGN.md Rows, Sessions; proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ sessions: one row per agent session, the same columns
+   in every person card, so state, agent, place, activity and time line up from person to person */
+.sessions{--cols:12px minmax(0,15rem) minmax(0,18rem) minmax(0,1fr) 5.5rem}
+.sessions .row-head{padding:0 calc(var(--space-4) + 1px) var(--space-2)}
+.people{display:grid;gap:var(--space-4)}
+/* The people card is article.person: these styles are global, and the header's person menu button is .person too. */
+article.person{container-type:inline-size}
+article.person > header .reveal{margin-left:auto}
+article.person .row-item{min-height:var(--layout-row-default)}
+article.person .c-mark{justify-content:center}
+article.person .c-agent{gap:var(--space-3)}
+/* The person herself in the console or a terminal (D726): her name, then where she works on a muted line of its own,
+   so the device is never cut off; each line keeps its own ellipsis. */
+article.person .row-link.two-lines > .muted{display:block;overflow:hidden;text-overflow:ellipsis;font:var(--type-caption)}
+article.person .c-last{justify-content:flex-end;color:var(--muted)}
+article.person .none{color:var(--muted)}
+/* What a session does opens its run: inside a row that opens the session, the link is a 24 px target of its own
+   (WCAG 2.5.8), its text on the line it had. */
+article.person .c-doing a{line-height:var(--layout-target-min)}
+@container (max-width:44rem){
+  .sessions article.person .row-item{grid-template-columns:12px minmax(0,1fr) auto;row-gap:var(--space-1)}
+  /* Stronger than the phone rule that gives every cell after the second its own full line. */
+  article.person .row-item > .cell.c-last{grid-column:3;grid-row:1}
+  article.person .row-item > .cell.c-place,article.person .row-item > .cell.c-doing,article.person .row-item > .under{grid-column:2/-1}
+  /* Four lines (console.md, Responsive rules): the agent and its last seen, what it does, its place, its pills. */
+  article.person .row-item > .cell.c-doing{grid-row:2}
+  article.person .row-item > .cell.c-place{grid-row:3}
+  article.person .c-doing .trunc{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  article.person .row-item .under{margin-top:var(--space-1)}
+}
+

@@ -1,0 +1,47 @@
+{
+  "ref": "baton:result-kind/ci_run@1",
+  "kind": "result-kind",
+  "name": "ci_run",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "CI run",
+  "description": "A pipeline run (R33.1).",
+  "key": "ci_run",
+  "natural_key": "ci:{system}:{run_id}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "system": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "run_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 3,
+        "maxLength": 2048
+      },
+      "ci_outcome": {
+        "enum": [
+          "passed",
+          "failed",
+          "canceled",
+          "partial"
+        ]
+      }
+    },
+    "required": [
+      "system",
+      "run_id",
+      "ci_outcome"
+    ],
+    "additionalProperties": false
+  }
+}

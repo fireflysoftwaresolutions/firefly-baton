@@ -1,0 +1,42 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for a project's pages, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ projects: overview, milestones, members, sources, settings */
+.overview{align-items:start}
+.said-list{display:grid;gap:var(--space-2);padding-left:var(--space-6);list-style:disc}
+.milestones{--cols:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.4fr) minmax(0,0.8fr);--cols-phone:minmax(0,1fr)}
+.who-list{--cols:minmax(0,1fr) minmax(0,1.8fr) 6rem;--cols-phone:minmax(0,1fr) auto}
+.src-mini{--cols:minmax(0,1fr) auto}
+.note h3{margin-top:var(--space-6)}
+.note h3:first-child{margin-top:0}
+.note .byline{margin-bottom:var(--space-2)}
+.card > .reading{max-width:none}
+.card > .reading > :not(h3){max-width:var(--layout-reading-max)}
+.ms-list{--cols:minmax(0,1.4fr) 8rem minmax(0,1fr) minmax(0,1.4fr) minmax(0,0.8fr);--cols-phone:minmax(0,1fr) auto}
+.members-list{--cols:minmax(0,1.2fr) 8rem minmax(0,1.6fr) minmax(0,1fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto}
+.sources-list{--cols:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.4fr) 6rem;--cols-phone:minmax(0,1fr)}
+
+.below{margin-top:var(--space-4)}
+.sources-list .key{font:var(--type-code)}
+.aside-stack{display:grid;gap:var(--space-6);align-content:start}
+/* On a phone the name keeps the first line with the open count; what they are on takes its own line. */
+@media (max-width:759px){.who-list .row-item > .cell[data-label="Now"]{grid-column:1/-1;grid-row:2}.who-list .row-item > .cell.end{grid-row:1;grid-column:2}}
+
+/* The Overview's three answers side by side, then the handoff note (console.md, Overview). */
+.ov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gutter);margin-bottom:var(--gutter)}
+.ov .card{display:grid;align-content:start;gap:var(--space-3)}
+.ov .card > footer{margin-top:auto}
+.ov .big{font:var(--type-page)}
+.ov li{text-wrap:pretty}
+.ov-note{max-width:calc(var(--layout-reading-max) + 2 * var(--space-6))}
+@media (max-width:1099px){.ov{grid-template-columns:minmax(0,1fr)}}
+
+/* Work board limits: a group inside the settings form, its legend and hint smaller than the form's own legends, the four
+   fields in one row with each label above its field (two rows on a phone). */
+.limits-set{display:grid;gap:var(--space-1);margin:0;padding:0;border:0;min-width:0}
+.limits-set legend{margin-bottom:var(--space-1);padding:0;font:var(--type-label)}
+.limits-set .hint{font:var(--type-caption);color:var(--muted)}
+.limits{display:grid;grid-template-columns:repeat(4,minmax(6rem,8rem));gap:var(--space-4);margin-top:var(--space-2)}
+@media (max-width:759px){.limits{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* On a phone the handoff note's line (who wrote it, and when) takes two balanced lines rather than lose its end. */
+@media (max-width:759px){.ov-note > header .meta{white-space:normal;text-wrap:balance}}

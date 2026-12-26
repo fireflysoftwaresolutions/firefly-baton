@@ -1,0 +1,15 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Data requests (docs/design/prototypes/data-requests.html): what baton holds about the reader, their own requests
+   and, for admins, the erasures to approve, each a list card on one column template. Role tokens and the --space-*
+   scale only. */
+:host{display:block}
+.region + .region{margin-top:var(--space-6)}
+.card > .holds{max-width:65ch}
+.data-list{--cols:minmax(0,1.6fr) 8rem 8rem 9rem 13rem;--cols-phone:minmax(0,1fr) auto}
+/* A phone has no hover to show a cut name: a request's name wraps to two lines beside its state, as Who does what's
+   names do, and is cut only after the second. */
+@media (max-width:759px){.data-list .row-item > .cell:first-child > .trunc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;white-space:normal;text-wrap:pretty}}
+.actions-cell{gap:var(--space-2)}
+.row-error{grid-column:1/-1;display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink);font:var(--type-caption)}
+.row-error bt-failure-line{flex:1}
+.card > footer .meta{min-width:0}

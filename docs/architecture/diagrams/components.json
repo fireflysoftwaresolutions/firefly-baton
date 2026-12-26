@@ -1,0 +1,30 @@
+{"kind": "c4", "name": "components", "title": "baton server · components",
+ "desc": "Adapters (REST, the hook endpoint, MCP) call the bounded contexts only through their published application interfaces; every context appends its journal entries in the same transaction, and the live stream fans out the resulting events.",
+ "nodes": [
+  {"id": "rest", "type": "component", "label": "REST adapter", "sub": "/v1, problems, idempotency", "col": 0, "row": 0},
+  {"id": "hooks", "type": "component", "label": "Hook endpoint", "sub": "events, replay, git", "col": 1, "row": 0},
+  {"id": "mcp", "type": "component", "label": "MCP adapter", "sub": "tools, OAuth, ui resource", "col": 2, "row": 0},
+  {"id": "identity", "type": "component", "label": "Identity", "col": 0, "row": 1.3},
+  {"id": "portfolio", "type": "component", "label": "Portfolio", "col": 1, "row": 1.3},
+  {"id": "work", "type": "component", "label": "Work", "col": 2, "row": 1.3},
+  {"id": "execution", "type": "component", "label": "Execution", "col": 0, "row": 2.3},
+  {"id": "coordination", "type": "component", "label": "Coordination", "sub": "claims, scopes, sweeper", "col": 1, "row": 2.3, "emphasis": true},
+  {"id": "ledger", "type": "component", "label": "Ledger", "col": 2, "row": 2.3},
+  {"id": "handoffs", "type": "component", "label": "Handoffs", "col": 0, "row": 3.3},
+  {"id": "inbox", "type": "component", "label": "Inbox", "col": 1, "row": 3.3},
+  {"id": "knowledge", "type": "component", "label": "Knowledge", "sub": "lessons, briefing", "col": 2, "row": 3.3},
+  {"id": "registry", "type": "component", "label": "Registry", "sub": "schemas, playbooks", "col": 0.5, "row": 4.3},
+  {"id": "privacy", "type": "component", "label": "Privacy", "sub": "exports, erasure", "col": 1.5, "row": 4.3},
+  {"id": "journal", "type": "component", "label": "Journal", "sub": "hash chain, checkpoints", "col": 1, "row": 5.8},
+  {"id": "live", "type": "component", "label": "Live stream", "sub": "LISTEN, SSE", "col": 0, "row": 5.8},
+  {"id": "db", "type": "database", "label": "PostgreSQL 17", "col": 2, "row": 5.8}
+ ],
+ "groups": [{"id": "ctx", "title": "Bounded contexts (domain, application, persistence)", "nodes": ["identity", "portfolio", "work", "execution", "coordination", "ledger", "handoffs", "inbox", "knowledge", "registry", "privacy"]}],
+ "edges": [
+  {"from": "rest", "to": "ctx", "label": "api.py calls", "from_side": "bottom", "to_side": "top"},
+  {"from": "hooks", "to": "ctx", "label": "check, claim, record", "from_side": "bottom", "to_side": "top"},
+  {"from": "mcp", "to": "ctx", "label": "api.py calls", "from_side": "bottom", "to_side": "top"},
+  {"from": "ctx", "to": "journal", "label": "append, same transaction", "from_side": "bottom", "to_side": "top"},
+  {"from": "journal", "to": "db", "label": "SQL"},
+  {"from": "journal", "to": "live", "label": "live events", "style": "dashed"}
+ ]}

@@ -1,0 +1,22 @@
+{
+ "kind": "state",
+ "name": "handoff-claim-destination",
+ "title": "Handoff · where accepted claims go",
+ "desc": "A claim carried by a handoff goes, on acceptance, to a live session of the receiver that can hold it, with a new token: documents, datasets, folder paths and questions to a chat, Cowork or coding session, files of a git repository to a coding session only. With no such session it parks, reserved for the receiver, until their next session there that can hold it adopts it with a new token, or it lapses after the maximum hold and the next waiter is granted. Decline, withdrawal and expiry return it to the sender (not drawn).",
+ "nodes": [
+  {"id": "s", "initial": true, "col": 0, "row": 1},
+  {"id": "carried", "label": "carried", "sub": "sender's token", "col": 1, "row": 1},
+  {"id": "session", "label": "in a session", "sub": "new token", "col": 2.6, "row": 0},
+  {"id": "parked", "label": "parked", "sub": "reserved, new token", "col": 2.6, "row": 2, "emphasis": true},
+  {"id": "expired", "label": "expired", "sub": "next waiter granted", "col": 4.2, "row": 2},
+  {"id": "ended", "label": "released or broken", "col": 4.2, "row": 3}
+ ],
+ "edges": [
+  {"from": "s", "to": "carried", "label": "handoff proposed"},
+  {"from": "carried", "to": "session", "label": "accept: a live session"},
+  {"from": "carried", "to": "parked", "label": "accept: no session for it"},
+  {"from": "parked", "to": "session", "label": "next session that can hold it"},
+  {"from": "parked", "to": "expired", "label": "max hold passes"},
+  {"from": "parked", "to": "ended", "label": "receiver or lead", "label_at": "target", "to_side": "left"}
+ ]
+}

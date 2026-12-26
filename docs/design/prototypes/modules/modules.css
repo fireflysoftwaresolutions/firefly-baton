@@ -1,0 +1,191 @@
+/* The console's module shell: the person's own area, the place block (a project or the organization) and the screen
+   anatomy every module shares. It sits on brand/tokens.css and ../proto.css and adds only what the modules need.
+   Prototype only: the console builds these parts in baton-ui. */
+
+/* The sidebar in three zones. Structure, not headings, tells them apart: the person's own links sit on the sidebar
+   itself under their name; the place they work in is one framed block whose top is its own switcher; the way to the
+   other place sits at the foot. */
+.side.mod{gap:var(--space-6)}
+.me{display:grid;gap:var(--space-1)}
+.me-who{display:flex;align-items:center;gap:var(--space-2);min-height:28px;padding:0 var(--space-3);color:var(--muted);font:var(--type-label)}
+.me-who .avatar{width:20px;height:20px;font-size:10px}
+
+.place{display:grid;gap:var(--space-1);padding:var(--space-1);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface)}
+.place-switch{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:var(--space-3);width:100%;min-height:52px;padding:var(--space-2) var(--space-2);border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.place-switch:hover{background:var(--hover)}
+.place-switch:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+.place-switch .t{display:grid;min-width:0}
+.place-switch .name{font:var(--type-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-switch .sub{font:var(--type-caption);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-switch > .i{color:var(--muted)}
+.place-tile{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--radius-sm);background:var(--sunken);border:1px solid var(--border);font:var(--type-label);color:var(--text)}
+.place-tile.org{border-radius:50%}
+.place .nav-list{padding-top:var(--space-1);border-top:1px solid var(--line)}
+.place{min-width:0}
+.place .nav-list a{min-height:36px;min-width:0}
+
+.side.mod .side-foot{display:grid;gap:var(--space-1)}
+.side.mod .side-foot a{display:flex;align-items:center;gap:var(--space-3);min-height:36px;padding:0 var(--space-3);border-radius:var(--radius-sm);color:var(--text);text-decoration:none;font:var(--type-body)}
+.side.mod .side-foot a:hover{background:var(--hover)}
+.side.mod .side-foot a .i{width:20px;height:20px;color:var(--muted)}
+.side.mod .side-foot a .sub{margin-left:auto;font:var(--type-caption);color:var(--muted)}
+
+/* The place menu: projects with their team, then All projects, then the organization. */
+.place-pop{width:20rem;padding:var(--space-2)}
+.place-pop .grp{padding:var(--space-2) var(--space-3) var(--space-1);font:var(--type-label);color:var(--muted)}
+.place-pop a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:var(--space-3);min-height:44px;padding:var(--space-1) var(--space-3);border-radius:var(--radius-sm);color:var(--text);text-decoration:none}
+.place-pop a:hover{background:var(--hover)}
+.place-pop a[aria-current="true"]{background:var(--selected)}
+.place-pop a .t{display:grid;min-width:0}
+.place-pop a b{font:var(--type-strong)}
+.place-pop a span.sub{font:var(--type-caption);color:var(--muted)}
+.place-pop hr{margin:var(--space-2) 0;border:0;border-top:1px solid var(--line)}
+
+/* Screen anatomy: the trail says the place (and the module, on an object), the title says the screen, the context
+   line says its state, and the page actions hold at most one primary. */
+.trail{display:flex;align-items:center;gap:var(--space-1);min-width:0;margin-bottom:var(--space-1);font:var(--type-label);color:var(--muted)}
+.trail a{color:inherit;text-decoration:none}
+.trail a:hover{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.trail .i{width:14px;height:14px}
+.trail ol{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);margin:0;padding:0;list-style:none}
+.trail ol > li + li::before{content:"›" / "";margin-inline-end:var(--space-1);color:var(--muted)}
+.trail a{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.trail a:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:var(--radius-xs)}
+.idline{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);font:var(--type-body);color:var(--muted)}
+
+/* The overview's three answers side by side, then the note. */
+.ov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gutter)}
+.ov .card h2{font:var(--type-title)}
+.ov .card .big{font:var(--type-page)}
+@media (max-width:1099px){.ov{grid-template-columns:minmax(0,1fr)}}
+
+/* Live: one row a person, their agents under them. */
+.live-people{display:grid;gap:var(--space-4)}
+.live-person{padding:var(--space-4) 0 var(--space-2)}
+.live-person > header{display:flex;align-items:center;gap:var(--space-3);padding:0 var(--space-4) var(--space-2)}
+.live-person > header .t{display:grid}
+.live-person > header b{font:var(--type-title)}
+.live-person .row-item{--cols:minmax(12rem,1.2fr) minmax(10rem,1fr) minmax(12rem,1.4fr) 5rem}
+.live-person .holds{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:var(--space-2);padding-left:calc(var(--layout-avatar-sm) + var(--space-3))}
+.wait-note{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-caption);color:var(--request-open-ink)}
+/* A lapse is a warning, not a wait on a person. */
+.wait-note.warn-text{color:var(--warning-ink)}
+/* Live on a phone (console.md, Responsive rules): each row stacks four lines, the agent with its last seen on the right,
+   what it does (never dropped: it answers who works on which step), its place, then its pills. */
+.live-person .row-item > .does.quiet{color:var(--muted)}
+.live-person .row-item > .does.warn-text{color:var(--warning-ink)}
+@media (max-width:759px){
+  .live-person .row-item{--cols:minmax(0,1fr) auto;row-gap:var(--space-1)}
+  .live-person .row-item > .cell.end{grid-row:1;grid-column:2}
+  .live-person .row-item > .does,.live-person .row-item > .where{grid-column:1/-1;padding-left:calc(var(--layout-avatar-sm) + var(--space-3))}
+  .live-person .row-item > .does{grid-row:2}
+  .live-person .row-item > .does > .trunc{white-space:normal}
+  .live-person .row-item > .where{grid-row:3}
+  .live-person .holds{grid-row:4}
+}
+
+/* Live in All projects: one row a project, with who works and the first wait. */
+.all-live .row-item{--cols:minmax(12rem,1.4fr) minmax(10rem,1fr) minmax(12rem,1.6fr)}
+.all-live .place-tile{width:28px;height:28px;font:var(--type-label)}
+/* Live, In use: on a phone the part reads whole on its own line (file › part), its holders and last change under it. */
+@media (max-width:759px){.in-use .row-item > .cell:first-child{grid-column:1/-1}.in-use .row-item > .cell:nth-child(2){grid-column:1}.in-use .row-item > .cell:nth-child(3){grid-column:2;grid-row:2}}
+@media (max-width:759px){.all-live .row-item{--cols:minmax(0,1fr) auto}.all-live .hide-phone{display:none}}
+
+/* History: results newest first. */
+.results-list .row-item{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
+@media (max-width:759px){.results-list .row-item{--cols:minmax(0,1fr) auto}.results-list .hide-phone{display:none}}
+
+/* My work across projects, and My agents. */
+/* My work (console.md, My work; D480 to D482): one template for the column head and every row, items and steps alike;
+   each cell's first line is one avatar tall, so the caption and the Waits for line share a baseline. */
+.mine-cards{display:grid;gap:var(--space-6)}
+.mine-cards > .region + .region{margin-top:0}
+.mine-list .row-head,.mine-list .row-item{--cols:minmax(14rem,2fr) minmax(11rem,1fr) minmax(12rem,1fr) 10.5rem}
+.mine-list .row-list{margin:0;padding:0;list-style:none}
+.mine-list .row-item{align-items:start;min-block-size:56px}
+.mine-list .cell{align-items:flex-start}
+.mine-list .stack{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);min-width:0}
+.mine-list .stack > .row-link,.mine-list .who,.mine-list .due-cell{min-block-size:var(--layout-avatar-sm);align-items:center}
+.mine-list .stack > .row-link{display:block;max-width:100%;line-height:var(--layout-avatar-sm)}
+.mine-list :is(.caption,.under){max-width:100%;font:var(--type-caption);color:var(--muted)}
+.mine-list .kind-tile.n{font:var(--type-label);font-variant-numeric:tabular-nums;color:var(--muted)}
+.mine-list .due-word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mine-list .due-cell.warn-text .i{color:inherit}
+.mine-list.skeleton :is(.kind-tile,.row-head > span){color:transparent;background:var(--skeleton-tone);border-radius:var(--radius-xs)}
+.mine-list.skeleton .row-head > span{width:fit-content}
+.mine-list.skeleton,.mine-list.skeleton *{cursor:default}
+.mine-list header > .open-work{flex:none}
+.team-line{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;column-gap:var(--space-2);margin-top:var(--space-4);color:var(--text)}
+.team-line p{margin:0}
+.team-line .sentence{margin-inline-end:var(--space-2)}
+.team-line .icon{display:flex;align-items:center;block-size:1lh;color:var(--muted)}
+/* On a phone no cell is hidden: the tile beside the title with its chip, the caption, Waits for, the due line, and
+   who only when an agent holds the row; the card's header stacks. */
+@media (max-width:759px){
+  .mine-list > header{flex-direction:column;align-items:flex-start}
+  .mine-list header > .open-work{margin-left:calc(-1 * var(--space-3))}
+  .mine-list .row-item{grid-template-columns:var(--layout-avatar-sm) minmax(0,1fr) auto;column-gap:var(--space-2);row-gap:var(--space-1)}
+  .mine-list .row-item > .cell,.mine-list .row-item .stack{display:contents}
+  .mine-list .row-item .kind-tile{grid-column:1;grid-row:1}
+  .mine-list .row-item .row-link{grid-column:2;grid-row:1}
+  .mine-list .row-item :is(.chip,.stack > .chip){grid-column:3;grid-row:1;align-self:center}
+  .mine-list .row-item :is(.caption,.under){grid-column:2/-1}
+  .mine-list .row-item .due-cell{display:flex;grid-column:2/-1;gap:var(--space-1);min-block-size:0}
+  .mine-list .row-item .due-word{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+  .mine-list .row-item .who{display:flex;grid-column:2/-1;order:1;min-block-size:0}
+  .mine-list .row-item .who:not(.by-agent){display:none}
+  .mine-list .row-head{display:none}
+}
+.agents-list .row-item{--cols:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) 8rem}
+/* My agents grouped by where each agent runs: the place's heading over its rows; a place with no agent keeps one muted
+   line that wraps. */
+.agents-by-place .row-head,.agents-by-place .row-item{--cols:minmax(0,1.4fr) minmax(0,1.3fr) minmax(0,1fr) 7rem}
+.agents-by-place .group-head{display:flex;align-items:center;gap:var(--space-2);margin:0;padding:var(--space-4) var(--space-4) var(--space-1);font:var(--type-label);color:var(--muted)}
+.agents-by-place .empty-line{grid-column:1/-2}
+.agents-by-place .empty-line > span{white-space:normal;text-wrap:pretty}
+@media (max-width:759px){.agents-by-place .row-item{--cols:minmax(0,1fr) auto}.agents-by-place .empty-line{grid-column:1}}
+.org-people .row-item{--cols:minmax(12rem,1.4fr) minmax(8rem,1fr) minmax(10rem,1fr) 7rem}
+/* My agents on a phone: where each agent runs stays, under its name (In your chats, lea-mbp), with Now beside the name. */
+@media (max-width:759px){.agents-list .row-item > .runs{grid-column:1;grid-row:2}.agents-list .row-item > .cell:last-child{grid-column:2;grid-row:1}}
+@media (max-width:759px){.agents-list .row-item,.org-people .row-item{--cols:minmax(0,1fr) auto}.agents-list .hide-phone,.org-people .hide-phone{display:none}}
+
+/* The Connect an agent sheet: two equal choices side by side, then the chosen path's steps. */
+.paths{display:grid;gap:var(--space-6)}
+.paths-pick{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
+.paths-pick legend{grid-column:1/-1}
+.paths-pick .opt b{font:var(--type-strong)}
+.paths section{display:grid;gap:var(--space-3)}
+.paths section[hidden]{display:none}
+.paths h3{font:var(--type-title)}
+.paths ol{display:grid;gap:var(--space-2);padding-left:var(--space-6);list-style:decimal}
+.paths ol li::marker{color:var(--muted);font:var(--type-label)}
+
+/* Settings: one column of sections, a save bar only while something changed. */
+.settings-form{display:grid;gap:var(--space-8);max-width:var(--layout-reading-max)}
+.settings-form section{display:grid;gap:var(--space-3)}
+.settings-form h2{font:var(--type-title)}
+
+/* Give to…: one dialog; the people as option rows with their open work, two columns from 600 px, then the teams
+   under their own heading. More than 8 people adds Find a person above, and the list scrolls under it. */
+.give-dlg{width:min(36rem,100%)}
+.give-scroll{display:grid;gap:var(--space-4)}
+.give-scroll.many{max-height:min(24rem,50dvh);overflow-y:auto;overscroll-behavior:contain;padding-inline-end:var(--space-1)}
+.give-group{display:grid;gap:var(--space-2)}
+.give-head{font:var(--type-label);color:var(--muted)}
+.give-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:var(--space-2)}
+.give-find{display:grid;gap:var(--space-1);margin-bottom:var(--space-3)}
+.give-find .search{flex:none;min-width:0}
+.give-found{font:var(--type-caption)}
+.give-list .opt[hidden],.give-group[hidden]{display:none}
+.give-list .opt b{font:var(--type-body)}
+.give-list .opt:has(input:disabled){cursor:default;background:var(--sunken)}
+/* A repository name in a card's meta line stays on its one line and is cut with the tooltip. */
+.wcard .meta .trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wcard .meta .key{white-space:nowrap}
+/* Short lists read without a last word alone on its line; a URL or command to copy scrolls instead of breaking. */
+.ov li,.paths li{text-wrap:pretty}
+.paths .cmd code{white-space:nowrap;overflow-x:auto;overflow-wrap:normal}
+/* My agents: the two ways to connect, equal in weight, in your chats first. */
+.connect-pair{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+/* A skeleton shows the layout only: nothing in it looks or acts clickable. */
+.skeleton,.skeleton *{cursor:default}

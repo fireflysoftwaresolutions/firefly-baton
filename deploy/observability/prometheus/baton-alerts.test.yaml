@@ -1,0 +1,357 @@
+# promtool's unit tests of baton-alerts.yaml: run `promtool test rules baton-alerts.test.yaml` in this folder
+# (tools/tests/test_alert_rules_promtool.py runs it, and `promtool check rules` on the rules). Each input series is
+# one replica's metric as Prometheus scrapes it, with the target's own `instance` and `job` labels; time starts at
+# 0 (1970-01-01T00:00:00Z), so a timestamp value of 0 is the start of the test.
+rule_files:
+  - baton-alerts.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # A daily job that last succeeded on replica a at the start and never on replica b: quiet while its age is at most
+  # twice its interval (2 days), firing once it is more.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "86400x3000"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "86400x3000"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "0x3000"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "0x3000"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "0x3000"
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+      - eval_time: 48h
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+      - eval_time: 48h1m
+        alertname: BatonScheduledJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              scheduled_job: MaintenanceJobs.remove_expired_history
+            exp_annotations:
+              summary: "The scheduled job MaintenanceJobs.remove_expired_history has not succeeded for 2d 0h 1m 0s"
+              description: >-
+                What the job keeps up is falling behind: rows past their retention, notices, checks or checkpoints.
+                Its log lines name it; baton-server job ls shows its schedule and lock.
+              runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+  # The same daily job also succeeded on replica b at 30h: the newest success of any replica counts, so it stays
+  # quiet at 49h.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "86400x3000"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "86400x3000"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "0x3000"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "0x3000"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "0x3000"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="MaintenanceJobs.remove_expired_history"}'
+        values: "_x1799 108000x1200"
+    alert_rule_test:
+      - eval_time: 49h
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+
+  # An hourly job that has not succeeded since both replicas started (its runs keep failing, so no success series
+  # exists): its age counts from the older replica's start, and it fires past 2 hours.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="DomainChecks.run"}'
+        values: "3600x200"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="DomainChecks.run"}'
+        values: "3600x200"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="DomainChecks.run"}'
+        values: "0x200"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="DomainChecks.run"}'
+        values: "1800x200"
+      - series: 'baton_job_last_failure_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="DomainChecks.run"}'
+        values: "60+0x60 3660+0x60 7260+0x80"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+      - eval_time: 2h1m
+        alertname: BatonScheduledJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              scheduled_job: DomainChecks.run
+            exp_annotations:
+              summary: "The scheduled job DomainChecks.run has not succeeded for 2h 1m 0s"
+              description: >-
+                What the job keeps up is falling behind: rows past their retention, notices, checks or checkpoints.
+                Its log lines name it; baton-server job ls shows its schedule and lock.
+              runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+  # A job that runs every second and stopped at the start: the threshold is at least 10 minutes, so a short schedule
+  # does not fire on a scrape or two that came late.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "1x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "0x20"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: BatonScheduledJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              scheduled_job: ClaimSweeper.sweep
+            exp_annotations:
+              summary: "The scheduled job ClaimSweeper.sweep has not succeeded for 11m 0s"
+              description: >-
+                What the job keeps up is falling behind: rows past their retention, notices, checks or checkpoints.
+                Its log lines name it; baton-server job ls shows its schedule and lock.
+              runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+  # A job that keeps succeeding: its success is never older than a minute, and it never fires.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "3600x300"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "0x300"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "0+60x300"
+    alert_rule_test:
+      - eval_time: 5h
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+
+  # Two jobs that run on every replica stop on replica b while replica a keeps running them: LiveFanOut.poll's last
+  # success on b is from the start, and PresenceDigests.publish never succeeded on b, so its age counts from b's
+  # start. BatonScheduledJobStale stays quiet, because a's successes are new; the per-replica rule fires for b once
+  # the age passes 10 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="LiveFanOut.poll"}'
+        values: "1x20"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="LiveFanOut.poll"}'
+        values: "1x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="LiveFanOut.poll"}'
+        values: "0x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="LiveFanOut.poll"}'
+        values: "0x20"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="LiveFanOut.poll"}'
+        values: "0+60x20"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="LiveFanOut.poll"}'
+        values: "0x20"
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="PresenceDigests.publish"}'
+        values: "30x20"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="PresenceDigests.publish"}'
+        values: "30x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="PresenceDigests.publish"}'
+        values: "0x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="PresenceDigests.publish"}'
+        values: "0x20"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="PresenceDigests.publish"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BatonScheduledJobStaleOnReplica
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: BatonScheduledJobStaleOnReplica
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: b:9090
+              scheduled_job: LiveFanOut.poll
+            exp_annotations:
+              summary: "The scheduled job LiveFanOut.poll has not succeeded on b:9090 for 11m 0s"
+              description: >-
+                The other replicas still run it and take this replica's share of sweeps and data requests. What the
+                replica does for itself falls behind: its live readers' digests and polls, its gauges, its checkpoint
+                retries. Restart this replica.
+              runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+          - exp_labels:
+              severity: warning
+              instance: b:9090
+              scheduled_job: PresenceDigests.publish
+            exp_annotations:
+              summary: "The scheduled job PresenceDigests.publish has not succeeded on b:9090 for 11m 0s"
+              description: >-
+                The other replicas still run it and take this replica's share of sweeps and data requests. What the
+                replica does for itself falls behind: its live readers' digests and polls, its gauges, its checkpoint
+                retries. Restart this replica.
+              runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+  # A job that runs on every replica stops on both: the per-replica rule stays quiet and BatonScheduledJobStale fires
+  # for the job, so the stop is told once.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "1x20"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "1x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "0x20"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "0x20"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "0x20"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="ClaimSweeper.sweep"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: BatonScheduledJobStaleOnReplica
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: BatonScheduledJobStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              scheduled_job: ClaimSweeper.sweep
+            exp_annotations:
+              summary: "The scheduled job ClaimSweeper.sweep has not succeeded for 11m 0s"
+              description: >-
+                What the job keeps up is falling behind: rows past their retention, notices, checks or checkpoints.
+                Its log lines name it; baton-server job ls shows its schedule and lock.
+              runbook_url: docs/operations/runbooks/scheduled-job-stopped.md
+
+  # A job with a lock runs on whichever replica takes it: replica a took SignInHourly.run's lock at ten past every
+  # hour, so b has no success after 3 hours, and the per-replica rule never fires for a job with a lock.
+  - interval: 1m
+    input_series:
+      - series: 'baton_job_interval_seconds{instance="a:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "3600x200"
+      - series: 'baton_job_interval_seconds{instance="b:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "3600x200"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "0x200"
+      - series: 'baton_job_scheduled_since_timestamp_seconds{instance="b:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "0x200"
+      - series: 'baton_job_last_success_timestamp_seconds{instance="a:9090", job="baton", scheduled_job="SignInHourly.run"}'
+        values: "_x9 600x59 4200x59 7800x59 11400x10"
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: BatonScheduledJobStaleOnReplica
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: BatonScheduledJobStale
+        exp_alerts: []
+
+  # Login attempts at exactly 80% of the cap never fire; above it they fire once held for 5 minutes. Replica b's
+  # count fails (NaN), and the highest count of any replica is read.
+  - interval: 1m
+    input_series:
+      - series: 'baton_sign_in_attempts_held{instance="a:9090", job="baton"}'
+        values: "800x9 801x10"
+      - series: 'baton_sign_in_attempts_held{instance="b:9090", job="baton"}'
+        values: "NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: BatonSignInAttemptsNearCap
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: BatonSignInAttemptsNearCap
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BatonSignInAttemptsNearCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "801 of the 1,000 login attempts the deployment allows are held"
+              description: >-
+                At 1,000 every console and connector sign-in fails until attempts end, at most 10 minutes after each
+                started. Signed-in sessions and issued tokens keep working.
+              runbook_url: docs/operations/runbooks/sign-in-attempts-fill-up.md
+
+  # A busy morning: one office address refused 18 times a minute stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'baton_sign_in_starts_rate_limited_total{instance="a:9090", job="baton", route="/auth/login"}'
+        values: "0+18x30"
+      - series: 'baton_sign_in_starts_rate_limited_total{instance="a:9090", job="baton", route="/auth/broker/authorize"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BatonSignInStartsRateLimited
+        exp_alerts: []
+
+  # 30 refusals a minute on each of two replicas, 60 in all, across both routes, though neither replica alone is above
+  # 30. The 5-minute rate passes 30 a minute at 3m, while its window fills, so the alert fires 5 minutes later, at 8m.
+  - interval: 1m
+    input_series:
+      - series: 'baton_sign_in_starts_rate_limited_total{instance="a:9090", job="baton", route="/auth/login"}'
+        values: "0+30x30"
+      - series: 'baton_sign_in_starts_rate_limited_total{instance="b:9090", job="baton", route="/auth/broker/authorize"}'
+        values: "0+30x30"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: BatonSignInStartsRateLimited
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: BatonSignInStartsRateLimited
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "60 sign-in starts a minute are refused for their client address's rate limit"
+              description: >-
+                People behind the refused addresses wait up to 30 seconds for each sign-in start. When the refusals all
+                come from your proxy's own address, every person shares one bucket.
+              runbook_url: docs/operations/runbooks/sign-in-attempts-fill-up.md
+
+  # One replica answers 100 one-path checks a minute, all within 50 ms for 10 minutes, then 5 in 100 over 200 ms:
+  # p99 reads 0.44 s once the 5-minute window holds 2 slow minutes (12m), and the alert fires once that held for 5
+  # minutes. Checks of more paths and claim requests are left out.
+  - interval: 1m
+    input_series:
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.01"}'
+        values: "0x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.025"}'
+        values: "0x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.05"}'
+        values: "0+100x10 1000+95x30"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.1"}'
+        values: "0+100x10 1000+95x30"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.2"}'
+        values: "0+100x10 1000+95x30"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="0.5"}'
+        values: "0+100x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="1", le="+Inf"}'
+        values: "0+100x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="10000", le="0.2"}'
+        values: "0x40"
+      - series: 'baton_claim_check_duration_seconds_bucket{instance="a:9090", job="baton", operation="check", paths="10000", le="+Inf"}'
+        values: "0+100x40"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BatonClaimChecksSlow
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: BatonClaimChecksSlow
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: BatonClaimChecksSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "One-path claim checks take 440ms at p99, over the 200 ms budget"
+              description: >-
+                Hooks wait longer before each edit, and a client that waits past its own budget works uncoordinated
+                until baton answers in time again.
+              runbook_url: docs/operations/runbooks/claim-checks-slow.md

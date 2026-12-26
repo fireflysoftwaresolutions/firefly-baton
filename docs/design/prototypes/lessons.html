@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lessons · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="lessons" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Waiting lessons"></span><span data-state-label="imported|One import as a set"></span><span data-state-label="readonly|Read-only (auditor)"></span><span data-state-label="empty|Nothing waiting"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- The question: which lessons should everyone's agents in this project learn? A lesson reaches only its author's
+       agents until someone here confirms it. -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Lessons to confirm</h1>
+      <p class="context" data-state="full readonly">315 lessons wait; until confirmed, each reaches only its author’s agents</p>
+      <p class="context" data-state="imported">312 lessons from the devkit import of Dec 21, all by ana@old-mac</p>
+      <p class="context" data-state="empty">No lesson waits in EU fee launch</p>
+      <p class="context" data-state="loading" role="status">Loading the lessons…</p>
+      <p class="context" data-state="error">The lessons could not load</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-open="dlg-confirm-set" data-state="imported">Confirm all 312…</button></div>
+  </header>
+
+  <div class="banner info" role="status" data-state="readonly"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Contributors and maintainers confirm lessons</b><span>As an auditor you read what waits; confirming is not part of your role.</span></div></div>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the lessons</b><span>Nothing changed: waiting lessons still reach only their authors.</span></div><button class="btn" type="button">Retry</button></div>
+
+  <div class="toolbar" data-state="full readonly imported">
+    <nav class="seg" aria-label="Written by"><a href="lessons.html" data-current-in="full readonly">All</a><a href="lessons.html">By agents</a><a href="lessons.html?state=imported" data-current-in="imported">Imported</a></nav>
+  </div>
+
+  <section class="card list lessons" aria-label="Lessons waiting" data-state="full readonly">
+    <div class="row-head" aria-hidden="true"><span>Lesson</span><span>Its agents get it when</span><span></span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">Quote each fee with the date of its source; the regulator’s pages change without notice.</span><span class="byline"><span class="agent-mark" role="img" aria-label="Claude, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span>Ana Ruiz · Claude, today at 09:40</span></span><span class="cell" data-label="When"><span class="trunc">They work in EU fee benchmarks</span></span><span class="cell end"><button class="btn" type="button" data-state="full" data-optimistic="hide" data-done="Confirmed. Every agent in EU fee launch gets it when it works in EU fee benchmarks.">Confirm</button></span></div>
+      <div class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">After a new version of sales.orders, recompute the volumes; an analysis keeps the version it read.</span><span class="byline"><span class="agent-mark" role="img" aria-label="Codex, working for Ben Okafor"><span class="avatar sm" aria-hidden="true">BO</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span>Ben Okafor · Codex, Dec 20</span></span><span class="cell" data-label="When"><span class="trunc">They read <span class="key">sales.orders</span></span></span><span class="cell end"><button class="btn" type="button" data-state="full" data-optimistic="hide" data-done="Confirmed. Every agent in EU fee launch gets it when it reads sales.orders.">Confirm</button></span></div>
+      <div class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">Run the fee cap tests for DE and NL together; one alone passes for the wrong reason.</span><span class="byline"><span class="agent-mark" role="img" aria-label="Claude Code, working for Cara Lind"><span class="avatar sm" aria-hidden="true">CL</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span>Cara Lind · Claude Code, Dec 19</span></span><span class="cell" data-label="When"><span class="trunc">They touch <span class="key">src/fees/caps/**</span></span></span><span class="cell end"><button class="btn" type="button" data-state="full" data-optimistic="hide" data-done="Confirmed. Every agent in EU fee launch gets it when it touches src/fees/caps/**.">Confirm</button></span></div>
+      <div class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">Say in the chat before you edit a section someone holds: Word does not stop you.</span><span class="byline"><span class="avatar sm" aria-hidden="true">?</span>ana@old-mac, imported Dec 21, and 311 more</span></span><span class="cell" data-label="When"><span class="trunc">They claim a section of EU fee report.docx</span></span><span class="cell end"><a class="btn quiet" href="lessons.html?state=imported" data-state="full">See the import</a></span></div>
+    </div>
+  </section>
+
+  <section class="card list lessons" aria-label="Imported lessons" data-state="imported">
+    <div class="row-head" aria-hidden="true"><span>Lesson</span><span>Its agents get it when</span><span></span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">Say in the chat before you edit a section someone holds: Word does not stop you.</span><span class="byline">ana@old-mac, a placeholder; it reaches no one yet</span></span><span class="cell" data-label="When"><span class="trunc">They claim a section of EU fee report.docx</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell said"><span class="text clamp-2" dir="auto">Keep fees in euro; convert only in the summary, with the rate and its date.</span><span class="byline">ana@old-mac, a placeholder; it reaches no one yet</span></span><span class="cell" data-label="When"><span class="trunc">They work in Pricing</span></span><span class="cell end"></span></div>
+    </div>
+    <footer><span class="meta">and 310 more</span><button class="btn quiet" type="button">Show 50 more</button></footer>
+  </section>
+
+  <section class="card list lessons skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading"><div class="row-list lined"><div class="row-item"><span class="cell"><span class="trunc">A lesson someone’s agent wrote</span></span><span class="cell"><span class="trunc">When it applies</span></span><span class="cell"><span class="btn">Confirm</span></span></div><div class="row-item"><span class="cell"><span class="trunc">A lesson someone’s agent wrote</span></span><span class="cell"><span class="trunc">When it applies</span></span><span class="cell"><span class="btn">Confirm</span></span></div></div></section>
+
+  <section class="empty" data-state="empty" aria-labelledby="em-t">
+    <h2 id="em-t">When lessons wait here</h2>
+    <p>Lessons an agent writes, and lessons imported for someone other than the importer, wait here until a contributor or maintainer confirms them. Until then they reach only their author’s agents.</p>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg-confirm-set" aria-labelledby="cs-t">
+  <form class="dlg" method="dialog">
+    <h1 id="cs-t">Confirm 312 imported lessons by ana@old-mac?</h1>
+    <ul class="consequences"><li>Every agent in EU fee launch gets each lesson when its work matches the lesson’s anchors.</li><li>Each keeps its author; the journal names you as the one who confirmed it.</li><li>Merging ana@old-mac into a member later changes the author they show, not the confirmation.</li></ul>
+    <div class="actions"><button class="btn" value="cancel" autofocus>Keep them waiting</button><button class="btn primary" value="go" data-toast="Confirmed 312 lessons. The agents in EU fee launch get them from their next call.">Confirm 312 lessons</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

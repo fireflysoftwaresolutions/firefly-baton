@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Acme · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+<script src="icons.js"></script>
+<main class="gate" id="main">
+  <div class="gate-card">
+    <span data-state-label="default|Default"></span><span data-state-label="signing|Signing in"></span><span data-state-label="expired|Signed out after 12 hours"></span><span data-state-label="idp-error|Identity provider error"></span><span data-state-label="inactive|Membership not active"></span><span data-state-label="no-member|Not a member"></span><span data-state-label="down|baton unreachable"></span>
+    <span class="lockup"><img class="light" src="../../../brand/logos/firefly-baton-compact-color.svg" alt="firefly baton"><img class="dark" src="../../../brand/logos/firefly-baton-compact-reversed.svg" alt="firefly baton"></span>
+    <h1>Sign in to baton</h1>
+    <span data-state="default signing"></span>
+    <div class="banner info" role="status" data-state="expired"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>You were signed out after 12 hours</b><span>Sign in again to go back to the work board.</span></div></div>
+    <div class="banner danger" role="alert" data-state="idp-error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>Acme ID did not sign you in</b><span>It answered “access denied”. Try again, or ask your admin if it keeps happening.</span></div></div>
+    <div class="banner danger" role="alert" data-state="inactive"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>Your membership of Acme is not active</b><span>Ask Omar Haddad or Lea Park, Acme’s admins, to reactivate it.</span></div></div>
+    <div class="banner warning" role="alert" data-state="no-member"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>ana@example.com is not a member here</b><span>Ask an admin for an invitation, or sign in with your work account.</span></div></div>
+    <div class="banner danger" role="alert" data-state="down"><svg class="i i-20" aria-hidden="true"><use href="#i-wifi-off"/></svg><div class="grow"><b>baton is not answering</b><span>Your agents keep working. Try again in a moment.</span></div></div>
+    <a class="btn primary block" href="choose-organization.html" data-state="default expired idp-error inactive down"><svg class="i" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in with Acme ID</a>
+    <a class="btn primary block" href="choose-organization.html" data-state="no-member"><svg class="i" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in with another account</a>
+    <button class="btn primary block" type="button" aria-disabled="true" aria-busy="true" data-state="signing"><svg class="i" aria-hidden="true"><use href="#i-log-in"/></svg>Signing you in…</button>
+    <p class="fine">baton shows who and which agents work on which part of the work. It keeps what sessions report: the parts they claim, times and outcomes; never the contents of your documents or what you type.</p>
+  </div>
+</main>
+<script src="proto.js"></script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My agents · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="agents">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|Agents connected"></span><span data-state-label="none|No agents yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- You, My agents. The question: which agents act for me, on which machine or app, and how do I add or cut one
+       off? Two equal choices connect one, in your chats first and on a computer second (D262); each opens the
+       Connect an agent sheet on its own steps, and the sheet keeps both choices at its top. -->
+  <header class="page-head">
+    <div class="titles">
+      <p class="trail"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span>You</span></p>
+      <h1>My agents</h1>
+      <p class="context" data-state="full">2 agents act for you: 1 in your chats and 1 on your computer; 2 are working now</p>
+      <p class="context" data-state="none">No agent acts for you yet</p>
+      <p class="context" data-state="loading" role="status">Loading your agents…</p>
+      <p class="context" data-state="error">Your agents could not load</p>
+    </div>
+    <div class="page-actions connect-pair" data-state="full none"><button class="btn" type="button" data-open="sheet-connect" data-path-open="chats"><svg class="i" aria-hidden="true"><use href="#i-message-square"/></svg>Connect in your chats</button><button class="btn" type="button" data-open="sheet-connect" data-path-open="computer"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg>Connect on a computer</button></div>
+  </header>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load your agents</b><span>Your agents keep working. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <!-- The agents under where each runs, chats first, then each computer by name (console.md, My agents; R46.9). An
+       agent is one host on one device or connector; a computer no agent has run on keeps its group, so it can be
+       renamed or revoked, and adds nothing to the count. -->
+  <section class="card list agents-list agents-by-place region" aria-label="Your agents" data-state="full">
+    <div class="row-head"><span>Agent</span><span class="hide-phone">Can do</span><span>Now</span><span></span></div>
+    <h2 class="group-head" id="g-chats"><svg class="i" aria-hidden="true"><use href="#i-message-square"/></svg><span>In your chats · signed in through Claude</span></h2>
+    <div class="row-list lined" role="list" aria-labelledby="g-chats">
+      <div class="row-item" role="listitem"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="trunc strong">Claude Cowork</span></span><span class="cell quiet hide-phone"><span class="trunc">Writing and review</span></span><span class="cell"><span class="chip s-active"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Working now</span></span></span><span class="cell end"><button class="btn quiet" type="button">Manage<span class="vh"> Claude Cowork</span></button></span></div>
+    </div>
+    <h2 class="group-head" id="g-mbp"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>lea-mbp · MacBook, macOS 15</span></h2>
+    <div class="row-list lined" role="list" aria-labelledby="g-mbp">
+      <div class="row-item" role="listitem"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="trunc strong">Claude Code</span></span><span class="cell quiet hide-phone"><span class="trunc">Software, writing and review</span></span><span class="cell"><span class="chip s-active"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Working now</span></span></span><span class="cell end"><button class="btn quiet" type="button">Manage<span class="vh"> Claude Code</span></button></span></div>
+    </div>
+    <h2 class="group-head" id="g-studio"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>lea-studio · Mac Studio, macOS 15</span></h2>
+    <div class="row-list lined" role="list" aria-labelledby="g-studio">
+      <div class="row-item" role="listitem"><span class="cell quiet empty-line"><span>No agent has run here. Your own baton commands ran here last on Dec 18.</span></span><span class="cell end"><button class="btn quiet" type="button">Manage<span class="vh"> lea-studio</span></button></span></div>
+    </div>
+  </section>
+
+  <section class="card list agents-list region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <header><div class="t"><p class="title">Acting for you</p><p class="meta">Each agent with where it runs</p></div></header>
+    <div class="row-list lined"><div class="row-item"><span class="row-link">Claude Cowork</span><span class="trunc">In your chats</span><span class="trunc">Writing</span><span class="chip">Working</span></div><div class="row-item"><span class="row-link">Claude Code</span><span class="trunc">lea-mbp</span><span class="trunc">Code</span><span class="chip">Working</span></div></div>
+  </section>
+
+  <section class="empty" data-state="none">
+    <h2>No agent acts for you yet</h2>
+    <p>Connect Claude in your chats, or Claude Code or Codex on a computer, and its work shows under your name.</p>
+    <p class="connect-pair"><button class="btn" type="button" data-open="sheet-connect" data-path-open="chats">Connect in your chats</button><button class="btn" type="button" data-open="sheet-connect" data-path-open="computer">Connect on a computer</button></p>
+  </section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-connect" aria-labelledby="cn-t">
+  <div class="sheet-head"><div style="flex:1;min-width:0"><h2 id="cn-t">Connect an agent</h2><p class="context">It acts for you, under your name, in the projects you can work in</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body paths">
+    <fieldset class="choice paths-pick"><legend>Where does the agent work?</legend>
+      <label class="opt"><input type="radio" name="path" value="chats" checked><b>In your chats</b><span class="explain">Claude in claude.ai, Claude Desktop or Cowork. Nothing to install.</span></label>
+      <label class="opt"><input type="radio" name="path" value="computer"><b>On a computer</b><span class="explain">Claude Code, Codex or another agent in a terminal.</span></label>
+    </fieldset>
+    <section data-path="chats" aria-labelledby="path-chats">
+      <h3 id="path-chats">Connect Claude in your chats</h3>
+      <ol>
+        <li>In Claude, open Customize, then Connectors, then Add custom connector.</li>
+        <li>Name it baton and paste this address:<div class="cmd"><code>https://baton.acme.example/mcp</code><button class="btn quiet" type="button" data-toast="Copied the connector address.">Copy</button></div></li>
+        <li>Select Connect and sign in with your Acme account.</li>
+        <li>In a chat, ask “what is on the baton board?” Claude shows on this page within a minute.</li>
+      </ol>
+    </section>
+    <section data-path="computer" aria-labelledby="path-computer" hidden>
+      <h3 id="path-computer">Connect an agent on a computer</h3>
+      <ol>
+        <li>On that computer, run this in a terminal:<div class="cmd"><code>baton login</code><button class="btn quiet" type="button" data-toast="Copied baton login.">Copy</button></div></li>
+        <li>Open the link it prints, check that the code matches, and approve the computer.</li>
+        <li>Start your agent there. It shows on this page and in Live within a minute.</li>
+      </ol>
+    </section>
+  </div>
+  <div class="sheet-foot"><button class="btn" type="button" data-close>Done</button></div>
+</dialog>
+<script>
+// Connect an agent: the chosen path shows its own steps; the other stays one click away (prototype only).
+const showPath = v => {
+  for (const r of document.querySelectorAll('input[name="path"]')) r.checked = r.value === v;
+  for (const sec of document.querySelectorAll('[data-path]')) sec.hidden = sec.dataset.path !== v;
+};
+document.addEventListener('change', e => { if (e.target.name === 'path') showPath(e.target.value); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-path-open]'); if (b) showPath(b.dataset.pathOpen); });
+const asked = new URLSearchParams(location.search).get('path');
+if (asked) showPath(asked);
+</script>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

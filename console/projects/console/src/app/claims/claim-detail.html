@@ -1,0 +1,160 @@
+@if (!loaded() && !failure() && claimId()) {
+  <p class="muted loading" role="status">Loading the claim…</p>
+}
+  @if (failure()) {
+    <bt-banner tone="danger" live="alert">{{ failureText() }}</bt-banner>
+  } @else if (loaded(); as loaded) {
+    @if (endedLine(); as ended) {
+      <bt-banner tone="info">{{ ended }}</bt-banner>
+      <a class="btn" [routerLink]="historyOf()" [queryParams]="{from: 'claim:' + loaded.claim.id, as_of: asOf()}">Trace it</a>
+    } @else {
+      @if (staleWarning(); as stale) {
+        <bt-banner tone="warning" [heading]="stale.heading">{{ stale.body }}</bt-banner>
+      }
+      <p class="who">{{ loaded.claim.state === 'waiting' ? 'Requested by' : 'Held by' }} <bt-attribution [chain]="loaded.claim.holder" /></p>
+      @if (parkedText(); as parked) {
+        <bt-banner tone="info" icon="handshake">{{ parked }}</bt-banner>
+      }
+      @if (loaded.claim.reason; as reason) {
+        <bt-authored-text [text]="reason" [at]="loaded.claim.granted_at" caption="Reason" />
+      }
+      <dl class="facts">
+        @if (loaded.claim.granted_at; as since) {
+          <dt>Since</dt>
+          <dd><bt-time [at]="since" [relative]="true" /></dd>
+        }
+        @if (carriedIn(); as carried) {
+          <dt>Until</dt>
+          <dd><bt-time [at]="carried.handoff.expires_at.at" [relative]="true" /> at the latest</dd>
+          <dt>Handoff</dt>
+          <dd>{{ carriedText() }}</dd>
+        } @else if (loaded.claim.lease_end; as lease) {
+          <dt>Until</dt>
+          @if (repositoryPath()) {
+            <!-- No whitespace between the time and the comma: "10:43 (in 1 min), held at most until 18:02". -->
+            <dd><bt-time [at]="lease.at" [relative]="true" />@if (loaded.claim.hold_until; as hold) {, held at most until <bt-time [at]="hold.at" />}</dd>
+          } @else {
+            <dd><bt-time [at]="lease.at" [relative]="true" />, longer while {{ keptBy() }} keeps working on it</dd>
+          }
+        }
+        @if (loaded.claim.fencing_token && repositoryPath()) {
+          <dt>Fencing token</dt>
+          <dd><span class="num">{{ loaded.claim.fencing_token }}</span> · renews with heartbeats</dd>
+        }
+        @if (loaded.claim.linked_branch; as branch) {
+          <dt>Branch</dt>
+          <dd><code>{{ branch }}</code></dd>
+        }
+      </dl>
+      <!-- A section, a table or a question keeps the agents' mechanism out of the reading, one click away. -->
+      @if (!repositoryPath() && (loaded.claim.fencing_token || (!carriedIn() && loaded.claim.lease_end && loaded.claim.hold_until))) {
+        <details class="for-agents">
+          <summary><bt-icon name="chevron-right" [size]="16" />For agents</summary>
+          <dl class="facts">
+            @if (loaded.claim.fencing_token) {
+              <dt>Fencing token</dt>
+              <dd><span class="num">{{ loaded.claim.fencing_token }}</span></dd>
+            }
+            @if (!carriedIn() && loaded.claim.lease_end && loaded.claim.hold_until; as hold) {
+              <dt>Held at most until</dt>
+              <dd><bt-time [at]="hold.at" /></dd>
+            }
+          </dl>
+        </details>
+      }
+      @if (loaded.claim.state === 'granted') {
+        <section aria-labelledby="queue-title">
+          <h3 id="queue-title">Waiting ({{ loaded.queue.length }})</h3>
+          @if (loaded.queue.length) {
+            <ol class="queue">
+              @for (waiter of loaded.queue; track waiter.id) {
+                <li>
+                  <span class="pos" aria-hidden="true">{{ $index + 1 }}.</span>
+                  <span>
+                    <bt-attribution [chain]="waiter.holder" />
+                    <span class="muted"> · {{ waiter.mode === 'exclusive' ? 'Exclusive' : waiter.mode === 'shared' ? 'Shared' : 'Intent' }} on @if (repositoryPath()) {<code>{{ waitedFor(waiter) }}</code>} @else {{{ waitedFor(waiter) }}}</span>
+                  </span>
+                </li>
+              }
+            </ol>
+          } @else {
+            <p class="muted">No one waits for it.</p>
+          }
+        </section>
+      }
+      @if (archived()) {
+        <bt-banner tone="info">{{ projectName() }} is archived: it keeps its history and takes no new claims.</bt-banner>
+      }
+    }
+  }
+
+  @if (loaded(); as loaded) {
+    <div class="detail-actions">
+      @if (actionError(); as error) {
+        <bt-failure-line class="error-line" quiet [said]="error" />
+      }
+      @if (asking()) {
+        <form class="ask" (submit)="$event.preventDefault(); sendAsk()">
+          <label class="field" for="ask-text">Message to {{ holderName(loaded.claim) }}
+            <textarea id="ask-text" maxlength="2000" [value]="askText()" (input)="askText.set($any($event.target).value)"></textarea>
+          </label>
+          @if (askError(); as error) {
+            <bt-failure-line class="error-line" quiet [said]="error" />
+          }
+          <div class="actions">
+            <button type="button" class="btn" [disabled]="busy()" (click)="asking.set(false)">Cancel</button>
+            <button type="submit" class="btn primary" [btBusy]="busy()">{{ busy() ? 'Sending…' : 'Send the request' }}</button>
+          </div>
+        </form>
+      } @else if (live() && !archived() && !time.active()) {
+        <div class="actions">
+          @if (mapLink(); as link) {
+            <a class="btn quiet" [routerLink]="link" [queryParams]="{claim: loaded.claim.id, as_of: asOf()}">Open on the claims map</a>
+          }
+          @if (carriedIn()?.toReader) {
+            <a class="btn" routerLink="/inbox">Open the handoff in your inbox</a>
+          }
+          @if (ownClaim() && loaded.claim.state === 'granted') {
+            <button type="button" class="btn primary" [disabled]="!loaded.claim.fencing_token" [btBusy]="busy()" btWorking="Releasing…" (click)="release()">{{ busy() ? 'Releasing…' : 'Release' }}</button>
+          } @else if (loaded.claim.state === 'granted' && loaded.claim.holder.member) {
+            @if (!carriedIn() && loaded.claim.lease_class !== 'parked') {
+              <button type="button" class="btn" (click)="startAsk()">Ask {{ first(loaded.claim) }} to hand it over</button>
+            }
+            @if (canBreak()) {
+              <button type="button" class="btn" (click)="openBreak()">Break claim…</button>
+            }
+          }
+        </div>
+        @if (carriedNote(); as note) {
+          <p class="note">{{ note }}</p>
+        }
+        @if (!ownClaim() && loaded.claim.state === 'granted' && !canBreak()) {
+          <p class="note">Only maintainers of {{ projectName() }} and admins can break claims.</p>
+        }
+      }
+    </div>
+  }
+
+
+@if (loaded(); as loaded) {
+  <bt-reason-dialog
+    #breakDialog
+    [heading]="'Break ' + possessive(loaded.claim) + ' claim on ' + pattern() + '?'"
+    [warning]="breakWarning()"
+    [reasonLabel]="'Reason (shown to ' + first(loaded.claim) + ' and kept in the journal)'"
+    [shortMessage]="'Write at least 10 characters, so ' + first(loaded.claim) + ' knows why.'"
+    [confirmLabel]="confirmLabel()"
+    safeLabel="Keep claim"
+    actionLabel="Break claim"
+    busyLabel="Breaking…"
+    [busy]="busy()"
+    [error]="breakError()"
+    (confirmed)="confirmBreak($event)"
+  >
+    <ul class="consequences">
+      @for (line of breakConsequences(); track $index) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}

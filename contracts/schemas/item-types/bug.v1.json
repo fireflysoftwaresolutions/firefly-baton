@@ -1,0 +1,40 @@
+{
+  "ref": "baton:item-type/bug@1",
+  "kind": "item-type",
+  "name": "bug",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Bug",
+  "description": "Behavior that differs from what is expected (R23.1).",
+  "key": "bug",
+  "prefix": "B",
+  "built_in": true,
+  "fields": [],
+  "sections": [
+    {
+      "name": "symptom",
+      "label": "Symptom",
+      "required": true
+    },
+    {
+      "name": "steps_to_reproduce",
+      "label": "Steps to reproduce",
+      "required": false
+    },
+    {
+      "name": "expected",
+      "label": "Expected",
+      "required": false
+    },
+    {
+      "name": "actual",
+      "label": "Actual",
+      "required": false
+    }
+  ],
+  "done_when": [],
+  "required_checks": [],
+  "required_approvals": [],
+  "result_kinds": [],
+  "procedure": "baton:playbook/single-step@1"
+}

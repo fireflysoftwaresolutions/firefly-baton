@@ -1,0 +1,28 @@
+{
+  "ref": "baton:evidence-kind/criterion@1",
+  "kind": "evidence-kind",
+  "name": "criterion",
+  "version": 1,
+  "meta": "baton:meta/evidence-kind@1",
+  "title": "Criterion",
+  "description": "A criterion a person checked, with its text.",
+  "key": "criterion",
+  "entry_schema": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "checked": {
+        "const": true
+      }
+    },
+    "required": [
+      "text",
+      "checked"
+    ],
+    "additionalProperties": false
+  }
+}

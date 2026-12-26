@@ -1,0 +1,218 @@
+<header bt-page-header heading="Work" [trail]="trail()" [context]="context()" [busy]="loading() && !board()">
+  <button class="btn" type="button" popovertarget="list-filter" [attr.aria-label]="filterChips().length ? 'Filter, ' + filterChips().length + ' on' : 'Filter'">
+    <bt-icon name="list-filter" /><span class="btn-text">Filter</span>
+    @if (filterChips().length) {
+      <span class="count" aria-hidden="true">{{ filterChips().length }}</span>
+    }
+  </button>
+  @if (canAdd()) {
+    <button class="btn primary" type="button" (click)="openAddItem()">Add work item</button>
+  }
+</header>
+<bt-work-tabs [project]="key()" current="list" />
+
+<div id="list-filter" class="pop" popover role="dialog" aria-labelledby="list-filter-t">
+  <header><div class="t"><h3 id="list-filter-t">Filter the work</h3></div></header>
+  <label class="field">Milestone
+    <select [value]="milestone() ?? ''" (change)="setParam('milestone', $any($event.target).value)">
+      <option value="">Every milestone</option>
+      @for (option of milestones(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <label class="field">Responsible
+    <select [value]="responsible() ?? ''" (change)="setParam('responsible', $any($event.target).value)">
+      <option value="">Anyone</option>
+      <option value="me">Me and my agents</option>
+      <option value="unassigned">Nobody yet</option>
+      @for (option of people(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" [checked]="overdue() === 'true'" (change)="setParam('overdue', $any($event.target).checked ? 'true' : null)" />Overdue</label>
+  <label class="check"><input type="checkbox" [checked]="blocked() === 'true'" (change)="setParam('blocked', $any($event.target).checked ? 'true' : null)" />Blocked</label>
+  <footer><button class="btn" type="button" popovertarget="list-filter" popovertargetaction="hide">Done</button></footer>
+</div>
+
+@if (filterChips().length) {
+  <div class="filters-on" role="group" aria-label="Filters on">
+    @for (chip of filterChips(); track chip.param) {
+      <span class="chip neutral"><span>{{ chip.label }}</span><button type="button" class="x" [attr.aria-label]="'Remove the filter ' + chip.label" (click)="setParam(chip.param, null)"><bt-icon name="x" [size]="14" /></button></span>
+    }
+    <button class="btn quiet" type="button" (click)="clearFilters()">Clear filters</button>
+  </div>
+}
+
+@if (projects.loaded() && !record()) {
+  <section class="empty" aria-labelledby="list-missing">
+    <h2 id="list-missing">This project is not one you can see</h2>
+    <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
+  </section>
+} @else if (denied()) {
+  <section class="empty" aria-labelledby="list-denied">
+    <h2 id="list-denied">{{ name() }} is visible to its team only</h2>
+    <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+  </section>
+} @else if (failure() && !board()) {
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the work list">
+    Nothing changed. Your agents keep working, and the live board still shows who works where.
+    <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
+  </bt-banner>
+} @else if (!board()) {
+  <section class="region skeleton" aria-busy="true" inert aria-hidden="true">
+    <div class="card list-card">
+      <table class="work-table">
+        <tbody>
+          @for (row of [1, 2, 3, 4]; track row) {
+            <tr>
+              <td><span class="trunc">A work item’s title</span></td>
+              <td><span class="chip">State</span></td>
+              <td><span class="avatar sm"></span><span class="trunc">A person</span></td>
+              <td><span class="trunc">Normal</span></td>
+              <td><span class="trunc">Jan 9</span></td>
+              <td><span class="trunc">A milestone</span></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+} @else if (empty() && !filtered()) {
+  <section class="empty" aria-labelledby="list-empty">
+    <h2 id="list-empty">Add the first piece of work</h2>
+    <p>A work item is anything someone does in {{ name() }}: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.</p>
+    <div class="page-actions">
+      @if (canAdd()) {
+        <button class="btn" type="button" (click)="openAddItem()">Add work item</button>
+      }
+      <a class="btn" [routerLink]="plansLink()">Start from a plan</a>
+    </div>
+    <p class="muted">Work kept in devkit comes over with its import, <code class="key">baton import devkit &lt;path&gt;</code>.</p>
+  </section>
+} @else if (empty()) {
+  <section class="empty" aria-labelledby="list-nomatch">
+    <h2 id="list-nomatch">Nothing open matches these filters</h2>
+    <p>Remove a filter to see more of the work.</p>
+    <div class="page-actions"><button type="button" class="btn" (click)="clearFilters()">Clear filters</button></div>
+  </section>
+} @else {
+  <div class="toolbar">
+    <label class="search">
+      <bt-icon name="search" />
+      <span class="vh">Find work</span>
+      <input type="search" placeholder="Find work by its title or id" [value]="search()" (input)="find($any($event.target).value)" />
+    </label>
+    <label class="field sort">
+      Sort by
+      <select [value]="sortValue()" (change)="sortFromSelect($any($event.target).value)">
+        <option value="">State, then the board’s order</option>
+        @for (column of columns; track column.key) {
+          <option [value]="column.key + ':ascending'">{{ column.label }}, ascending</option>
+          <option [value]="column.key + ':descending'">{{ column.label }}, descending</option>
+        }
+      </select>
+    </label>
+    @if (!sort()) {
+      <span class="end muted order">By state, then the board’s order</span>
+    }
+  </div>
+
+  @if (!rows().length) {
+    <section class="empty" aria-labelledby="list-search-none">
+      <h2 id="list-search-none">Nothing open matches “{{ search().trim() }}”</h2>
+      <p>Search for fewer words, or clear the search to see all {{ listed().length }} open items.</p>
+      <div class="page-actions"><button class="btn" type="button" (click)="clearSearch()">Clear the search</button></div>
+    </section>
+  } @else {
+    <section class="region" aria-labelledby="list-caption">
+      <div class="card list-card">
+        <table class="work-table">
+          <caption id="list-caption" class="vh">Open work and the backlog in {{ name() }}</caption>
+          <colgroup>
+            <col class="c-work" />
+            <col class="c-state" />
+            <col class="c-who" />
+            <col class="c-priority" />
+            <col class="c-due" />
+            <col class="c-milestone" />
+          </colgroup>
+          <thead>
+            <tr>
+              @for (column of columns; track column.key) {
+                <th scope="col" [attr.aria-sort]="ariaSort(column.key)">
+                  <button type="button" aria-description="Sortable" (click)="sortBy(column.key)">
+                    {{ column.label }}<bt-icon class="dir" name="chevron-down" [size]="14" />
+                  </button>
+                </th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (card of rows(); track card.id) {
+              <tr [attr.data-item]="card.id">
+                <td class="work" data-label="Work">
+                  <span class="work-cell">
+                    <bt-icon [name]="kind(card).icon" />
+                    <a class="row-link trunc" [routerLink]="['/items', card.id]" dir="auto">{{ card.title }}<span class="vh">, {{ kind(card).word }}, {{ card.id }}</span></a>
+                  </span>
+                </td>
+                <td data-label="State">
+                  @if (chip(card); as state) {
+                    <bt-state-chip [group]="state.group" [state]="state.state" />
+                  }
+                </td>
+                <td data-label="Responsible">
+                  <span class="who">
+                    @if (card.responsible; as who) {
+                      @if (who.kind === 'team') {
+                        <bt-team-mark [name]="who.team?.name ?? 'A team'" />
+                      } @else if (who.agent) {
+                        <bt-agent-mark [person]="who.member?.display_name ?? 'A former member'" [agent]="who.agent.label ?? 'Agent'" />
+                      } @else {
+                        <bt-avatar size="sm" [name]="who.member?.display_name ?? 'A former member'" />
+                      }
+                      <span class="trunc">{{ whoWords(card) }}</span>
+                    } @else {
+                      <span class="nobody" aria-hidden="true"></span><span class="trunc muted">Nobody yet</span>
+                    }
+                  </span>
+                </td>
+                <td data-label="Priority"><span class="trunc" [class.muted]="card.priority === 'normal'">{{ priorityWords(card) }}</span></td>
+                <td data-label="Due">
+                  @if (due(card); as due) {
+                    @if (card.overdue) {
+                      <span class="warn-text overdue"><bt-icon name="calendar-clock" [size]="14" /><time [attr.datetime]="card.due_date">Overdue, {{ due }}</time></span>
+                    } @else {
+                      <time class="trunc" [attr.datetime]="card.due_date">{{ due }}</time>
+                    }
+                  } @else {
+                    <span class="trunc muted">No date</span>
+                  }
+                </td>
+                <td data-label="Milestone">
+                  @if (card.milestone; as milestone) {
+                    <span class="trunc">{{ milestone.name }}</span>
+                  } @else {
+                    <span class="trunc muted">None</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="vh" role="status">{{ sortStatus() }}</p>
+    </section>
+    @if (rest(); as rest) {
+      <p class="rest muted">
+        {{ rest.missing }} more {{ rest.missing === 1 ? 'item is' : 'items are' }} not listed yet.
+        <button class="btn" type="button" [btBusy]="loadingRest()" (click)="showRest()">{{ loadingRest() ? 'Reading the rest…' : 'Show the rest' }}</button>
+      </p>
+    }
+  }
+}
+
+<bt-add-item-dialog #addDialog [project]="record()" (added)="onAdded($event)" />

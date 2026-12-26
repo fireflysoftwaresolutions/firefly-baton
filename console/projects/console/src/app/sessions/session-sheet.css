@@ -1,0 +1,49 @@
+h3 {
+  font: var(--type-label);
+  color: var(--muted);
+  margin-bottom: var(--space-2);
+}
+.claims {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.claims > li {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* The actions join the sheet's foot row, as a class: a strict style policy refuses style attributes. */
+.actions.flow {
+  display: contents;
+}
+
+/* Its sub-agents (D932): each on its own lines, the label whole; the ended ones in muted ink. */
+.lanes {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lanes > li {
+  display: grid;
+  gap: var(--space-1);
+  border-radius: var(--radius-sm);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+}
+.lanes > li:focus-visible,
+#sub-agents-title:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.lanes .label {
+  font: var(--type-strong);
+}
+.lanes > li.ended {
+  color: var(--muted);
+}
+.lanes > li.ended .label {
+  font: var(--type-body);
+}

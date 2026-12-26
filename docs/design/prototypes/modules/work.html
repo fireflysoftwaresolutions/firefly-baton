@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work · EU fee launch · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="work">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|By person"></span><span data-state-label="empty|No work yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- Project, Work. The question: what has to be done, who is responsible for each part, and what is in the way?
+       Work is the one home of responsibility: the board by person, the list, plans and milestones are its views,
+       and Give to… (the ⇄ on every card, and in the card's sheet) is the one way to change who does a card or a step. -->
+  <header class="page-head">
+    <div class="titles">
+      <nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <h1>Work</h1>
+      <p class="context" data-state="full" data-count="board"></p>
+      <p class="context" data-state="empty">EU fee launch has no work items yet</p>
+      <p class="context" data-state="loading" role="status">Loading the work of EU fee launch…</p>
+      <p class="context" data-state="error">The work of EU fee launch could not load</p>
+    </div>
+    <div class="page-actions">
+      <span data-time-control></span>
+      <button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="btn-text">Group: Person</span></button>
+      <button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg><span class="btn-text">Filter</span></button>
+      <button class="btn primary" type="button" data-state="full empty">Add work item</button>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Views of the work">
+    <a href="work.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-square-kanban"/></svg>Board</a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg>Plans<span class="count">3</span></a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg>Milestones<span class="count">2</span></a>
+  </nav>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the work of EU fee launch</b><span>Nothing changed. Your agents keep working, and Live still shows who works now.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <section class="region" aria-labelledby="board-t" data-state="full">
+    <h2 class="vh" id="board-t">Work board, by person</h2>
+    <p class="toolbar-note muted">Backlog and Canceled are hidden: 1 item in the backlog. <button class="btn quiet" type="button">Show columns</button></p>
+    <div class="wb" id="wb" style="--wb-cols:repeat(5,minmax(12rem,1fr))"></div>
+  </section>
+
+  <section class="region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <div class="wb" style="--wb-cols:repeat(5,minmax(12rem,1fr))"><div class="wb-heads"><div class="wb-head"><p class="title">Ready</p></div><div class="wb-head"><p class="title">In progress</p></div><div class="wb-head"><p class="title">Blocked</p></div><div class="wb-head"><p class="title">In review</p></div><div class="wb-head"><p class="title">Done</p></div></div></div>
+  </section>
+
+  <section class="empty" data-state="empty">
+    <h2>No work in EU fee launch yet</h2>
+    <p>Add the first piece of work, such as a section of a report, a dataset to check or a question to research, and give it to someone.</p>
+  </section>
+</main>
+</div>
+
+
+<dialog class="sheet" id="sheet-card" aria-labelledby="card-t">
+  <div class="sheet-head"><div style="flex:1;min-width:0"><h2 id="card-t" data-card-title></h2><p class="context" data-card-id></p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body"><dl class="facts" data-card-facts></dl><p class="warn-text" data-card-way hidden></p></div>
+  <div class="sheet-foot"><a class="btn" href="#" data-card-open>Open the item</a><button class="btn" type="button">Move to…</button><button class="btn" type="button" data-give-from-sheet><svg class="i" aria-hidden="true"><use href="#i-arrow-right-left"/></svg><span class="btn-text">Give to…</span></button></div>
+</dialog>
+
+<dialog id="dlg-give" aria-labelledby="gv-t">
+  <form class="dlg give-dlg" method="dialog">
+    <h1 id="gv-t" data-give-q></h1>
+    <fieldset class="choice give-list"><legend>Who does it next</legend>
+      <div class="give-find" data-give-find hidden><label class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span class="vh">Find a person</span><input type="search" placeholder="Find a person" autocomplete="off" data-give-q-input aria-describedby="gv-found"></label><p class="give-found muted" id="gv-found" role="status" data-give-found></p></div>
+      <div class="give-scroll" data-give-list></div></fieldset>
+    <ul class="consequences" data-give-lines aria-live="polite"></ul>
+    <label class="field"><span data-give-why>Why</span><textarea data-give-reason></textarea></label>
+    <div class="actions"><button class="btn" value="cancel" data-give-keep></button><button class="btn primary" value="go" data-give-go disabled></button></div>
+  </form>
+</dialog>
+
+<script src="../fixture-work.js"></script>
+<script>
+// The work board of EU fee launch by person, from the shared fixture; every card has Give to… (prototype only).
+(() => {
+  const W = window.WORK, P = W.people;
+  const cols = W.columns.filter(([k]) => k !== 'backlog');
+  const ic = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const chipOf = it => it.take ? `<p class="chips"><span class="chip q-open">${ic('hand')}<span>${it.take.split(' ')[0]} asks to take</span></span></p>`
+    : it.marks && it.marks[0] ? `<p class="chips"><span class="chip ${it.marks[0][0]}">${ic(it.marks[0][1])}<span>${it.marks[0][2]}</span></span></p>` : '';
+  const card = it => {
+    const [kind, k] = W.kinds[it.kind];
+    const notes = [];
+    if (it.blocked) notes.push(`<p class="note warn-text">${ic('octagon-alert')}<span>Blocked by ${it.blocked}</span></p>`);
+    if (it.steps) notes.push(`<p class="note muted">${ic('route')}<span>Step ${it.steps}</span></p>`);
+    if (it.waiting) notes.push(`<p class="note muted">${ic('hourglass')}<span>${it.waiting} waits for it</span></p>`);
+    if (it.who.person && P[it.who.person].away) notes.push(`<p class="note warn-text">${ic('plane')}<span>Away until ${P[it.who.person].away}</span></p>`);
+    const due = it.overdue ? `<span class="due warn-text">${ic('calendar-clock')}Overdue, due ${it.due}</span>` : it.due ? `<span class="due">Due ${it.due}</span>` : '';
+    return `<article class="wcard" tabindex="0" aria-labelledby="t-${it.id}" data-item="${it.id}"><p class="wtitle"><button class="wlink" type="button" id="t-${it.id}" data-open="sheet-card">${it.title}</button></p>
+      <p class="meta">${ic(k)}<span class="trunc">${kind}, ${it.key && it.source.includes('/') ? `<span class="key">${it.source}</span>` : it.source}</span></p>${notes.join('')}${chipOf(it)}
+      <footer>${W.mark(it.who)}${due}</footer>
+      <div class="grab"><button class="btn quiet icon" type="button" data-give="${it.id}" aria-label="Give ${it.title} to…" data-tip="Give to…">${ic('arrow-right-left')}</button></div></article>`;
+  };
+  const items = W.items.filter(i => i.state !== 'backlog');
+  const lanes = [['none', 'Nobody yet', '<span class="nobody" aria-hidden="true"></span>', items.filter(i => !i.who.person && !i.who.team)],
+    ['team', 'Payments team', '<span class="team-mark" aria-hidden="true">PA</span>', items.filter(i => i.who.team), 'the first to take it holds it']];
+  for (const [k, p] of Object.entries(P).sort((a, b) => a[1].name.localeCompare(b[1].name))) lanes.push([k, p.name + (p.you ? ' (you)' : ''), `<span class="avatar sm" aria-hidden="true">${p.ini}</span>`, items.filter(i => i.who.person === k), p.away ? `away until ${p.away}` : '']);
+  const heads = cols.map(([k, l, lim]) => { const n = items.filter(i => i.state === k).length; return `<div class="wb-head"><h3>${l}</h3><span class="wip${lim && n > lim ? ' over' : ''}">${lim && n > lim ? ic('triangle-alert') : ''}${lim ? `${n} of ${lim}` : n}</span></div>`; }).join('');
+  document.getElementById('wb').innerHTML = `<div class="wb-heads">${heads}</div>` + lanes.map(([k, name, m, list, note]) => {
+    const cells = cols.map(([c, l]) => `<div class="wb-col" role="group" aria-label="${l}, ${name}">${list.filter(i => i.state === c).map(card).join('')}</div>`).join('');
+    return `<div class="wb-lane"><button class="wb-lane-head" type="button" aria-expanded="true" aria-controls="lane-${k}">${ic('chevron-down').replace('class="i"', 'class="i tw"')}${m}<span>${name}</span><span class="muted">${list.length} ${list.length === 1 ? 'card' : 'cards'}</span>${note ? `<span class="lane-note${/away/.test(note) ? ' warn-text' : ' muted'}">${/away/.test(note) ? ic('plane') : ''}${note}</span>` : ''}</button><div class="wb-lane-cols" id="lane-${k}">${cells}</div></div>`;
+  }).join('');
+  // Give to…: one dialog everywhere. The person is chosen in it, with each one's open work and away dates, and the
+  // consequences follow the choice before anything changes.
+  const byId = Object.fromEntries(W.items.map(i => [i.id, i]));
+  let giving = null;
+  const first = n => n.split(' ')[0];
+  const holder = it => it.who.person ? P[it.who.person] : null;
+  // A project of more than 8 people (people=many adds the 7 who have no card on this board) gets Find a person.
+  const more = new URLSearchParams(location.search).get('people') === 'many' ? {
+    omar: {name: 'Omar Haddad', ini: 'OH', team: 'Payments', load: [2, 5]}, ida: {name: 'Ida Novak', ini: 'IN', team: 'Ledger', load: [1, 4]},
+    tom: {name: 'Tom Nguyen', ini: 'TN', team: 'Payments', load: [3, 4]}, mara: {name: 'Mara Costa', ini: 'MC', team: 'Payments', load: [3, 5]},
+    jonas: {name: 'Jonas Weber', ini: 'JW', team: 'Ledger', load: [2, 4]}, priya: {name: 'Priya Nair', ini: 'PN', team: 'Payments', load: [0, 3]},
+    sofia: {name: 'Sofia Marin', ini: 'SM', team: 'Payments', load: [4, 5], away: 'Jan 8'},
+  } : {};
+  const everyone = {...P, ...more};
+  // Teams follow the people under their own heading (D278: R54 allows a team as responsible).
+  const teams = {payments: {name: 'Payments team', ini: 'PA'}, ledger: {name: 'Ledger team', ini: 'LE'}};
+  for (const [k, t] of Object.entries(teams)) {
+    t.size = Object.values(everyone).filter(p => p.team.toLowerCase() === k).length;
+    t.open = W.items.filter(i => W.isOpen(i) && i.who.team === k).length;
+  }
+  const pick = k => k.startsWith('team:') ? {...teams[k.slice(5)], isTeam: true} : everyone[k];
+  const label = t => t.isTeam ? `the ${t.name}` : t.name;
+  const short = t => t.isTeam ? `the ${t.name}` : first(t.name);
+  const open = it => {
+    const now = holder(it);
+    const nowTeam = it.who.team;
+    document.querySelector('[data-give-q]').textContent = `Give ${it.title} to…`;
+    const opt = (k, title, explain, has, warn) => `<label class="opt"><input type="radio" name="give-to" value="${k}"${has ? ' disabled' : ''}><b>${title}</b><span class="explain${warn ? ' warn-text' : ''}">${explain}</span></label>`;
+    const people = Object.entries(everyone).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, p]) => {
+      const has = now === p, room = `${p.load[0]} of ${p.load[1]} open`;
+      return opt(k, p.name + (p.you ? ' (you)' : ''), has ? 'Has it now' : p.away ? `${room}, away until ${p.away}` : room, has, p.away && !has);
+    }).join('');
+    const teamRows = Object.entries(teams).map(([k, t]) => {
+      const has = nowTeam === k;
+      return opt(`team:${k}`, t.name, has ? 'Has it now' : `${t.size} people, ${t.open ? `${t.open} open in its lane` : 'nothing in its lane'}`, has, false);
+    }).join('');
+    document.querySelector('[data-give-list]').innerHTML = `<div class="give-group" role="group" aria-labelledby="gv-people"><p class="give-head" id="gv-people">People</p><div class="give-opts">${people}</div></div>`
+      + `<div class="give-group" role="group" aria-labelledby="gv-teams"><p class="give-head" id="gv-teams">Teams</p><div class="give-opts">${teamRows}</div></div>`
+      ;
+    const many = Object.keys(everyone).length > 8;
+    const find = document.querySelector('[data-give-find]');
+    find.hidden = !many;
+    document.querySelector('[data-give-q-input]').value = '';
+    document.querySelector('[data-give-found]').textContent = '';
+    document.querySelector('[data-give-list]').classList.toggle('many', many);
+    document.querySelector('[data-give-lines]').innerHTML = '';
+    document.querySelector('[data-give-why]').textContent = now ? `Why, shown to ${first(now.name)} and the person you choose` : 'Why, shown to the person you choose';
+    document.querySelector('[data-give-reason]').value = '';
+    document.querySelector('[data-give-keep]').textContent = now ? `Keep it with ${first(now.name)}` : nowTeam ? `Keep it with the ${teams[nowTeam].name}` : 'Cancel';
+    const go = document.querySelector('[data-give-go]');
+    go.textContent = 'Give it'; go.disabled = true;
+    document.getElementById('dlg-give').showModal();
+    (many ? document.querySelector('[data-give-q-input]') : document.querySelector('[data-give-list] input:not(:disabled)'))?.focus();
+  };
+  // Find a person filters people and teams by any part of the name as you type; the chosen one stays in view.
+  const filter = q => {
+    const words = q.trim().toLowerCase();
+    let people = 0, teamsShown = 0;
+    for (const g of document.querySelectorAll('[data-give-list] .give-group')) {
+      let shown = 0;
+      for (const o of g.querySelectorAll('.opt')) {
+        const hit = !words || o.querySelector('b').textContent.toLowerCase().includes(words) || o.querySelector('input').checked;
+        o.hidden = !hit; if (hit) shown++;
+      }
+      g.hidden = !shown;
+      if (g.getAttribute('aria-labelledby') === 'gv-people') people = shown; else teamsShown = shown;
+    }
+    const found = [people && `${people} ${people === 1 ? 'person' : 'people'}`, teamsShown && `${teamsShown} ${teamsShown === 1 ? 'team' : 'teams'}`].filter(Boolean);
+    document.querySelector('[data-give-found]').textContent = !words ? '' : found.length
+      ? `${found.join(' and ')} ${people + teamsShown === 1 ? 'matches' : 'match'}` : `Nobody in EU fee launch matches “${q.trim()}”. Search by first or last name, or by team.`;
+  };
+  document.addEventListener('input', e => { if (e.target.matches('[data-give-q-input]')) filter(e.target.value); });
+  const choose = (it, k) => {
+    const to = pick(k), now = holder(it);
+    const lines = [];
+    if (now) lines.push(now.away ? `${now.name} is away until ${now.away} and sees your reason when back.` : `${now.name} is told, with your reason.`);
+    else if (it.who.team) lines.push(`It leaves the ${teams[it.who.team].name}’s lane.`);
+    lines.push(to.isTeam ? `It goes to the ${to.name}’s lane: the first of its ${to.size} people to take it holds it.`
+      : `${to.name} finds it in the inbox. ${first(to.name)} has ${to.load[0]} of ${to.load[1]} open, ${to.load[0] + 1} after this.`);
+    document.querySelector('[data-give-lines]').innerHTML = lines.map(l => `<li>${l}</li>`).join('');
+    document.querySelector('[data-give-why]').textContent = now ? `Why, shown to ${first(now.name)} and ${short(to)}` : `Why, shown to ${short(to)}`;
+    const r = document.querySelector('[data-give-reason]');
+    if (!r.value && it.id === 'F-ii8w0fqy8nb2' && k === 'cara') r.value = 'Raj is away until Jan 6 and the tests are due Jan 12.';
+    const go = document.querySelector('[data-give-go]');
+    go.textContent = `Give it to ${short(to)}`; go.disabled = false;
+    go.dataset.toast = `Given to ${label(to)}.${now ? ` ${first(now.name)} ${now.away ? 'sees your reason when back' : 'is told'}.` : ''}`;
+  };
+  document.addEventListener('change', e => { if (e.target.name === 'give-to' && giving) choose(giving, e.target.value); });
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-give]');
+    if (g) { giving = byId[g.dataset.give]; open(giving); document.getElementById('dlg-give').returnFocusTo = g; return; }
+    if (e.target.closest('[data-give-from-sheet]')) { open(giving); return; }
+    const w = e.target.closest('.wlink');
+    if (w) {
+      const it = giving = byId[w.closest('[data-item]').dataset.item];
+      document.querySelector('[data-card-title]').textContent = it.title;
+      document.querySelector('[data-card-id]').textContent = `${W.kinds[it.kind][0]}, ${it.id}`;
+      const st = Object.fromEntries(W.columns.map(([k, l]) => [k, l]));
+      document.querySelector('[data-card-facts]').innerHTML = `<dt>State</dt><dd>${st[it.state]}</dd><dt>Responsible</dt><dd>${W.name(it.who)}</dd><dt>Due</dt><dd>${it.due || 'No due date'}</dd><dt>Milestone</dt><dd>${it.milestone || 'None'}</dd><dt>Works in</dt><dd>${it.source}</dd>`;
+      const way = document.querySelector('[data-card-way]');
+      way.hidden = !it.blocked; way.textContent = it.blocked ? `Blocked by ${it.blocked}.` : '';
+    }
+  });
+  const g0 = new URLSearchParams(location.search).get('give');
+  if (g0 && byId[g0]) { giving = byId[g0]; open(giving); const q = new URLSearchParams(location.search).get('find'); if (q) { document.querySelector('[data-give-q-input]').value = q; filter(q); } }
+  const c = W.count();
+  for (const el of document.querySelectorAll('[data-count="board"]')) el.textContent = `${c.open} open items and ${c.done} done in EU fee launch; ${c.nobody} ${c.nobody === 1 ? 'has' : 'have'} nobody on them`;
+})();
+</script>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

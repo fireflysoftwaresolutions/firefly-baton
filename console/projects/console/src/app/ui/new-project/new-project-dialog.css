@@ -1,0 +1,48 @@
+/* New project: a form on the reading width, in the order of the decision. Role tokens and the --space-* scale only. */
+/* On the reading width; below 760 px the system's modal rule makes it full screen. */
+@media (min-width: 760px) {
+  dialog.new-project {
+    max-width: min(var(--layout-reading-max), calc(100vw - 2 * var(--space-4)));
+  }
+}
+.new-project .field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.new-project .field > label {
+  font: var(--type-label);
+}
+.new-project .choice legend {
+  padding: 0;
+}
+.new-project .key-input {
+  font: var(--type-code);
+}
+/* A key in the hint keeps its end visible: it is the part the person just typed. */
+.new-project .hint .key {
+  overflow-wrap: anywhere;
+}
+.new-project .row2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.new-project .row2 select {
+  width: 100%;
+}
+.new-project .failed {
+  display: flex;
+  gap: var(--space-1);
+  align-items: flex-start;
+  color: var(--danger-ink);
+}
+.new-project .failed bt-icon {
+  flex: none;
+  margin-top: 3px;
+}
+@media (max-width: 759px) {
+  .new-project .row2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

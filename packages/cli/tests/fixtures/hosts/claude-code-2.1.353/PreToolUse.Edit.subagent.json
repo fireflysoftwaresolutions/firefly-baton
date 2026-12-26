@@ -1,0 +1,25 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000003",
+  "transcript_path": "/Users/dev/.claude/projects/-Users-dev-src-demo/00000000-0000-4000-8000-000000000003.jsonl",
+  "cwd": "/Users/dev/src/demo",
+  "prompt_id": "00000000-0000-4000-8000-000000000004",
+  "permission_mode": "bypassPermissions",
+  "agent_id": "a0000000000000001",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/Users/dev/src/demo/notes.txt",
+    "old_string": "hello world",
+    "new_string": "hello baton",
+    "replace_all": false
+  },
+  "tool_use_id": "toolu_01Fixture0000000000000006"
+}

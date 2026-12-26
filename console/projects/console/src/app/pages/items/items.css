@@ -1,0 +1,178 @@
+/* The work list: one table of the open work and the backlog in a list card, rows like the system's row list
+   (40 px, 8 by 16 padding, a line between rows, the whole row one target). Role tokens and the --space-* scale only. */
+.list-card {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+.work-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+/* After My work's column template (console.md): State, Priority and Due take their content's width, and Work,
+   Responsible and Milestone share the rest as 32 to 26 to 18, so "Cara Lind · Claude Code", "Overdue, Dec 20" and
+   "Pricing proposal" show whole at 1440 px. A fixed table gives its percentage columns the rest, in proportion, so
+   narrower windows shrink them together and the table never outgrows its card. */
+.work-table .c-work {
+  width: 32%;
+}
+.work-table .c-state {
+  width: 9.5rem;
+}
+.work-table .c-who {
+  width: 26%;
+}
+.work-table .c-priority {
+  width: 6.5rem;
+}
+.work-table .c-due {
+  width: 10.5rem;
+}
+.work-table .c-milestone {
+  width: 18%;
+}
+.work-table th {
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  font: var(--type-label);
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+}
+.work-table th > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-6);
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.work-table th > button:hover {
+  color: var(--text);
+}
+.work-table th > button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 0;
+}
+.work-table th .dir {
+  visibility: hidden;
+}
+.work-table th[aria-sort] {
+  color: var(--text);
+}
+.work-table th[aria-sort] .dir {
+  visibility: visible;
+}
+.work-table th[aria-sort='ascending'] .dir {
+  transform: rotate(180deg);
+}
+.work-table td {
+  height: var(--layout-row-default);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  font: var(--type-body);
+  vertical-align: middle;
+}
+.work-table tbody tr {
+  position: relative;
+}
+.work-table tbody tr:has(.row-link:hover) {
+  background: var(--hover);
+}
+.work-table .row-link:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+.work-table .warn-text {
+  color: var(--warning-ink);
+}
+.work-table .work-cell,
+.work-table .who,
+.work-table .overdue {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.work-table .work-cell > bt-icon {
+  flex: none;
+  color: var(--muted);
+}
+.work-table .trunc {
+  display: block;
+  min-width: 0;
+}
+.work-table .work-cell .row-link {
+  flex: 1;
+}
+.toolbar .sort {
+  display: none;
+}
+.rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+@media (max-width: 759px) {
+  .toolbar .order {
+    display: none;
+  }
+  .toolbar .sort {
+    display: grid;
+    flex: 1 1 100%;
+  }
+  .work-table,
+  .work-table tbody,
+  .work-table tr,
+  .work-table td {
+    display: block;
+  }
+  .work-table thead,
+  .work-table colgroup {
+    display: none;
+  }
+  .work-table tbody tr {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+  }
+  .work-table tbody tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .work-table td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .work-table .work-cell {
+    min-height: var(--layout-target-touch);
+  }
+  .work-table .work-cell .row-link {
+    white-space: normal;
+  }
+  .work-table td:not(.work) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--space-6);
+  }
+  /* An agent's badge sits 6 px under its person's mark: the cell keeps it inside. */
+  .work-table td[data-label='Responsible'] {
+    padding-block-end: var(--space-2);
+  }
+  .work-table td:not(.work)::before {
+    content: attr(data-label);
+    flex: none;
+    min-width: 6rem;
+    font: var(--type-caption);
+    color: var(--muted);
+  }
+}

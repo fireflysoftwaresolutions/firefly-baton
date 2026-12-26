@@ -1,0 +1,43 @@
+{
+  "ref": "baton:result-kind/pull_request@1",
+  "kind": "result-kind",
+  "name": "pull_request",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Pull request",
+  "description": "A pull or merge request (R33.1).",
+  "key": "pull_request",
+  "natural_key": "pr:{url}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 3,
+        "maxLength": 2048
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "pr_state": {
+        "enum": [
+          "open",
+          "merged",
+          "closed"
+        ]
+      },
+      "repository": {
+        "type": "string",
+        "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$"
+      }
+    },
+    "required": [
+      "url",
+      "number"
+    ],
+    "additionalProperties": false
+  }
+}

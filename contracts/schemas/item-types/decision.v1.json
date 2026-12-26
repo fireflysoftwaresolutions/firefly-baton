@@ -1,0 +1,39 @@
+{
+  "ref": "baton:item-type/decision@1",
+  "kind": "item-type",
+  "name": "decision",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Decision",
+  "description": "Decide between options with a recommendation (R41.3).",
+  "key": "decision",
+  "prefix": "DEC",
+  "built_in": true,
+  "fields": [],
+  "sections": [
+    {
+      "name": "question",
+      "label": "Question",
+      "required": true
+    },
+    {
+      "name": "options",
+      "label": "Options",
+      "required": true
+    },
+    {
+      "name": "recommendation",
+      "label": "Recommendation",
+      "required": false
+    }
+  ],
+  "done_when": [
+    "The decision is recorded."
+  ],
+  "required_checks": [],
+  "required_approvals": [],
+  "result_kinds": [
+    "decision"
+  ],
+  "procedure": "baton:playbook/single-step@1"
+}

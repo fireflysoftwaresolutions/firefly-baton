@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My work · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="mine">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|Items and steps"></span><span data-state-label="empty|Nothing on you"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- You, My work (console.md, My work; D480 to D482). The question: what am I and my agents responsible for, in
+       every project? One row list per project, items and steps in one list in the read's order; a step row carries its
+       number in the tile and names its item; the context line puts the total first. Lea Park at the fixture moment. -->
+  <header class="page-head">
+    <div class="titles">
+      <p class="trail"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span>You</span></p>
+      <h1>My work</h1>
+      <p class="context" data-state="full">4 open for you and Claude Cowork: 3 items and 1 step in 2 projects</p>
+      <p class="context" data-state="empty">Nothing is on you or your agents</p>
+      <p class="context" data-state="loading" role="status">Loading your work…</p>
+      <p class="context" data-state="error">Your work could not load</p>
+    </div>
+  </header>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load your work</b><span>Nothing changed, and your agents keep working. Your Inbox still shows what waits for you. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <div class="mine-cards" data-state="full">
+  <section class="card list mine-list region" aria-labelledby="m1">
+    <header><div class="t"><h2 class="title" id="m1">EU fee launch</h2><p class="meta">Payments team</p></div><a class="btn quiet open-work" href="work.html">Open Work in EU fee launch</a></header>
+    <div class="row-head" aria-hidden="true"><span>Work</span><span>State</span><span>Who does it</span><span class="end">Due</span></div>
+    <ul class="row-list lined">
+      <li class="row-item"><span class="cell work"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg></span><span class="stack"><a class="row-link trunc" href="#">2 Market size</a><span class="caption trunc">Writing</span></span></span><span class="cell state"><span class="stack"><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg><span>In review</span></span></span></span><span class="cell who"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell end due-cell"><span class="due-word">Due </span><span class="due trunc">Jan 7</span></span></li>
+      <li class="row-item"><span class="cell work"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg></span><span class="stack"><a class="row-link trunc" href="#">3 Fees by country</a><span class="caption trunc">Writing</span></span></span><span class="cell state"><span class="stack"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>In progress</span></span></span></span><span class="cell who by-agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="trunc">Lea Park · Claude Cowork</span></span><span class="cell end due-cell"><span class="due-word">Due </span><span class="due trunc">Jan 9</span></span></li>
+      <li class="row-item"><span class="cell work"><span class="kind-tile n" aria-hidden="true">8</span><span class="stack"><a class="row-link trunc" href="live.html"><span class="vh">8 </span>Review and approve</a><span class="caption trunc">Step of EU fee benchmarks</span></span></span><span class="cell state"><span class="stack"><span class="chip st-pending"><svg class="i" aria-hidden="true"><use href="#i-circle-dashed"/></svg><span>Pending</span></span><span class="under trunc">Waits for 7 Write the report</span></span></span><span class="cell who"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell end due-cell"><span class="due-word">Due </span><span class="due trunc">Jan 9</span></span></li>
+    </ul>
+  </section>
+  <section class="card list mine-list region" aria-labelledby="m2">
+    <header><div class="t"><h2 class="title" id="m2">Payments</h2><p class="meta">Payments team</p></div><a class="btn quiet open-work" href="work.html?project=payments">Open Work in Payments</a></header>
+    <div class="row-head" aria-hidden="true"><span>Work</span><span>State</span><span>Who does it</span><span class="end">Due</span></div>
+    <ul class="row-list lined">
+      <li class="row-item"><span class="cell work"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg></span><span class="stack"><a class="row-link trunc" href="#">Export paging</a><span class="caption trunc">Task</span></span></span><span class="cell state"><span class="stack"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>In progress</span></span></span></span><span class="cell who"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell end due-cell muted"><span class="due trunc">No date</span></span></li>
+    </ul>
+  </section>
+  </div>
+
+  <section class="card list mine-list skeleton" aria-busy="true" inert data-state="loading">
+    <header><div class="t"><p class="title">EU fee launch</p><p class="meta">Payments team</p></div><span class="btn quiet open-work">Open Work in a project</span></header>
+    <div class="row-head"><span>Work</span><span>State</span><span>Who does it</span><span class="end">Due</span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell work"><span class="kind-tile"></span><span class="stack"><span class="row-link trunc">2 Market size</span><span class="caption trunc">Writing</span></span></span><span class="cell state"><span class="stack"><span class="chip">In review</span></span></span><span class="cell who"><span class="avatar sm"></span><span class="trunc">Someone on it</span></span><span class="cell end due-cell"><span class="trunc">Jan 7</span></span></div>
+      <div class="row-item"><span class="cell work"><span class="kind-tile"></span><span class="stack"><span class="row-link trunc">3 Fees by country</span><span class="caption trunc">Writing</span></span></span><span class="cell state"><span class="stack"><span class="chip">In progress</span></span></span><span class="cell who"><span class="avatar sm"></span><span class="trunc">Someone on it</span></span><span class="cell end due-cell"><span class="trunc">Jan 9</span></span></div>
+      <div class="row-item"><span class="cell work"><span class="kind-tile"></span><span class="stack"><span class="row-link trunc">Review and approve</span><span class="caption trunc">Step of a study</span></span></span><span class="cell state"><span class="stack"><span class="chip">Pending</span></span></span><span class="cell who"><span class="avatar sm"></span><span class="trunc">Someone on it</span></span><span class="cell end due-cell"><span class="trunc">Jan 9</span></span></div>
+    </div>
+  </section>
+
+  <section class="empty" data-state="empty">
+    <h2>How work gets here</h2>
+    <p>An item or a step is yours when someone gives it to you or your agent, or when you take it. It stays here, from every project, until it closes.</p>
+    <p><a class="btn" href="work.html">Find work in EU fee launch</a></p>
+  </section>
+
+  <!-- The team line (D472): the work given to the reader's teams that nobody has taken, never listed as rows. -->
+  <div class="team-line" data-state="full"><span class="icon" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg></span><p><span class="sentence">2 items given to the Payments team wait for one of you to take them.</span> <a href="inbox.html">Open the Inbox</a></p></div>
+</main>
+</div>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

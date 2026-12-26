@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1192" height="656" viewBox="0 0 1192 656" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">How the CLI installs without an index</title>
+<desc id="dk-desc">The paste command fetches the release's install script, which checks the pinned uv and the release's requirements file by SHA-256, then installs baton's four wheels from the release and third-party wheels from PyPI, every file by hash; no index is asked for baton's names.</desc>
+<rect width="1192" height="656" fill="#10110F"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">HOW THE CLI INSTALLS WITHOUT AN INDEX</text>
+<g transform="translate(96.0,152.0)">
+<rect x="-32.0" y="-48.0" width="656.0" height="312.0" rx="12" fill="#1A1B17" stroke="#2E302A" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="-16.0" y="-24.0" font-size="12" font-weight="600" fill="#BFB8AB" text-anchor="start" letter-spacing="0.48">GITHUB RELEASE V&lt;V&gt;, IMMUTABLE</text>
+<path d="M228.0,192.0 L396.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="404.0,192.0 396.0,196.0 396.0,188.0" fill="#BFB8AB"/>
+<rect x="257.4" y="180.0" width="117.1" height="24.0" rx="11.0" fill="#1A1B17"/>
+<text x="316.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">checks SHA-256</text>
+<path d="M112.0,232.0 L112.0,352.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="112.0,360.0 108.0,352.0 116.0,352.0" fill="#BFB8AB"/>
+<rect x="53.4" y="284.0" width="117.1" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="112.0" y="300.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">checks SHA-256</text>
+<path d="M604.0,192.0 L820.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="828.0,192.0 820.0,196.0 820.0,188.0" fill="#BFB8AB"/>
+<rect x="666.4" y="180.0" width="99.1" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="716.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">pins every file</text>
+<path d="M604.0,40.0 L916.0,40.0 Q928.0,40.0 928.0,52.0 L928.0,144.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="928.0,152.0 924.0,144.0 932.0,144.0" fill="#BFB8AB"/>
+<rect x="705.5" y="28.0" width="121.1" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="766.0" y="44.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">by URL and hash</text>
+<path d="M928.0,360.0 L928.0,239.5" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="928.0,232.0 932.0,240.0 924.0,240.0" fill="#BFB8AB"/>
+<rect x="896.2" y="284.0" width="63.6" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="928.0" y="300.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">by hash</text>
+<rect x="-4.0" y="152.0" width="232.0" height="80.0" rx="6.0" fill="#2C2416" stroke="#FFB34A" stroke-width="1.5"/>
+<text x="112.0" y="186.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">install script</text>
+<text x="112.0" y="208.0" font-size="13" font-weight="400" fill="#FFB34A" text-anchor="middle">fetched by the paste command</text>
+<rect x="-4.0" y="360.0" width="232.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
+<text x="112.0" y="394.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">uv 0.13.7</text>
+<text x="112.0" y="416.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">astral-sh/uv release</text>
+<rect x="404.0" y="152.0" width="200.0" height="80.0" rx="6.0" fill="#2C2416" stroke="#FFB34A" stroke-width="1.5"/>
+<text x="504.0" y="186.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">requirements file</text>
+<text x="504.0" y="208.0" font-size="13" font-weight="400" fill="#FFB34A" text-anchor="middle">every file's SHA-256</text>
+<rect x="404.0" y="0.0" width="200.0" height="80.0" rx="6.0" fill="#2C2416" stroke="#FFB34A" stroke-width="1.5"/>
+<text x="504.0" y="34.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">baton's four wheels</text>
+<text x="504.0" y="56.0" font-size="13" font-weight="400" fill="#FFB34A" text-anchor="middle">name each other by URL</text>
+<rect x="828.0" y="152.0" width="200.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#FFB34A" stroke-width="2"/>
+<text x="928.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">cli/&lt;V&gt; environment</text>
+<text x="928.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">uv pip --require-hashes</text>
+<rect x="828.0" y="360.0" width="200.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
+<text x="928.0" y="394.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">PyPI</text>
+<text x="928.0" y="416.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">third-party names only</text>
+</g>
+</g>
+</svg>

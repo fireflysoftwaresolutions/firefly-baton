@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baton.firefly.dev/schemas/meta/capability/1",
+  "title": "Agent capability",
+  "description": "Something an agent can do (R46.1); playbook steps and items name capabilities for routing (R46.2).",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/envelope"
+    }
+  ],
+  "properties": {
+    "ref": true,
+    "kind": {
+      "const": "capability"
+    },
+    "name": true,
+    "version": true,
+    "meta": {
+      "const": "baton:meta/capability@1"
+    },
+    "title": true,
+    "description": true,
+    "key": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+    }
+  },
+  "required": [
+    "ref",
+    "kind",
+    "name",
+    "version",
+    "meta",
+    "title",
+    "description",
+    "key"
+  ],
+  "unevaluatedProperties": false
+}

@@ -1,0 +1,35 @@
+{
+  "ref": "baton:check-kind/peer_review@1",
+  "kind": "check-kind",
+  "name": "peer_review",
+  "version": 1,
+  "meta": "baton:meta/check-kind@1",
+  "title": "Peer review",
+  "description": "A person or agent other than the producer reviews the result against its criteria.",
+  "key": "peer_review",
+  "independent": true,
+  "applies_to": [
+    "*"
+  ],
+  "evidence_schema": {
+    "type": "object",
+    "properties": {
+      "criteria_checked": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "comments": {
+        "type": "string",
+        "maxLength": 2000,
+        "description": "Stored as an erasable text"
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  }
+}

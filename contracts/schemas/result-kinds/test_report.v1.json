@@ -1,0 +1,49 @@
+{
+  "ref": "baton:result-kind/test_report@1",
+  "kind": "result-kind",
+  "name": "test_report",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Test report",
+  "description": "Counts and a digest of a test run (R33.1).",
+  "key": "test_report",
+  "natural_key": "test:{digest}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "format": {
+        "enum": [
+          "junit",
+          "pytest",
+          "tap",
+          "other"
+        ]
+      },
+      "passed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "failed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "skipped": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "digest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "format",
+      "passed",
+      "failed",
+      "skipped",
+      "digest"
+    ],
+    "additionalProperties": false
+  }
+}

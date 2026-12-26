@@ -1,0 +1,158 @@
+/* The board's own touches on the design system: a stale session's warning icon keeps the warning ink. */
+.sessions .c-doing.warn-text bt-icon {
+  color: inherit;
+}
+
+/*
+ * The place's cut line holds a visually hidden separator, positioned absolutely: without its own containing block it
+ * escapes the cut and, after a long address, sits past the screen's edge on a phone.
+ */
+.c-place > .trunc {
+  position: relative;
+}
+
+/* A wait on the row it concerns (console.md, Live): the violet of waits on a person, never amber. */
+.wait-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-caption);
+  color: var(--request-open-ink);
+}
+.wait-note a {
+  color: inherit;
+}
+
+/* A service account's session filed under the person it acts for says so, first on the line under its row. */
+.acting-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--type-caption);
+  color: var(--muted);
+}
+
+/* Live in All projects: one row a project, with who works and the first wait. */
+.all-live .row-head,
+.all-live .row-item {
+  --cols: minmax(12rem, 1.4fr) minmax(10rem, 1fr) minmax(12rem, 1.6fr);
+}
+.all-live .row-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.all-live .place-tile {
+  width: 28px;
+  height: 28px;
+}
+@media (max-width: 759px) {
+  .all-live .row-head,
+  .all-live .row-item {
+    --cols: minmax(0, 1fr) auto;
+  }
+  .all-live .hide-phone {
+    display: none;
+  }
+}
+
+/* A parked row's line spans the rest of the row, as a class: a strict style policy refuses style attributes. */
+.span-rest {
+  grid-column: 2 / -1;
+}
+
+/*
+ * A session's live sub-agents under its row (console.md, Sub-agents under a session): each line sits on the row's own
+ * columns, the corner icon in the agent mark's place and the label in body type, regular weight.
+ */
+.sub-agents {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: var(--space-1);
+  margin: calc(var(--space-1) * -1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sub-agents > li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+.sub-agent {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: var(--layout-target-min);
+  margin: 0 calc(var(--space-2) * -1);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: var(--type-body);
+  text-align: left;
+  cursor: pointer;
+}
+.sub-agent:hover {
+  background: var(--hover);
+}
+.sub-agent:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+.sub-agent .sub-who {
+  gap: var(--space-2);
+}
+/* Each cut line holds visually hidden words, positioned absolutely: its own containing block keeps them in the cut. */
+.sub-agent .trunc {
+  position: relative;
+}
+.sub-agent .sub-since {
+  justify-content: flex-end;
+  color: var(--muted);
+}
+.sub-agent .phone-scope {
+  display: none;
+}
+.sub-more {
+  grid-column: 2 / -1;
+  justify-self: start;
+}
+@container (max-width: 44rem) {
+  /* Two lines a sub-agent: the icon and label with its start on the right, then its Doing and scope under the label. */
+  .sub-agent .sub-who {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .sub-agent .sub-since {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .sub-agent .sub-place {
+    display: none;
+  }
+  .sub-agent .sub-doing {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    padding-inline-start: calc(16px + var(--space-2));
+  }
+  .sub-agent .sub-doing .trunc {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .sub-agent .phone-scope {
+    display: inline;
+  }
+  /* A long label wraps to two lines on a phone, then the ellipsis. */
+  .sub-agent .sub-who .trunc {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}

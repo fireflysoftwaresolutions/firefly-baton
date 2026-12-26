@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trace · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="trace" data-project="eu-fee-launch" data-asof-noun="EU fee launch’s trace">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Down from a deliverable"></span><span data-state-label="source|Up from a source"></span><span data-state-label="dataset|Up from a dataset version"></span><span data-state-label="watched|A watched save"></span><span data-state-label="pay|A commit (Payments)"></span><span data-state-label="history|Older session (auditor)"></span><span data-state-label="history-lead|Older session (lead)"></span><span data-state-label="unattributed|Unattributed commit (Payments)"></span><span data-state-label="start|Start"></span><span data-state-label="loading|Loading"></span><span data-state-label="notfound|Not found"></span><span data-state-label="error|Error"></span>
+
+  <!-- The question: who and what made this result? Start from the result; each line names how it links to the next. -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Trace</h1>
+      <p class="context" data-state="full">EU fee report is built on 3 findings by Ana Ruiz and 1 analysis by Ben Okafor</p>
+      <p class="context" data-state="source">example.org/eu-fees/de is cited by 1 finding, used by EU fee report</p>
+      <p class="context" data-state="dataset"><span class="key">sales.orders</span> v12 was read by 1 analysis; v13 replaced it at 10:40</p>
+      <p class="context" data-state="watched">A save in Pricing share on ana-mbp, made outside any session</p>
+      <p class="context" data-state="pay">Commit <span class="key">c3d4e5f</span> came from Refunds API, by Ana Ruiz with Claude Code</p>
+      <p class="context" data-state="history history-lead">Currency table migration, done on Dec 18 by Ana Ruiz</p>
+      <p class="context" data-state="unattributed">Commit <span class="key">9b1e07a</span> has no session behind it</p>
+      <p class="context" data-state="start">Start from a result, a document, a dataset version, an item or a commit</p>
+      <p class="context" data-state="loading" role="status">Tracing EU fee report…</p>
+      <p class="context" data-state="notfound">No record matches “DLV-ii8vx3n5p7rx”</p>
+      <p class="context" data-state="error">The trace could not load</p>
+    </div>
+    <div class="page-actions"><span data-time-control></span></div>
+  </header>
+
+  <form class="toolbar" role="search" aria-label="Trace" onsubmit="return false">
+    <label class="search wide-search"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg><span class="vh">Start from</span><input type="search" value="EU fee report" placeholder="A result, a document, a dataset version, an item or a commit"></label>
+    <label class="field inline">Follow<select><option>Back to what made it</option><option>Forward to what uses it</option><option>Both ways</option></select></label>
+    <label class="field inline">Links<select><option>1</option><option>2</option><option selected>3</option><option>5</option></select></label>
+    <button class="btn primary" type="submit">Trace</button>
+  </form>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not walk this trace</b><span>The journal is safe; only this view failed.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <!-- Down from a deliverable: the default, a result that is not code. -->
+  <section class="card list trace" aria-label="Trace down from EU fee report" data-state="full">
+    <ul class="tree" role="tree" aria-label="EU fee report and what it is built on">
+      <li role="treeitem" aria-expanded="true" aria-selected="true" data-sheet="sheet-entry"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg><span class="type">Deliverable</span><span class="trunc">EU fee report</span></span><span class="cell"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>In progress</span></span></span><span class="end"></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-expanded="true" aria-selected="false" style="--depth:1" data-sheet="sheet-entry"><div class="node"><span class="name"><span class="rel">built on</span><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Finding DE fees, by Ana Ruiz · Claude</span></span><span class="cell"><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg><span>Source changed</span></span></span><span class="end"><a class="btn quiet reveal" href="trace.html?state=source">Trace from here</a></span></div>
+            <ul role="group"><li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="rel">cites</span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><span class="trunc">example.org/eu-fees/de, retrieved Dec 19</span></span><span class="cell quiet"><span class="trunc">Passage changed at 09:12</span></span><span class="end"></span></div></li></ul>
+          </li>
+          <li role="treeitem" aria-selected="false" style="--depth:1" data-sheet="sheet-entry"><div class="node"><span class="name"><span class="rel">built on</span><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Finding FR fees, by Ana Ruiz · Claude</span></span><span class="cell"><span class="chip mk-source-missing"><svg class="i" aria-hidden="true"><use href="#i-link-2-off"/></svg><span>Source missing</span></span></span><span class="end"><a class="btn quiet reveal" href="trace.html?state=source">Trace from here</a></span></div></li>
+          <li role="treeitem" aria-selected="false" style="--depth:1" data-sheet="sheet-entry"><div class="node"><span class="name"><span class="rel">built on</span><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Finding NL fees, by Ana Ruiz · Claude</span></span><span class="cell"><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Passed</span></span></span><span class="end"><a class="btn quiet reveal" href="trace.html?state=source">Trace from here</a></span></div></li>
+          <li role="treeitem" aria-expanded="true" aria-selected="false" style="--depth:1" data-sheet="sheet-entry"><div class="node"><span class="name"><span class="rel">built on</span><svg class="i" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="trunc">Analysis EU fee volumes, by Ben Okafor · Codex</span></span><span class="cell"><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg><span>Input changed</span></span></span><span class="end"><a class="btn quiet reveal" href="trace.html?state=dataset">Trace from here</a></span></div>
+            <ul role="group"><li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="rel">read</span><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="trunc"><span class="key">sales.orders</span> v12, 1,180,442 rows</span></span><span class="cell quiet"><span class="trunc">v13 since 10:40</span></span><span class="end"></span></div></li></ul>
+          </li>
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">linked</span><span class="trunc quiet-text">1 record in a project you cannot see</span></span><span class="cell"></span><span class="end"></span></div></li>
+        </ul>
+      </li>
+    </ul>
+    <footer><span class="meta">2 more records lie more than 3 links away.</span><button class="btn quiet" type="button">Follow 5 links</button></footer>
+  </section>
+
+  <section class="card list trace" aria-label="Trace up from a source" data-state="source">
+    <ul class="tree" role="tree" aria-label="example.org/eu-fees/de and what uses it">
+      <li role="treeitem" aria-expanded="true" aria-selected="true"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg><span class="type">Source</span><span class="trunc">example.org/eu-fees/de, a web page</span></span><span class="cell"></span><span class="end"></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-expanded="true" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">cited by</span><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Finding DE fees, by Ana Ruiz · Claude</span></span><span class="cell"><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg><span>Source changed</span></span></span><span class="end"></span></div>
+            <ul role="group">
+              <li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="rel">checked by</span><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg><span class="trunc">Fact check by Ben Okafor · Claude Cowork, 10:20</span></span><span class="cell quiet"><span class="trunc">The passage changed</span></span><span class="end"></span></div></li>
+              <li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="rel">used by</span><svg class="i" aria-hidden="true"><use href="#i-package"/></svg><span class="trunc">Deliverable EU fee report</span></span><span class="cell"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>In progress</span></span></span><span class="end"><a class="btn quiet reveal" href="trace.html">Trace from here</a></span></div></li>
+            </ul>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section class="card list trace" aria-label="Trace up from a dataset version" data-state="dataset">
+    <ul class="tree" role="tree" aria-label="sales.orders v12 and what uses it">
+      <li role="treeitem" aria-expanded="true" aria-selected="true"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="type">Dataset version</span><span class="trunc"><span class="key">sales.orders</span> v12, Dec 20, 1,180,442 rows</span></span><span class="cell"></span><span class="end"></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">read by</span><svg class="i" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="trunc">Analysis EU fee volumes, by Ben Okafor · Codex, 10:31</span></span><span class="cell"><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg><span>Input changed</span></span></span><span class="end"><a class="btn quiet reveal" href="trace.html">Trace from here</a></span></div></li>
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">replaced by</span><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="trunc"><span class="key">sales.orders</span> v13, today at 10:40, by forge for Ana Ruiz</span></span><span class="cell"></span><span class="end"></span></div></li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section class="card list trace" aria-label="Trace of a watched save" data-state="watched">
+    <ul class="tree" role="tree" aria-label="A save of fee-model.xlsx">
+      <li role="treeitem" aria-expanded="true" aria-selected="true"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span class="type">Save</span><span class="trunc">fee-model.xlsx in Pricing share, 10:36</span></span><span class="cell"><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span>Observed</span></span></span><span class="end"></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">seen on</span><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span class="trunc">ana-mbp, Ana Ruiz’s MacBook, by baton watch</span></span><span class="cell quiet"><span class="trunc">No session made it</span></span><span class="end"></span></div></li>
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">ran into</span><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="trunc">Ben Okafor’s claim on Summary!B2:D40</span></span><span class="cell quiet"><span class="trunc">Ben was told at 10:36</span></span><span class="end"></span></div></li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section class="card list trace" aria-label="Trace of commit c3d4e5f" data-state="pay">
+    <ul class="tree" role="tree" aria-label="Commit c3d4e5f and what made it">
+      <li role="treeitem" aria-expanded="true" aria-selected="true" data-sheet="sheet-entry"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="trunc"><span class="key">c3d4e5f</span> in <span class="key">acme/payments</span></span></span><span class="cell"><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="end"></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">made in</span><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg><span class="trunc">Ana Ruiz · Claude Code on ana-mbp, Dec 21 at 09:58</span></span><span class="cell"><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg><span>Verified hook</span></span></span><span class="end"></span></div></li>
+          <li role="treeitem" aria-expanded="true" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">part of</span><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="trunc">Refunds API</span></span><span class="cell"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>In progress</span></span></span><span class="end"><a class="btn quiet reveal" href="#">Trace from here</a></span></div>
+            <ul role="group"><li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="rel">implements</span><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="trunc">R4.3 Refunds keep the original currency, in Refunds redesign</span></span><span class="cell"><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg><span>Draft</span></span></span><span class="end"></span></div></li></ul>
+          </li>
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">checked by</span><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="trunc"><span class="key">pytest packages/server</span></span></span><span class="cell"><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Passed</span></span></span><span class="end"></span></div></li>
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">approved by</span><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span class="trunc">Lea Park at 10:38, against 2 checks</span></span><span class="cell"></span><span class="end"></span></div></li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section class="card list trace" aria-label="Trace of Currency table migration" data-state="history history-lead">
+    <ul class="tree" role="tree" aria-label="Currency table migration">
+      <li role="treeitem" aria-expanded="true" aria-selected="true"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="type">Work item</span><span class="trunc">Currency table migration</span></span><span class="cell"><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Done</span></span></span><span class="end"></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-selected="false" style="--depth:1"><div class="node"><span class="name"><span class="rel">made in</span><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg><span class="trunc" data-state="history">Ana Ruiz’s session of Dec 18, more than 24 hours ago</span><span class="trunc quiet-text" data-state="history-lead">Ana Ruiz’s sessions older than 24 hours are open to admins and auditors only</span></span><span class="cell"></span><span class="end"></span></div></li>
+        </ul>
+      </li>
+    </ul>
+    <form class="stepup" data-state="history" onsubmit="return false" data-validate aria-labelledby="hr-t">
+      <h2 id="hr-t"><svg class="i i-20" aria-hidden="true"><use href="#i-eye"/></svg>Why do you open Ana Ruiz’s older session?</h2>
+      <p class="muted">baton keeps this read and your reason in Acme’s journal. Sessions from the last 24 hours open without a reason.</p>
+      <label class="field">Reason<textarea id="hr-reason" data-min="10" data-max="500" aria-describedby="hr-count">Audit of the currency migration for the Q4 review</textarea><span class="counter" id="hr-count" data-counter-for="hr-reason">451 left</span></label>
+      <div class="actions"><button class="btn" type="button" data-requires="hr-reason" data-toast="Opened. Your read of Ana Ruiz’s session is in Acme’s journal, with your reason.">Open the session</button></div>
+    </form>
+  </section>
+
+  <section class="card list trace" aria-label="Trace of commit 9b1e07a" data-state="unattributed">
+    <ul class="tree" role="tree" aria-label="Commit 9b1e07a"><li role="treeitem" aria-selected="true"><div class="node start"><span class="name"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="trunc"><span class="key">9b1e07a</span> in <span class="key">acme/payments</span></span></span><span class="cell"><span class="chip o-unattributed"><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg><span>Unattributed</span></span></span><span class="end"></span></div></li></ul>
+    <footer><span class="meta">No session made it, so baton cannot say which agent or device did. The git hook saw it on Ben Okafor’s clone at 08:14.</span></footer>
+  </section>
+
+  <section class="empty" data-state="start" aria-labelledby="st-t">
+    <h2 id="st-t">Start from anything that changed</h2>
+    <p>A result, such as a report or an analysis; a document or a dataset version; a work item; or a commit. baton walks the links to the work, the people, their agents and the devices behind it.</p>
+    <div class="chips"><a class="chip" href="trace.html"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg><span>EU fee report</span></a><a class="chip" href="trace.html?state=dataset"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span>sales.orders v12</span></a><a class="chip" href="trace.html?state=pay"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span>c3d4e5f</span></a></div>
+  </section>
+  <section class="card list trace skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading"><ul class="tree"><li><div class="node"><span class="name"><span class="trunc">A result</span></span><span class="cell"><span class="chip">State</span></span><span class="end"></span></div></li><li><div class="node"><span class="name"><span class="trunc">What made it</span></span><span class="cell"><span class="chip">State</span></span><span class="end"></span></div></li></ul></section>
+  <section class="empty" data-state="notfound" aria-labelledby="nf-t">
+    <h2 id="nf-t">Nothing has that id</h2>
+    <p>The closest is DLV-ii8vx3n5p7rs, EU fee report. Check the id, or search by its title.</p>
+    <div class="page-actions"><a class="btn" href="trace.html">Trace EU fee report</a></div>
+  </section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-entry" aria-labelledby="se-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg></span><div style="flex:1;min-width:0"><h2 id="se-t">Recorded: a finding</h2><p class="context">The journal entry behind this line</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <dl class="facts"><dt>When</dt><dd>Dec 21 at 09:20:12, Madrid</dd><dt>By</dt><dd>Ana Ruiz · Claude (connector), in claude.ai</dd><dt>Trust</dt><dd><span class="chip v-self-reported"><svg class="i" aria-hidden="true"><use href="#i-message-square"/></svg><span>Reported by its session</span></span></dd><dt>Entry</dt><dd class="key">jre_01jfc8k2m4n6p8q0r2s4t6v8w0</dd><dt>Hash</dt><dd class="key">3f9a…c21d</dd></dl>
+  </div>
+  <div class="sheet-foot"><button class="btn quiet" type="button" data-copy="jre_01jfc8k2m4n6p8q0r2s4t6v8w0"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span> the entry id</button><a class="btn" href="trace.html?state=source">Trace from here</a></div>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

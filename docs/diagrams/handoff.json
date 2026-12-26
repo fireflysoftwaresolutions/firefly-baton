@@ -1,0 +1,22 @@
+{
+  "kind": "sequence",
+  "name": "handoff",
+  "title": "A handoff",
+  "desc": "The sender's session hands a claim and its context to a receiver. baton keeps the claim with the sender until the receiver accepts, then moves it to the receiver's session with a new fencing token, so the sender's old token no longer works; a decline returns the claim to the sender.",
+  "participants": [
+    {"id": "sender", "label": "Sender's session", "sub": "Claude, Ana"},
+    {"id": "baton", "label": "baton", "family": "firefly"},
+    {"id": "receiver", "label": "Receiver's session", "sub": "ChatGPT, Lea"}
+  ],
+  "messages": [
+    {"from": "sender", "to": "baton", "label": "hand over 2 Market size, with context"},
+    {"note": "the claim stays the sender's while the handoff is open", "over": ["sender", "baton"]},
+    {"from": "baton", "to": "receiver", "label": "inbox and next briefing", "style": "async"},
+    {"from": "receiver", "to": "baton", "label": "accept into this session", "style": "primary"},
+    {"from": "baton", "to": "receiver", "label": "claim with a new token", "style": "return"},
+    {"from": "baton", "to": "sender", "label": "old token refused from now on", "style": "async"},
+    {"divider": "or"},
+    {"from": "receiver", "to": "baton", "label": "decline, with a reason"},
+    {"from": "baton", "to": "sender", "label": "claim back, reason to read", "style": "return"}
+  ]
+}

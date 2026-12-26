@@ -1,0 +1,23 @@
+{
+  "name": "baton",
+  "version": "26.12.0",
+  "description": "Coordinate shared work with your team in baton: claim a document's section, a dataset, a question or files before you change them, see who works on what, and hand work over with its context.",
+  "keywords": [
+    "coordination",
+    "claims",
+    "handoffs",
+    "research",
+    "documents",
+    "data",
+    "code"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "baton",
+    "shortDescription": "Claim shared work before you change it, and hand it over with its context",
+    "longDescription": "baton keeps the team's live ledger of who works on what. This plugin's skill teaches Codex to claim a document's section, a dataset, a question or files before changing them, to answer a conflict, and to hand work over when it stops. `baton hooks install --codex` adds the hooks that check each patch against live claims, and baton's MCP server.",
+    "developerName": "Firefly Software Foundation",
+    "category": "Productivity",
+    "websiteURL": "https://github.com/fireflysoftwaresolutions/firefly-baton"
+  }
+}

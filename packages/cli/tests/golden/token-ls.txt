@@ -1,0 +1,2 @@
+tok_01jfb0q4z6x8n2m4k6h8g0f2d4  delegated  read, claims, work                                  used 2026-12-25 10:02  expires 2027-01-24 09:30
+tok_01jfb0q4z6x8n2m4k6h8g0f2d5  device     read, claims, work, plans, ledger, handoffs, inbox  never used             revoked 2026-12-21 08:15 (logout)

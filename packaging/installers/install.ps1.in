@@ -1,0 +1,338 @@
+# Install the baton CLI, firefly-baton-cli @@VERSION@@, on Windows 11, or upgrade to it, in PowerShell:
+#
+#   irm https://github.com/fireflysoftwaresolutions/firefly-baton/releases/latest/download/install.ps1 | iex
+#
+# tools/release_installers.py wrote this file for one release. It embeds that release's version, the SHA-256 of its
+# firefly-baton-cli-requirements.txt and the SHA-256 of uv @@UV_VERSION@@'s archive for each platform, and checks every
+# file it downloads against them. It installs with uv pip install --require-hashes --only-binary :all:, so every
+# package is checked by hash and baton's own four come from the release, never from an index.
+#
+# Settings, all optional: BATON_INSTALL_DIR, BATON_BIN_DIR, BATON_NO_MODIFY_PATH=1, BATON_PYPI_MIRROR (an https://
+# index for third-party packages), BATON_ACTION=uninstall. Exit codes, when it runs as a file (powershell -File): 0
+# installed, already installed or uninstalled; 1 a download failed; 2 a setting has a wrong value; 3 the platform is
+# not served; 4 a hash differs; 5 the install or its check failed, the current install kept; 6 a baton this script did
+# not write is in the way. Run with irm | iex, it stops with an error instead, and $LASTEXITCODE holds the code.
+# contracts/packaging.md, "The install scripts", has the details.
+#
+# The whole script is one function, called on the last line, so a download cut short runs nothing.
+
+function Install-FireflyBaton {
+    param([bool] $AsFile)
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    $version = '@@VERSION@@'
+    $base = '@@BASE@@'
+    $requirementsSha256 = '@@REQUIREMENTS_SHA256@@'
+    $uvVersion = '@@UV_VERSION@@'
+    $uvBase = '@@UV_BASE@@'
+    $requirements = 'firefly-baton-cli-requirements.txt'
+    $hosts = 'github.com and release-assets.githubusercontent.com'
+
+    function Write-Step([string] $Message) { Write-Host "baton install: $Message" }
+    function Stop-Install([int] $Code, [string] $Message) {
+        [Console]::Error.WriteLine("baton install: $Message")
+        if ($AsFile) { exit $Code }
+        $global:LASTEXITCODE = $Code
+        throw "baton install stopped (exit code $Code)"
+    }
+    function Get-Sha256([string] $Path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+    function Get-File([string] $Url, [string] $Path) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+            return $true
+        } catch {
+            return $false
+        }
+    }
+    # A native program's exit code, its output shown and never taken as this function's result. The arguments are
+    # one array, so none of them is ever read as a parameter of this function.
+    function Invoke-Native([string] $Program, [string[]] $Arguments) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $Program @Arguments | Out-Host
+            return $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+    }
+    # Invoke-Native for a program whose failure is named from what it printed: each line goes to the error stream as it
+    # comes, and into $Lines. uv writes UTF-8 to a pipe, so its lines are read as UTF-8 where the console allows it,
+    # and a folder whose name is not ASCII stays readable.
+    function Invoke-NativeKept([string] $Program, [string[]] $Arguments, [System.Collections.Generic.List[string]] $Lines) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $encoding = [Console]::OutputEncoding
+        try {
+            try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
+            & $Program @Arguments 2>&1 | ForEach-Object {
+                # A line uv writes to stderr comes as an error record, and a blank one turns into its type name as
+                # text: its message is the line.
+                $line = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
+                $Lines.Add($line)
+                [Console]::Error.WriteLine($line)
+            }
+            return $LASTEXITCODE
+        } finally {
+            try { [Console]::OutputEncoding = $encoding } catch { }
+            $ErrorActionPreference = $previous
+        }
+    }
+    function Get-LinkLeaf([string] $Path) {
+        if (-not (Test-Path -LiteralPath $Path)) { return '' }
+        $target = @((Get-Item -LiteralPath $Path -Force).Target)
+        if ($target.Count -eq 0 -or -not $target[0]) { return '' }
+        return Split-Path -Leaf $target[0]
+    }
+    function Remove-Link([string] $Path) {
+        # The junction itself: Remove-Item -Recurse on a junction would empty the folder it points at.
+        if (Test-Path -LiteralPath $Path) { [System.IO.Directory]::Delete($Path, $false) }
+    }
+
+    # No setting of the person's or an agent's may turn off hashes, allow an sdist or name another index: drop every
+    # UV_* and PIP_* variable for this script's own calls (they come back at the end), and run uv with --no-config.
+    $saved = @{}
+    foreach ($item in @(Get-ChildItem Env: | Where-Object { $_.Name -like 'UV_*' -or $_.Name -like 'PIP_*' })) {
+        $saved[$item.Name] = $item.Value
+        Remove-Item -LiteralPath "Env:$($item.Name)"
+    }
+    $tmp = [System.IO.Path]::Combine(([System.IO.Path]::GetTempPath()), ('baton-install-' + [guid]::NewGuid().ToString('N')))
+    try {
+        $action = if ($env:BATON_ACTION) { $env:BATON_ACTION } else { 'install' }
+        if (@('install', 'uninstall') -notcontains $action) {
+            Stop-Install 2 "BATON_ACTION is '$action'; it takes install or uninstall"
+        }
+        $noModifyPath = "$env:BATON_NO_MODIFY_PATH"
+        if (@('', '0', '1') -notcontains $noModifyPath) {
+            Stop-Install 2 "BATON_NO_MODIFY_PATH is '$noModifyPath'; it takes 1 (never change the user's Path) or 0"
+        }
+        $mirror = "$env:BATON_PYPI_MIRROR"
+        if ($mirror -and $mirror -notmatch '^https://.+') {
+            Stop-Install 2 "BATON_PYPI_MIRROR must be an https:// index URL, not '$mirror'"
+        }
+        $root = if ($env:BATON_INSTALL_DIR) { $env:BATON_INSTALL_DIR } else { [System.IO.Path]::Combine("$env:LOCALAPPDATA", 'firefly-baton') }
+        $bin = if ($env:BATON_BIN_DIR) { $env:BATON_BIN_DIR } else { [System.IO.Path]::Combine("$env:USERPROFILE", '.local\bin') }
+        if ($root -notmatch '^([A-Za-z]:[\\/]|\\\\)') { Stop-Install 2 "BATON_INSTALL_DIR must be an absolute path, not '$root'" }
+        if ($bin -notmatch '^([A-Za-z]:[\\/]|\\\\)') { Stop-Install 2 "BATON_BIN_DIR must be an absolute path, not '$bin'" }
+        # The launcher's folder goes into the user's Path, where a ; starts another entry.
+        foreach ($setting in @(@('BATON_INSTALL_DIR', $root), @('BATON_BIN_DIR', $bin))) {
+            if ($setting[1] -match '[;"`\r\n]') {
+                Stop-Install 2 "$($setting[0]) may not hold a semicolon, a double quote, a backtick or a line break"
+            }
+        }
+        $cli = [System.IO.Path]::Combine($root, 'cli')
+        $current = [System.IO.Path]::Combine($cli, 'current')
+        $launcher = [System.IO.Path]::Combine($bin, 'baton.exe')
+        # Written into <root> with its first folders, so an uninstall can tell a folder this script wrote from any other.
+        $marker = [System.IO.Path]::Combine($root, '.baton-install')
+
+        # The launcher is this script's when it is a copy of the baton.exe of a version it installed.
+        function Test-OurLauncher {
+            if (-not (Test-Path -LiteralPath $launcher)) { return $false }
+            $hash = Get-Sha256 $launcher
+            foreach ($folder in @(Get-ChildItem -LiteralPath $cli -Directory -ErrorAction SilentlyContinue)) {
+                $copy = [System.IO.Path]::Combine($folder.FullName, 'Scripts\baton.exe')
+                if ((Test-Path -LiteralPath $copy) -and (Get-Sha256 $copy) -eq $hash) { return $true }
+            }
+            return $false
+        }
+
+        if ($action -eq 'uninstall') {
+            # <root> may be any folder BATON_INSTALL_DIR names, such as the home folder: remove nothing from one
+            # without the current junction or the marker.
+            if ((Test-Path -LiteralPath $root -PathType Container) -and -not (Get-LinkLeaf $current) -and -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+                Stop-Install 2 "$root is not a folder this installer wrote (it holds neither cli/current nor .baton-install): check BATON_INSTALL_DIR; nothing was removed"
+            }
+            $currentBaton = [System.IO.Path]::Combine($current, 'Scripts\baton.exe')
+            if (Test-Path -LiteralPath $currentBaton) {
+                if ((Invoke-Native $currentBaton @('hooks', 'uninstall')) -ne 0) {
+                    Write-Step 'baton hooks uninstall failed; the uninstall goes on (baton doctor of another install names the hooks left)'
+                }
+            }
+            if (Test-OurLauncher) { Remove-Item -LiteralPath $launcher -Force }
+            try {
+                Remove-Link $current
+                foreach ($folder in @('cli', 'uv', 'python')) {
+                    $path = [System.IO.Path]::Combine($root, $folder)
+                    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+                }
+                if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
+            } catch {
+                Stop-Install 5 "could not remove everything under ${root}: close the programs that run baton, then run this again ($($_.Exception.Message))"
+            }
+            if ((Test-Path -LiteralPath $root) -and -not (Get-ChildItem -LiteralPath $root -Force)) { Remove-Item -LiteralPath $root }
+            Write-Step "removed baton from $root; its state and your credentials stay where they are"
+            return
+        }
+
+        # Nor install into such a folder when it holds anything else: the marker written there would let an uninstall
+        # remove that folder's own cli, uv and python. An empty folder, or one with the current junction or the
+        # marker, is taken.
+        if ((Test-Path -LiteralPath $root -PathType Container) -and -not (Get-LinkLeaf $current) -and -not (Test-Path -LiteralPath $marker -PathType Leaf) -and @(Get-ChildItem -LiteralPath $root -Force).Count -gt 0) {
+            Stop-Install 2 "$root holds files and no baton installation (neither cli/current nor .baton-install): set BATON_INSTALL_DIR to an empty or new folder; nothing was written"
+        }
+
+        # A baton.exe from uv tool or pipx installed it from an index by name: never write over it.
+        if ((Test-Path -LiteralPath $launcher) -and -not (Test-OurLauncher)) {
+            Stop-Install 6 "$launcher is a baton this installer did not write; remove it with uv tool uninstall firefly-baton-cli or pipx uninstall firefly-baton-cli, whichever installed it, then run this again"
+        }
+
+        $onWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+        $architecture = ''
+        try { $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } catch { }
+        if (-not $architecture) {
+            $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { "$env:PROCESSOR_ARCHITECTURE" }
+        }
+        $platform = ''
+        if ($onWindows) {
+            switch ($architecture) {
+                { @('X64', 'AMD64') -contains $_ } { $platform = 'windows-x86_64' }
+                { @('Arm64') -contains $_ } { $platform = 'windows-arm64' }
+            }
+        }
+        switch ($platform) {
+            'windows-x86_64' { $uvFile = '@@UV_FILE_WINDOWS_X86_64@@'; $uvSha256 = '@@UV_SHA256_WINDOWS_X86_64@@' }
+            'windows-arm64' { $uvFile = '@@UV_FILE_WINDOWS_ARM64@@'; $uvSha256 = '@@UV_SHA256_WINDOWS_ARM64@@' }
+            default { Stop-Install 3 "this system ($([System.Environment]::OSVersion.Platform) $architecture) is not one this installer serves: Windows on x86_64 or arm64; on macOS and Linux run install.sh" }
+        }
+
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+        # uv, checked against its archive's SHA-256; an archive kept from an earlier run is used when its hash matches.
+        $uvDir = [System.IO.Path]::Combine($root, "uv\$uvVersion")
+        $archive = [System.IO.Path]::Combine($uvDir, $uvFile)
+        if (-not (Test-Path -LiteralPath $archive) -or (Get-Sha256 $archive) -ne $uvSha256) {
+            $archive = [System.IO.Path]::Combine($tmp, $uvFile)
+            if (-not (Get-File "$uvBase/$uvFile" $archive)) { Stop-Install 1 "could not download $uvBase/$uvFile; allow $hosts" }
+            $got = Get-Sha256 $archive
+            if ($got -ne $uvSha256) { Stop-Install 4 "uv $uvVersion's archive $uvFile has SHA-256 $got, not $uvSha256; nothing changed" }
+        }
+
+        # The release's requirements file, checked against the SHA-256 this script embeds.
+        $checked = [System.IO.Path]::Combine($tmp, $requirements)
+        if (-not (Get-File "$base/$requirements" $checked)) { Stop-Install 1 "could not download $base/$requirements; allow $hosts" }
+        $got = Get-Sha256 $checked
+        if ($got -ne $requirementsSha256) {
+            Stop-Install 4 "$requirements has SHA-256 $got, not $requirementsSha256 as baton $version's installer expects; nothing changed"
+        }
+
+        try {
+            New-Item -ItemType Directory -Path $uvDir, $cli -Force | Out-Null
+            if (-not (Test-Path -LiteralPath $marker)) {
+                Set-Content -LiteralPath $marker -Encoding Ascii -Value "This folder holds the baton CLI's installation; BATON_ACTION=uninstall with install.sh or install.ps1 removes it."
+            }
+            if ($archive -ne ([System.IO.Path]::Combine($uvDir, $uvFile))) { Move-Item -LiteralPath $archive -Destination ([System.IO.Path]::Combine($uvDir, $uvFile)) -Force }
+        } catch {
+            Stop-Install 2 "cannot write ${root}: set BATON_INSTALL_DIR to a folder you can write"
+        }
+        $uvBin = [System.IO.Path]::Combine($uvDir, 'bin')
+        try {
+            if (Test-Path -LiteralPath $uvBin) { Remove-Item -LiteralPath $uvBin -Recurse -Force }
+            Expand-Archive -LiteralPath ([System.IO.Path]::Combine($uvDir, $uvFile)) -DestinationPath $uvBin -Force
+        } catch {
+            Stop-Install 5 "could not unpack $uvFile into ${uvBin}; nothing else changed"
+        }
+        $uv = [System.IO.Path]::Combine($uvBin, 'uv.exe')
+
+        $venv = [System.IO.Path]::Combine($cli, $version)
+        $python = [System.IO.Path]::Combine($venv, 'Scripts\python.exe')
+        function Test-Runs {
+            if (-not (Test-Path -LiteralPath $python)) { return $false }
+            $previous = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $found = & $python -I -c "import importlib.metadata as m; print(m.version('firefly-baton-cli'))" 2>$null
+                if ($LASTEXITCODE -ne 0 -or "$found".Trim() -ne $version) { return $false }
+                & ([System.IO.Path]::Combine($venv, 'Scripts\baton.exe')) --help *> $null
+                return $LASTEXITCODE -eq 0
+            } finally {
+                $ErrorActionPreference = $previous
+            }
+        }
+
+        if ((Get-LinkLeaf $current) -eq $version -and (Test-Runs)) {
+            Write-Step "baton $version is installed"
+        } else {
+            $previousVersion = Get-LinkLeaf $current
+            if ($previousVersion -ne $version -and (Test-Path -LiteralPath $venv)) { Remove-Item -LiteralPath $venv -Recurse -Force }
+            $env:UV_PYTHON_INSTALL_DIR = [System.IO.Path]::Combine($root, 'python')
+            $code = Invoke-Native $uv @('--no-config', 'venv', '--quiet', '--no-project', '--allow-existing', '--managed-python', '--python', '3.13', $venv)
+            Remove-Item Env:UV_PYTHON_INSTALL_DIR
+            if ($code -ne 0) {
+                if ($previousVersion -ne $version) { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction SilentlyContinue }
+                Stop-Install 5 "could not create the Python 3.13 environment of baton $version (uv downloads CPython from $hosts); the current install is kept"
+            }
+            $install = @('--no-config', 'pip', 'install', '--python', $python, '--require-hashes', '--only-binary', ':all:', '--requirements', $checked)
+            if ($mirror) { $install += @('--default-index', $mirror) }
+            $printed = [System.Collections.Generic.List[string]]::new()
+            if ((Invoke-NativeKept $uv $install $printed) -ne 0) {
+                if ($previousVersion -ne $version) { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction SilentlyContinue }
+                if ($printed | Where-Object { $_.Contains('Hash mismatch for ') }) {
+                    Stop-Install 5 "a downloaded file did not match its recorded hash (uv names it above), so nothing was installed; the current install is kept"
+                }
+                Stop-Install 5 "could not install baton $version (third-party packages come from pypi.org and files.pythonhosted.org, or BATON_PYPI_MIRROR); the current install is kept"
+            }
+            if (-not (Test-Runs)) {
+                if ($previousVersion -ne $version) { Remove-Item -LiteralPath $venv -Recurse -Force -ErrorAction SilentlyContinue }
+                Stop-Install 5 "baton $version installed, but it does not run; the current install is kept"
+            }
+            try {
+                $next = "$current.new"
+                Remove-Link $next
+                New-Item -ItemType Junction -Path $next -Target $venv | Out-Null
+                Remove-Link $current
+                [System.IO.Directory]::Move($next, $current)
+            } catch {
+                Stop-Install 5 "could not point $current at ${venv}: $($_.Exception.Message)"
+            }
+            # The current and the previous version stay: a hook that started from the previous one keeps its files.
+            foreach ($folder in @(Get-ChildItem -LiteralPath $cli -Directory)) {
+                if (@('current', $version, $previousVersion) -contains $folder.Name -or $folder.Name -notmatch '^[0-9]') { continue }
+                Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Step "installed baton $version in $venv"
+        }
+
+        # The launcher is a copy of this version's baton.exe; a running one is renamed aside first, as Windows lets a
+        # running program be renamed but not replaced.
+        $source = [System.IO.Path]::Combine($venv, 'Scripts\baton.exe')
+        try {
+            New-Item -ItemType Directory -Path $bin -Force | Out-Null
+            if ((Test-Path -LiteralPath $launcher) -and (Get-Sha256 $launcher) -ne (Get-Sha256 $source)) {
+                Move-Item -LiteralPath $launcher -Destination ("$launcher.old-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            }
+            if (-not (Test-Path -LiteralPath $launcher)) { Copy-Item -LiteralPath $source -Destination $launcher }
+        } catch {
+            Stop-Install 5 "could not write the launcher ${launcher}: $($_.Exception.Message)"
+        }
+        foreach ($old in @(Get-ChildItem -LiteralPath $bin -Filter 'baton.exe.old-*' -ErrorAction SilentlyContinue)) {
+            Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue
+        }
+        Write-Step "the launcher is $launcher"
+
+        $environment = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        $userPath = "$($environment.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames))"
+        $entries = @($userPath -split ';' | Where-Object { $_ })
+        if ($entries -notcontains $bin) {
+            if ($noModifyPath -eq '1') {
+                Write-Step "$bin is not on your Path: add it, or run baton as $launcher"
+            } else {
+                # Written as the registry keeps it (expandable), then announced to programs that start later.
+                $environment.SetValue('Path', ((@($entries) + $bin) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+                [Environment]::SetEnvironmentVariable('BATON_INSTALL_REFRESH', '1', 'User')
+                [Environment]::SetEnvironmentVariable('BATON_INSTALL_REFRESH', $null, 'User')
+                $env:Path = "$bin;$env:Path"
+                Write-Step "added $bin to your Path; open a new terminal for other windows to see it"
+            }
+        }
+        $environment.Close()
+        Write-Step 'next, run: baton doctor'
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item Env:UV_PYTHON_INSTALL_DIR -ErrorAction SilentlyContinue
+        foreach ($name in $saved.Keys) { Set-Item -LiteralPath "Env:$name" -Value $saved[$name] }
+    }
+}
+
+Install-FireflyBaton -AsFile ([bool] $PSCommandPath)

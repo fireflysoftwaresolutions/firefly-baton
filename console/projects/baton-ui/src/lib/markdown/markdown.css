@@ -1,0 +1,147 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+.md {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.md > p,
+.md > ul,
+.md > ol,
+.md > blockquote,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  max-width: var(--layout-reading-max);
+}
+p,
+li {
+  font: var(--type-reading);
+  overflow-wrap: anywhere;
+}
+h2,
+h3 {
+  font: var(--type-title);
+  margin-top: var(--space-6);
+}
+h4 {
+  font: var(--type-title);
+  margin-top: var(--space-4);
+}
+h5,
+h6 {
+  font: var(--type-label);
+  margin-top: var(--space-3);
+}
+ul,
+ol {
+  padding-left: var(--space-6);
+  display: grid;
+  gap: var(--space-1);
+}
+ul {
+  list-style: disc;
+}
+ol {
+  list-style: decimal;
+}
+li.task {
+  list-style: none;
+  display: flex;
+  gap: var(--space-2);
+  margin-left: calc(var(--space-6) * -1);
+}
+.box {
+  margin-top: 5px;
+  color: var(--muted);
+}
+.box.met {
+  color: var(--item-done-ink);
+}
+.item-body {
+  min-width: 0;
+}
+.item-body > p {
+  display: inline;
+}
+blockquote {
+  margin: 0;
+  padding-left: var(--space-4);
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+code {
+  font: var(--type-code);
+  background: var(--sunken);
+  border-radius: var(--radius-xs);
+  padding: 0 4px;
+}
+.wide {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.wide:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+pre {
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--canvas);
+}
+pre code {
+  background: none;
+  padding: 0;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+th,
+td {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  font: var(--type-body);
+}
+/* A cell keeps its words whole and its text on one line up to 18 rem, then wraps between words; a table wider than
+   the column scrolls inside its .wide box (console.md, Plans) instead of squeezing every word letter by letter. The
+   reading column's tables keep their cells on one line, so a cell wraps again here. */
+.cell {
+  width: max-content;
+  max-width: 18rem;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+th .cell {
+  white-space: nowrap;
+  max-width: none;
+}
+th {
+  font: var(--type-label);
+  color: var(--muted);
+}
+.target {
+  color: var(--muted);
+  font: var(--type-body);
+}
+.trace {
+  font: var(--type-label);
+  margin-left: var(--space-2);
+  white-space: nowrap;
+}
+hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: var(--space-4) 0;
+  max-width: var(--layout-reading-max);
+}

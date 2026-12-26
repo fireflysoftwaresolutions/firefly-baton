@@ -1,0 +1,81 @@
+<a class="skip" href="#main">Skip to content</a>
+<div class="app" [class.sheet-beside]="sheets.besideContent()">
+  <!-- The side column's and a beside sheet's ground, the page's whole height (system.css, shell). -->
+  <div class="ground side-ground" aria-hidden="true"></div>
+  <div class="ground sheet-ground" aria-hidden="true"></div>
+  <header class="top">
+    <button type="button" class="iconbtn menu-btn" aria-label="Open the menu" aria-controls="bt-drawer" [attr.aria-expanded]="drawerOpen()" (click)="openDrawer()">
+      <bt-icon name="menu" [size]="20" />
+    </button>
+    <a class="lockup" routerLink="/inbox" aria-label="firefly baton, go to your inbox">
+      <img class="light" src="/brand/logos/firefly-baton-compact-color.svg" alt="" width="160" height="28" />
+      <img class="dark" src="/brand/logos/firefly-baton-compact-reversed.svg" alt="" width="160" height="28" />
+      <img class="sym light" src="/brand/logos/baton-symbol-color.svg" alt="" width="24" height="24" />
+      <img class="sym dark" src="/brand/logos/baton-symbol-reversed.svg" alt="" width="24" height="24" />
+    </a>
+    <button type="button" class="find" aria-keyshortcuts="Control+K Meta+K /" (click)="openPalette()">
+      <bt-icon name="search" />
+      <span>Search or jump to</span>
+      <kbd aria-hidden="true">{{ modifier }} K</kbd>
+    </button>
+    <span class="spacer"></span>
+    <button type="button" class="iconbtn find-icon" aria-label="Search or jump to" (click)="openPalette()"><bt-icon name="search" [size]="20" /></button>
+    <bt-live-status />
+    <a class="iconbtn inbox-btn" routerLink="/inbox" [attr.aria-label]="inboxLabel()" data-tip="Inbox">
+      <bt-icon name="inbox" [size]="20" />
+      @if (inbox.known() && inbox.waiting() > 0) {
+        <span class="count" aria-hidden="true">{{ inbox.label() }}</span>
+      }
+    </a>
+    <bt-person-menu (shortcutsRequested)="showShortcuts()" />
+  </header>
+  @if (time.resolvedMoment(); as moment) {
+    <section #asOfRow class="asof" aria-label="Past moment">
+      <bt-icon name="history" [size]="20" />
+      <p class="grow" aria-live="polite"><b>As of {{ moment }}.</b><span class="asof-why"> This is {{ pastNoun() }} as it was then; nothing here can be changed.</span></p>
+      <button type="button" class="btn asof-pick" popovertarget="bt-time-control">Pick another moment</button>
+      <button type="button" class="btn" (click)="backToNow()">Back to now</button>
+    </section>
+  }
+  <nav bt-sidebar aria-label="Main" [reader]="nav.reader()" [mine]="nav.mine()" [place]="nav.place()" [foot]="nav.foot()" [(rail)]="rail"><bt-place-switcher place-switch [rail]="rail()" /></nav>
+  <main id="main" tabindex="-1">
+    @if (time.resolvedMoment()) {
+      <!-- Below 760 px the banner keeps one line in view; why, and Pick another moment, open the page instead. -->
+      <div class="asof-more">
+        <p>This is {{ pastNoun() }} as it was then; nothing here can be changed.</p>
+        <button type="button" class="btn" popovertarget="bt-time-control">Pick another moment</button>
+      </div>
+    }
+    @if (live.state() === 'offline') {
+      <bt-banner tone="warning" icon="wifi-off" heading="You are offline.">
+        The page shows what baton knew at {{ lastHeard() ?? 'your last visit' }} and updates when you are back.
+      </bt-banner>
+    }
+    @if (breakGlass(); as glass) {
+      <bt-banner tone="info" icon="shield-check" heading="You signed in as a break-glass admin">
+        This session ends at {{ glass.ends }} and reaches only sign-in, people and what you can read. Every {{ glass.organization }} admin was told.
+      </bt-banner>
+    }
+    @if (readOnly.active()) {
+      <bt-banner tone="warning" heading="baton is read-only right now.">
+        You can look around; claims, handoffs and breaks wait until it is back.
+      </bt-banner>
+    }
+    <router-outlet />
+  </main>
+</div>
+
+<dialog #drawer id="bt-drawer" class="drawer" aria-label="Menu" closedby="any" (close)="drawerOpen.set(false)">
+  <div class="sheet-head">
+    <h2>Menu</h2>
+    <button type="button" class="iconbtn" aria-label="Close the menu" autofocus (click)="drawer.close()"><bt-icon name="x" [size]="20" /></button>
+  </div>
+  <nav bt-sidebar aria-label="Main" [reader]="nav.reader()" [mine]="nav.mine()" [place]="nav.place()" [foot]="nav.foot()" [collapsible]="false"><bt-place-switcher place-switch /></nav>
+</dialog>
+
+@defer (on idle) {
+  <bt-command-palette (shortcutsRequested)="showShortcuts()" />
+  <bt-time-control-panel />
+  <bt-session-expiry />
+}
+<bt-shortcut-list />

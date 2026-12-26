@@ -1,0 +1,96 @@
+{
+  "kind": "flow",
+  "name": "client-install-chain",
+  "title": "How the CLI installs without an index",
+  "desc": "The paste command fetches the release's install script, which checks the pinned uv and the release's requirements file by SHA-256, then installs baton's four wheels from the release and third-party wheels from PyPI, every file by hash; no index is asked for baton's names.",
+  "nodes": [
+    {
+      "id": "script",
+      "label": "install script",
+      "sub": "fetched by the paste command",
+      "family": "firefly",
+      "col": 0,
+      "row": 1
+    },
+    {
+      "id": "uv",
+      "label": "uv 0.13.7",
+      "sub": "astral-sh/uv release",
+      "family": "steel",
+      "col": 0,
+      "row": 2
+    },
+    {
+      "id": "req",
+      "label": "requirements file",
+      "sub": "every file's SHA-256",
+      "family": "firefly",
+      "col": 1,
+      "row": 1
+    },
+    {
+      "id": "wheels",
+      "label": "baton's four wheels",
+      "sub": "name each other by URL",
+      "family": "firefly",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "install",
+      "label": "cli/<V> environment",
+      "sub": "uv pip --require-hashes",
+      "emphasis": true,
+      "col": 2,
+      "row": 1
+    },
+    {
+      "id": "pypi",
+      "label": "PyPI",
+      "sub": "third-party names only",
+      "family": "steel",
+      "col": 2,
+      "row": 2
+    }
+  ],
+  "groups": [
+    {
+      "id": "release",
+      "title": "GitHub release v<V>, immutable",
+      "nodes": [
+        "script",
+        "req",
+        "wheels"
+      ],
+      "dashed": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "script",
+      "to": "req",
+      "label": "checks SHA-256"
+    },
+    {
+      "from": "script",
+      "to": "uv",
+      "label": "checks SHA-256"
+    },
+    {
+      "from": "req",
+      "to": "install",
+      "label": "pins every file"
+    },
+    {
+      "from": "wheels",
+      "to": "install",
+      "label": "by URL and hash",
+      "route": "hv"
+    },
+    {
+      "from": "pypi",
+      "to": "install",
+      "label": "by hash"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "ref": "baton:capability/code@1",
+  "kind": "capability",
+  "name": "code",
+  "version": 1,
+  "meta": "baton:meta/capability@1",
+  "title": "Code",
+  "description": "Change code in a repository: implement, test, and prepare merges and releases.",
+  "key": "code"
+}

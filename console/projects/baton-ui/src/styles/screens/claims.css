@@ -1,0 +1,16 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the claims map, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ claims map: one card per source, a tree of its parts */
+.sources-map{display:grid;gap:var(--space-6)}
+/* In use across projects: a project link a line, spaced for a finger (WCAG 2.5.8), as the other screens' said-lists. */
+.said-list{display:grid;gap:var(--space-2);padding-left:var(--space-6);list-style:disc}
+.card.list.src{padding-bottom:0}
+.card.list.src > .tree,.card.list.src > bt-part-tree{margin-top:var(--space-1);border-top:1px solid var(--line)}
+.card.list.src > .tree > li:first-child > .node{border-top:0}
+.card.list.src .kind-tile bt-icon{color:inherit}
+.toolbar .built{font:var(--type-caption);color:var(--muted)}
+.nothing{padding:var(--space-2) var(--space-4) var(--space-4);color:var(--muted)}
+.sources-map > .nothing{padding:var(--space-4) 0}
+.slow{margin-top:var(--space-4);color:var(--muted)}
+@media (max-width:759px){.toolbar .built{flex-basis:100%;margin-left:0}}

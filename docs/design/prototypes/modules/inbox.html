@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inbox · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="inbox">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|Something waits"></span><span data-state-label="empty|Nothing waits"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- You, Inbox. The question: what waits for me, and what do I do about it? The only list of what waits for a
+       person, from every project; each row opens its sheet with the one action it needs. -->
+  <header class="page-head">
+    <div class="titles">
+      <p class="trail"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span>You</span></p>
+      <h1>Inbox</h1>
+      <p class="context" data-state="full">7 things wait for you; Ben has waited for 3 Fees by country since 10:31</p>
+      <p class="context" data-state="empty">Nothing waits for you</p>
+      <p class="context" data-state="loading" role="status">Loading your inbox…</p>
+      <p class="context" data-state="error">Your inbox could not load</p>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Inbox">
+    <a href="inbox.html" aria-current="page">To you<span class="count" data-state="full">7</span></a><a href="#">Sent by you</a><a href="#">Done</a>
+  </nav>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load your inbox</b><span>Handoffs and requests still end on time. The inbox tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <section class="card list inbox-list region" aria-labelledby="wait-t" data-state="full">
+    <header><div class="t"><h2 class="title" id="wait-t">Waiting for you</h2><p class="meta">From every project; who waits on you first, then what ends first</p></div></header>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="kind-tile asks" aria-hidden="true"><svg class="i"><use href="#i-hourglass"/></svg></span><button class="row-link" type="button" data-open="sheet-request">Ben waits for 3 Fees by country</button></span><span class="cell quiet"><span class="trunc">Ben Okafor · Codex, EU fee launch</span></span><span class="cell end"><span class="trunc">Since 10:31</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile asks" aria-hidden="true"><svg class="i"><use href="#i-badge-check"/></svg></span><button class="row-link" type="button">Approve step 5, desk research</button></span><span class="cell quiet"><span class="trunc">Ana Ruiz · Claude, EU fee launch</span></span><span class="cell end"><span class="trunc">Due today 17:00</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile warn-tile" aria-hidden="true"><svg class="i"><use href="#i-timer-off"/></svg></span><button class="row-link" type="button">Your hold on 2 Market size ends at 18:00</button></span><span class="cell quiet"><span class="trunc">baton, EU fee launch</span></span><span class="cell end"><span class="trunc">Ends today 18:00</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile asks" aria-hidden="true"><svg class="i"><use href="#i-send"/></svg></span><button class="row-link" type="button">Handoff from Ana Ruiz: Refunds API</button></span><span class="cell quiet"><span class="trunc">Ana Ruiz · Claude Code, Payments</span></span><span class="cell end"><span class="trunc">Ends tonight 02:00</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile asks" aria-hidden="true"><svg class="i"><use href="#i-hand"/></svg></span><button class="row-link" type="button">Ana asks to take Source review for FR fees</button></span><span class="cell quiet"><span class="trunc">Ana Ruiz, EU fee launch</span></span><span class="cell end"><span class="trunc">Ends tomorrow 10:12</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile asks" aria-hidden="true"><svg class="i"><use href="#i-circle-question-mark"/></svg></span><button class="row-link" type="button">Include NL in the summary?</button></span><span class="cell quiet"><span class="trunc">Ana Ruiz, EU fee launch</span></span><span class="cell end"><span class="trunc">Due tomorrow 12:00</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile asks" aria-hidden="true"><svg class="i"><use href="#i-lightbulb"/></svg></span><a class="row-link" href="settings.html?state=lessons">Confirm 3 agent lessons for EU fee launch</a></span><span class="cell quiet"><span class="trunc">Written by Ana’s, Ben’s and your agents</span></span><span class="cell end"><span class="trunc">Since today</span></span></div>
+    </div>
+  </section>
+
+  <section class="card list inbox-list region" aria-labelledby="info-t" data-state="full">
+    <header><div class="t"><h2 class="title" id="info-t">For your information</h2><p class="meta">Nothing to answer; each stays until you mark it done</p></div></header>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-at-sign"/></svg></span><a class="row-link" href="#">Ben mentioned you in 3 Fees by country</a></span><span class="cell quiet"><span class="trunc">“@Lea Park the NL volumes are in.”</span></span><span class="cell end"><span class="trunc">Yesterday</span></span></div>
+    </div>
+  </section>
+
+  <section class="card list inbox-list region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <header><div class="t"><p class="title">Waiting for you</p><p class="meta">From every project</p></div></header>
+    <div class="row-list lined"><div class="row-item"><span class="row-link">Ben waits for 3 Fees by country</span><span class="trunc">Ben Okafor</span><span class="trunc">10:31</span></div><div class="row-item"><span class="row-link">Approve step 5, desk research</span><span class="trunc">Ana Ruiz</span><span class="trunc">17:00</span></div><div class="row-item"><span class="row-link">Include NL in the summary?</span><span class="trunc">Ana Ruiz</span><span class="trunc">12:00</span></div></div>
+  </section>
+
+  <section class="empty" data-state="empty">
+    <h2>Nothing waits for you</h2>
+    <p>Handoffs, requests and approvals for you arrive here, from every project.</p>
+    <p><a class="btn" href="my-work.html">Open my work</a></p>
+  </section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-request" aria-labelledby="rq-t">
+  <div class="sheet-head"><span class="agent-mark lg" aria-hidden="true"><span class="avatar">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><div style="flex:1;min-width:0"><h2 id="rq-t">Ben waits for 3 Fees by country</h2><p class="context">Ben Okafor · Codex on ben-xps, first in line since 10:31</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section class="said"><h3>Why he asks</h3><p class="text" dir="auto">“Paste the EU volumes table into the fees section.”</p></section>
+    <section><h3>What you hold</h3><div class="chips"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></span></div><dl class="facts" style="margin-top:var(--space-3)"><dt>Held by</dt><dd>You, with Claude Cowork, until 11:41 while it renews</dd><dt>If you wait</dt><dd>Ben gets it when your hold ends</dd></dl></section>
+  </div>
+  <div class="sheet-foot"><button class="btn" type="button" data-toast="Answered Ben: not yet. He keeps his place.">Not yet</button><button class="btn primary" type="button" data-open="dlg-handover">Hand it over…</button></div>
+</dialog>
+<dialog id="dlg-handover" aria-labelledby="ho-t">
+  <form class="dlg" method="dialog">
+    <h1 id="ho-t">Hand over 3 Fees by country to Ben Okafor?</h1>
+    <ul class="consequences"><li>Ben’s Codex session gets the section now.</li><li>Your Cowork session keeps 2 Market size.</li></ul>
+    <label class="field">Note for Ben, optional<textarea>The DE table is final; NL is still a draft.</textarea></label>
+    <div class="actions"><button class="btn" value="cancel">Keep it</button><button class="btn primary" value="go" data-toast="Handed over. Ben Okafor holds 3 Fees by country now.">Hand it over</button></div>
+  </form>
+</dialog>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

@@ -1,0 +1,720 @@
+{
+  "realm": "0f6a3c52-4b1d-4e8e-9a35-6a1c2b3d4e5f",
+  "displayName": "Acme (stands in for an Entra ID tenant)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": true,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "rememberMe": false,
+  "verifyEmail": false,
+  "bruteForceProtected": false,
+  "accessTokenLifespan": 300,
+  "accessCodeLifespan": 60,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "defaultSignatureAlgorithm": "RS256",
+  "eventsEnabled": false,
+  "adminEventsEnabled": false,
+  "clientScopes": [
+    {
+      "name": "basic",
+      "description": "The subject and the sign-in time",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long"
+          }
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "description": "The person's name and user principal name",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "preferred_username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email",
+      "description": "The person's email, unverified",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "name": "entra",
+      "description": "The claims of a Microsoft Entra ID v2.0 ID token with the optional claims baton asks for",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "tid",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "claim.name": "tid",
+            "claim.value": "0f6a3c52-4b1d-4e8e-9a35-6a1c2b3d4e5f",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "ver",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "claim.name": "ver",
+            "claim.value": "2.0",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "oid",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "oid",
+            "claim.name": "oid",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "xms_edov",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "xms_edov",
+            "claim.name": "xms_edov",
+            "jsonType.label": "boolean"
+          }
+        },
+        {
+          "name": "acct",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "acct",
+            "claim.name": "acct",
+            "jsonType.label": "int"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "entra_groups",
+            "claim.name": "groups",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "usermodel.clientRoleMapping.clientId": "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60",
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "_claim_names",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "entra_claim_names",
+            "claim.name": "_claim_names",
+            "jsonType.label": "JSON"
+          }
+        },
+        {
+          "name": "_claim_sources",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "user.attribute": "entra_claim_sources",
+            "claim.name": "_claim_sources",
+            "jsonType.label": "JSON"
+          }
+        }
+      ]
+    }
+  ],
+  "defaultDefaultClientScopes": [
+    "basic",
+    "profile",
+    "email",
+    "entra"
+  ],
+  "defaultOptionalClientScopes": [],
+  "clients": [
+    {
+      "clientId": "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60",
+      "name": "firefly baton (app registration)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${BATON_ENTRA_ACME_CLIENT_SECRET}",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "${BATON_PUBLIC_URL}/auth/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "use.refresh.tokens": "false",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "id.token.signed.response.alg": "RS256"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "profile",
+        "email",
+        "entra"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "omar@acme.example",
+      "enabled": true,
+      "email": "omar@acme.example",
+      "emailVerified": true,
+      "firstName": "Omar",
+      "lastName": "Haddad",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "8d4f2c1a-6b3e-4f5a-9c7d-1e2f3a4b5c6d"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ],
+        "entra_groups": [
+          "2b0d4f6e-8a1c-4e3b-9d5f-7c6a8b9e0f12"
+        ]
+      }
+    },
+    {
+      "username": "lea@acme.example",
+      "enabled": true,
+      "email": "lea@acme.example",
+      "emailVerified": true,
+      "firstName": "Lea",
+      "lastName": "Park",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ]
+      }
+    },
+    {
+      "username": "ana@acme.example",
+      "enabled": true,
+      "email": "ana@acme.example",
+      "emailVerified": true,
+      "firstName": "Ana",
+      "lastName": "Ruiz",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ],
+        "entra_groups": [
+          "2b0d4f6e-8a1c-4e3b-9d5f-7c6a8b9e0f12"
+        ]
+      },
+      "clientRoles": {
+        "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60": [
+          "Payments.Member"
+        ]
+      }
+    },
+    {
+      "username": "ben@acme.example",
+      "enabled": true,
+      "email": "ben@acme.example",
+      "emailVerified": true,
+      "firstName": "Ben",
+      "lastName": "Okafor",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ],
+        "entra_groups": [
+          "2b0d4f6e-8a1c-4e3b-9d5f-7c6a8b9e0f12"
+        ]
+      },
+      "clientRoles": {
+        "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60": [
+          "Payments.Member"
+        ]
+      }
+    },
+    {
+      "username": "cara@acme.example",
+      "enabled": true,
+      "email": "cara@acme.example",
+      "emailVerified": true,
+      "firstName": "Cara",
+      "lastName": "Lind",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "4d5e6f7a-8b9c-4d0e-9f2a-3b4c5d6e7f8a"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ],
+        "entra_groups": [
+          "4c3e5a7b-9d1f-4a2c-8e6b-0f1a2b3c4d5e"
+        ]
+      },
+      "clientRoles": {
+        "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60": [
+          "Ledger.Lead"
+        ]
+      }
+    },
+    {
+      "username": "nora.kim@acme.example",
+      "enabled": true,
+      "email": "nora.kim@acme.example",
+      "emailVerified": true,
+      "firstName": "Nora",
+      "lastName": "Kim",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "5e6f7a8b-9c0d-4e1f-8a3b-4c5d6e7f8a9b"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ],
+        "entra_groups": [
+          "2b0d4f6e-8a1c-4e3b-9d5f-7c6a8b9e0f12"
+        ]
+      },
+      "clientRoles": {
+        "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60": [
+          "Payments.Member"
+        ]
+      }
+    },
+    {
+      "username": "sam@acme.example",
+      "enabled": true,
+      "email": "sam@acme.example",
+      "emailVerified": true,
+      "firstName": "Sam",
+      "lastName": "Rivera",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "6f7a8b9c-0d1e-4f2a-9b4c-5d6e7f8a9b0c"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ]
+      }
+    },
+    {
+      "username": "sam2@acme.example",
+      "enabled": true,
+      "email": "sam2@acme.example",
+      "emailVerified": true,
+      "firstName": "Sam",
+      "lastName": "Torres",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "7a8b9c0d-1e2f-4a3b-8c5d-6e7f8a9b0c1d"
+        ],
+        "xms_edov": [
+          "false"
+        ],
+        "acct": [
+          "0"
+        ]
+      }
+    },
+    {
+      "username": "lea.park@acme.example",
+      "enabled": true,
+      "email": "lea@acme.example",
+      "emailVerified": true,
+      "firstName": "Lea",
+      "lastName": "Park",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ]
+      }
+    },
+    {
+      "username": "ana.ruiz@acme.example",
+      "enabled": true,
+      "email": "ana.ruiz@acme.example",
+      "emailVerified": true,
+      "firstName": "Ana",
+      "lastName": "Ruiz",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "8b9c0d1e-2f3a-4b4c-9d6e-7f8a9b0c1d2e"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ]
+      }
+    },
+    {
+      "username": "raj@acme.example",
+      "enabled": true,
+      "email": "raj@acme.example",
+      "emailVerified": true,
+      "firstName": "Raj",
+      "lastName": "Mehta",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "9c0d1e2f-3a4b-4c5d-8e7f-8a9b0c1d2e3f"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ],
+        "entra_claim_names": [
+          "{\"groups\":\"src1\"}"
+        ],
+        "entra_claim_sources": [
+          "{\"src1\":{\"endpoint\":\"https://graph.microsoft.com/v1.0/users/9c0d1e2f-3a4b-4c5d-8e7f-8a9b0c1d2e3f/getMemberObjects\"}}"
+        ]
+      }
+    },
+    {
+      "username": "vic_partner.example#ext#@acme.example",
+      "enabled": true,
+      "email": "vic@partner.example",
+      "emailVerified": true,
+      "firstName": "Vic",
+      "lastName": "Lang",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "0d1e2f3a-4b5c-4d6e-9f8a-9b0c1d2e3f4a"
+        ],
+        "xms_edov": [
+          "false"
+        ],
+        "acct": [
+          "1"
+        ]
+      }
+    },
+    {
+      "username": "eve@elsewhere.example",
+      "enabled": true,
+      "email": "eve@elsewhere.example",
+      "emailVerified": true,
+      "firstName": "Eve",
+      "lastName": "Moreau",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${BATON_EMULATION_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "attributes": {
+        "oid": [
+          "1e2f3a4b-5c6d-4e7f-8a9b-0c1d2e3f4a5b"
+        ],
+        "xms_edov": [
+          "true"
+        ],
+        "acct": [
+          "0"
+        ]
+      }
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"unmanagedAttributePolicy\":\"ADMIN_EDIT\",\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{}}},{\"name\":\"email\",\"displayName\":\"${email}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"email\":{},\"length\":{\"max\":255}}},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}}}],\"groups\":[]}"
+          ]
+        }
+      }
+    ]
+  },
+  "roles": {
+    "client": {
+      "5e8f2a1c-7b3d-4c9e-a0f6-1d2b3c4e5f60": [
+        {
+          "name": "Payments.Member",
+          "description": "App role: member of Payments"
+        },
+        {
+          "name": "Ledger.Lead",
+          "description": "App role: lead of Ledger"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "unparsable": "session_id is missing or not a string",
+  "keys": [
+    "hook_event_name",
+    "tool_input",
+    "tool_name"
+  ]
+}

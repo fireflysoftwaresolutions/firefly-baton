@@ -1,0 +1,535 @@
+{
+  "a member ever held or waited for a claim (the board's first time)": [
+    [
+      "Result",
+      "  InitPlan: Result",
+      "    Index Only Scan using claims_member_ix on claims"
+    ]
+  ],
+  "a member who never held a claim (the board's first time)": [
+    [
+      "Result",
+      "  InitPlan: Result",
+      "    Index Only Scan using claims_member_ix on claims"
+    ]
+  ],
+  "a member's data export: their journal entries and those on their behalf": [
+    [
+      "Sort",
+      "  Result",
+      "    Partition scan on journal_entries"
+    ]
+  ],
+  "a member's data export: their sessions and those on their behalf": [
+    [
+      "Sort",
+      "  Append",
+      "    Result",
+      "      Index Scan using sessions_member_ix on sessions",
+      "    Result",
+      "      Index Scan using sessions_on_behalf_ix on sessions"
+    ]
+  ],
+  "adoption of parked claims (P16)": [
+    [
+      "Result",
+      "  Index Scan using claims_parked_member_ix on claims"
+    ]
+  ],
+  "board: a project's open items in priority order (listItems)": [
+    [
+      "Limit",
+      "  Result",
+      "    Index Scan using work_items_rank_ix on work_items"
+    ]
+  ],
+  "briefing: Now items": [
+    [
+      "Limit",
+      "  Result",
+      "    Index Scan using work_items_assignee_ix on work_items"
+    ]
+  ],
+  "briefing: decisions of seven days": [
+    [
+      "Limit",
+      "  Result",
+      "    Index Scan using decisions_project_ix on decisions"
+    ]
+  ],
+  "briefing: the member's own claims in the project held elsewhere": [
+    [
+      "Limit",
+      "  Sort",
+      "    Result",
+      "      Nested Loop (left)",
+      "        Nested Loop (left)",
+      "          Nested Loop (left)",
+      "            Index Scan using claims_member_live_ix on claims",
+      "            Result",
+      "              Index Scan using sessions_pkey on sessions",
+      "          Result",
+      "            Index Scan using handoffs_pkey on handoffs",
+      "        Result",
+      "          Index Scan using texts_pkey on texts"
+    ]
+  ],
+  "briefing: the member's unverified steps in the project": [
+    [
+      "Limit",
+      "  InitPlan: Result",
+      "    Seq Scan on agents",
+      "  Sort",
+      "    WindowAgg",
+      "      Result",
+      "        Nested Loop",
+      "          Bitmap Heap Scan on run_steps",
+      "            BitmapOr",
+      "              Bitmap Index Scan using run_steps_assignee_ix",
+      "              Bitmap Index Scan using run_steps_agent_ix",
+      "          Index Scan using progress_runs_pkey on progress_runs",
+      "      SubPlan: Aggregate",
+      "        Result",
+      "          Seq Scan on run_step_checkpoints"
+    ]
+  ],
+  "calibration": [
+    [
+      "Limit",
+      "  Result",
+      "    Index Scan using progress_runs_calibration_ix on progress_runs"
+    ]
+  ],
+  "claim check of 1,000 paths (P2)": [
+    [
+      "Result",
+      "  Nested Loop (left)",
+      "    Nested Loop (left)",
+      "      Nested Loop (left)",
+      "        Nested Loop",
+      "          HashAggregate",
+      "            Index Scan using claim_patterns_candidates_ix on claim_patterns",
+      "              SubPlan: Function Scan on unnest",
+      "          Index Scan using claims_pkey on claims",
+      "        Result",
+      "          Index Scan using sessions_pkey on sessions",
+      "      Result",
+      "        Index Scan using handoffs_pkey on handoffs",
+      "    Result",
+      "      Index Scan using texts_pkey on texts"
+    ]
+  ],
+  "claim check of one path (P2)": [
+    [
+      "Result",
+      "  Nested Loop (left)",
+      "    Nested Loop (left)",
+      "      Nested Loop (left)",
+      "        Nested Loop",
+      "          HashAggregate",
+      "            Index Scan using claim_patterns_candidates_ix on claim_patterns",
+      "              SubPlan: Function Scan on unnest",
+      "          Index Scan using claims_pkey on claims",
+      "        Result",
+      "          Index Scan using sessions_pkey on sessions",
+      "      Result",
+      "        Index Scan using handoffs_pkey on handoffs",
+      "    Result",
+      "      Index Scan using texts_pkey on texts"
+    ]
+  ],
+  "claim queue as of: a scope's waiters": [
+    [
+      "Sort",
+      "  Append",
+      "    Result",
+      "      Index Scan using claims_scope_live_ix on claims",
+      "        SubPlan: Result",
+      "          Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions",
+      "    Result",
+      "      Partition scan on claims_history"
+    ]
+  ],
+  "claims map as of: a project's live path claims": [
+    [
+      "Limit",
+      "  Sort",
+      "    Append",
+      "      Result",
+      "        Bitmap Heap Scan on claims",
+      "          Bitmap Index Scan using claims_as_of_ix",
+      "          SubPlan: Result",
+      "            Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions",
+      "      Result",
+      "        Partition scan on claims_history"
+    ]
+  ],
+  "claims map: journaled paths of a source, 4 levels from the root": [
+    [
+      "Nested Loop (left)",
+      "  Limit",
+      "    GroupAggregate",
+      "      Sort",
+      "        Gather",
+      "          Result",
+      "            Nested Loop",
+      "              Partition scan on journal_paths",
+      "              Partition scan on journal_entries",
+      "  Result",
+      "    Partition scan on journal_entries"
+    ]
+  ],
+  "claims map: journaled paths under a folder, 3 levels": [
+    [
+      "Nested Loop (left)",
+      "  Limit",
+      "    GroupAggregate",
+      "      Sort",
+      "        Result",
+      "          Nested Loop",
+      "            Partition scan on journal_paths",
+      "            Partition scan on journal_entries",
+      "  Result",
+      "    Partition scan on journal_entries"
+    ]
+  ],
+  "cleanup of live events": [
+    [
+      "Limit",
+      "  Index Scan using live_events_age_ix on live_events"
+    ]
+  ],
+  "cleanup of terminal claims": [
+    [
+      "Limit",
+      "  Index Scan using claims_ended_ix on claims"
+    ]
+  ],
+  "inbox": [
+    [
+      "Limit",
+      "  Result",
+      "    Index Scan using inbox_items_open_ix on inbox_items"
+    ]
+  ],
+  "item locks as of: a page of work items' locks at a past position": [
+    [
+      "Sort",
+      "  Append",
+      "    Result",
+      "      Index Scan using claims_item_ix on claims",
+      "        SubPlan: Result",
+      "          Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions",
+      "    Result",
+      "      Partition scan on claims_history"
+    ]
+  ],
+  "journal by path": [
+    [
+      "Result",
+      "  Partition scan on journal_paths"
+    ]
+  ],
+  "journal by position: a project's newest page: the keys by position": [
+    [
+      "Limit",
+      "  InitPlan: Limit",
+      "    Result",
+      "      Index Only Scan using journal_transactions_time_ix on journal_transactions",
+      "  Sort",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a project's newest page: the newest times": [
+    [
+      "Aggregate",
+      "  Limit",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Only Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a project's page 50,000 positions down: the keys by position": [
+    [
+      "Limit",
+      "  InitPlan: Limit",
+      "    Result",
+      "      Index Only Scan using journal_transactions_time_ix on journal_transactions",
+      "  Sort",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a project's page 50,000 positions down: the newest times": [
+    [
+      "Aggregate",
+      "  Limit",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a reader of 60 projects and their own entries: the keys by position": [
+    [
+      "Limit",
+      "  InitPlan: Limit",
+      "    Result",
+      "      Index Only Scan using journal_transactions_time_ix on journal_transactions",
+      "  Sort",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a reader of 60 projects and their own entries: the newest times": [
+    [
+      "Aggregate",
+      "  Limit",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Only Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a session's newest page: the keys by position": [
+    [
+      "Limit",
+      "  InitPlan: Limit",
+      "    Result",
+      "      Index Only Scan using journal_transactions_time_ix on journal_transactions",
+      "  Sort",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: a session's newest page: the newest times": [
+    [
+      "Aggregate",
+      "  Limit",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Only Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: the whole organization's newest page: the keys by position": [
+    [
+      "Limit",
+      "  InitPlan: Limit",
+      "    Result",
+      "      Index Only Scan using journal_transactions_time_ix on journal_transactions",
+      "  Sort",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by position: the whole organization's newest page: the newest times": [
+    [
+      "Aggregate",
+      "  Limit",
+      "    Result",
+      "      Nested Loop",
+      "        Partition scan on journal_entries",
+      "        Index Only Scan using journal_transactions_org_id_txn_id_key on journal_transactions"
+    ]
+  ],
+  "journal by session": [
+    [
+      "Limit",
+      "  Result",
+      "    Partition scan on journal_entries"
+    ]
+  ],
+  "journal path substring (search role)": [
+    [
+      "Limit",
+      "  Sort",
+      "    Partition scan on journal_paths"
+    ]
+  ],
+  "journal verify, 10,000 entries": [
+    [
+      "Result",
+      "  Partition scan on journal_entries"
+    ]
+  ],
+  "live board: claims of a session": [
+    [
+      "Limit",
+      "  Sort",
+      "    Result",
+      "      Index Scan using claims_session_live_ix on claims"
+    ]
+  ],
+  "live board: sessions": [
+    [
+      "Result",
+      "  Index Scan using sessions_lease_due_ix on sessions"
+    ]
+  ],
+  "live stream read": [
+    [
+      "Limit",
+      "  Result",
+      "    Index Scan using live_events_pkey on live_events"
+    ]
+  ],
+  "pattern candidates (P1)": [
+    [
+      "Result",
+      "  Bitmap Heap Scan on claim_patterns",
+      "    BitmapOr",
+      "      Bitmap Index Scan using claim_patterns_candidates_ix",
+      "      Bitmap Index Scan using claim_patterns_candidates_ix"
+    ]
+  ],
+  "project item counts": [
+    [
+      "Aggregate",
+      "  Result",
+      "    Index Only Scan using work_items_project_ix on work_items"
+    ]
+  ],
+  "search inside baton_search_documents (search role)": [
+    [
+      "Limit",
+      "  Sort",
+      "    Bitmap Heap Scan on search_documents",
+      "      Bitmap Index Scan using search_documents_tsv_gin"
+    ]
+  ],
+  "stale detection": [
+    [
+      "Result",
+      "  Bitmap Heap Scan on sessions",
+      "    BitmapAnd",
+      "      Bitmap Index Scan using sessions_lease_due_ix",
+      "      Bitmap Index Scan using sessions_heartbeat_ix"
+    ]
+  ],
+  "sweeper: an organization's due sessions, whole": [
+    [
+      "Limit",
+      "  InitPlan: Result",
+      "    Seq Scan on organizations",
+      "  InitPlan: Result",
+      "    Seq Scan on organizations",
+      "  LockRows",
+      "    Sort",
+      "      Result",
+      "        Index Scan using sessions_lease_due_ix on sessions"
+    ]
+  ],
+  "sweeper: connector claims past their own end": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Result",
+      "      Index Scan using claims_connector_end_ix on claims"
+    ]
+  ],
+  "sweeper: due sessions": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Result",
+      "      Nested Loop",
+      "        Index Scan using sessions_lease_due_ix on sessions",
+      "        Index Scan using claims_session_live_ix on claims"
+    ]
+  ],
+  "sweeper: expired handoffs": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Result",
+      "      Index Scan using handoffs_expiry_ix on handoffs"
+    ]
+  ],
+  "sweeper: lock leases": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Result",
+      "      Index Scan using claims_lock_due_ix on claims"
+    ]
+  ],
+  "sweeper: maximum hold": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Result",
+      "      Index Scan using claims_hold_due_org_ix on claims"
+    ]
+  ],
+  "sweeper: parked claim lapse": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Sort",
+      "      Result",
+      "        Index Scan using claims_parked_member_ix on claims"
+    ]
+  ],
+  "sweeper: waiters past their wait": [
+    [
+      "Limit",
+      "  LockRows",
+      "    Result",
+      "      Index Scan using claims_wait_due_ix on claims"
+    ]
+  ],
+  "team view: granted claims of 20 people": [
+    [
+      "GroupAggregate",
+      "  Result",
+      "    Index Scan using claims_member_live_ix on claims"
+    ]
+  ],
+  "team view: live sessions of 20 people": [
+    [
+      "Sort",
+      "  Result",
+      "    Index Scan using sessions_lease_due_ix on sessions"
+    ],
+    [
+      "Incremental Sort",
+      "  Result",
+      "    Index Scan using sessions_live_member_ix on sessions"
+    ]
+  ],
+  "trace walk, five hops": [
+    [
+      "Limit",
+      "  InitPlan: Recursive Union",
+      "    Result",
+      "    Nested Loop",
+      "      WorkTable Scan on walk",
+      "      Append",
+      "        Result",
+      "          Index Only Scan using trace_edges_uq on trace_edges",
+      "        Result",
+      "          Index Scan using trace_edges_to_ix on trace_edges",
+      "  CTE Scan on walk"
+    ]
+  ],
+  "waiters of a scope (P8)": [
+    [
+      "Sort",
+      "  Result",
+      "    Index Scan using claims_wait_due_ix on claims"
+    ]
+  ]
+}

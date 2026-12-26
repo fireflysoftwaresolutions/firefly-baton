@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Choose an organization · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body>
+<script src="icons.js"></script>
+<!-- /choose-organization (D160): after one sign-in at the identity provider, a person who belongs to several
+     organizations of this deployment picks one. The console session is bound to it; switching means signing in again. -->
+<main class="gate" id="main">
+  <div class="gate-card">
+    <span data-state-label="list|Three organizations"></span><span data-state-label="choosing|Opening Acme"></span><span data-state-label="refused|One membership not active"></span><span data-state-label="expired|The pending sign-in ran out"></span><span data-state-label="error|baton unreachable"></span>
+    <span class="lockup"><img class="light" src="../../../brand/logos/firefly-baton-compact-color.svg" alt="firefly baton"><img class="dark" src="../../../brand/logos/firefly-baton-compact-reversed.svg" alt="firefly baton"></span>
+    <div class="stack">
+      <h1>Choose an organization</h1>
+      <p class="lead" data-state="list choosing refused error">You signed in as lea@acme.example, who belongs to 3 organizations here.</p>
+      <p class="lead" data-state="expired">Your sign-in waited more than 5 minutes for a choice.</p>
+    </div>
+
+    <div class="banner danger" role="alert" data-state="refused"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>Your membership of Northwind is not active</b><span>Ask a Northwind admin to reactivate it, or choose another organization.</span></div></div>
+    <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-wifi-off"/></svg><div class="grow"><b>baton did not answer</b><span>Nothing was chosen. Try again in a moment.</span></div><button class="btn" type="button">Retry</button></div>
+
+    <div class="card list orgs" data-state="list choosing refused error" role="group" aria-label="Your organizations">
+      <div class="row-list lined" data-rows>
+        <div class="row-item"><span class="cell"><span class="team-mark lg" aria-hidden="true">AC</span></span><span class="cell"><span class="t2"><a class="row-link" href="board.html" data-state="list refused error">Acme</a><span class="row-link" data-state="choosing" aria-busy="true">Opening Acme…</span><span class="meta key">acme</span></span></span><span class="cell end"><svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg></span></div>
+        <div class="row-item"><span class="cell"><span class="team-mark lg" aria-hidden="true">FS</span></span><span class="cell"><span class="t2"><a class="row-link" href="board.html">Firefly Studio</a><span class="meta key">firefly-studio</span></span></span><span class="cell end"><svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg></span></div>
+        <div class="row-item"><span class="cell"><span class="team-mark lg" aria-hidden="true">NW</span></span><span class="cell"><span class="t2"><a class="row-link" href="choose-organization.html?state=refused">Northwind</a><span class="meta key">northwind</span></span></span><span class="cell end"><svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg></span></div>
+      </div>
+    </div>
+
+    <a class="btn primary block" href="sign-in.html" data-state="expired"><svg class="i" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again</a>
+    <p class="fine" data-state="list choosing refused error">You work in one organization at a time. To switch later, sign out and choose again. <a href="sign-in.html">Use another account</a></p>
+  </div>
+</main>
+<script src="proto.js"></script>
+</body>
+</html>

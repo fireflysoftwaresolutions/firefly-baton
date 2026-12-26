@@ -1,0 +1,14 @@
+{
+  "versioning": "calver",
+  "tag_format": "vYY.MM.PATCH",
+  "release_flow": "tag-on-main",
+  "test_gate": "full",
+  "kind": "service",
+  "version": 2,
+  "updated": "2026-11-18T09:00:00Z",
+  "updated_by": "ana@m-a1b2c3d4",
+  "history": [
+    "v2 \u00b7 2026-11-18T09:00:00Z \u00b7 ana@m-a1b2c3d4 (claude) \u00b7 test gate full \u2014 why: refunds touch money",
+    "v1 \u00b7 2026-11-10T09:00:00Z \u00b7 ana@m-a1b2c3d4 (claude) \u00b7 created \u2014 why: first release policy"
+  ]
+}

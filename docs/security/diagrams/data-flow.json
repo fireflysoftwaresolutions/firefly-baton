@@ -1,0 +1,256 @@
+{
+  "kind": "flow",
+  "name": "data-flow",
+  "title": "firefly baton v1 \u00b7 data flows and trust boundaries",
+  "desc": "Agents on a member's device reach the baton server through the CLI and hooks with baton tokens; chat surfaces reach it from vendor clouds with Keycloak OAuth tokens; people use the console through a cookie session. The server is the only writer of PostgreSQL and of the external checkpoint sink.",
+  "nodes": [
+    {
+      "id": "person",
+      "label": "Member",
+      "sub": "browser",
+      "shape": "actor",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "id": "console",
+      "label": "Console",
+      "sub": "Angular SPA",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "id": "host",
+      "label": "Local agent host",
+      "sub": "Claude Code, Codex",
+      "family": "steel",
+      "col": 0,
+      "row": 1.5
+    },
+    {
+      "id": "cli",
+      "label": "baton CLI and hooks",
+      "sub": "plus git hooks",
+      "col": 1,
+      "row": 1.5
+    },
+    {
+      "id": "local",
+      "label": "Local state",
+      "sub": "keychain, outage buffer",
+      "shape": "store",
+      "family": "slate",
+      "col": 1,
+      "row": 2.6
+    },
+    {
+      "id": "chat",
+      "label": "Chat surface",
+      "sub": "claude.ai, ChatGPT",
+      "family": "steel",
+      "col": 1,
+      "row": 3.8
+    },
+    {
+      "id": "board",
+      "label": "MCP App board",
+      "sub": "vendor iframe",
+      "col": 0,
+      "row": 3.8
+    },
+    {
+      "id": "integ",
+      "label": "Integrations",
+      "sub": "SDK, CI, runners",
+      "family": "steel",
+      "col": 1,
+      "row": 5
+    },
+    {
+      "id": "server",
+      "label": "baton server",
+      "sub": "REST, MCP, SSE, BFF",
+      "emphasis": true,
+      "col": 2.2,
+      "row": 2.0
+    },
+    {
+      "id": "idp",
+      "label": "Keycloak",
+      "sub": "OIDC, OAuth 2.1",
+      "family": "steel",
+      "col": 2.2,
+      "row": 0
+    },
+    {
+      "id": "db",
+      "label": "PostgreSQL 17",
+      "sub": "RLS, journal",
+      "shape": "store",
+      "family": "slate",
+      "col": 2.2,
+      "row": 3.8
+    },
+    {
+      "id": "sink",
+      "label": "Checkpoint sink",
+      "sub": "object lock",
+      "shape": "store",
+      "family": "slate",
+      "col": 2.2,
+      "row": 5
+    }
+  ],
+  "groups": [
+    {
+      "id": "g_browser",
+      "title": "Browser",
+      "nodes": [
+        "person",
+        "console"
+      ],
+      "dashed": true
+    },
+    {
+      "id": "g_device",
+      "title": "Member device",
+      "nodes": [
+        "host",
+        "cli",
+        "local"
+      ],
+      "dashed": true
+    },
+    {
+      "id": "g_vendor",
+      "title": "Vendor clouds",
+      "nodes": [
+        "chat",
+        "board"
+      ],
+      "dashed": true
+    },
+    {
+      "id": "g_deploy",
+      "title": "baton deployment",
+      "nodes": [
+        "server",
+        "db"
+      ],
+      "dashed": true
+    },
+    {
+      "id": "g_custody",
+      "title": "Separate custody",
+      "nodes": [
+        "sink"
+      ],
+      "dashed": true
+    }
+  ],
+  "edges": [
+    {
+      "from": "person",
+      "to": "console",
+      "label": "uses"
+    },
+    {
+      "from": "host",
+      "to": "cli",
+      "label": "hook JSON"
+    },
+    {
+      "from": "cli",
+      "to": "local",
+      "label": "token, buffer"
+    },
+    {
+      "from": "board",
+      "to": "chat",
+      "label": "tool calls"
+    },
+    {
+      "from": "console",
+      "to": "server",
+      "label": "cookie, CSRF"
+    },
+    {
+      "from": "cli",
+      "to": "server",
+      "label": "baton token"
+    },
+    {
+      "from": "chat",
+      "to": "server",
+      "label": "OAuth JWT",
+      "to_side": "left",
+      "via": [
+        [
+          1.55,
+          3.8
+        ],
+        [
+          1.55,
+          2.15
+        ]
+      ]
+    },
+    {
+      "from": "integ",
+      "to": "server",
+      "label": "service token",
+      "to_side": "left",
+      "via": [
+        [
+          1.75,
+          5
+        ],
+        [
+          1.75,
+          2.3
+        ]
+      ]
+    },
+    {
+      "from": "server",
+      "to": "idp",
+      "label": "OIDC, JWKS",
+      "from_side": "right",
+      "to_side": "right",
+      "via": [
+        [
+          3.4,
+          2.0
+        ],
+        [
+          3.4,
+          0
+        ]
+      ]
+    },
+    {
+      "from": "server",
+      "to": "db",
+      "label": "SQL, org set",
+      "from_side": "bottom",
+      "to_side": "top"
+    },
+    {
+      "from": "server",
+      "to": "sink",
+      "label": "checkpoints",
+      "from_side": "right",
+      "to_side": "right",
+      "via": [
+        [
+          3.4,
+          2.0
+        ],
+        [
+          3.4,
+          5
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the gates: sign in, choose an organization, approve a device, confirm a request, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ gates: sign in, choose an organization, approve a device */
+.gate{display:grid;place-items:center;min-height:100vh;padding:var(--space-6) var(--space-4)}
+.gate-card{display:grid;gap:var(--space-6);width:100%;max-width:440px}
+.gate-card > *{min-width:0}
+.gate-card .lockup img{display:block;width:auto;height:36px}
+.gate-card .lockup .dark{display:none}
+:root[data-theme="dark"] .gate-card .lockup .light{display:none}
+:root[data-theme="dark"] .gate-card .lockup .dark{display:block}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .gate-card .lockup .light{display:none}:root:not([data-theme="light"]) .gate-card .lockup .dark{display:block}}
+.gate-card h1{font:var(--type-display);letter-spacing:var(--tracking-display)}
+.gate-card h1.page{font:var(--type-page);letter-spacing:var(--tracking-title)}
+.gate-card .lead{color:var(--muted);overflow-wrap:anywhere}
+.gate-card .btn.block{width:100%;min-height:var(--layout-target-touch)}
+.gate-card .fine{font:var(--type-caption);color:var(--muted)}
+.gate-card .banner{margin:0}
+.gate-card .stack{display:grid;gap:var(--space-4)}
+.code{padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);font:600 28px/36px var(--font-mono);letter-spacing:0.12em;text-align:center}
+.code-input{font:var(--type-code);letter-spacing:0.1em}
+.done-mark{display:flex;align-items:center;gap:var(--space-3);color:var(--success-ink);font:var(--type-page)}
+.orgs{--cols:auto minmax(0,1fr) auto}
+.orgs .row-item{min-height:56px}
+.orgs .cell.end bt-icon{color:var(--muted)}
+
+/* On phones a row of organizations keeps its mark, its name and its chevron on one line. */
+.orgs{--cols-phone:auto minmax(0,1fr) auto}
+@media (max-width:759px){.orgs .row-item > .cell:nth-child(n+3){grid-column:auto}.orgs .row-item > .cell.end{justify-content:flex-end}}
+
+/* ------------------------------------------------------------ confirm a request (ADR 0047), inside the console's shell
+   The gate's 440 px column sits under the header instead of filling the window; the page size for its title, as the
+   device page. baton's summary of the request is the one thing to read, so it sits in a bordered block like the
+   device code. */
+:host{display:block}
+.gate-card.in-shell{margin-inline:auto;padding-block:var(--space-8)}
+.gate-part{display:grid;gap:var(--space-4)}
+.gate-part > *{margin:0}
+.gate-card h1.done-mark{font:var(--type-page);letter-spacing:var(--tracking-title)}
+.gate-card h1[tabindex="-1"]:focus{outline:none}
+.confirm-summary{padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);font:var(--type-reading);overflow-wrap:anywhere;text-wrap:pretty}
+.if-not-you{display:grid;gap:var(--space-3);justify-items:start;color:var(--muted)}
+/* A device name is a key: it never breaks at its hyphen. */
+.gate-part .device{white-space:nowrap}
+.gate-part .error-line{display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink)}
+.gate-part.skeleton[aria-busy="true"] :is(p,dt,dd){color:transparent;background:var(--skeleton-tone);border-radius:var(--radius-xs);width:fit-content;max-width:100%}
+.gate-part.skeleton[aria-busy="true"] .confirm-summary{width:auto;border-color:transparent;border-radius:var(--radius-md)}
+.gate-part.skeleton[aria-busy="true"] .btn{cursor:default}
+@media (forced-colors:active){
+  .gate-part.skeleton[aria-busy="true"]{--skeleton-tone:GrayText}
+  .gate-part.skeleton[aria-busy="true"] :is(p,dt,dd){forced-color-adjust:none}
+}
+@media (max-width:759px){.gate-part .actions .btn,.if-not-you .btn{min-height:var(--layout-target-touch)}}
+
+/* ------------------------------------------------------------ move your sign-in (R61.9) and the test sign-in's window
+   Two steps in order, the one done marked with its check, the one to take now in the body weight; an error line
+   under them. The sign-in page's email field and its "another way" link sit in the same column. */
+.gate-card .steps{display:grid;gap:var(--space-2);margin:0;padding-left:var(--space-6);list-style:decimal}
+.gate-card .steps li{color:var(--muted)}
+.gate-card .steps li.now{color:var(--text);font-weight:600}
+.gate-card .steps li.done{display:flex;align-items:center;gap:var(--space-2);margin-left:calc(-1 * var(--space-6));list-style:none;color:var(--success-ink)}
+.gate-card .error-line{display:flex;gap:var(--space-2);align-items:flex-start;margin:0;color:var(--danger-ink)}
+.gate-card .email-form{display:grid;gap:var(--space-3)}
+.gate-card .other-way{justify-self:start}
+.gate-card div.field{display:grid;gap:var(--space-1);font:var(--type-label)}

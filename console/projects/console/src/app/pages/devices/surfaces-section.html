@@ -1,0 +1,166 @@
+@if (manages()) {
+  <section class="surfaces" aria-labelledby="surfaces">
+    <h2 id="surfaces" tabindex="-1">Surfaces</h2>
+    <p class="lead">Which agent apps may reach {{ possessiveOrg() }} baton. Admins switch them from a terminal.</p>
+    <ng-container *ngTemplateOutlet="rows; context: {$implicit: true}" />
+
+    @if (stale()) {
+      <bt-banner tone="warning" live="status" heading="Someone changed this while you were reading">
+        Someone changed this while you were reading. Here is the current setting; your choice is kept below it, so check it and save again.
+        <p class="saved-now">Saved now: {{ savedNow() }}</p>
+      </bt-banner>
+    }
+
+    <h3 id="whom-title" class="whom-title">Whom to ask</h3>
+    <fieldset class="choice whom" aria-labelledby="whom-title">
+      <p class="explain-lead">When a surface is off, baton refuses a member’s agent there, and the agent passes on whom to ask.</p>
+      @for (card of cards(); track card.setting) {
+        <!-- A card holds its radio's label, so the contact field below it is a field of its own, never inside a label. -->
+        <div class="opt" [class.is-chosen]="chosen() === card.setting">
+          <input type="radio" name="whom-to-ask" [id]="'whom-' + card.setting" [value]="card.setting" [checked]="chosen() === card.setting" (change)="pick(card.setting)" [attr.aria-describedby]="'whom-' + card.setting + '-explain'" />
+          <label class="opt-name" [for]="'whom-' + card.setting"><b>{{ card.name }}@if (card.default) {<span class="default"> · default</span>}</b></label>
+          <span class="explain" [id]="'whom-' + card.setting + '-explain'">{{ card.explain }}</span>
+          @if (chosen() === card.setting) {
+            @if (card.setting === 'admins') {
+              <span class="warn-line"><bt-icon name="triangle-alert" [size]="16" class="inherit" /><span>{{ namesWarning() }}</span></span>
+            } @else if (card.setting === 'text') {
+              <span class="contact">
+                <label class="field" for="contact-text">Contact
+                  <input
+                    id="contact-text"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    [value]="written()"
+                    (input)="write($any($event.target).value)"
+                    [attr.aria-invalid]="fieldError() ? 'true' : 'false'"
+                    [attr.aria-describedby]="'contact-text-hint contact-text-count' + (fieldError() ? ' contact-text-error' : '')"
+                  />
+                </label>
+                <span class="contact-meta">
+                  <span class="contact-count" id="contact-text-count" [class.over]="count() > limit">
+                    @if (count() > limit) {
+                      <bt-icon name="circle-x" [size]="14" class="inherit" />
+                    }
+                    {{ count() }} of {{ limit }}
+                  </span>
+                  <span class="hint" id="contact-text-hint">baton ends the sentence for you.</span>
+                </span>
+                @if (fieldError(); as error) {
+                  <span class="error-line" id="contact-text-error"><bt-icon name="circle-x" [size]="16" class="inherit" /><span>{{ error }}</span></span>
+                }
+                <span class="warn-line"><bt-icon name="triangle-alert" [size]="16" class="inherit" /><span>{{ textWarning() }}</span></span>
+              </span>
+            }
+          }
+        </div>
+      }
+    </fieldset>
+
+    <div class="preview">
+      <p class="preview-title" id="preview-title">{{ previewTitle() }}</p>
+      <blockquote aria-labelledby="preview-title" [class.waiting]="waitingForText()" dir="auto">{{ preview() }}</blockquote>
+      @if (waitingForText()) {
+        <p class="meta">Write the contact to see what the agent is told.</p>
+      }
+      @if (notNamed(); as line) {
+        <p class="meta not-named">{{ line }}</p>
+      }
+    </div>
+
+    @if (changed()) {
+      <div class="savebar" btSaveBar role="region" aria-label="Unsaved changes">
+        <span class="grow" role="status">Whom to ask changed: {{ cardName(chosen()) }}</span>
+        <button type="button" class="btn" (click)="discard()">Discard</button>
+        <button type="button" class="btn primary" (click)="ask()">Save whom to ask…</button>
+      </div>
+    }
+  </section>
+
+  <bt-reason-dialog
+    #dialog
+    heading="Change whom to ask?"
+    [reasonLabel]="'Why (shown in ' + possessiveOrg() + ' journal)'"
+    [reasonMax]="2000"
+    shortMessage="Write at least 10 characters, so the journal says why."
+    safeLabel="Keep the current one"
+    actionLabel="Save whom to ask"
+    busyLabel="Saving…"
+    tone="primary"
+    [busy]="busy()"
+    [error]="dialogError()"
+    [notice]="dialogNotice()"
+    [needsStepUp]="!session.freshForAdmin()"
+    [lastSignIn]="lastSignIn()"
+    [provider]="provider()"
+    stepUpWhy="changes that reach every member’s agent"
+    stepUpKept="Your choice and reason are kept"
+    (stepUp)="signInAgain()"
+    (confirmed)="confirm($event)"
+  >
+    <ul class="consequences">
+      @for (line of consequences(); track $index) {
+        <li dir="auto">{{ line }}</li>
+      }
+    </ul>
+    @if (refused(); as words) {
+      <div class="refused">
+        <p><bt-icon name="circle-x" [size]="16" class="inherit" /><bt-failure-line [said]="words" /></p>
+        <button type="button" class="btn" (click)="editContact()">Edit the contact</button>
+      </div>
+    }
+  </bt-reason-dialog>
+} @else {
+  <section class="surfaces read" aria-labelledby="surfaces-in">
+    <h2 id="surfaces-in">Surfaces in {{ orgName() }}</h2>
+    @if (demoted()) {
+      <bt-banner tone="warning" live="status">You are no longer an admin of {{ orgName() }}, so whom to ask did not change.</bt-banner>
+    }
+    <p class="lead">Which agent apps may reach baton. {{ possessiveOrg() }} admins switch them.</p>
+    <ng-container *ngTemplateOutlet="rows; context: {$implicit: false}" />
+    <p class="when-off">When one is off, your agent tells you:</p>
+    <blockquote dir="auto">{{ memberSentence() }}</blockquote>
+    @if (membersAdmins(); as line) {
+      <p class="admins">
+        <span class="admins-line">{{ line }}</span>
+        @if (!session.isAdmin() || demoted()) {
+          <a class="btn" routerLink="/org/people" [queryParams]="{role: 'admin'}">See them in People</a>
+        }
+      </p>
+    }
+    <!-- The lead already says the admins switch them: no second line saying so. -->
+    <!-- baton said the reader is no longer an admin (a 403): no way to change it, whatever the session still says. -->
+    @if (session.isAdmin() && !demoted()) {
+      <p class="change"><a routerLink="/org/devices" fragment="surfaces">Change whom to ask</a></p>
+    }
+  </section>
+}
+
+<ng-template #rows let-manage>
+  <ul class="surface-rows" [class.manage]="manage" role="list">
+    @for (row of surfaces; track row.key) {
+      <li class="surface-row">
+        <span class="surface-name">{{ row.name }}</span>
+        @if (switches()[row.key]) {
+          <span class="chip on"><bt-icon name="circle-check" [size]="14" class="inherit" /><span>On</span></span>
+        } @else {
+          <span class="chip off"><bt-icon name="circle-dashed" [size]="14" class="inherit" /><span>Off</span></span>
+        }
+        @if (manage) {
+          <span class="surface-caption">{{ row.caption }}</span>
+          <span class="surface-switch">
+            <button type="button" class="btn quiet" [attr.popovertarget]="'switch-' + row.slug">Switch from a terminal<span class="vh"> the {{ row.name }}</span></button>
+            <div class="pop" popover role="dialog" [id]="'switch-' + row.slug" [attr.aria-labelledby]="'switch-' + row.slug + '-t'">
+              <header>
+                <div class="t"><h3 [id]="'switch-' + row.slug + '-t'">Switch the {{ row.name }} {{ switches()[row.key] ? 'off' : 'on' }}</h3></div>
+              </header>
+              <bt-command command="baton login --admin" />
+              <bt-command [command]="switchCommand(row)" />
+              <p class="meta">The reason is kept in {{ possessiveOrg() }} journal.</p>
+            </div>
+          </span>
+        }
+      </li>
+    }
+  </ul>
+</ng-template>

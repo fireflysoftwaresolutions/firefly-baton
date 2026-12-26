@@ -1,0 +1,22 @@
+{
+ "kind": "flow",
+ "name": "sign-in-chooser",
+ "title": "Deployment provider callback · which organization",
+ "desc": "A deployment provider sign-in goes to the organization it names, the deployment's only one, or the one a step-up renews, with the ID token in hand. Otherwise baton counts the listable memberships, those whose organization does not require its own provider: one, or none listable and a single membership, signs in there with the ID token, where a break-glass admin's second factor is checked; two or more go to the chooser; none listable among several memberships is refused provider-required.",
+ "nodes": [
+  {"id": "cb", "label": "Deployment callback", "sub": "ID token checked", "shape": "pill", "col": 0, "row": 0},
+  {"id": "fixed", "label": "Organization fixed?", "sub": "named, only one, step-up", "shape": "decision", "col": 1, "row": 0},
+  {"id": "signin", "label": "Sign in with the ID token", "sub": "break-glass: second factor", "col": 2, "row": 0, "emphasis": true},
+  {"id": "count", "label": "Listable S", "sub": "memberships, required left out", "shape": "decision", "col": 1, "row": 1},
+  {"id": "chooser", "label": "Chooser over S", "sub": "a choice has no second factor", "col": 2, "row": 2},
+  {"id": "refuse", "label": "provider-required", "sub": "names no organization", "family": "note", "col": 0, "row": 2}
+ ],
+ "edges": [
+  {"from": "cb", "to": "fixed", "label": "sign in"},
+  {"from": "fixed", "to": "signin", "label": "yes"},
+  {"from": "fixed", "to": "count", "label": "no"},
+  {"from": "count", "to": "signin", "label": "S = 1, or S = 0 and M = 1", "from_side": "right", "to_side": "bottom", "route": "hv"},
+  {"from": "count", "to": "chooser", "label": "S ≥ 2", "from_side": "bottom", "to_side": "left", "route": "vh"},
+  {"from": "count", "to": "refuse", "label": "S = 0, M ≥ 2", "from_side": "bottom", "to_side": "right", "route": "vh", "style": "dashed"}
+ ]
+}

@@ -1,0 +1,30 @@
+{
+  "ref": "baton:item-type/review@1",
+  "kind": "item-type",
+  "name": "review",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Review",
+  "description": "Review a subject against criteria (R41.3).",
+  "key": "review",
+  "prefix": "RV",
+  "built_in": true,
+  "fields": [],
+  "sections": [
+    {
+      "name": "subject",
+      "label": "Subject",
+      "required": true
+    },
+    {
+      "name": "criteria",
+      "label": "Criteria",
+      "required": false
+    }
+  ],
+  "done_when": [],
+  "required_checks": [],
+  "required_approvals": [],
+  "result_kinds": [],
+  "procedure": "baton:playbook/single-step@1"
+}

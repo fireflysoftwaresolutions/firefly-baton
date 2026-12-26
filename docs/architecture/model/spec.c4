@@ -1,0 +1,36 @@
+// Vocabulary of the firefly baton C4 model
+specification {
+  element person {
+    style {
+      shape person
+      color green
+    }
+  }
+  element system
+  element external {
+    style {
+      color gray
+    }
+  }
+  element container
+  element component
+  element database {
+    style {
+      shape storage
+      color slate
+    }
+  }
+  element client {
+    style {
+      color sky
+    }
+  }
+
+  relationship sync
+  relationship async {
+    line dashed
+  }
+
+  tag v1
+  tag nextRelease
+}

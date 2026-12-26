@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claims map · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="claims" data-project="eu-fee-launch" data-asof-noun="EU fee launch’s claims map">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|By source"></span><span data-state-label="waiting|Filter: someone waits"></span><span data-state-label="parked|Parked after a handoff"></span><span data-state-label="pay|Payments (a repository)"></span><span data-state-label="loading|Loading"></span><span data-state-label="empty|No claims yet"></span><span data-state-label="error|Error"></span><span data-state-label="archived|Archived project"></span><span data-state-label="past|A past moment (Dec 20, 17:00)"></span>
+
+  <!-- The question: who holds which part of the work, and who waits for it? Grouped by source, each source a tree of
+       its parts, the holders' pills beside each part. -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Claims map</h1>
+      <p class="context" data-state="full waiting archived">7 claims in 4 sources; Ben Okafor waits for 3 Fees by country</p>
+      <p class="context" data-state="parked">6 claims; 2 are parked for Ben Okafor until his next session</p>
+      <p class="context" data-state="pay">5 claims in <span class="key">acme/payments</span>; Ben Okafor waits for <span class="key">src/api/users.py</span></p>
+      <p class="context" data-state="loading" role="status">Loading the claims map…</p>
+      <p class="context" data-state="empty">Nothing is claimed in EU fee launch right now</p>
+      <p class="context" data-state="error">The claims map could not load</p>
+      <p class="context" data-state="past">At Dec 20, 17:00: 4 claims; nobody waited</p>
+    </div>
+    <div class="page-actions">
+      <span data-time-control></span>
+      <nav class="seg" aria-label="Show" data-state="full waiting parked archived"><a href="claims.html" data-current-in="full parked archived">All parts</a><a href="claims.html?state=waiting" data-current-in="waiting">Someone waits</a></nav>
+    </div>
+  </header>
+
+  <div class="banner info" role="status" data-state="archived"><svg class="i i-20" aria-hidden="true"><use href="#i-archive"/></svg><div class="grow"><b>EU fee launch is archived</b><span>Its claims ended on Dec 19. The map shows them as they were; nothing can be claimed or broken.</span></div></div>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the claims map</b><span>Claims still apply, and your agents keep working; only this view is missing.</span></div><button class="btn" type="button">Retry</button></div>
+
+  <div class="toolbar" data-state="full waiting parked pay">
+    <label class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span class="vh">Find a part</span><input type="search" placeholder="Find a part, like 3 Fees or sales.orders"></label>
+    <span class="end muted">Built from claims and saves of the last 30 days; baton never reads your files</span>
+  </div>
+
+  <!-- One card per source. A source names its kind; its parts are a tree, and a part with a claim opens its sheet. -->
+  <div class="sources-map" data-state="full waiting parked archived past">
+    <section class="card list src" aria-labelledby="s1">
+      <header><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg></span><div class="t"><h2 class="title" id="s1">Pricing</h2><p class="meta">SharePoint library; claims here are advisory</p></div></header>
+      <ul class="tree" role="tree" aria-labelledby="s1">
+        <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><span class="name"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg><span class="trunc">EU fee report.docx</span></span><span class="cell muted"><span class="trunc">3 claims below</span></span><span class="end"><span class="trunc">10:41, Lea Park</span></span></div>
+          <ul role="group">
+            <li role="treeitem" aria-selected="false" style="--depth:1" data-sheet="sheet-claim" data-part="2 Market size" data-of="Section of EU fee report.docx, in the library Pricing" data-mode="Exclusive" data-held="Lea Park, with Claude Cowork (connector)" data-until="11:41, 60 min after its session’s last call" data-wait="Nobody" data-token="12" data-state="full parked archived past"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc">2 Market size</span></span><span class="cell"><span class="pill m-exclusive" data-state="full archived past"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Lea Park</span></span><span class="pill m-parked" data-state="parked"><svg class="i" aria-hidden="true"><use href="#i-handshake"/></svg><span class="lbl">Ben Okafor, parked</span></span></span><span class="end"><span class="trunc">10:38, Lea Park</span></span></div></li>
+            <li role="treeitem" aria-selected="false" style="--depth:1" data-sheet="sheet-claim" data-part="3 Fees by country" data-of="Section of EU fee report.docx, in the library Pricing" data-mode="Exclusive" data-held="Lea Park, with Claude Cowork (connector)" data-until="11:41, 60 min after its session’s last call" data-wait="Ben Okafor, first, since 10:31: “Paste the EU volumes table into the fees section.”" data-token="13"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc">3 Fees by country</span></span><span class="cell"><span class="pill m-exclusive" data-state="full waiting archived past"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Lea Park</span></span><span class="pill m-parked" data-state="parked"><svg class="i" aria-hidden="true"><use href="#i-handshake"/></svg><span class="lbl">Ben Okafor, parked</span></span><span class="pill m-waiting" data-state="full waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">Ben waits</span></span></span><span class="end"><span class="trunc">10:41, Lea Park</span></span></div></li>
+            <li role="treeitem" aria-selected="false" style="--depth:1" data-state="full archived past"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc">1 Summary</span></span><span class="cell quiet"><span class="trunc">Not claimed</span></span><span class="end"><span class="trunc">Yesterday, Lea Park</span></span></div></li>
+          </ul>
+        </li>
+      </ul>
+    </section>
+
+    <section class="card list src" aria-labelledby="s2" data-state="full parked archived past">
+      <header><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg></span><div class="t"><h2 class="title" id="s2">EU fee benchmarks</h2><p class="meta">Research corpus, version 3, 14 entries</p></div></header>
+      <ul class="tree" role="tree" aria-labelledby="s2">
+        <li role="treeitem" aria-selected="false" data-sheet="sheet-claim" data-part="question:eu-fees-de" data-of="Question in EU fee benchmarks" data-mode="Exclusive" data-held="Ana Ruiz, with Claude (connector)" data-until="11:30, in 48 min" data-wait="Nobody" data-token="31"><div class="node"><span class="name"><span class="leaf"></span><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg><span class="trunc key">question:eu-fees-de</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Ana Ruiz</span></span></span><span class="end"><span class="trunc">now, Ana’s Claude</span></span></div></li>
+        <li role="treeitem" aria-selected="false" data-sheet="sheet-claim" data-part="topic:interchange-caps" data-of="Topic in EU fee benchmarks" data-mode="Intent, never blocks" data-held="Ana Ruiz, with Claude (connector)" data-until="12:00" data-wait="Nobody" data-token="none: intent claims have no token"><div class="node"><span class="name"><span class="leaf"></span><svg class="i" aria-hidden="true"><use href="#i-hash"/></svg><span class="trunc key">topic:interchange-caps</span></span><span class="cell"><span class="pill m-intent"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl">Ana Ruiz, intent</span></span></span><span class="end"><span class="trunc">10:20, Ana’s Claude</span></span></div></li>
+      </ul>
+    </section>
+
+    <section class="card list src" aria-labelledby="s3" data-state="full parked archived past">
+      <header><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg></span><div class="t"><h2 class="title" id="s3">acme-analytics</h2><p class="meta">BigQuery dataset</p></div></header>
+      <ul class="tree" role="tree" aria-labelledby="s3">
+        <li role="treeitem" aria-selected="false" data-sheet="sheet-claim" data-part="sales.orders" data-of="Table in acme-analytics, version 13" data-mode="Exclusive" data-held="Ben Okafor, with Codex on ben-xps" data-until="11:41, in 59 min" data-wait="Nobody" data-token="7"><div class="node"><span class="name"><span class="leaf"></span><svg class="i" aria-hidden="true"><use href="#i-sheet"/></svg><span class="trunc key">sales.orders</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Ben Okafor</span></span></span><span class="end"><span class="trunc">10:40, v13 by forge</span></span></div></li>
+      </ul>
+    </section>
+
+    <section class="card list src" aria-labelledby="s4" data-state="full parked archived past">
+      <header><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg></span><div class="t"><h2 class="title" id="s4"><span class="key">acme/fee-engine</span></h2><p class="meta">GitHub repository</p></div></header>
+      <ul class="tree" role="tree" aria-labelledby="s4">
+        <li role="treeitem" aria-selected="false" data-sheet="sheet-stale"><div class="node"><span class="name"><span class="leaf"></span><svg class="i" aria-hidden="true"><use href="#i-folder-tree"/></svg><span class="trunc key">src/fees/caps/**</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Cara Lind</span></span><span class="warn-text away-tag"><svg class="i" aria-hidden="true"><use href="#i-unplug"/></svg>lapses at 10:43</span></span><span class="end"><span class="trunc">10:33, Cara’s Claude Code</span></span></div></li>
+      </ul>
+    </section>
+
+    <section class="card list src" aria-labelledby="s5" data-state="full archived past">
+      <header><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg></span><div class="t"><h2 class="title" id="s5">Pricing share</h2><p class="meta">Folder watched on ana-mbp and ben-xps</p></div></header>
+      <ul class="tree" role="tree" aria-labelledby="s5">
+        <li role="treeitem" aria-selected="false"><div class="node"><span class="name"><span class="leaf"></span><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg><span class="trunc key">drafts/</span></span><span class="cell quiet"><span class="trunc">Not claimed</span></span><span class="end"><span class="trunc">10:24, a save on ana-mbp</span></span></div></li>
+      </ul>
+    </section>
+  </div>
+
+  <!-- Payments: one repository, its paths as a tree. -->
+  <section class="card list src" aria-labelledby="p1" data-state="pay">
+    <header><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg></span><div class="t"><h2 class="title" id="p1"><span class="key">acme/payments</span></h2><p class="meta">GitHub repository, 31 paths touched</p></div></header>
+    <ul class="tree" role="tree" aria-labelledby="p1">
+      <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><span class="name"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="trunc key">src/</span></span><span class="cell muted"><span class="trunc">4 claims below</span></span><span class="end"><span class="trunc">10:38</span></span></div>
+        <ul role="group">
+          <li role="treeitem" aria-expanded="true" aria-selected="false" style="--depth:1" data-sheet="sheet-claim" data-part="src/api/**" data-of="Paths in acme/payments" data-mode="Exclusive" data-held="Ana Ruiz, with Claude Code on ana-mbp" data-until="02:00 at the latest; it is in Ana’s handoff to you" data-wait="Ben Okafor, first, for src/api/users.py" data-token="70"><div class="node"><span class="name"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="trunc key">api/</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Ana Ruiz</span></span></span><span class="end"><span class="trunc">10:31, Ana Ruiz</span></span></div>
+            <ul role="group">
+              <li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc key">users.py</span></span><span class="cell"><span class="pill m-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">Ben waits</span></span></span><span class="end"><span class="trunc">10:31, Ana Ruiz</span></span></div></li>
+              <li role="treeitem" aria-selected="false" style="--depth:2"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc key">refunds.py</span></span><span class="cell quiet"><span class="trunc">Inside api/</span></span><span class="end"><span class="trunc">10:12, Ana Ruiz</span></span></div></li>
+            </ul>
+          </li>
+          <li role="treeitem" aria-selected="false" style="--depth:1" data-sheet="sheet-claim" data-part="src/billing/" data-of="Paths in acme/payments" data-mode="Intent, never blocks" data-held="Ben Okafor, with Codex on ben-xps" data-until="11:30" data-wait="Nobody" data-token="none: intent claims have no token"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc key">billing/</span></span><span class="cell"><span class="pill m-intent"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl">Ben Okafor, intent</span></span></span><span class="end"><span class="trunc">Yesterday</span></span></div></li>
+          <li role="treeitem" aria-selected="false" style="--depth:1" data-sheet="sheet-claim" data-part="src/ledger/export.py" data-of="Path in acme/payments" data-mode="Exclusive" data-held="Lea Park, with Claude Code on lea-mbp" data-until="10:55" data-wait="Nobody" data-token="68"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc key">ledger/export.py</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Lea Park</span></span></span><span class="end"><span class="trunc">10:38, Lea Park</span></span></div></li>
+        </ul>
+      </li>
+      <li role="treeitem" aria-selected="false"><div class="node"><span class="name"><span class="leaf"></span><span class="trunc key">uv.lock</span></span><span class="cell quiet"><span class="trunc">Never claimed automatically</span></span><span class="end"><span class="trunc">Yesterday</span></span></div></li>
+    </ul>
+  </section>
+
+  <section class="card list src skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading">
+    <header><span class="kind-tile"></span><div class="t"><h3>A source</h3><p class="meta">Its kind</p></div></header>
+    <ul class="tree"><li><div class="node"><span class="name"><span class="trunc">A part of it</span></span><span class="cell"><span class="pill"><span class="lbl">A holder</span></span></span><span class="end"><span class="trunc">10:41</span></span></div></li><li><div class="node"><span class="name"><span class="trunc">A part of it</span></span><span class="cell"><span class="pill"><span class="lbl">A holder</span></span></span><span class="end"><span class="trunc">10:41</span></span></div></li></ul>
+  </section>
+
+  <section class="empty" data-state="empty" aria-labelledby="em-t">
+    <h2 id="em-t">How claims get here</h2>
+    <p>A part appears here when an agent claims it through baton, such as a section of EU fee report.docx or the table <span class="key">sales.orders</span>, or when <code>baton watch</code> sees a save in a watched folder.</p>
+    <div class="page-actions"><a class="btn" href="project-sources.html">See the sources</a></div>
+  </section>
+</main>
+</div>
+
+<!-- The claim sheet: everything a pill leaves out, beside the map. Filled from the part that opens it. -->
+<dialog class="sheet" id="sheet-claim" aria-labelledby="sc-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg></span><div style="flex:1;min-width:0"><h2 id="sc-t" data-fill="part">3 Fees by country</h2><p class="context" data-fill="of">Section of EU fee report.docx</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>The claim</h3><dl class="facts"><dt>Kind</dt><dd data-fill="mode">Exclusive</dd><dt>Held by</dt><dd data-fill="held">Lea Park</dd><dt>Until</dt><dd data-fill="until">11:41</dd><dt>Fencing token</dt><dd class="key" data-fill="token">13</dd></dl></section>
+    <section><h3>Waiting</h3><p data-fill="wait">Nobody</p></section>
+    <p class="meta">Advisory claims keep agents that ask from colliding; an edit made in another app is not stopped.</p>
+  </div>
+  <div class="sheet-foot" data-action><button class="btn" type="button" data-toast="Asked. The holder hears it in their inbox and their agent at its next call.">Ask for a handoff</button><button class="btn" type="button" data-open="dlg-break">Break…</button></div>
+</dialog>
+
+<!-- A stale holder: the code journey "free a stuck claim". -->
+<dialog class="sheet" id="sheet-stale" aria-labelledby="st-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg></span><div style="flex:1;min-width:0"><h2 id="st-t"><span class="key">src/fees/caps/**</span></h2><p class="context">Paths in <span class="key">acme/fee-engine</span></p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <div class="banner warning" role="status"><svg class="i i-20" aria-hidden="true"><use href="#i-unplug"/></svg><div class="grow"><b>Its session stopped sending heartbeats</b><span>Cara Lind’s Claude Code on the web was last seen at 10:33. The claim lapses by itself at 10:43, in 1 min.</span></div></div>
+    <section><h3>The claim</h3><dl class="facts"><dt>Kind</dt><dd><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Exclusive</span></span></dd><dt>Held by</dt><dd>Cara Lind, with Claude Code on the web</dd><dt>Since</dt><dd>09:12</dd><dt>Fencing token</dt><dd class="key">44</dd></dl></section>
+    <section><h3>Waiting</h3><p>Nobody</p></section>
+  </div>
+  <div class="sheet-foot" data-action><button class="btn" type="button" data-toast="Asked Cara Lind. If she does not answer, the claim lapses at 10:43.">Ask Cara</button><button class="btn" type="button" data-open="dlg-break">Break…</button></div>
+</dialog>
+
+<dialog id="dlg-break" aria-labelledby="br-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="br-t">Break Cara Lind’s claim on <span class="key">src/fees/caps/**</span>?</h1>
+    <ul class="consequences">
+      <li>Its fencing token 44 stops working at once, so her agent’s next write there is refused.</li>
+      <li>Her files are not changed; only the claim ends.</li>
+      <li>Cara is told, with your reason. Nobody waits for it.</li>
+    </ul>
+    <label class="field">Why, shown to Cara<textarea id="br-reason" data-min="10" data-max="500" aria-describedby="br-count"></textarea><span class="counter" id="br-count" data-counter-for="br-reason">10 more characters</span></label>
+    <div class="actions"><button class="btn" value="cancel">Keep the claim</button><button class="btn danger" value="go" data-requires="br-reason" data-toast="Broken. Cara Lind is told, with your reason.">Break the claim</button></div>
+  </form>
+</dialog>
+
+<script>
+// Fill the claim sheet from the part that opened it (prototype only; the console reads getClaim).
+document.addEventListener('click', e => {
+  const it = e.target.closest('[role="treeitem"][data-sheet="sheet-claim"]');
+  if (!it || e.target.closest('[role="treeitem"]') !== it) return;
+  const s = document.getElementById('sheet-claim');
+  for (const k of ['part', 'of', 'mode', 'held', 'until', 'wait', 'token']) { const el = s.querySelector(`[data-fill="${k}"]`); if (el && it.dataset[k]) el.textContent = it.dataset[k]; }
+}, true);
+</script>
+<script src="proto.js"></script>
+</body>
+</html>

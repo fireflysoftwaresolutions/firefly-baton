@@ -1,0 +1,28 @@
+{
+ "kind": "flow",
+ "name": "organization-sign-in",
+ "title": "Organization sign-in · every path reaches the organization's provider through baton",
+ "desc": "The console and the CLI's device approval sign in at baton, which routes each person by email domain or organization to that organization's provider (Entra ID, Google Workspace or another OIDC provider) or to the deployment provider. Chat connectors sign in at Keycloak, which holds no people and sends every sign-in to baton's broker, so they reach the same provider.",
+ "nodes": [
+  {"id": "browser", "label": "Console in a browser", "sub": "and device approval", "shape": "actor", "col": 0, "row": 0},
+  {"id": "cli", "label": "baton login", "sub": "device code, RFC 8628", "col": 0, "row": 1},
+  {"id": "chat", "label": "Chat connector", "sub": "claude.ai, ChatGPT", "col": 0, "row": 2},
+  {"id": "keycloak", "label": "Keycloak realm", "sub": "MCP authorization server", "family": "steel", "col": 1, "row": 2},
+  {"id": "signin", "label": "Console sign-in", "sub": "/auth/login, /auth/callback", "col": 2, "row": 0, "emphasis": true},
+  {"id": "broker", "label": "Broker", "sub": "/auth/broker, one client", "col": 2, "row": 2},
+  {"id": "orgprov", "label": "Organization provider", "sub": "Entra ID, Google, OIDC", "family": "steel", "col": 3, "row": 0},
+  {"id": "deployprov", "label": "Deployment provider", "sub": "until on; break-glass", "family": "steel", "col": 3, "row": 2}
+ ],
+ "groups": [
+  {"id": "baton", "title": "baton server", "nodes": ["signin", "broker"], "dashed": true}
+ ],
+ "edges": [
+  {"from": "browser", "to": "signin", "label": "email or ?org="},
+  {"from": "cli", "to": "browser", "label": "approve in console", "route": "straight"},
+  {"from": "chat", "to": "keycloak", "label": "OAuth 2.1"},
+  {"from": "keycloak", "to": "broker", "label": "brokered OIDC"},
+  {"from": "broker", "to": "signin", "label": "same routing", "style": "dashed"},
+  {"from": "signin", "to": "orgprov", "label": "code, PKCE"},
+  {"from": "signin", "to": "deployprov", "label": "no provider on", "from_side": "right", "to_side": "left"}
+ ]
+}

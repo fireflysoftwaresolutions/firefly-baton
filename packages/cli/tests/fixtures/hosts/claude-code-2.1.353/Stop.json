@@ -1,0 +1,19 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "/Users/dev/.claude/projects/-Users-dev-src-demo/00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "/Users/dev/src/demo",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "1) notes.txt: changed 'hello' to 'hello world'. Succeeded.\n2) new.txt: created with the content 'new'. Succeeded.\n3) nb.ipynb: cell c1 source replaced with `print(2)`. Succeeded.\n4) locked.txt: refused by the baton hook: \"locked.txt is claimed exclusively by Alice (agent claude-code, device mbp-01, session s-42) until 14:30 UTC, reason: refactor. Pick other work or ask for a handoff.\" Not retried or worked around. The earlier Read of locked.txt was refused by the same hook, so I did not read the file.\n5) `ls` output: `locked.txt nb.ipynb new.txt notes.txt`.",
+  "background_tasks": [],
+  "session_crons": []
+}

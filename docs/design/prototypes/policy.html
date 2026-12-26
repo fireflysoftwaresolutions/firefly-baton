@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Policy · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="policy" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state="edit"></span><span data-state-label="edit|Maintainer editing"></span><span data-state-label="readonly|Read-only (contributor)"></span><span data-state-label="stale|Changed by someone else"></span>
+
+  <!-- The question: what are this project's rules for claims, locks and approvals? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Policy</h1>
+      <p class="context">Version 6 by Lea Park, Dec 18: “Shorter wait for the launch week”</p>
+    </div>
+    <div class="page-actions"><a class="btn quiet" href="#">All versions</a></div>
+  </header>
+
+  <div class="banner info" role="status" data-state="readonly"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Maintainers and admins change the policy</b><span>Ask Lea Park or Raj Mehta, its maintainers.</span></div></div>
+  <div class="banner warning" role="alert" data-state="stale"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Raj Mehta saved version 7 while you were editing</b><span>He changed the wait in line from 30 to 20 minutes. Your edits are kept; load his version and check them.</span></div><button class="btn" type="button">Load version 7, keep my edits</button></div>
+
+  <form class="form" onsubmit="return false" data-readonly-in="readonly">
+    <fieldset><legend>When two agents want the same part</legend>
+      <div class="choice">
+        <label class="opt"><input type="radio" name="enf" checked><span>Warn, and let the work go ahead</span><span class="explain">The agent is told who holds it and gets an intent claim. The organization’s default.</span></label>
+        <label class="opt"><input type="radio" name="enf"><span>Stop it until the holder lets go</span><span class="explain">The agent is stopped with the holder’s name and how to ask for a handoff. Documents and data claims stay advisory: baton cannot stop an edit in another app.</span></label>
+      </div>
+      <p class="warn-text" data-state="edit stale"><svg class="i" aria-hidden="true" style="color:inherit"><use href="#i-triangle-alert"/></svg> Not saved: you changed this from Warn to Stop</p>
+    </fieldset>
+
+    <fieldset><legend>What agents claim</legend>
+      <label class="check"><input type="checkbox" checked>Sections of documents, when an agent edits them</label>
+      <label class="check"><input type="checkbox" checked>Tables and partitions of datasets, when an agent writes them</label>
+      <label class="check"><input type="checkbox" checked>Questions and topics of a research corpus</label>
+      <label class="check"><input type="checkbox" checked>Paths of a repository, when a coding agent edits them</label>
+      <label class="field">An automatic claim is<select><option>Exclusive: only its holder works there</option><option>Shared: others may join</option><option>Intent: says who plans to, blocks nobody</option></select></label>
+    </fieldset>
+
+    <fieldset><legend>How long things last</legend>
+      <div class="row2">
+        <label class="field">A claim after its session’s last sign of life<input type="number" min="2" max="60" value="10"><span class="hint">Minutes, 2 to 60</span></label>
+        <label class="field">The longest anyone holds a part<input type="number" min="15" max="4320" value="480"><span class="hint">Minutes, 15 to 4,320; then whoever waits goes first</span></label>
+        <label class="field">Waiting in line<input type="number" min="1" max="480" value="30"><span class="hint">Minutes, 1 to 480</span></label>
+        <label class="field">An unanswered handoff<input type="number" min="1" max="168" value="16"><span class="hint">Hours, 1 to 168</span></label>
+        <label class="field">A work item’s lock with no work on it<input type="number" min="1" max="72" value="24"><span class="hint">Hours, 1 to 72. Any work of its holder renews it; they are told an hour before it ends.</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset><legend>Who approves results</legend>
+      <div class="choice">
+        <label class="opt"><input type="radio" name="appr" checked><span>Maintainers and admins</span><span class="explain">Never the person the work was done for, nor the session that made it</span></label>
+        <label class="opt"><input type="radio" name="appr"><span>Any contributor</span><span class="explain">Still never the person the work was done for</span></label>
+      </div>
+      <label class="check"><input type="checkbox">An agent may approve for a person who may approve, from another session than the one that made it</label>
+    </fieldset>
+
+    <fieldset><legend>Repositories</legend>
+      <p class="why">These apply only to <span class="key">acme/fee-engine</span>, the project’s one repository.</p>
+      <label class="field">Never claimed automatically<input type="text" value="uv.lock, package-lock.json, **/dist/**"><span class="hint">Lockfiles and generated files; a broader claim never covers them</span></label>
+      <label class="field">Shared by default<input type="text" value="CHANGELOG.md"><span class="hint">Files everyone touches get a shared claim</span></label>
+      <label class="check"><input type="checkbox" checked>Letter case does not matter in paths, so Windows and Linux sessions see the same file</label>
+    </fieldset>
+
+    <fieldset><legend>When baton cannot be reached</legend>
+      <div class="choice">
+        <label class="opt"><input type="radio" name="fail" checked><span>Keep working and warn</span><span class="explain">Hooks let work through, warn once, and tell baton when it is back</span></label>
+        <label class="opt"><input type="radio" name="fail"><span>Pause edits that need a claim</span><span class="explain">Reading, and parts nobody claims, still work</span></label>
+      </div>
+    </fieldset>
+
+  </form>
+  <div class="savebar" data-state="edit stale" role="region" aria-label="Unsaved changes"><span class="grow">1 change not saved: when two agents want the same part, Warn to Stop.</span><button class="btn" type="button">Discard</button><button class="btn primary" type="button" data-open="dlg-review">Review the change</button></div>
+</main>
+</div>
+
+<dialog id="dlg-review" aria-labelledby="rv-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rv-t">Save the policy of EU fee launch?</h1>
+    <p class="lead">It affects 6 people and 5 live agent sessions.</p>
+    <ul class="consequences">
+      <li>Coding agents in <span class="key">acme/fee-engine</span> are stopped, not warned, when they edit a path someone holds.</li>
+      <li>Claims on documents, data and questions stay advisory: an edit in Word or Excel is never stopped.</li>
+      <li>It applies to new claims at once and to existing ones at their next renewal; nothing is cut short.</li>
+    </ul>
+    <label class="field">Why, kept with version 7<textarea id="rv-reason" data-min="10" data-max="2000" aria-describedby="rv-count"></textarea><span class="counter" id="rv-count" data-counter-for="rv-reason">10 more characters</span></label>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept.</span></p>
+    <div class="stepup" data-stepup-panel hidden>
+      <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+      <p>Changing a project’s policy needs a sign-in from the last 15 minutes; yours was at 08:10. Your reason is kept, and you come back here.</p>
+      <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
+    </div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep editing</button><button class="btn primary" type="button" data-requires="rv-reason" data-stepup data-toast="Saved as version 7.">Save the policy</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

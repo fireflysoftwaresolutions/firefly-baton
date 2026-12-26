@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The baton board inside a chat (mock host) · baton</title>
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body class="host-page">
+<script src="icons.js"></script>
+<main class="host" id="main">
+  <header class="page-head">
+    <div class="titles"><h1>The baton board inside a chat</h1><p class="context">The gray around the frames stands in for Claude or ChatGPT</p></div>
+  </header>
+  <div class="chats">
+    <section class="chat" aria-labelledby="c1">
+      <h2 id="c1">Claude Desktop, light, 720 px column</h2>
+      <p class="bubble me">What’s on the baton board for EU fee launch?</p>
+      <p class="bubble">Two things wait for you: Ben waits for 3 Fees by country, and Ana’s desk research waits for your approval. Here is the board.</p>
+      <div class="frame"><iframe title="baton board, EU fee launch" src="mcp-board.html?capture=1&amp;state=live&amp;theme=light" height="900"></iframe></div>
+    </section>
+    <section class="chat" aria-labelledby="c2">
+      <h2 id="c2">Cowork on a phone, dark, 400 px</h2>
+      <p class="bubble me">anything for me on baton?</p>
+      <div class="frame"><iframe title="baton board, a handoff for Ben" src="mcp-board.html?capture=1&amp;state=ben&amp;theme=dark" height="620"></iframe></div>
+      <p class="bubble me">and now?</p>
+      <div class="frame"><iframe title="baton board, not updated" src="mcp-board.html?capture=1&amp;state=stale&amp;theme=dark" height="420"></iframe></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

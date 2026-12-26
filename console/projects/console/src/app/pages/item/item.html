@@ -1,0 +1,405 @@
+<bt-page-head [heading]="heading()" [trail]="trail()" [answer]="answer()" [busy]="loading() && !loaded()">
+  @if (item(); as item) {
+    <!-- The identity line (console.md, Screen anatomy): kind, id, state, who has it and when it is due; on a phone,
+         who and the due date take the second line. -->
+    <p identity class="idline item-idline">
+      <span class="id-what">
+        <bt-icon [name]="typeIcon()" />
+        <span>{{ typeWord() }}</span>
+        <span>·</span>
+        <span class="key">{{ item.id }}</span>
+        @if (stateChip(); as chip) {
+          <span>·</span>
+          <bt-state-chip [group]="chip.group" [state]="chip.state" />
+        }
+      </span>
+      <span class="id-who"><span class="sep">· </span><bdi>{{ holderWords() }}</bdi>@if (due(); as due) {<span> · due <time [attr.datetime]="item.due_date">{{ due }}</time></span>}</span>
+    </p>
+  }
+  <bt-time-control-button />
+  @if (item(); as item) {
+    @if (!time.active()) {
+      <button type="button" class="btn" [attr.aria-pressed]="item.watching ?? false" [btBusy]="watchBusy()" [btWorking]="item.watching ? null : 'Starting to watch…'" (click)="toggleWatch()">
+        <bt-icon [name]="item.watching ? 'eye-off' : 'eye'" />
+        @if (watchBusy()) {
+          {{ item.watching ? 'Stopping…' : 'Starting to watch…' }}
+        } @else {
+          {{ item.watching ? 'Stop watching' : 'Watch' }}
+        }
+      </button>
+    }
+    <button type="button" class="btn icon" popovertarget="item-more" aria-label="More for this item" data-tip="More for this item"><bt-icon name="ellipsis" /></button>
+    <div id="item-more" class="pop menu" popover>
+      @if (item.project; as project) {
+        <a [routerLink]="workOf(project.key)"><bt-icon name="square-kanban" />Show on the work board</a>
+      }
+      <a [routerLink]="historyOf(item.project?.key ?? null)" [queryParams]="{from: 'item:' + item.id}"><bt-icon name="waypoints" />Trace its results</a>
+      <a [routerLink]="['/items', item.id, 'changes']" popovertarget="item-more" popovertargetaction="hide"><bt-icon name="history" />See its changes</a>
+      <button type="button" popovertarget="item-more" popovertargetaction="hide" (click)="copyEditCommand()"><bt-icon name="copy" />Copy the command to change it</button>
+    </div>
+  }
+</bt-page-head>
+
+@if (!notFound() && !denied()) {
+  <bt-page-tabs label="Views of the item" [tabs]="tabs()" [current]="tab()" />
+}
+
+@if (watchError(); as error) {
+  <bt-banner tone="danger" live="alert">
+    {{ error.text }}
+    <bt-copy-details actions [failure]="error.failure" />
+  </bt-banner>
+}
+
+@if (notFound()) {
+  <bt-empty heading="Where to look instead">
+    <p>My work lists what you are responsible for, and each project’s Work lists every item you can see there.</p>
+    <a class="btn" routerLink="/my-work">Open My work</a>
+  </bt-empty>
+} @else if (denied()) {
+  <bt-empty heading="This item’s project is visible to its team only">
+    <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+  </bt-empty>
+} @else if (failure() && !loaded()) {
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load this item">
+    Your agents keep working; the page retries in 10 seconds.
+    <button actions type="button" class="btn" (click)="retry()">Try again</button>
+    <bt-copy-details actions [failure]="failure()" />
+  </bt-banner>
+} @else if (!loaded()) {
+  <div class="grid item-grid skeleton" aria-busy="true" inert aria-hidden="true">
+    <div class="span-8 aside-stack">
+      <section class="card"><header><div class="t"><h3>What it is</h3><p class="meta">Loading</p></div></header></section>
+      <section class="card"><header><div class="t"><h3>Work and results</h3><p class="meta">Loading</p></div></header></section>
+    </div>
+    <div class="span-4 aside-stack"><section class="card"><header><div class="t"><h3>Details</h3><p class="meta">Loading</p></div></header></section></div>
+  </div>
+} @else if (loaded(); as loaded) {
+  @if (tab() === 'run') {
+    <bt-item-run [item]="loaded.item" [runId]="run()" [step]="stepNumber()" />
+  } @else if (tab() === 'changes') {
+    <section class="card changes" aria-labelledby="changes-title">
+      <header><div class="t"><h2 class="title" id="changes-title">Changes to {{ loaded.item.title }}</h2><p class="meta">Newest first, each with its reason</p></div></header>
+      @if (changelog(); as entries) {
+        @if (entries.length) {
+          <ol class="changelog">
+            @for (entry of entries; track entry.entry) {
+              <li>
+                <p class="change-line"><b>{{ changeWords(entry) }}</b>@if (entry.version) {<span class="quiet-text">, version {{ entry.version }}</span>}</p>
+                <p class="quiet-text"><bt-attribution [chain]="entry.attribution" />, <bt-time [at]="entry.at" /></p>
+                @if (entry.reason; as reason) {
+                  <p dir="auto">“{{ reason.text }}”</p>
+                }
+              </li>
+            }
+          </ol>
+        } @else {
+          <p class="quiet-text">No changes recorded yet.</p>
+        }
+      } @else {
+        <p class="quiet-text" role="status">Loading its changes…</p>
+      }
+    </section>
+  } @else {
+  <bt-item-lines [item]="loaded.item" [ruleInDoneWhen]="!criteria().length && !!runRule().length" (rule)="setRule($event)" />
+  <div class="grid item-grid">
+    <div class="span-8 aside-stack main">
+      <section class="card" aria-labelledby="desc-title">
+        <header>
+          <div class="t">
+            <h2 class="title" id="desc-title">What it is</h2>
+            @if (describedBy(); as author) {
+              <p class="meta">Version {{ loaded.item.version }}, <bdi>{{ author }}</bdi></p>
+            }
+          </div>
+        </header>
+        <div class="reading description">
+          @for (section of sections(); track section.key) {
+            <section [attr.aria-labelledby]="'section-' + section.key">
+              <h3 [id]="'section-' + section.key">{{ section.heading }}</h3>
+              <p dir="auto">{{ section.text!.text }}</p>
+            </section>
+          } @empty {
+            <p class="quiet-text">No description written yet.</p>
+          }
+          <section aria-labelledby="criteria-title">
+            <h3 id="criteria-title">Done when</h3>
+            @if (criteria().length) {
+              <ul class="criteria">
+                @for (criterion of criteria(); track $index) {
+                  <li [class.met]="criterion.checked">
+                    <bt-icon [name]="criterion.checked ? 'circle-check' : 'circle'" />
+                    <span dir="auto"><span class="vh">{{ criterion.checked ? 'Done:' : 'Not done:' }} </span>@for (part of criterionParts(criterion.text.text); track $index) {@if (part.kind === 'requirement') {<a class="anchor" [routerLink]="['/plans', part.plan, 'text']" [fragment]="part.anchor">{{ part.text }}</a>} @else {<ng-container>{{ part.text }}</ng-container>}}</span>
+                  </li>
+                }
+              </ul>
+              <p class="criteria-done">{{ criteriaDone() }}</p>
+            } @else if (runRule().length) {
+              <!-- No criteria of its own: its run's close rule, with its progress, is when it is done (one place for done). -->
+              <ul class="criteria">
+                @for (need of runRule(); track need) {
+                  <li><bt-icon name="circle" /><span dir="auto"><span class="vh">Not done: </span>{{ need }}</span></li>
+                }
+              </ul>
+              <p class="criteria-done">From its run’s playbook{{ rulePlaybook() ? ', ' + rulePlaybook() : '' }}</p>
+            } @else {
+              <p class="quiet-text">No criteria written yet.</p>
+            }
+          </section>
+        </div>
+      </section>
+
+      <section class="card list" aria-labelledby="work-title">
+        <header><div class="t"><h2 class="title" id="work-title">Work and results</h2><p class="meta">Each session’s work on it, newest first</p></div></header>
+        @if (workRows().length) {
+          <div class="row-list lined results">
+            @for (row of workRows(); track row.key) {
+              @if (row.activity; as activity) {
+                <div class="row-item">
+                  <span class="cell">
+                    @if (loaded.sessions.get(activity.session); as session) {
+                      @if (session.agent) {
+                        <bt-agent-mark [person]="session.member?.display_name ?? 'A former member'" [agent]="session.agent.label ?? 'an agent'" />
+                      } @else {
+                        <bt-avatar size="sm" [name]="session.member?.display_name ?? 'A former member'" />
+                      }
+                    }
+                    <span class="trunc" dir="auto">{{ activity.title }}@if (loaded.sessions.get(activity.session); as session) {<span class="vh">, by {{ sessionWords(session) }}</span>}</span>
+                  </span>
+                  <span class="cell" data-label="Result">
+                    @if (activityChip(activity); as chip) {
+                      <bt-state-chip [group]="chip.group" [state]="chip.state" [label]="chip.label" />
+                    }
+                  </span>
+                  <span class="cell end" data-label="When"><span class="trunc">{{ activity.ended_at ? '' : 'Since ' }}<bt-time [at]="activity.ended_at ?? activity.started_at" /></span></span>
+                </div>
+              } @else if (row.result; as result) {
+                <div class="row-item result">
+                  <span class="cell">
+                    <bt-icon [name]="result.kind === 'commit' ? 'git-commit-horizontal' : 'file-check'" />
+                    <span class="trunc"><span dir="auto">{{ resultName(result) }}</span><span class="quiet-text"> · {{ resultLabel(result) }}</span>@if (checksLine(result); as checks) {<span class="quiet-text">, {{ checks }}</span>}</span>
+                  </span>
+                  <span class="cell" data-label="Result">
+                    @if (resultChip(result); as chip) {
+                      <bt-state-chip [group]="chip.group" [state]="chip.state" />
+                    }
+                    @if (result.unattributed) {
+                      <bt-state-chip group="sources" state="unattributed" />
+                    } @else {
+                      <bt-state-chip group="sources" [state]="result.source" />
+                    }
+                  </span>
+                  <span class="cell end" data-label="Trace"><a class="btn quiet" [routerLink]="historyOf(item()?.project?.key ?? null)" [queryParams]="{from: 'result:' + result.id}">Trace<span class="vh"> {{ resultName(result) }}, {{ resultLabel(result).toLowerCase() }} {{ result.natural_key }}</span></a></span>
+                </div>
+              }
+            }
+          </div>
+        } @else {
+          <p class="nothing">No session has worked on it yet.</p>
+        }
+      </section>
+
+      <section class="card history" aria-labelledby="comments-title">
+        <header>
+          <div class="t">
+            <h2 class="title" id="comments-title">Comments</h2>
+            <p class="meta">{{ comments() ? (comments()!.length ? countOf(comments()!.length, 'comment') : 'None yet') : 'Loading' }}</p>
+          </div>
+        </header>
+        <div class="comments">
+          @if (commentsFailed()) {
+            <p class="quiet-text" role="status">Comments could not load. <button type="button" class="btn quiet" (click)="retry()">Retry</button> <bt-copy-details quiet [failure]="commentsFailed()" /></p>
+          } @else if (comments(); as comments) {
+            @if (comments.length) {
+              <ol class="comment-list">
+                @for (comment of comments; track comment.id) {
+                  <li [id]="comment.id">
+                    @if (comment.deleted) {
+                      <p class="quiet-text deleted"><bdi>{{ comment.text.author?.display_name ?? 'Someone' }}</bdi> deleted a comment.</p>
+                    } @else if (editing() === comment.id) {
+                      <bt-mention-composer
+                        #editor
+                        label="Edit your comment"
+                        placeholder=""
+                        actionLabel="Save comment"
+                        busyLabel="Saving…"
+                        [candidates]="candidates()"
+                        [busy]="posting()"
+                        [error]="editError()"
+                        (send)="saveEdit(comment, $event)"
+                      />
+                      <button type="button" class="btn quiet cancel" (click)="editing.set(null)">Cancel</button>
+                    } @else {
+                      <article class="comment said">
+                        <p class="byline">
+                          <bt-avatar size="sm" [name]="comment.text.author?.display_name ?? 'Someone outside baton'" />
+                          <span><b><bdi>{{ comment.text.author?.display_name ?? 'Someone outside baton' }}</bdi></b>&ngsp;<bt-time [at]="comment.created_at" phrase />@if (comment.edited_at) {<span>, edited</span>}</span>
+                        </p>
+                        <bt-mention-text [text]="comment.text.text" [mentions]="comment.mentions" />
+                        @if (own(comment) && !time.active()) {
+                          <div class="own">
+                            <button type="button" class="btn quiet" (click)="startEdit(comment)">Edit<span class="vh"> your comment</span></button>
+                            <button type="button" class="btn quiet" (click)="askDelete(comment)">Delete<span class="vh"> your comment</span></button>
+                          </div>
+                        }
+                      </article>
+                    }
+                  </li>
+                }
+              </ol>
+            } @else {
+              <p class="quiet-text">Mention someone with &#64; to bring them in; they get it in their inbox.</p>
+            }
+          }
+          @if (lockedByOther()) {
+            <p class="quiet-text">{{ item()!.lock!.holder.display_name }} holds the lock on this item; you can still comment and watch it.</p>
+          }
+          @if (time.active()) {
+            <p class="quiet-text">You are looking at {{ time.moment() }}: comments are read only until you go back to now.</p>
+          } @else {
+            <bt-mention-composer #composer [candidates]="candidates()" [busy]="posting()" [error]="postError()" (send)="post($event)" />
+          }
+        </div>
+      </section>
+    </div>
+
+    <aside class="span-4 aside-stack" aria-label="Item details">
+      <section class="card" aria-labelledby="raci-title">
+        <header>
+          <div class="t">
+            <h2 class="title" id="raci-title">Who does what</h2>
+            <p class="meta">{{ loaded.item.plan ? 'From ' + loaded.item.plan.title : 'Set by its project' }}</p>
+          </div>
+        </header>
+        <div class="raci-list">
+          <div class="raci-row"><span class="raci" data-role="R"><b aria-hidden="true">R</b><span>Does it</span></span><span class="who">
+            @if (loaded.item.assignee?.agent && loaded.item.assignee?.member) {
+              <bt-agent-mark [person]="loaded.item.assignee!.member!.display_name" [agent]="loaded.item.assignee!.agent!.label ?? 'an agent'" />
+            } @else if (loaded.item.assignee?.member) {
+              <bt-avatar size="sm" [name]="loaded.item.assignee!.member!.display_name" />
+            } @else if (loaded.item.assignee?.team) {
+              <bt-team-mark [name]="loaded.item.assignee!.team!.name" />
+            }
+            <span class="name">{{ responsible() }}</span>
+          </span></div>
+          <div class="raci-row"><span class="raci" data-role="A"><b aria-hidden="true">A</b><span>Answers for it</span></span><span class="who">
+            @if (loaded.item.accountable ?? loaded.planDefault; as accountable) {
+              <bt-avatar size="sm" [name]="accountable.display_name" />
+            }
+            <span class="name">{{ loaded.item.accountable?.display_name ?? (loaded.planDefault ? loaded.planDefault.display_name + ', the plan’s default' : 'Nobody yet') }}</span>
+          </span></div>
+          <div class="raci-row"><span class="raci" data-role="C"><b aria-hidden="true">C</b><span>Asked</span></span><span class="who"><span class="name">{{ roleNames(loaded.item.consulted) }}</span></span></div>
+          <div class="raci-row"><span class="raci" data-role="I"><b aria-hidden="true">I</b><span>Told</span></span><span class="who"><span class="name">{{ roleNames(loaded.item.informed) }}</span></span></div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="facts-title">
+        <header><div class="t"><h2 class="title" id="facts-title">Details</h2><p class="meta key">{{ loaded.item.id }}</p></div></header>
+        <dl class="facts">
+          <dt>Kind</dt>
+          <dd>{{ typeWord() }}</dd>
+          <dt>State</dt>
+          <dd class="chips">
+            @if (stateChip(); as chip) {
+              <bt-state-chip [group]="chip.group" [state]="chip.state" />
+            }
+            @if (bucketChip(); as chip) {
+              <bt-state-chip [group]="chip.group" [state]="chip.state" />
+            }
+          </dd>
+          @if (closed() && closedReason(); as reason) {
+            <dt>Why</dt>
+            <dd dir="auto">“{{ reason }}”</dd>
+          }
+          <dt>Priority</dt>
+          <dd>{{ priorityWord() }}</dd>
+          <dt>Lock</dt>
+          <dd>
+            @if (loaded.item.lock; as lock) {
+              <bdi>{{ lock.holder.display_name }}</bdi>’s@if (lock.linked_branch) {, on <span class="key">{{ lock.linked_branch }}</span>}
+            } @else {
+              Nobody holds it
+            }
+          </dd>
+          <dt>Due</dt>
+          <dd>
+            @if (due(); as due) {
+              <time [attr.datetime]="loaded.item.due_date">{{ due }}</time>
+            } @else {
+              No date
+            }
+          </dd>
+          @if (loaded.item.milestone; as milestone) {
+            <dt>Milestone</dt>
+            <dd>{{ milestone.name }}</dd>
+          }
+          @if (loaded.parents.length) {
+            <dt>Part of</dt>
+            <dd>
+              @for (parent of loaded.parents; track parent.id) {
+                <a [routerLink]="['/items', parent.id]" dir="auto">{{ parent.title }}</a>{{ $last ? '' : ', ' }}
+              }
+            </dd>
+          }
+          <dt>Waits on</dt>
+          <dd>
+            @for (blocker of loaded.blockers; track blocker.dependency.blocker) {
+              <span class="fact-line"><a [routerLink]="['/items', blocker.dependency.blocker]" dir="auto">{{ blocker.item?.title ?? blocker.dependency.blocker }}</a>@if (chipFor(blocker.dependency.blocker_state); as chip) {, {{ stateWord(blocker.dependency.blocker_state) }}}</span>
+            } @empty {
+              Nothing
+            }
+          </dd>
+          @if (loaded.children.length) {
+            <dt>Parts</dt>
+            <dd>
+              @for (child of loaded.children; track child.id) {
+                <span class="fact-line"><a [routerLink]="['/items', child.id]" dir="auto">{{ child.title }}</a>, {{ stateWord(child.state) }}</span>
+              }
+            </dd>
+          }
+          <dt>Estimate</dt>
+          <dd>{{ estimate() ?? 'None' }}</dd>
+          <dt><bt-term [hint]="spentRule">Spent</bt-term></dt>
+          <dd>{{ spent() }}</dd>
+          <dt>Labels</dt>
+          <dd class="chips">
+            @for (label of loaded.item.labels ?? []; track label) {
+              <span class="chip neutral"><bt-icon name="tag" [size]="12" /><span>{{ label }}</span></span>
+            } @empty {
+              None
+            }
+          </dd>
+          @if (loaded.item.initiative; as initiative) {
+            <dt>Initiative</dt>
+            <dd>{{ initiative.slug }}</dd>
+          }
+          @if (loaded.item.external_refs?.length) {
+            <dt>Elsewhere</dt>
+            <dd>
+              @for (external of loaded.item.external_refs; track external) {
+                <span class="key fact-line">@for (part of slashParts(external); track $index) {@if ($index) {<wbr />}<ng-container>{{ part }}</ng-container>}</span>
+              }
+            </dd>
+          }
+        </dl>
+      </section>
+    </aside>
+  </div>
+  }
+}
+
+
+@if (deleting(); as comment) {
+  <bt-reason-dialog
+    #deleteDialog
+    heading="Delete your comment?"
+    lead="The text is erased; the journal keeps that a comment was deleted."
+    safeLabel="Keep comment"
+    actionLabel="Delete comment"
+    busyLabel="Deleting…"
+    [busy]="posting()"
+    [error]="deleteError()"
+    (confirmed)="confirmDelete()"
+    (closed)="deleting.set(null)"
+  />
+}
